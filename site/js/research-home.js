@@ -11,8 +11,8 @@ const $ = (s) => document.querySelector(s),
 	canvas = $(".front canvas"),
 	links = Object.fromEntries(TOPICS.map((t) => [t, $(`.front a[data-topic="${t}"]`)]));
 
-function start() {
-	const art = createEnamel(canvas);
+async function start() {
+	const art = await createEnamel(canvas);
 	if (!art) return;
 	let W,
 		H,

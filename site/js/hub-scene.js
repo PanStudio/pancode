@@ -3,6 +3,7 @@
 // The PanCode mark as a relief: one solid block for every package in PanHub, standing on the page. The page is the ground, one unit
 // is one CSS pixel, so a block at height 0 lies exactly where the mark's drawing puts it. No library. hub.js says where the blocks go.
 import { clamp, FACETS } from "./docs-scene.js";
+import { context, programs } from "./gl.js";
 import { inset, room } from "./hub-mark.js";
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
@@ -72,28 +73,10 @@ void main(){vec2 gd=ends.zw-ends.xy;vec3 base=mix(ca,cb,clamp(dot(g-ends.xy,gd)/
 };
 
 /** blocks: [{ facet, poly, paint }], the outline of each block in the mark's grid and a function that draws its face as a 64 unit picture. */
-export function createRelief(canvas, blocks) {
-	const gl = canvas.getContext("webgl2", { antialias: true, alpha: true, premultipliedAlpha: true });
+export async function createRelief(canvas, blocks) {
+	const gl = await context(canvas, { antialias: true, alpha: true, premultipliedAlpha: true });
 	if (!gl) return null;
-	const P = {};
-	for (const [name, sources] of Object.entries(SHADERS)) {
-		const p = gl.createProgram();
-		for (const [i, source] of sources.entries()) {
-			const s = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
-			gl.shaderSource(s, source);
-			gl.compileShader(s);
-			if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`${name}: ${gl.getShaderInfoLog(s)}`);
-			gl.attachShader(p, s);
-		}
-		gl.linkProgram(p);
-		if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-		const u = {};
-		for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
-			const { name: uniform } = gl.getActiveUniform(p, i);
-			u[uniform] = gl.getUniformLocation(p, uniform);
-		}
-		P[name] = { p, u };
-	}
+	const P = await programs(gl, SHADERS);
 	const mesh = (sizes, data) => {
 		const v = gl.createVertexArray();
 		gl.bindVertexArray(v);

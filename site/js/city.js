@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The mark as a place. Its four facets are blocks, the channel between them is water.
 // Raw WebGL2, no library. Bounced light comes from light.webp, baked by tools/bake.c.
+import { context, programs } from "./gl.js";
+
 const D = Math.PI / 180;
 const SUNS = [
 	[222, 40],
@@ -89,10 +91,13 @@ function planes() {
 	line(32, 51.87, 19.93, 27.5, 32, 35);
 	return new Float32Array(out);
 }
+const OUTLINES = [0, 1, 2, 3].map(outline);
+// `from[b]` is the first vertex of block b. Every triangle turns the same way seen from outside.
 function blocksMesh() {
-	const v = [];
+	const v = [],
+		from = [0];
 	for (let b = 0; b < 4; b++) {
-		const o = outline(b),
+		const o = OUTLINES[b],
 			n = o.length,
 			H = HEIGHTS[b];
 		const len = o.map((p, i) => Math.hypot(o[(i + 1) % n][0] - p[0], o[(i + 1) % n][1] - p[1]));
@@ -132,11 +137,14 @@ function blocksMesh() {
 				B = [q[0], 0, q[1], n1[0], 0, n1[1], b, s1, 0];
 			const C = [q[0], H, q[1], n1[0], 0, n1[1], b, s1, 1],
 				E = [p[0], H, p[1], n0[0], 0, n0[1], b, s0, 1];
-			v.push(...A, ...B, ...C, ...A, ...C, ...E);
-			v.push(mx, H, mz, 0, 1, 0, b, 0, 2, p[0], H, p[1], 0, 1, 0, b, 0, 2, q[0], H, q[1], 0, 1, 0, b, 0, 2);
+			const [M, P, Q] = [[mx, mz], p, q].map(([x, z]) => [x, H, z, 0, 1, 0, b, 0, 2]);
+			if (face[i][0] * (p[1] - q[1]) + face[i][1] * (q[0] - p[0]) > 0)
+				v.push(...A, ...B, ...C, ...A, ...C, ...E, ...M, ...P, ...Q);
+			else v.push(...A, ...C, ...B, ...A, ...E, ...C, ...M, ...Q, ...P);
 		}
+		from.push(v.length / 9);
 	}
-	return new Float32Array(v);
+	return { data: new Float32Array(v), from };
 }
 
 // A screen set into a wall: bottom left corner, direction along the wall, outward normal, size, picture.
@@ -228,7 +236,7 @@ const WALLS = GRADS.map((g) => hex(g[4]).map((c, i) => (srgbToLin(c) + srgbToLin
 const HEAD = `#version 300 es
 precision highp float; precision highp sampler2D;
 uniform vec3 uEye, uSun, uSunCol, uZen, uHor, uGlow; uniform vec4 uBounce; uniform float uNight, uMoon, uT, uSky; uniform vec2 uRes; uniform float uFlat;
-uniform vec3 uPl[8];uniform float uLow; uniform sampler2D uLight;
+uniform vec3 uPl[8];uniform float uMirror; uniform sampler2D uLight; // uMirror: -1 in the reflection, which leaves out what is too fine for it
 const float H[4]=float[4](13.,17.,13.,25.); const int B0[5]=int[5](0,1,4,5,8);const float GAIN[5]=float[5](.8976,.4086,.4138,.3514,.3011);
 vec3 lin(vec3 c){return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));}
 vec3 srgb(vec3 c){c=clamp(c,0.,1.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
@@ -248,7 +256,7 @@ float sunlit(vec3 p,int own){if(uSunCol.x<.004)return 0.;vec2 o=p.xz,d=uSun.xz;f
  return vis;}
 float ripple(vec2 p){float w=noise(p*.55+vec2(uT*.22,uT*.13));float c=1.-abs(noise(p*1.5+w*1.4+uT*.12)*2.-1.),e=1.-abs(noise(p*2.3-w*1.7-uT*.09+7.)*2.-1.);return pow(c,5.)*.7+pow(e,6.)*.6;}
 vec3 bounce(vec2 uv){ // uv in the first layer of the atlas, in texels
- vec3 s=vec3(0);for(int k=0;k<5;k++){vec3 c=texture(uLight,(uv+vec2(0,256*k))/vec2(768,1280)).rgb;c*=c*GAIN[k];s+=c*(k==0?vec3(uSky):uSunCol*uBounce[max(k-1,0)]);}return s;}
+ vec3 s=vec3(0);for(int k=0;k<5;k++){vec3 w=k==0?vec3(uSky):uSunCol*uBounce[max(k-1,0)];if(w.x<=0.)continue;vec3 c=textureLod(uLight,(uv+vec2(0,256*k))/vec2(768,1280),0.).rgb;c*=c*GAIN[k];s+=c*w;}return s;}
 vec3 sky(vec3 d){float t=pow(max(d.y,0.),.55);vec3 c=mix(uHor,uZen,t);float a=max(dot(normalize(vec3(d.x,0,d.z)),normalize(vec3(uSun.x,0,uSun.z))),0.);
  return c+uGlow*pow(a,4.)*exp(-max(d.y,0.)*5.);}
 const vec3 LAMP=vec3(1.,.47,.12);
@@ -274,10 +282,10 @@ void main(){int b=int(vL.x+.5);vec4 g=uG[b];vec2 q=g.zw-g.xy;float t=clamp(dot(v
  // Stucco: a soft unevenness from trowelling, and grain that fades before it can shimmer.
  float broad=noise(st*.35)*.6+noise(st*1.3)*.4,fine=noise(st*14.);al*=1.+(broad-.5)*.10+(fine-.5)*.12*smoothstep(.12,.01,px);
  vec3 irr;if(roof)irr=vec3(.97,.95,.92)*uSky;else irr=bounce(vec2(clamp(vL.y*512.,.5,511.5),float(b*48)+.5+clamp(vL.z,0.,1.)*47.));
- vec3 nn=n;if(!roof){float e=.08,k=.05*smoothstep(.12,.01,px)*(1.-uLow)*smoothstep(.02,.3,dot(n,uSun));if(k>0.)nn=normalize(n+k*vec3((noise(st*5.+vec2(e,0))-noise(st*5.))/e*(-n.z),(noise(st*5.+vec2(0,e))-noise(st*5.))/e,0));}
+ vec3 nn=n;if(!roof){float e=.08,k=.05*smoothstep(.12,.01,px)*(uMirror<0.?0.:1.)*smoothstep(.02,.3,dot(n,uSun));if(k>0.)nn=normalize(n+k*vec3((noise(st*5.+vec2(e,0))-noise(st*5.))/e*(-n.z),(noise(st*5.+vec2(0,e))-noise(st*5.))/e,0));}
  float c=max(dot(nn,uSun),0.)*step(0.,dot(n,uSun));if(c>0.){irr+=uSunCol*c*sunlit(vP+n*.02,b);
   // The sun again, thrown up off the water: a moving net of light that is strongest near the waterline.
-  if(!roof&&uLow<.5&&uSun.y>.05){vec3 w=vec3(vP.x+uSun.x*vP.y/uSun.y,0,vP.z+uSun.z*vP.y/uSun.y);irr+=uSunCol*c*ripple(w.xz)*(.42-.24*uMoon)*smoothstep(.05,.45,uSun.y)*exp(-vP.y*.16)*sunlit(w,-1);}}
+  if(!roof&&uMirror>0.&&uSun.y>.05){vec3 w=vec3(vP.x+uSun.x*vP.y/uSun.y,0,vP.z+uSun.z*vP.y/uSun.y);irr+=uSunCol*c*ripple(w.xz)*(.42-.24*uMoon)*smoothstep(.05,.45,uSun.y)*exp(-vP.y*.16)*sunlit(w,-1);}}
  vec3 night=lin(flat_)*(.05+.28*exp(-vP.y*.32)*(.6+.4*noise(vP.xz*.2+uT*.15)))*vec3(1.1,.8,.6)+al*vec3(.02,.03,.045);
  vec3 col=al*mix(irr,vec3(.05,.10,.20)*(1.-uNight)*1.6,uNight)+(roof?lin(flat_)*(.42-.24*uMoon):night*(1.-.35*uMoon))*uNight;
  if(uMoon>0.)col+=(al*irr+(roof?vec3(0):panes(b,px)))*uMoon;
@@ -288,14 +296,14 @@ layout(location=0)in vec2 q;uniform vec3 uO,uU,uN;uniform vec2 uS;uniform mat4 u
 void main(){vQ=q*uS;vec3 p=uO+uU*vQ.x+vec3(0,vQ.y,0)+uN*.012;vP=p;gl_Position=uVP*vec4(p.x,p.y*uMirror,p.z,1);}`;
 const FS_SCREEN =
 	HEAD +
-	`in vec3 vP;in vec2 vQ;out vec4 o;uniform vec3 uO,uU,uN;uniform vec2 uS;uniform sampler2D uTex;uniform vec3 uWall;uniform int uOwn;uniform float uSoft;
+	`in vec3 vP;in vec2 vQ;out vec4 o;uniform vec3 uO,uU,uN;uniform vec2 uS;uniform sampler2D uTex;uniform vec3 uWall;uniform int uOwn;
 void main(){vec3 d=normalize(vP-uEye);const float DP=.55,M=.0;vec3 l=vec3(dot(d,uU),d.y,-dot(d,uN));
  // The recess has no geometry: walk the view ray to its back plane, and to its sides when it misses.
- float t=DP/max(l.z,1e-3);vec2 b=vQ+l.xy*t;vec3 col;vec2 ddx=dFdx(vQ)/uS,ddy=dFdy(vQ)/uS;
+ float t=DP/max(l.z,1e-3);vec2 b=vQ+l.xy*t;vec3 col;float soft=uMirror<0.?26.:1.;vec2 ddx=dFdx(vQ)/uS*soft,ddy=dFdy(vQ)/uS*soft;
  vec3 hp;vec3 nn;bool back=all(greaterThan(b,vec2(M)))&&all(lessThan(b,uS-M));
  vec3 irr=vec3(.42,.42,.42)*uSky;
  if(back){vec2 uv=b/uS;hp=vec3(b,DP);nn=uN;
-  vec3 pic=lin(textureGrad(uTex,vec2(uv.x,1.-uv.y),ddx*uSoft,-ddy*uSoft).rgb);
+  vec3 pic=lin(textureGrad(uTex,vec2(uv.x,1.-uv.y),ddx,-ddy).rgb);
   col=pic*mix(1.02,1.25,uNight);
   float c=max(dot(uN,uSun),0.);col+=.004*irr;
   if(c>0.){vec3 s=vec3(dot(uSun,uU),uSun.y,dot(uSun,uN));vec2 e=b+s.xy*(DP/s.z);vec2 m=min(e,uS-e);float in_=smoothstep(-.03,.03,min(m.x,m.y));
@@ -315,8 +323,8 @@ const FS_WATER =
 void main(){if(uFlat>=1.){o=vec4(srgb(uZen),1);return;}vec3 d=vP-uEye;float L=length(d);d/=L;float far=1./(1.+L*L/2600.);
  vec2 p=vP.xz;float t=uT;vec2 e=vec2(.06,0);
  float fw=max(length(dFdx(p)),length(dFdy(p)));vec3 oc=vec3(1.15,.42,.12)*smoothstep(vec3(.75),vec3(.12),fw*vec3(.5,1.4,3.3));
- #define W(Q) (noise((Q)*.5+vec2(t*.22,t*.13))*oc.x+noise((Q)*1.4-vec2(t*.31,-t*.18))*oc.y+noise((Q)*3.3+vec2(-t*.4,t*.5))*oc.z)
- float w=W(p);vec2 g=vec2(W(p+e.xy)-w,W(p+e.yx)-w)/e.x;
+ #define W(Q) ((oc.x>0.?noise((Q)*.5+vec2(t*.22,t*.13))*oc.x:0.)+(oc.y>0.?noise((Q)*1.4-vec2(t*.31,-t*.18))*oc.y:0.)+(oc.z>0.?noise((Q)*3.3+vec2(-t*.4,t*.5))*oc.z:0.))
+ vec2 g=vec2(0);if(oc.x>0.){float w=W(p);g=vec2(W(p+e.xy)-w,W(p+e.yx)-w)/e.x;}
  vec3 n=normalize(vec3(-g.x*.030,1,-g.y*.030));
  vec2 uv=gl_FragCoord.xy/uRes;vec2 off=vec2(g.x*.012,g.y*.034)*clamp(16./L,.16,1.);
  vec4 r=texture(uRefl,clamp(uv+off*(1.-uFlat),.001,.999));
@@ -324,7 +332,7 @@ void main(){if(uFlat>=1.){o=vec4(srgb(uZen),1);return;}vec3 d=vP-uEye;float L=le
  float F=.05+.95*pow(1.-max(dot(-d,n),0.),4.2);
  vec2 fp=p+d.xz/max(-d.y,.12)*.5;vec2 gm=vec2(512.)+clamp((fp+48.)/96.,.004,.996)*256.;gm.y-=512.;
  float edge=smoothstep(40.,48.,max(abs(fp.x),abs(fp.y)));
- vec3 irr=mix(bounce(gm),vec3(.92,.92,.90)*uSky,edge);float s=sunlit(vec3(p.x,0,p.y),-1);
+ vec3 irr=vec3(.92,.92,.90)*uSky;if(edge<1.)irr=mix(bounce(gm),irr,edge);float s=sunlit(vec3(p.x,0,p.y),-1);
  float ca=0.;if(s>0.){ca=1.-abs(noise(p*1.7+g*.3+t*.12)*2.-1.);ca=pow(ca,4.)*far*.8;}irr+=uSunCol*max(uSun.y,0.)*s*(.8+.7*ca);
  vec3 body=vec3(.50,.53,.48)*irr*vec3(.60,.96,.93);
  vec3 day=mix(body,refl,F);
@@ -448,39 +456,10 @@ export function view({ t, az, el, s, fov, sx = 0, sy = 0 }, aspect) {
 	return { eye, VP: mul(P, V) };
 }
 
-export async function createCity(canvas, base = "./") {
-	const gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "high-performance" });
+// `first` names the screens the opening view needs, so they are on their way while the programs are built.
+export async function createCity(canvas, base, first) {
+	const gl = await context(canvas, { antialias: true, alpha: false, powerPreference: "high-performance" });
 	if (!gl) return null;
-	const programs = {};
-	const make = (name, vs, fs) => {
-		const p = gl.createProgram();
-		for (const [k, src] of [
-			[gl.VERTEX_SHADER, vs],
-			[gl.FRAGMENT_SHADER, fs],
-		]) {
-			const s = gl.createShader(k);
-			gl.shaderSource(s, src);
-			gl.compileShader(s);
-			if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost())
-				throw new Error(`${name}: ${gl.getShaderInfoLog(s)}`);
-			gl.attachShader(p, s);
-		}
-		gl.linkProgram(p);
-		const u = {};
-		const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-		for (let i = 0; i < n; i++) {
-			const a = gl.getActiveUniform(p, i).name.replace("[0]", "");
-			u[a] = gl.getUniformLocation(p, a);
-		}
-		programs[name] = { p, u };
-	};
-	make("block", VS_BLOCK, FS_BLOCK);
-	make("screen", VS_SCREEN, FS_SCREEN);
-	make("water", VS_WATER, FS_WATER);
-	make("sky", VS_SKY, FS_SKY);
-	make("text", VS_TEXT, FS_TEXT);
-	make("job", VS_JOB, FS_JOB);
-	make("glow", VS_GLOW, FS_GLOW);
 	const buffer = (data, layout) => {
 		const vao = gl.createVertexArray();
 		gl.bindVertexArray(vao);
@@ -495,7 +474,8 @@ export async function createCity(canvas, base = "./") {
 		});
 		return { vao, n: data.length / (stride / 4) };
 	};
-	const blocks = buffer(blocksMesh(), [3, 3, 3]);
+	const { data, from } = blocksMesh(),
+		blocks = buffer(data, [3, 3, 3]);
 	const quad = buffer(new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), [2]);
 	const plane = buffer(new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), [2]);
 	// The point facet, nose first along +x, one unit long.
@@ -626,36 +606,48 @@ export async function createCity(canvas, base = "./") {
 		P.n = plane ? n : null;
 	};
 	const texture = async (src, mips) => {
-		const img = new Image();
-		img.src = base + src;
-		await img.decode();
+		// Decoded away from the page; an image element would be decoded again, on the page's own thread, as it is handed to WebGL.
+		const img = await createImageBitmap(await (await fetch(base + src)).blob());
 		const t = gl.createTexture();
 		gl.bindTexture(gl.TEXTURE_2D, t);
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+		img.close();
 		if (mips) {
 			gl.generateMipmap(gl.TEXTURE_2D);
 			if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
 		}
 		return t;
 	};
-	const light = await texture("light.webp", false),
-		tex = {},
-		films = {};
-	// A wall is dark until its picture is here. `first` is what the opening view needs; the rest follows one at a time.
-	const dark = gl.createTexture();
-	gl.bindTexture(gl.TEXTURE_2D, dark);
-	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([14, 17, 19]));
-	let screens = [];
-	const loading = {};
+	const tex = {},
+		films = {},
+		loading = {};
 	const load = (n) => {
 		loading[n] ??= texture(`${n}.webp`, true).then((t) => {
 			tex[n] = t;
 		});
 		return loading[n];
 	};
+	for (const n of first) load(n);
+	const [shaders, light] = await Promise.all([
+		programs(gl, {
+			block: [VS_BLOCK, FS_BLOCK],
+			screen: [VS_SCREEN, FS_SCREEN],
+			water: [VS_WATER, FS_WATER],
+			sky: [VS_SKY, FS_SKY],
+			text: [VS_TEXT, FS_TEXT],
+			job: [VS_JOB, FS_JOB],
+			glow: [VS_GLOW, FS_GLOW],
+		}),
+		texture("light.webp", false),
+	]);
+	// A wall is dark until its picture is here; what the opening view does not need follows one at a time.
+	const dark = gl.createTexture();
+	gl.bindTexture(gl.TEXTURE_2D, dark);
+	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([14, 17, 19]));
+	let screens = [];
 	const show = async (list, first) => {
 		screens = list;
 		await Promise.all(first.map(load));
@@ -713,7 +705,7 @@ export async function createCity(canvas, base = "./") {
 		G4 = new Float32Array(GRADS.flatMap((g) => g.slice(0, 4)));
 	const C0 = new Float32Array(GRADS.flatMap((g) => hex(g[4]))),
 		C1 = new Float32Array(GRADS.flatMap((g) => hex(g[5])));
-	for (const { p, u } of Object.values(programs)) {
+	for (const { p, u } of Object.values(shaders)) {
 		gl.useProgram(p);
 		gl.uniform3fv(u.uPl ?? null, PL);
 		gl.uniform1i(u.uLight ?? null, 0);
@@ -757,13 +749,14 @@ export async function createCity(canvas, base = "./") {
 	// letters: { name: [r, g, b, a] }, straight colour.
 	function draw(cam, env, time, jobs = null, letters = {}, far = false) {
 		const { eye, VP } = view(cam, W / Hh),
-			seen = new Set();
-		const use = (name, low = 0) => {
-			const { p, u } = programs[name];
+			seen = {};
+		const use = (name, mirror = 1) => {
+			const { p, u } = shaders[name],
+				last = seen[name];
 			gl.useProgram(p);
-			gl.uniform1f(u.uLow, low);
-			if (seen.has(name)) return u;
-			seen.add(name);
+			if (last !== mirror) gl.uniform1f(u.uMirror, mirror);
+			seen[name] = mirror;
+			if (last) return u;
 			gl.uniform3fv(u.uEye, eye);
 			gl.uniform3fv(u.uSun, env.sun);
 			gl.uniform3fv(u.uSunCol, env.sunCol);
@@ -793,16 +786,46 @@ export async function createCity(canvas, base = "./") {
 			}
 			return !out.some((k) => k === pts.length);
 		};
+		// Nearest first, and each screen before its wall, so what they hide costs nothing.
+		const away = OUTLINES.map((o) => Math.min(...o.map(([x, z]) => Math.hypot(x - eye[0], z - eye[2])))),
+			order = [0, 1, 2, 3].sort((a, b) => away[a] - away[b]);
 		const faces = screens.filter((s) => s.n[0] * (eye[0] - s.o[0]) + s.n[2] * (eye[2] - s.o[2]) > 0);
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, light);
 		gl.activeTexture(gl.TEXTURE1);
+		const hang = (s, mirror) => {
+			const x = s.u.map((c) => c * s.w),
+				a = s.o;
+			if (
+				!inView(
+					[a, [a[0] + x[0], a[1], a[2] + x[2]], [a[0], a[1] + s.h, a[2]], [a[0] + x[0], a[1] + s.h, a[2] + x[2]]],
+					mirror,
+				)
+			)
+				return;
+			const u = use("screen", mirror);
+			gl.bindTexture(gl.TEXTURE_2D, tex[s.tex] ?? dark);
+			gl.uniform3fv(u.uO, s.o);
+			gl.uniform3fv(u.uU, s.u);
+			gl.uniform3fv(u.uN, s.n);
+			gl.uniform2f(u.uS, s.w, s.h);
+			gl.uniform3fv(u.uWall, WALLS[s.own]);
+			gl.uniform1i(u.uOwn, s.own);
+			gl.bindVertexArray(quad.vao);
+			gl.enable(gl.POLYGON_OFFSET_FILL);
+			gl.drawArrays(gl.TRIANGLES, 0, 6);
+			gl.disable(gl.POLYGON_OFFSET_FILL);
+		};
 		const solids = (mirror) => {
-			const low = mirror < 0 ? 1 : 0;
-			let u = use("block", low);
-			gl.uniform1f(u.uMirror, mirror);
-			gl.bindVertexArray(blocks.vao);
-			gl.drawArrays(gl.TRIANGLES, 0, blocks.n);
+			let u;
+			// The reflection looks into the blocks from below, where they are open.
+			if (mirror > 0) gl.enable(gl.CULL_FACE);
+			for (const b of order) {
+				if (env.flat < 1) for (const s of faces) if (s.own === b) hang(s, mirror);
+				u = use("block", mirror);
+				gl.bindVertexArray(blocks.vao);
+				gl.drawArrays(gl.TRIANGLES, from[b], from[b + 1] - from[b]);
+			}
 			if (far && env.flat < 1) {
 				for (const [x, z] of FAR) {
 					const M = VP.slice();
@@ -814,43 +837,16 @@ export async function createCity(canvas, base = "./") {
 				gl.uniformMatrix4fv(u.uVP, false, VP);
 				gl.uniform3fv(u.uEye, eye);
 			}
-			if (env.flat < 1) {
-				u = use("screen", low);
-				gl.uniform1f(u.uMirror, mirror);
-				gl.bindVertexArray(quad.vao);
-				gl.enable(gl.POLYGON_OFFSET_FILL);
-				gl.uniform1f(u.uSoft, low ? 26 : 1);
-				for (const s of faces) {
-					const x = s.u.map((c) => c * s.w),
-						a = s.o;
-					if (
-						!inView(
-							[a, [a[0] + x[0], a[1], a[2] + x[2]], [a[0], a[1] + s.h, a[2]], [a[0] + x[0], a[1] + s.h, a[2] + x[2]]],
-							mirror,
-						)
-					)
-						continue;
-					gl.bindTexture(gl.TEXTURE_2D, tex[s.tex] ?? dark);
-					gl.uniform3fv(u.uO, s.o);
-					gl.uniform3fv(u.uU, s.u);
-					gl.uniform3fv(u.uN, s.n);
-					gl.uniform2f(u.uS, s.w, s.h);
-					gl.uniform3fv(u.uWall, WALLS[s.own]);
-					gl.uniform1i(u.uOwn, s.own);
-					gl.drawArrays(gl.TRIANGLES, 0, 6);
-				}
-				gl.disable(gl.POLYGON_OFFSET_FILL);
-			}
+			gl.disable(gl.CULL_FACE);
 			if (jobs) {
-				u = use("job", low);
-				gl.uniform1f(u.uMirror, mirror);
+				u = use("job", mirror);
 				gl.bindVertexArray(job.vao);
 				gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, jobs.length / 8);
 			}
-			if (low) lettering(-1);
+			if (mirror < 0) lettering(-1);
 		};
 		const lettering = (mirror) => {
-			const { p, u } = programs.text;
+			const { p, u } = shaders.text;
 			let first = true;
 			for (const [name, ink] of Object.entries(letters)) {
 				const P = paints.get(name);
@@ -908,7 +904,7 @@ export async function createCity(canvas, base = "./") {
 			gl.depthFunc(gl.LESS);
 		}
 		if (jobs) {
-			const { p, u: g } = programs.glow;
+			const { p, u: g } = shaders.glow;
 			gl.useProgram(p);
 			gl.uniformMatrix4fv(g.uVP, false, VP);
 			gl.uniform1f(g.uPower, 0.85 * env.night);

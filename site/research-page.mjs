@@ -47,7 +47,7 @@ const pictures = (slug, sizes, eager = false) =>
 	["dark", "light"]
 		.map(
 			(theme) =>
-				`<img class="on-${theme}" src="/assets/research/${slug}-${theme}-720.webp" srcset="/assets/research/${slug}-${theme}-720.webp 720w, /assets/research/${slug}-${theme}-1440.webp 1440w" sizes="${sizes}" width="1440" height="960" alt=""${eager ? "" : ' loading="lazy"'} decoding="async">`,
+				`<img class="on-${theme}" src="/assets/research/${slug}-${theme}-720.webp" srcset="/assets/research/${slug}-${theme}-720.webp 720w, /assets/research/${slug}-${theme}-1440.webp 1440w" sizes="${sizes}" width="1440" height="960" alt="" loading="lazy"${eager ? ' fetchpriority="high"' : ""} decoding="async">`,
 		)
 		.join("");
 const picture = (item, sizes, eager) =>
