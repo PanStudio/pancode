@@ -4,7 +4,7 @@
 <main id="content" class="page research">
   <header class="page-intro">
     <h1>Research</h1>
-    <p class="lede">Ask Panos to fix a failing test. Would a different model, a reminder or a second reviewer change the patch? PanCode 0.9.14 records what ran, but a single run can’t tell you what would have happened otherwise.</p>
+    <p class="lede">Ask Panos to fix a failing test. Would a different model, a reminder or a reviewer change the patch? PanCode 0.9.14 records which checks ran. To find out what helped, change one thing and try again.</p>
   </header>
   <div id="questions">
     <!-- research-questions -->
@@ -12,7 +12,7 @@
   <section class="research-group">
     <h2>Try it on your code</h2>
     <div class="doc">
-      <p>Start from the same commit, change one setting and <a href="/tutorials/script-pancode-in-ci.html">run the same check</a>. Use <code>pancode evidence inspect &lt;run-id&gt;</code> to compare worker reports with the commands that ran.</p>
+      <p>Start from the same commit and <a href="/tutorials/script-pancode-in-ci.html">run the same check</a> each time. Use <code>pancode evidence inspect &lt;run-id&gt;</code> to compare worker reports with the commands that ran.</p>
       <p><a href="https://github.com/PanStudio/pancode/issues">Share a case others can repeat</a>, even if nothing changed. Leave out private code and logs. To change how PanCode decides, <a href="https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md">contribute a test or patch</a>.</p>
     </div>
   </section>
