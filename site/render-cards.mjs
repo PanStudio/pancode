@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,7 +16,9 @@ const chrome = resolve(values.chrome ?? process.env.PANCODE_CHROME ?? "/usr/bin/
 if (!existsSync(chrome)) throw new Error(`Chrome was not found at ${chrome}; pass --chrome <path>.`);
 const requireFromGui = createRequire(join(root, "apps/pancode-gui/package.json"));
 const { chromium } = requireFromGui("playwright-core");
-const manifest = JSON.parse(readFileSync(join(root, "assets/media-manifest.json"), "utf8"));
+const manifestPath = join(root, "assets/media-manifest.json");
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+const exportsById = new Map(manifest.socialExports.map((card) => [card.id, card]));
 const browser = await chromium.launch({
 	executablePath: chrome,
 	headless: true,
@@ -24,6 +26,8 @@ const browser = await chromium.launch({
 });
 try {
 	for (const card of manifest.socialExports) {
+		// The section exports share the two link templates. Render each template only once.
+		if (!/^social-(link|square)-(dark|light)$/.test(card.id)) continue;
 		const viewport = card.dimensions;
 		const context = await browser.newContext({
 			viewport,
@@ -56,6 +60,26 @@ try {
 					{ name, title, theme },
 				);
 				await page.screenshot({ path: join(values.out ?? join(site, "assets"), file), scale: "css" });
+				const id = `social-${name === "landing" ? "link" : name}-${theme}`;
+				const suffix = theme === "light" ? "-light" : "";
+				exportsById.set(id, {
+					...card,
+					id,
+					output: `site/assets/${file}`,
+					role: id === card.id ? card.role : `${card.role} for ${name}`,
+					altTextSeed: `PanCode: ${title.replaceAll("\n", " ")}`,
+					sources: [
+						card.template,
+						"site/cards/catalog.mjs",
+						`site/cards/${name}-${theme}.webp`,
+						"site/render-cards.mjs",
+						"site/css/cards.css",
+						"site/css/brand.css",
+						"site/assets/fonts/big-shoulders.woff2",
+						`assets/brand/pancode-mark${suffix}.svg`,
+						`assets/brand/pancode-wordmark${suffix}.svg`,
+					],
+				});
 				console.log(`rendered ${file} at ${viewport.width}x${viewport.height}`);
 			}
 		} finally {
@@ -66,6 +90,8 @@ try {
 	await browser.close();
 }
 if (!values.out) {
+	manifest.socialExports = [...exportsById.values()];
+	writeFileSync(manifestPath, `${JSON.stringify(manifest, null, "\t")}\n`);
 	const recorded = spawnSync("python3", [join(root, "scripts/maint/media-assets.py"), "--record-hashes"], {
 		cwd: root,
 		stdio: "inherit",
