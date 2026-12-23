@@ -22,6 +22,8 @@ const keep = (poly, [a, b, c]) =>
 		return out;
 	});
 const flip = ([a, b, c]) => [-a, -b, -c];
+/** An outline as the data of an SVG path. */
+export const outlinePath = (poly) => `M${poly.map((point) => point.map((n) => +n.toFixed(1)).join(" ")).join("L")}Z`;
 /** The outline moved inward by d on every side. */
 export const inset = (poly, d) =>
 	poly.reduce((out, [x, y], i) => {
@@ -184,7 +186,7 @@ const seed = (text) => {
 		return (h >>> 0) / 4294967296;
 	};
 };
-/** The pieces of a package's emblem: { poly, tone }, tone 0 to 3 from the lightest to the deepest. Left and right mirror, as in the mark. */
+/** The pieces of a package's emblem: { poly, d, tone, side }, tone 0 to 3 from light to deep, side l, r or m. Left and right mirror, as in the mark. */
 export function emblem(kind, name) {
 	const next = seed(`${kind}:${name}`);
 	const pick = (list) => list[Math.floor(next() * list.length)];
@@ -228,11 +230,8 @@ export function emblem(kind, name) {
 		const tone = i < inside ? (first + i * stride) % 4 : (first + 2 + second + (i - inside)) % 4;
 		const body = poly.length > 2 ? inset(poly, 1.5) : [];
 		if (body.length < 3 || area(body) < 14) return [];
-		return mirrored
-			? [
-					{ poly: body, tone },
-					{ poly: body.map(([x, y]) => [64 - x, y]).reverse(), tone },
-				]
-			: [{ poly: body, tone }];
+		const piece = (outline, side) => ({ poly: outline, d: outlinePath(outline), tone, side });
+		if (!mirrored) return [piece(body, "m")];
+		return [piece(body, "r"), piece(body.map(([x, y]) => [64 - x, y]).reverse(), "l")];
 	});
 }

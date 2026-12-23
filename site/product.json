@@ -24,8 +24,9 @@
 		"first": [
 			{
 				"ref": "skill:tdd",
-				"title": "Build a fix test-first",
-				"text": "Panos agrees with you where to test, writes one failing test, makes it pass and goes on to the next. It finds your test runner in the project."
+				"title": "Write the test before the fix",
+				"text": "Panos agrees with you where to test, writes one failing test, makes it pass and goes on to the next. It finds your test runner in the project.",
+				"picture": "tui-hub-skill-tdd"
 			},
 			{
 				"ref": "skill:code-review",
@@ -35,7 +36,7 @@
 			{
 				"ref": "skill:map-codebase",
 				"title": "See how a repository fits together",
-				"text": "Panos writes one HTML file with the areas of the code, their symbols and what imports what, and opens each claim to its source."
+				"text": "Panos writes one HTML file with the areas of the code, their symbols and what imports what, with the source behind each."
 			},
 			{
 				"ref": "plugin:data-analytics",
@@ -74,7 +75,12 @@
 				"text": "Find the dataset, load the modules, check parallel I/O and analyse the result.",
 				"refs": ["plugin:science-data", "plugin:hpc", "plugin:data-analytics"]
 			}
-		]
+		],
+		"faces": {
+			"skill": "skill:code-review",
+			"plugin": "plugin:science-data",
+			"extension": "extension:panwrite"
+		}
 	},
 	"pages": {
 		"/": {

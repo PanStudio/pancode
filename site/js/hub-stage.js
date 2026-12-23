@@ -13,7 +13,7 @@ const out = (t) => 1 - (1 - clamp(t)) ** 3;
 // Past its mark and back, once: how a block arrives.
 const spring = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.exp(-6 * t) * Math.cos(9 * t));
 
-/** rows: [{ ref, kind, name, area }] in the catalog's order. Returns { found(set or null), open(fn) } or null without WebGL. */
+/** rows: [{ ref, kind, name, area }] in the catalog's order. go(ref, box) opens a package from where its block stands. Returns null without WebGL. */
 export function stage(rows, go) {
 	const canvas = document.querySelector("#hub-view");
 	const home = document.querySelector(".hub-stage");
@@ -69,6 +69,8 @@ export function stage(rows, go) {
 	let awake = 0;
 	let running = false;
 	let before = 0;
+	let pace = 16;
+	let resting = false;
 	let poses = [];
 	const page = (el) => {
 		const b = el.getBoundingClientRect();
@@ -85,7 +87,7 @@ export function stage(rows, go) {
 			const r = page(el.querySelector(".hub-tile-stage"));
 			if (!r.w) continue;
 			const [x0, y0, x1, y1] = boxes[id];
-			const u = Math.min(r.w / (x1 - x0), r.h / (y1 - y0));
+			const u = Math.min(r.w / (x1 - x0), r.h / (y1 - y0), mark.u * 1.1) * 0.8;
 			// An area leaves the mark in time to stand on its tile when the tile is read.
 			const until = Math.max(H * 0.45, r.y - H * 0.42);
 			places[id] = {
@@ -171,8 +173,14 @@ export function stage(rows, go) {
 	};
 	const frame = (now) => {
 		const dt = Math.min(0.05, (now - before) / 1000);
+		pace += (Math.min(200, now - before) - pace) * 0.12;
 		before = now;
-		let busy = calm.matches ? false : now - awake < 9000;
+		// Where frames come slowly the blocks still answer, and stand still in between.
+		let busy = calm.matches || resting ? false : now - awake < (pace > 45 ? 1500 : 9000) || now - (born ?? now) < 3200;
+		if (resting && root.classList.contains("hub-drawn")) {
+			running = false;
+			return;
+		}
 		for (const j of [0, 1]) {
 			push[j] *= Math.exp(-dt * 1.4);
 			lean[j] += (push[j] - lean[j]) * (1 - Math.exp(-dt * 5));
@@ -184,21 +192,27 @@ export function stage(rows, go) {
 		if (scrollY < mark.y + mark.u * 40 || seen) {
 			const t = gone(places[rows[0].area]);
 			eye.x = mix(mark.x + W * 0.2, W * 0.5, t) + lean[0] * W * 0.22;
-			eye.y = mix(mark.y + H * 0.34, H * 0.55, t) + lean[1] * H * 0.25;
+			eye.y = mix(mark.y + H * 0.16, H * 0.55, t) + lean[1] * H * 0.25;
 			eye.z = Math.max(760, Math.min(1250, W * 0.8));
 			poses = rows.map((_, i) => pose(i, now, dt));
 			for (const [i, o] of poses.entries()) Object.assign(state[i], S.top(o, eye));
 			S.draw(poses, eye);
+			// The picture lies on the page where it was drawn, so between two frames it scrolls with the page.
+			canvas.style.transform = `translateY(${scrollY}px)`;
 			const over = under();
 			if (over !== hover) {
 				hover = over;
 				if (hover >= 0) {
-					tag.firstElementChild.textContent = rows[hover].name;
-					tag.lastElementChild.textContent = rows[hover].kind;
+					tag.firstElementChild.textContent = `${rows[hover].name}, ${rows[hover].kind}`;
 				}
 			}
 			name();
-			if (!root.classList.contains("hub-drawn")) root.classList.add("hub-drawn");
+			// The first picture is the mark as it was, whole; the blocks rise from there, however long that picture took.
+			if (born === null) {
+				root.classList.add("hub-drawn");
+				born = awake = performance.now();
+				busy = !calm.matches;
+			}
 		} else {
 			busy = false;
 			S.draw([], eye);
@@ -208,7 +222,6 @@ export function stage(rows, go) {
 	};
 	const wake = () => {
 		awake = performance.now();
-		born ??= awake;
 		if (running) return;
 		running = true;
 		before = awake;
@@ -245,7 +258,9 @@ export function stage(rows, go) {
 	home.addEventListener("click", (event) => {
 		if (hover < 0) return;
 		event.preventDefault();
-		go(rows[hover].ref);
+		const at = S.top(poses[hover], eye);
+		const size = S.parts[hover].r * poses[hover].u * 1.4;
+		go(rows[hover].ref, { left: at.x - size / 2, top: at.y - size / 2, width: size });
 	});
 	for (const [id, el] of tiles)
 		for (const [type, value] of [
@@ -263,6 +278,12 @@ export function stage(rows, go) {
 	return {
 		found(refs) {
 			found = refs;
+			wake();
+		},
+		/** While a package is open over the page the scene waits. */
+		rest(on) {
+			resting = on;
+			pointer = null;
 			wake();
 		},
 	};

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // PanHub's shop: search and filters over the cards, the view of one package at its own address, and what the scene hears of both.
+import { emblem } from "./hub-mark.js";
 import { stage } from "./hub-stage.js";
 
 const find = (selector, from = document) => from.querySelector(selector);
@@ -109,7 +110,7 @@ input.addEventListener("input", apply);
 input.addEventListener("keydown", (event) => {
 	if (event.key !== "Enter") return;
 	event.preventDefault();
-	find("#catalog").scrollIntoView();
+	scrollBy({ top: find(".hub-shop").getBoundingClientRect().top - find(".mast").offsetHeight + 1 });
 });
 clearing.addEventListener("click", () => {
 	clear();
@@ -139,40 +140,32 @@ const dialog = document.createElement("dialog");
 dialog.className = "hub-dialog";
 find("main").append(dialog);
 let shown = null;
-const morph = (item, change) => {
-	if (calm.matches || !document.startViewTransition || !item) return change();
-	const small = find(".hub-face", item.card);
-	const large = find(".hub-face", item.view);
-	const name = (el, on) => el.classList.toggle("hub-morph", on);
-	const opening = !dialog.open;
-	name(small, opening);
-	name(large, !opening);
-	document
-		.startViewTransition(() => {
-			change();
-			name(small, !opening);
-			name(large, opening);
-		})
-		.finished.finally(() => {
-			name(small, false);
-			name(large, false);
-		});
-};
-const show = (item, still) => {
+const show = (item, box) => {
 	if (shown === item) return;
-	const change = () => {
-		shown?.card.after(shown.view);
-		shown = item;
-		if (!item) return dialog.close();
-		dialog.append(item.view);
-		dialog.setAttribute("aria-label", find("h2", item.view).textContent);
-		dialog.scrollTop = 0;
-		if (!dialog.open) dialog.showModal();
+	shown?.card.after(shown.view);
+	shown = item;
+	scene?.rest(Boolean(item));
+	if (!item) return dialog.close();
+	dialog.append(item.view);
+	dialog.setAttribute("aria-label", find("h2", item.view).textContent);
+	if (!dialog.open) dialog.showModal();
+	dialog.scrollTop = 0;
+	if (!box?.width || calm.matches) return;
+	// The face comes from where it was chosen.
+	const face = find(".hub-face", item.view);
+	const to = face.getBoundingClientRect();
+	const css = getComputedStyle(root);
+	const timing = {
+		duration: Number.parseFloat(css.getPropertyValue("--motion-entry")),
+		easing: css.getPropertyValue("--motion-ease"),
 	};
-	if (still || (shown && item)) change();
-	else morph(item ?? shown, change);
+	face.animate(
+		[{ transform: `translate(${box.left - to.left}px,${box.top - to.top}px) scale(${box.width / to.width})` }, {}],
+		timing,
+	);
+	find(".hub-view-text", item.view).animate([{ opacity: 0, transform: "translateY(24px)" }, {}], timing);
 };
-const route = (still) => show(byId.get(location.hash.slice(1)) ?? null, still);
+const route = (box) => show(byId.get(location.hash.slice(1)) ?? null, box);
 const leave = () => {
 	if (byId.has(location.hash.slice(1))) history.replaceState(null, "", location.pathname + location.search);
 	show(null);
@@ -192,11 +185,11 @@ dialog.addEventListener("click", (event) => {
 		link.origin === location.origin &&
 		link.pathname === location.pathname
 	)
-		show(null, true);
+		show(null);
 });
-const open = (id) => {
+const open = (id, box) => {
 	history.pushState(null, "", `#${id}`);
-	route();
+	route(box);
 };
 document.addEventListener("click", (event) => {
 	const link = event.target.closest?.('.hub a[href^="#"]');
@@ -204,21 +197,39 @@ document.addEventListener("click", (event) => {
 	if (!id || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey) return;
 	if (byId.has(id)) {
 		event.preventDefault();
-		open(id);
+		const face = find(".hub-face", link.closest("article, .hub-big, .hub-job li") ?? link);
+		open(id, face?.getBoundingClientRect());
 	} else if (document.getElementById(id)?.closest("[hidden]")) clear();
 });
 addEventListener("popstate", () => route());
 addEventListener("hashchange", () => route());
 
+// A name gives a package its face, here for a package nobody has written yet.
+const own = find("#hub-own");
+const commands = find("[data-hub-own]");
+own.parentElement.hidden = false;
+own.addEventListener("input", () => {
+	const name =
+		own.value
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, "-")
+			.replace(/^-|-$/g, "") || "my-skill";
+	find(".hub-own-face svg").innerHTML = emblem("skill", name)
+		.map(({ d, tone, side }) => `<path class="t${tone} ${side}" d="${d}"/>`)
+		.join("");
+	commands.textContent = `pancode hub package ./${name}\npancode hub register ./${name}\npancode hub install skill:${name}`;
+	commands.closest(".command-line").querySelector(".copy").dataset.copy = commands.textContent;
+});
+
 if (root.classList.contains("live"))
 	try {
 		scene = stage(
 			cards.map(({ ref, area }) => ({ ref, area, kind: ref.split(":")[0], name: ref.split(":")[1] })),
-			(ref) => open(ref.replace(":", "-")),
+			(ref, box) => open(ref.replace(":", "-"), box),
 		);
 	} catch (error) {
 		console.error(error);
 	}
 if (!scene) root.classList.remove("live");
 if (input.value) apply();
-route(true);
+route();

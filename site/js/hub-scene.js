@@ -19,7 +19,7 @@ float tall(vec2 p,float l){return look(p,l).r*TALL;}
 // The sun stands to the upper left, before the page. A point is in shade when something between it and the sun stands taller than the ray.
 const vec3 SUN=vec3(-.36,-.42,.83);
 float sunlit(vec3 p){float s=1.,n=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))),step_=(top+4.-p.z)/22.;vec2 d=SUN.xy/SUN.z;
- for(int i=0;i<22;i++){float h=(float(i)+.35+n*.5)*step_+.8;float o=tall(p.xy+d*h,min(1.+h*.018,3.))-p.z-h;s=min(s,1.-smoothstep(-.12*h-1.2,.12*h+1.2,o));}
+ for(int i=0;i<22;i++){float h=(float(i)+n)*step_+.8;float o=tall(p.xy+d*h,min(1.+h*.018,3.))-p.z-h;s=min(s,1.-smoothstep(-.12*h-1.2,.12*h+1.2,o));}
  return s;}
 float open(vec3 p){return 1./(1.+max(tall(p.xy,3.)-p.z,0.)*.014+max(tall(p.xy,5.)-p.z,0.)*.020);}
 `;
@@ -34,7 +34,7 @@ precision highp float;in float h;uniform vec3 ca,cb;out vec4 o;void main(){o=vec
 	ground: [
 		`#version 300 es
 layout(location=0)in vec2 q;uniform vec2 view;out vec2 p;void main(){p=q*view;gl_Position=vec4(q.x*2.-1.,1.-q.y*2.,.9999,1);}`,
-		`${HEAD}in vec2 p;uniform vec3 shade;out vec4 o;void main(){vec3 w=vec3(p,0);if(look(p,6.).r+look(p,7.).r<=0.){o=vec4(0);return;}float s=sunlit(w),a=open(w);vec3 near=lin(clamp(look(p,4.).gba*.55+look(p,5.).gba*.45,0.,1.));
+		`${HEAD}in vec2 p;uniform vec3 shade;out vec4 o;void main(){vec3 w=vec3(p,0);if(look(p,4.).r+look(p,5.).r+tall(p+SUN.xy/SUN.z*top*.5,4.)<=0.){o=vec4(0);return;}float s=sunlit(w),a=open(w);vec3 near=lin(clamp(look(p,4.).gba*.55+look(p,5.).gba*.45,0.,1.));
  // Colour comes off the blocks onto the page: a tint in their shade by day, their own light by night.
  if(night>.5){float d=clamp((1.-s)*.45+(1.-a)*.30,0.,.8);o=vec4(srgb(near*.075*(.5+.5*s)),d);return;}
  float d=(1.-s)*.30+(1.-a)*.26;o=vec4(mix(shade,srgb(near*.35),.55)*d,d);}`,
@@ -87,7 +87,11 @@ export function createRelief(canvas, blocks) {
 		}
 		gl.linkProgram(p);
 		if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-		const u = new Proxy({}, { get: (seen, n) => (n in seen ? seen[n] : (seen[n] = gl.getUniformLocation(p, n))) });
+		const u = {};
+		for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+			const { name: uniform } = gl.getActiveUniform(p, i);
+			u[uniform] = gl.getUniformLocation(p, uniform);
+		}
 		P[name] = { p, u };
 	}
 	const mesh = (sizes, data) => {
@@ -195,13 +199,13 @@ export function createRelief(canvas, blocks) {
 			const seen = poses.map((_, i) => i).filter((i) => poses[i].y > -300 && poses[i].y < H + 300);
 			const use = ({ p, u }) => {
 				gl.useProgram(p);
-				gl.uniform2f(u.view, W, H);
-				gl.uniform2f(u.eye, eye.x, eye.y);
-				gl.uniform1f(u.eyeZ, eye.z);
-				gl.uniform1f(u.night, night);
-				gl.uniform1f(u.top, top);
-				gl.uniform1i(u.relief, 0);
-				gl.uniform1i(u.faces, 1);
+				gl.uniform2f(u.view ?? null, W, H);
+				gl.uniform2f(u.eye ?? null, eye.x, eye.y);
+				gl.uniform1f(u.eyeZ ?? null, eye.z);
+				gl.uniform1f(u.night ?? null, night);
+				gl.uniform1f(u.top ?? null, top);
+				gl.uniform1i(u.relief ?? null, 0);
+				gl.uniform1i(u.faces ?? null, 1);
 				return u;
 			};
 			const go = (m) => {
@@ -217,10 +221,10 @@ export function createRelief(canvas, blocks) {
 			let u = use(P.relief);
 			for (const i of [...seen].sort((a, b) => poses[a].up - poses[b].up)) {
 				const o = poses[i];
-				gl.uniform4f(u.at, o.x, o.y, o.u, 0);
-				gl.uniform1f(u.up, Math.max(0, o.up));
-				gl.uniform3fv(u.ca, parts[i].ca);
-				gl.uniform3fv(u.cb, parts[i].cb);
+				gl.uniform4f(u.at ?? null, o.x, o.y, o.u, 0);
+				gl.uniform1f(u.up ?? null, Math.max(0, o.up));
+				gl.uniform3fv(u.ca ?? null, parts[i].ca);
+				gl.uniform3fv(u.cb ?? null, parts[i].cb);
 				go(parts[i].cut);
 			}
 			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -232,25 +236,39 @@ export function createRelief(canvas, blocks) {
 			gl.viewport(0, 0, canvas.width, canvas.height);
 			gl.clearColor(0, 0, 0, 0);
 			gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-			u = use(P.ground);
-			gl.uniform3fv(u.shade, shade);
-			go(quad);
+			// Only the page near a block can be in its shade or its light.
+			const ratio = canvas.width / W;
+			const near = (k, side) => seen.map((i) => poses[i][k] + side * (parts[i].r * 4 * poses[i].u + top + 40));
+			const box = seen.length && [
+				Math.min(...near("x", -1)),
+				Math.min(...near("y", -1)),
+				Math.max(...near("x", 1)),
+				Math.max(...near("y", 1)),
+			];
+			if (box) {
+				gl.enable(gl.SCISSOR_TEST);
+				gl.scissor(box[0] * ratio, (H - box[3]) * ratio, (box[2] - box[0]) * ratio, (box[3] - box[1]) * ratio);
+				u = use(P.ground);
+				gl.uniform3fv(u.shade ?? null, shade);
+				go(quad);
+				gl.disable(gl.SCISSOR_TEST);
+			}
 			gl.enable(gl.DEPTH_TEST);
 			gl.depthFunc(gl.LEQUAL);
 			u = use(P.block);
 			for (const i of seen) {
 				const o = poses[i];
 				const p = parts[i];
-				gl.uniform4f(u.at, o.x, o.y, o.u, 0);
-				gl.uniform1f(u.up, Math.max(0, o.up));
-				gl.uniform4fv(u.ends, p.g);
-				gl.uniform3fv(u.ca, p.ca);
-				gl.uniform3fv(u.cb, p.cb);
-				gl.uniform1f(u.hot, o.hot);
-				gl.uniform1f(u.dim, o.dim);
-				gl.uniform1f(u.ink, o.ink);
-				gl.uniform4f(u.face, p.cx, p.cy, clamp(p.r * 1.62, 2, 9), 0);
-				gl.uniform4f(u.cell, (i % side) / side, Math.floor(i / side) / side, 1 / side, 1 / side);
+				gl.uniform4f(u.at ?? null, o.x, o.y, o.u, 0);
+				gl.uniform1f(u.up ?? null, Math.max(0, o.up));
+				gl.uniform4fv(u.ends ?? null, p.g);
+				gl.uniform3fv(u.ca ?? null, p.ca);
+				gl.uniform3fv(u.cb ?? null, p.cb);
+				gl.uniform1f(u.hot ?? null, o.hot);
+				gl.uniform1f(u.dim ?? null, o.dim);
+				gl.uniform1f(u.ink ?? null, o.ink);
+				gl.uniform4f(u.face ?? null, p.cx, p.cy, clamp(p.r * 1.62, 2, 9), 0);
+				gl.uniform4f(u.cell ?? null, (i % side) / side, Math.floor(i / side) / side, 1 / side, 1 / side);
 				go(o.up < 0.5 ? p.whole : p.cut);
 			}
 			gl.bindVertexArray(null);
