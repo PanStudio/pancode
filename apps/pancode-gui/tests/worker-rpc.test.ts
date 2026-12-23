@@ -132,7 +132,8 @@ describe("worker RPC", { concurrency: 4 }, () => {
 
 	test("worker exit fails pending reads and the next call restarts the worker", async (t) => {
 		const home = await scratchHome();
-		const settings = { fixture: true, crashRead: true };
+		// The gate's cold compile cache is written while the worker exits, which can outlast the 10 s read deadline.
+		const settings = { fixture: true, crashRead: true, readDeadlineMs: 60_000 };
 		const worker = new WorkerHost("reads", settings, home.env);
 		t.after(async () => {
 			await worker.close();
