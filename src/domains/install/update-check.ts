@@ -9,7 +9,7 @@ import { performance } from "node:perf_hooks";
 import { isDevVersion } from "../../core/build-info.js";
 import { readSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
-import { PACKAGE_NAME, readPancodeVersion } from "../../core/package-root.js";
+import { isInstalledPackageName, readPancodeVersion } from "../../core/package-root.js";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
 import type { ReleaseSource } from "../../core/release-version.js";
 import { compareReleaseVersions, fetchTagVersion, parseReleaseVersion } from "../../core/release-version.js";
@@ -311,7 +311,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 			const activeRoot = active ? installerPackageRoot(active.current) : installation.root;
 			const disk = JSON.parse(await readFile(join(activeRoot, "package.json"), { encoding: "utf8", signal }));
 			const entry = await stat(join(activeRoot, "dist", "cli", "index.js"));
-			if (disk.name === PACKAGE_NAME && parseReleaseVersion(disk.version)) {
+			if (isInstalledPackageName(disk.name) && parseReleaseVersion(disk.version)) {
 				const replaced =
 					compareReleaseVersions(disk.version, runningVersion) !== 0 || entry.mtimeMs > options.processStartedAt;
 				if (replaced) {

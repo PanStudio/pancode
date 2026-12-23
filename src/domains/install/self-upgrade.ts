@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { PACKAGE_NAME } from "../../core/package-root.js";
+import { isInstalledPackageName } from "../../core/package-root.js";
 import type { ReleaseSource } from "../../core/release-version.js";
 import { compareReleaseVersions, fetchReleaseVersion, parseReleaseVersion } from "../../core/release-version.js";
 import { type DeferredManager, deferredUpdateTarget, installHold } from "./deferred-update.js";
@@ -250,7 +250,7 @@ export async function runApprovedSelfUpgrade(
 			name?: unknown;
 			version?: unknown;
 		};
-		if (pkg.name !== PACKAGE_NAME || typeof pkg.version !== "string" || !parseReleaseVersion(pkg.version)) {
+		if (!isInstalledPackageName(pkg.name) || typeof pkg.version !== "string" || !parseReleaseVersion(pkg.version)) {
 			throw new Error("installed package metadata has the wrong identity or version");
 		}
 		installedVersion = pkg.version;

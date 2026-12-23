@@ -9,7 +9,8 @@ const { pathToFileURL } = require("node:url");
 const crypto = require("node:crypto");
 const os = require("node:os");
 const MARK = "# pancode-installer launcher";
-const PACKAGE_NAME = "@panmorphic/pancode";
+// Bundles carry the second name so that 0.9.14 can upgrade to them (src/core/package-root.ts).
+const PACKAGE_NAMES = ["@panmorphic/pancode", "@panstudio/pancode"];
 const SCHEMA = 3;
 
 /** The host id install.sh records in `.install-lock/host`, so it can reclaim a lock this process leaves behind. */
@@ -438,7 +439,7 @@ function prune(root, options = {}) {
 			if (kind === "versions") {
 				const owner = packageName(file);
 				if (owner.error) unreadable.push({ kind, name, path: file, error: owner.error });
-				if (owner.name !== PACKAGE_NAME) continue;
+				if (!PACKAGE_NAMES.includes(owner.name)) continue;
 			}
 			// Service files, session records and /proc carry resolved paths, the manifest the
 			// logical ones; behind a symlinked home both spellings must protect the entry.

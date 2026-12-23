@@ -62,6 +62,8 @@ function Install-Pancode {
 	[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 	$PackageName = "@panmorphic/pancode"
+	# The npm name up to 0.9.14. Bundles still carry it inside, because the installer of 0.9.14 refuses any other.
+	$OldPackageName = "@panstudio/pancode"
 	$LauncherMark = "# pancode-installer launcher"
 	$mirror = if ($env:PANCODE_RELEASE_MIRROR) { $env:PANCODE_RELEASE_MIRROR.TrimEnd("/") } else { "" }
 	$ReleaseBase = if ($mirror) { $mirror } else { "https://github.com/panmorphic/pancode/releases/download" }
@@ -2202,8 +2204,8 @@ function Install-Pancode {
 					-not (Test-Path -LiteralPath (Join-Path $dir "lib\node_modules\pancode\dist\cli\index.js")) -or
 					-not (Test-Path -LiteralPath (Join-Path $dir "lib\node_modules\pancode\scripts\native-install.cjs"))) { continue }
 				if (-not $bundlePackage) { $bundlePackage = ((& $tar -xzOf $bundleFile "./lib/node_modules/pancode/package.json") -join "`n") | ConvertFrom-Json }
-				$keptVersion = & (Join-Path $dir "node.exe") -e 'try{const p=require(process.argv[1]);if(p.name!==process.argv[2])process.exit(1);process.stdout.write(p.version)}catch{process.exit(1)}' (Join-Path $dir "lib\node_modules\pancode\package.json") $PackageName
-				if ($LASTEXITCODE -ne 0 -or $bundlePackage.name -ne $PackageName -or [string]$keptVersion -ne [string]$bundlePackage.version) { continue }
+				$keptVersion = & (Join-Path $dir "node.exe") -e 'try{const p=require(process.argv[1]);if(p.name!==process.argv[2])process.exit(1);process.stdout.write(p.version)}catch{process.exit(1)}' (Join-Path $dir "lib\node_modules\pancode\package.json") $bundlePackage.name
+				if ($LASTEXITCODE -ne 0 -or [string]$keptVersion -ne [string]$bundlePackage.version) { continue }
 				# The bundle's helper runs the check activation runs; a copy that fails it is left as it is.
 				$null = & (Join-Path $dir "node.exe") (Join-Path $dir "lib\node_modules\pancode\scripts\native-install.cjs") probe $dir
 				if ($LASTEXITCODE -ne 0) { continue }
@@ -2226,7 +2228,7 @@ function Install-Pancode {
 			if ($LASTEXITCODE -ne 0 -or -not $ran) { Fail "the bundled Node in $bundleFile does not run" }
 			Ok "Node v$ran runs ($build)"
 			$pkg = Get-Content -LiteralPath $pkgJson -Raw | ConvertFrom-Json
-			if ($pkg.name -ne $PackageName) { Fail "$bundleFile does not hold the $PackageName package" }
+			if ($pkg.name -notin $PackageName, $OldPackageName) { Fail "$bundleFile does not hold the $PackageName package" }
 			$final = Join-Path $installRoot "versions\$($pkg.version)"
 			if (Test-Path -LiteralPath $final) { $final = "$final-$(Get-Date -Format yyyyMMddHHmmss)-$PID" }
 			Move-DirectoryWithRetry $staging $final

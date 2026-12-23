@@ -10,7 +10,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { PACKAGE_NAME, resolvePackageRoot } from "../../core/package-root.js";
+import { isInstalledPackageName, PACKAGE_NAME, resolvePackageRoot } from "../../core/package-root.js";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { psSingleQuoted, shellQuote } from "../../core/shell-quote.js";
 import { xdgBaseDir } from "../../core/xdg.js";
@@ -230,7 +230,7 @@ export function inspectInstallation(entryPath = process.argv[1], fallbackRoot = 
 	const base = { root, entry: join(root, DIST_CLI_SUFFIX), prefix: null };
 	const isPackage = (dir: string): boolean => {
 		try {
-			return (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown }).name === PACKAGE_NAME;
+			return isInstalledPackageName(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).name);
 		} catch {
 			return false;
 		}

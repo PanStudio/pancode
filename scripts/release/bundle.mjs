@@ -83,6 +83,12 @@ function packageTree(tarball, work) {
 	]);
 	execFileSync(command, args, { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 	renameSync(join(deploy, "node_modules"), join(pkg, "node_modules"));
+	// The installers of 0.9.14 refuse a bundle under any other name (src/core/package-root.ts).
+	const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+	writeFileSync(
+		join(pkg, "package.json"),
+		`${JSON.stringify({ ...manifest, name: "@panstudio/pancode" }, null, "\t")}\n`,
+	);
 	rmSync(deploy, { recursive: true });
 	// pnpm's bookkeeping and command links; nothing at runtime reads them.
 	execFileSync("find", [

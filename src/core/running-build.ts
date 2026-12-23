@@ -5,7 +5,7 @@ import { hostname, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { runningBuildId } from "./build-info.js";
 import { makeDirectorySync } from "./make-directory.js";
-import { PACKAGE_NAME, readPancodeVersion, resolvePackageRoot } from "./package-root.js";
+import { isInstalledPackageName, PACKAGE_NAME, readPancodeVersion, resolvePackageRoot } from "./package-root.js";
 import { processAlive, processBirthToken, processStartedAtMs } from "./process-identity.js";
 import { safeResourceWriteAsync } from "./safe-resource-write.js";
 import { isRecord } from "./type-guards.js";
@@ -132,7 +132,7 @@ export function pendingInstalledVersion(root = resolvePackageRoot()): string | n
 		if (sameDirectory(root, resolvePackageRoot())) {
 			const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 			if (
-				pkg.name === PACKAGE_NAME &&
+				isInstalledPackageName(pkg.name) &&
 				typeof pkg.version === "string" &&
 				(pkg.version !== readPancodeVersion() || runningBuildIsStale(root).stale)
 			)
