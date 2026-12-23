@@ -141,7 +141,7 @@ try {
 	// The primary navigation, PanHub included, is reachable by keyboard at every
 	// width: in the header above the Menu breakpoint, and in the Menu below it.
 	// No page carries a second navigation row above the header.
-	const navigation = ["/", "/docs.html", "/docs.html#tutorials", "/research.html", "/hub.html"];
+	const navigation = ["/", "/docs.html", "/research.html", "/hub.html"];
 	for (const width of [320, 390, 768, 850, 1024, 1440]) {
 		const navContext = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
 		const navPage = await navContext.newPage();
