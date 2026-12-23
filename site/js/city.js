@@ -276,9 +276,9 @@ void main(){int b=int(vL.x+.5);vec4 g=uG[b];vec2 q=g.zw-g.xy;float t=clamp(dot(v
  vec3 nn=n;if(!roof){float e=.08,k=.05*smoothstep(.12,.01,px)*(1.-uLow)*smoothstep(.02,.3,dot(n,uSun));if(k>0.)nn=normalize(n+k*vec3((noise(st*5.+vec2(e,0))-noise(st*5.))/e*(-n.z),(noise(st*5.+vec2(0,e))-noise(st*5.))/e,0));}
  float c=max(dot(nn,uSun),0.)*step(0.,dot(n,uSun));if(c>0.){irr+=uSunCol*c*sunlit(vP+n*.02,b);
   // The sun again, thrown up off the water: a moving net of light that is strongest near the waterline.
-  if(!roof&&uLow<.5&&uSun.y>.05){vec3 w=vec3(vP.x+uSun.x*vP.y/uSun.y,0,vP.z+uSun.z*vP.y/uSun.y);irr+=uSunCol*c*ripple(w.xz)*.42*smoothstep(.05,.45,uSun.y)*exp(-vP.y*.16)*sunlit(w,-1);}}
+  if(!roof&&uLow<.5&&uSun.y>.05){vec3 w=vec3(vP.x+uSun.x*vP.y/uSun.y,0,vP.z+uSun.z*vP.y/uSun.y);irr+=uSunCol*c*ripple(w.xz)*(.42-.24*uMoon)*smoothstep(.05,.45,uSun.y)*exp(-vP.y*.16)*sunlit(w,-1);}}
  vec3 night=lin(flat_)*(.05+.28*exp(-vP.y*.32)*(.6+.4*noise(vP.xz*.2+uT*.15)))*vec3(1.1,.8,.6)+al*vec3(.02,.03,.045);
- vec3 col=al*mix(irr,vec3(.05,.10,.20)*(1.-uNight)*1.6,uNight)+(roof?lin(flat_)*(.42-.24*uMoon):night)*uNight;
+ vec3 col=al*mix(irr,vec3(.05,.10,.20)*(1.-uNight)*1.6,uNight)+(roof?lin(flat_)*(.42-.24*uMoon):night*(1.-.35*uMoon))*uNight;
  if(uMoon>0.)col+=(al*irr+(roof?vec3(0):panes(b,px)))*uMoon;
  vec3 d=vP-uEye;float f=1.-exp(-max(length(d)-40.,0.)/900.);col=mix(col,uHor,f*(1.-uFlat));
  o=done(col);o.rgb=mix(o.rgb,roof?flat_:srgb(uZen),uFlat);}`;
@@ -935,7 +935,7 @@ const dusk = (t, ...c) => {
 };
 // `dark` is the other theme: the same place by night from the first frame to the last. The sun goes down on the way there,
 // and a moon stands where a morning sun would, so its shadows and its bounce are the baked ones.
-const MOON = [0.1, 0.15, 0.2];
+const MOON = [0.08, 0.115, 0.16];
 export function light(tau, night, flat, dark = 0) {
 	tau += (0.16 - tau) * dark;
 	const day = (1 - night) * (1 - dark),
