@@ -104,7 +104,8 @@ async function downloadZig(log, fail) {
 		const url = `https://ziglang.org/download/${ZIG_VERSION}/${file}`;
 		log(`downloading ${url}`);
 		try {
-			await pinnedFetch(url, digest, archive);
+			// 57 MB, which ziglang.org has served at under 0.5 MB/s.
+			await pinnedFetch(url, digest, archive, { timeoutMs: 240_000 });
 		} catch (error) {
 			fail(error instanceof Error ? error.message : String(error));
 		}
