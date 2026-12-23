@@ -1036,8 +1036,8 @@ const entrySlots = docsHome({
 		.filter((item) => !item.draft)
 		.map((item) => ({ ...item, url: `/tutorials/${item.slug}.html`, line: item.description })),
 	commands: [
-		["Linux, and Macs with Apple silicon", "curl -fsSL https://pancode.dev/install.sh | sh"],
-		["Windows, in PowerShell", "irm https://pancode.dev/install.ps1 | iex"],
+		["Linux x64, and Macs with Apple silicon", "curl -fsSL https://pancode.dev/install.sh | sh"],
+		["Windows x64, in PowerShell", "irm https://pancode.dev/install.ps1 | iex"],
 	]
 		.map(([system, command]) => `<div class="get"><h3>${system}</h3>${commandLine(command)}</div>`)
 		.join(""),
