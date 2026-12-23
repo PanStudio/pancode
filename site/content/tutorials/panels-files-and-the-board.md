@@ -26,7 +26,7 @@ Only the first press of a held arrow counts, so holding Down while walking back 
 
 ## Move inside a panel
 
-Agents, Tasks, the Board, Views, Settings and the interview all read one set of keys. Up and Down move between items. Enter or Right goes one level in, and Left or Backspace one level out. Tab and Shift+Tab move between sibling sections. Esc backs out one level, then closes the panel. `/` never leaves the panel; in Settings and Views it filters.
+Use Up and Down to select an item. Enter or Right opens it. Left or Backspace takes you back. Tab and Shift+Tab switch sections. Esc backs out one level, then closes the panel. In Settings and Views, `/` filters the list.
 
 ::: steps
 ### Follow a worker
