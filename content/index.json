@@ -14,10 +14,9 @@
       "Open a project",
       "Update, roll back and remove",
       "Give PanCode a useful first task",
-      "Keep going",
-      "When you need more detail"
+      "Keep going"
     ],
-    "url": "/docs.html"
+    "url": "/docs/install.html"
   },
   {
     "path": "guide/hpc-clusters.md",
@@ -29,7 +28,7 @@
       "Work on the cluster",
       "Old glibc, proxies, and quotas",
       "Verified downloads",
-      "Airgapped sites and your own Node"
+      "Install offline or use a system runtime"
     ],
     "url": "/docs/guide/hpc-clusters.html"
   },
@@ -39,7 +38,7 @@
     "group": "Start",
     "excerpt": "Set up local models, institutional endpoints, and cloud connections.",
     "headings": [
-      "Connect the way you already work",
+      "Add a connection",
       "Use a local model server",
       "Routes and route sets",
       "Settings",
@@ -98,7 +97,7 @@
       "What a sandboxed command may do",
       "What the sandbox hides",
       "Commands that leave the sandbox",
-      "Stricter or looser",
+      "Set a sandbox policy",
       "Metered API call approval",
       "Project configuration and /trust"
     ],
@@ -129,7 +128,7 @@
       "See and approve lessons",
       "Turn it off or route it elsewhere",
       "Settings",
-      "Home map and background compaction",
+      "Undo a forgotten note",
       "Choose a cheap or local background model",
       "Cost and budget"
     ],
@@ -174,7 +173,7 @@
       "Query tables directly",
       "Start a project with the data-analytics pack",
       "Ask PanCode to analyse a dataset",
-      "Follow outputs on the board",
+      "Review results on the Board",
       "Limits"
     ],
     "url": "/docs/guide/analytics.html"
@@ -217,7 +216,7 @@
     "headings": [
       "Delegate a focused task",
       "Follow the work",
-      "Route, share, and plan in parallel",
+      "Check capacity and choose a route",
       "Permissions, sandbox, and merges",
       "Run a playbook when you need one",
       "Compete, score and share a budget",
@@ -259,7 +258,7 @@
     "group": "Extend PanCode",
     "excerpt": "Scaffold, validate and test extensions, and write MCP tool servers.",
     "headings": [
-      "What the extension API holds",
+      "Choose an import",
       "Start an extension",
       "Write a tool server",
       "Limits"
@@ -273,10 +272,10 @@
     "excerpt": "Use supported agent connections and editor integrations.",
     "headings": [
       "Bring an installed coding agent",
-      "Delegate to the Antigravity CLI",
+      "Delegate through a local sign-in",
       "Review resources from another agent",
       "Connect an ACP frontend",
-      "Pi libraries and the optional CLI"
+      "Use a headless worker"
     ],
     "url": "/docs/guide/interop.html"
   },
@@ -316,7 +315,7 @@
     "group": "Everyday use",
     "excerpt": "Choose the declared checks a change requires and inspect verification freshness.",
     "headings": [
-      "Tell PanCode what “checked” means in your project",
+      "Require a check for specific files",
       "Run the declared checks",
       "Review freshness"
     ],
@@ -330,7 +329,7 @@
     "headings": [
       "Declare the checks",
       "Compare models blind",
-      "Improve a number, and keep only real gains",
+      "Improve a metric over several rounds",
       "Limits, cancel and resume",
       "Take the result"
     ],
@@ -355,7 +354,7 @@
     "group": "Reference",
     "excerpt": "Find settings layers, save scopes, and the full configuration reference.",
     "headings": [
-      "Prefer the Settings Center",
+      "Open settings",
       "Know where a change is saved",
       "Notable user and context keys",
       "Look up an exact key"
@@ -382,7 +381,7 @@
     "group": "Reference",
     "excerpt": "Bring a decision model, name a route, and read its limits.",
     "headings": [
-      "What it is",
+      "Give Panos a decision tool",
       "Name a route",
       "The two consult forms",
       "The judge screen",
@@ -398,7 +397,7 @@
     "group": "Reference",
     "excerpt": "Keep named files away from destinations you did not choose.",
     "headings": [
-      "What it does",
+      "Restrict a destination",
       "Declare and approve",
       "Example policy",
       "What acquires a label",
@@ -412,7 +411,6 @@
     "group": "Reference",
     "excerpt": "Plain-language meanings of the words PanCode uses, from target to worktree.",
     "headings": [
-      "Words you meet first",
       "Sessions and models",
       "Safety",
       "Workers and results",
@@ -426,8 +424,7 @@
     "group": "Everyday use",
     "excerpt": "Search your project by meaning with a local embedding route.",
     "headings": [
-      "What it does",
-      "Set it up and search",
+      "Choose what to index",
       "Configure the embedding model",
       "Register inboxes",
       "Search and ask",

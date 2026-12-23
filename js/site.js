@@ -34,7 +34,6 @@
 		for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
 		for (const button of document.querySelectorAll("[data-theme-toggle]")) {
 			button.setAttribute("aria-label", theme === "light" ? "Switch to dark theme" : "Switch to light theme");
-			if (!button.querySelector("span")) button.innerHTML = '<span aria-hidden="true">◐</span>';
 		}
 	}
 	applyTheme(root.dataset.theme || "dark", false);
@@ -82,23 +81,15 @@
 		}
 		block.append(button);
 	}
-	for (const button of document.querySelectorAll("[data-copy-from]")) {
-		const source = document.querySelector(button.dataset.copyFrom);
-		if (source) button.dataset.copy = source.textContent.trim();
-	}
 	const copyTimers = new WeakMap();
 	const feedback = parseFloat(getComputedStyle(root).getPropertyValue("--motion-feedback")) || 1800;
 	for (const button of document.querySelectorAll("[data-copy]")) {
 		button.hidden = false;
 		button.addEventListener("click", async () => {
-			// Icon buttons keep their glyphs; CSS swaps them by copy state, and the
-			// tooltip and live region carry the words.
-			const icon = button.hasAttribute("data-copy-icon");
-			const previous = button.dataset.copyLabel ?? (icon ? button.title : button.textContent);
+			const previous = button.dataset.copyLabel ?? button.textContent;
 			button.dataset.copyLabel = previous;
 			const label = (text) => {
-				if (icon) button.title = text;
-				else button.textContent = text;
+				button.textContent = text;
 			};
 			clearTimeout(copyTimers.get(button));
 			try {
@@ -129,7 +120,7 @@
 		viewer.className = "media-dialog";
 		viewer.setAttribute("aria-labelledby", "media-title");
 		viewer.setAttribute("aria-describedby", "media-caption");
-		viewer.innerHTML = `<div class="media-header"><h2 id="media-title">PanCode</h2><button class="media-close" type="button" aria-label="Close screenshot">Close <span aria-hidden="true">×</span></button></div><div class="image-view"><img alt="" decoding="async"></div><div class="media-footer"><p class="caption" id="media-caption"></p><div class="media-controls"><button type="button" data-media="previous" aria-label="Previous screenshot">←</button><button type="button" data-media="next" aria-label="Next screenshot">→</button><button type="button" data-media="zoom" aria-pressed="false">Actual size</button><a class="text-link" data-media="original" target="_blank" rel="noopener">Open original <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></div></div>`;
+		viewer.innerHTML = `<div class="media-header"><h2 id="media-title">PanCode</h2><button class="media-close" type="button" aria-label="Close screenshot">Close</button></div><div class="image-view"><img alt="" decoding="async"></div><div class="media-footer"><p class="caption" id="media-caption"></p><div class="media-controls"><button type="button" data-media="previous" aria-label="Previous screenshot">Previous</button><button type="button" data-media="next" aria-label="Next screenshot">Next</button><button type="button" data-media="zoom" aria-pressed="false">Actual size</button><a data-media="original" target="_blank" rel="noopener">Open original</a></div></div>`;
 		// Crawlers that render the page see this link before any capture opens.
 		viewer.querySelector('[data-media="original"]').href = captures[0].href;
 		document.body.append(viewer);
@@ -222,8 +213,7 @@
 			button.id = `sequence-${number}-tab-${index}`;
 			button.setAttribute("role", "tab");
 			button.setAttribute("aria-controls", frame.id);
-			button.innerHTML = `<span class="step-number">${String(index + 1).padStart(2, "0")}</span> `;
-			button.append(frame.dataset.label);
+			button.textContent = `${index + 1}. ${frame.dataset.label}`;
 			frame.setAttribute("role", "tabpanel");
 			frame.setAttribute("aria-labelledby", button.id);
 			tabs.append(button);
@@ -277,12 +267,6 @@
 			button.setAttribute("role", "tab");
 			button.setAttribute("aria-controls", panel.id);
 			button.textContent = panel.dataset.tab;
-			if (panel.dataset.tabTag) {
-				const tag = document.createElement("span");
-				tag.className = "tag";
-				tag.textContent = panel.dataset.tabTag;
-				button.append(" ", tag);
-			}
 			panel.setAttribute("role", "tabpanel");
 			panel.setAttribute("aria-labelledby", button.id);
 			list.append(button);
@@ -321,7 +305,139 @@
 		const platform = windows ? panels.findIndex((panel) => panel.dataset.tabPlatform === "windows") : -1;
 		select([linked(), platform, 0].find((index) => index >= 0));
 	}
-	const wideNav = matchMedia("(min-width: 761px)");
+	// Search over every guide and tutorial, from the header of any page. A title counts most, then the line about
+	// the page, then every word of its text. The word list loads when the field is first used.
+	const find = document.querySelector("[data-find]");
+	const found = document.querySelector("[data-found]");
+	if (find && found) {
+		const field = find.querySelector("input");
+		const [status, none] = found.querySelectorAll("p");
+		const lists = [...found.querySelectorAll("ul")];
+		const behind = [...document.body.children].filter((el) => el.matches("main, footer, .skip"));
+		const plain = (text) => text.toLowerCase().replace(/’/g, "'");
+		const words = () => plain(field.value).split(/\s+/).filter(Boolean);
+		// A word matches where it begins; a longer one may also match inside another.
+		const at = (text, word) => {
+			const start = text.search(new RegExp(`(?<![a-z0-9])${word.replace(/[^a-z0-9]/g, "\\$&")}`));
+			return start >= 0 || word.length < 4 ? start : text.indexOf(word);
+		};
+		const score = (item, terms) => {
+			const title = plain(item.title);
+			const line = plain(item.excerpt);
+			let total = 0;
+			for (const term of terms) {
+				const place = at(title, term);
+				const worth =
+					place === 0 ? 12 : place > 0 ? 10 : at(line, term) >= 0 ? 4 : ` ${item.words}`.includes(` ${term}`) ? 1 : 0;
+				if (!worth) return 0;
+				total += worth;
+			}
+			return total;
+		};
+		const marked = (tag, text, terms) => {
+			const el = document.createElement(tag);
+			let end = 0;
+			const places = terms.map((term) => [at(plain(text), term), term.length]).filter(([start]) => start >= 0);
+			for (const [start, length] of places.sort((a, b) => a[0] - b[0])) {
+				if (start < end) continue;
+				const mark = document.createElement("mark");
+				mark.textContent = text.slice(start, start + length);
+				el.append(text.slice(end, start), mark);
+				end = start + length;
+			}
+			el.append(text.slice(end));
+			return el;
+		};
+		let index;
+		let best;
+		const load = () => {
+			index ??= fetch("/content/search.json").then((response) => {
+				if (!response.ok) throw new Error("The search list did not load");
+				return response.json();
+			});
+			return index;
+		};
+		const show = (on) => {
+			found.hidden = !on;
+			for (const el of behind) el.inert = on;
+			root.style.overflow = on ? "hidden" : "";
+		};
+		const search = async () => {
+			const terms = words();
+			if (!terms.length) return show(false);
+			let items = [];
+			let message = `No guide or tutorial matches “${field.value.trim()}”.`;
+			try {
+				items = await load();
+			} catch {
+				index = undefined;
+				message = "Search did not load. Try again, or use the full list under Docs.";
+			}
+			if (words().join() !== terms.join()) return;
+			const hits = items
+				.map((item) => ({ item, total: score(item, terms) }))
+				.filter((hit) => hit.total)
+				.sort((a, b) => b.total - a.total)
+				.map((hit) => hit.item);
+			best = hits[0]?.url;
+			for (const [side, list] of lists.entries()) {
+				const mine = hits.filter((item) => item.url.startsWith("/tutorials/") === (side === 1));
+				list.parentElement.hidden = !mine.length;
+				list.replaceChildren(
+					...mine.map((item) => {
+						const row = document.createElement("li");
+						const link = marked("a", item.title, terms);
+						link.href = item.url;
+						row.append(link, marked("p", item.excerpt, terms));
+						row.classList.toggle("top", item.url === best);
+						return row;
+					}),
+				);
+			}
+			status.textContent = `${hits.length} result${hits.length === 1 ? "" : "s"}`;
+			none.textContent = message;
+			none.hidden = hits.length > 0;
+			found.scrollTop = 0;
+			show(true);
+		};
+		const clear = () => {
+			field.value = "";
+			show(false);
+		};
+		// The full hint does not fit beside the menu on a phone; the label still says what is searched.
+		if (matchMedia("(max-width: 640px)").matches) field.placeholder = "Search";
+		find.hidden = false;
+		field.addEventListener("focus", () => load().catch(() => {}), { once: true });
+		field.addEventListener("input", search);
+		find.addEventListener("submit", (event) => {
+			event.preventDefault();
+			if (best && !found.hidden) location.href = best;
+		});
+		found.addEventListener("click", (event) => {
+			if (event.target.closest("a")) clear();
+		});
+		document.addEventListener("keydown", (event) => {
+			const typing = document.activeElement?.matches("input, textarea, select");
+			if (event.key === "/" && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+				event.preventDefault();
+				field.select();
+			} else if (event.key === "Escape" && !found.hidden) {
+				clear();
+				field.focus();
+			} else if (/^Arrow(?:Up|Down)$/.test(event.key) && !found.hidden) {
+				const links = [...found.querySelectorAll("a")];
+				const next = links.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1);
+				event.preventDefault();
+				(next < 0 ? field : links[Math.min(next, links.length - 1)])?.focus();
+			}
+		});
+		// A page restored by the Back button keeps its field, so it shows the same results.
+		addEventListener("pageshow", () => {
+			if (field.value) search();
+		});
+	}
+
+	const wideNav = matchMedia("(min-width: 1181px)");
 	wideNav.addEventListener("change", () => {
 		if (wideNav.matches)
 			for (const menu of menus) {
@@ -356,7 +472,7 @@
 			{ threshold: 0.08, rootMargin: "0px 0px -32px 0px" },
 		);
 		for (const el of document.querySelectorAll(
-			".section-heading, .interface-grid, .model-routes, .workflow-grid, .tutorial-card, .project-section, .guide-step, .guide-capture, .guide-sequence, .guide-diagram, .guide-result",
+			".section-heading, .guide-step, .guide-capture, .guide-sequence, .guide-diagram, .guide-result",
 		))
 			reveals.observe(el);
 	}
@@ -370,60 +486,4 @@
 			reveals?.unobserve(el);
 		}
 	});
-
-	// Sticky pillar index: highlight the pillar section currently in view.
-	const pillarIndex = document.querySelector(".pillar-index");
-	const pillarLinks = pillarIndex ? [...pillarIndex.querySelectorAll('a[href^="#"]')] : [];
-	const pillarSections = pillarLinks
-		.map((link) => ({ link, section: document.getElementById(link.getAttribute("href").slice(1)) }))
-		.filter((item) => item.section);
-	if (pillarSections.length && "IntersectionObserver" in window) {
-		let queued = false;
-		let active = null;
-		const updatePillars = () => {
-			queued = false;
-			const styles = getComputedStyle(root);
-			const rem = parseFloat(styles.fontSize) || 16;
-			const toPx = (value) => (value.endsWith("rem") ? parseFloat(value) * rem : parseFloat(value) || 0);
-			const offset = Math.max(
-				toPx(styles.getPropertyValue("--header").trim()) + toPx(styles.getPropertyValue("--index").trim()) + 48,
-				innerHeight * 0.35,
-			);
-			const firstRect = pillarSections[0].section.getBoundingClientRect();
-			const lastRect = pillarSections.at(-1).section.getBoundingClientRect();
-			let next = null;
-			if (firstRect.top <= innerHeight * 0.65 && lastRect.bottom > offset) {
-				next = pillarSections[0].section.id;
-				for (const { section } of pillarSections) {
-					if (section.getBoundingClientRect().top > offset) break;
-					next = section.id;
-				}
-			}
-			if (next === active) return;
-			active = next;
-			const list = pillarIndex.querySelector("ol");
-			for (const { link, section } of pillarSections) {
-				if (section.id === active) {
-					link.setAttribute("aria-current", "true");
-					const item = link.closest("li");
-					if (list && item && list.scrollWidth > list.clientWidth) {
-						const left = item.offsetLeft - (list.clientWidth - item.offsetWidth) / 2;
-						list.scrollTo({ left: Math.max(0, left), behavior: reduced.matches ? "auto" : "smooth" });
-					}
-				} else link.removeAttribute("aria-current");
-			}
-		};
-		const schedulePillars = () => {
-			if (queued) return;
-			queued = true;
-			requestAnimationFrame(updatePillars);
-		};
-		window.addEventListener("scroll", schedulePillars, { passive: true });
-		window.addEventListener("resize", schedulePillars);
-		const initPillars = new IntersectionObserver(() => {
-			initPillars.disconnect();
-			updatePillars();
-		});
-		initPillars.observe(pillarIndex);
-	}
 })();

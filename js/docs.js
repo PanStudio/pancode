@@ -14,34 +14,47 @@
 			menu.open = !event.matches;
 		});
 	}
-	let index = [];
-	let unavailable = false;
-	const requested = new URLSearchParams(location.search).get("d");
-	// Guides reuse the contents tracking below; only pages with search load the index.
-	const ready = (search ? fetch("/content/index.json") : Promise.reject(new Error("No search on this page")))
-		.then((response) => {
-			if (!response.ok) throw new Error("Search index is unavailable");
-			return response.json();
-		})
-		.then((data) => {
-			index = data;
-			const legacy = requested && index.find((item) => item.path === requested);
-			if (legacy && `${location.pathname}${location.search}` !== legacy.url)
-				location.replace(`${legacy.url}${location.hash}`);
-		})
-		.catch(() => {
-			unavailable = true;
-			if (hits) hits.textContent = "Search is unavailable. Browse the documentation links below.";
+	for (const panel of document.querySelectorAll(".docs-menu, .doc-toc-mobile")) {
+		panel.addEventListener("keydown", (event) => {
+			if (event.key !== "Escape" || event.defaultPrevented || !panel.open) return;
+			const summary = panel.querySelector("summary");
+			if (!summary.getClientRects().length) return;
+			panel.open = false;
+			summary.focus();
 		});
+	}
+	const mobileContents = article.querySelector(".doc-toc-mobile");
+	mobileContents?.addEventListener("click", (event) => {
+		if (event.target.closest("a") && !event.ctrlKey && !event.metaKey) mobileContents.open = false;
+	});
 	if (search && hits) {
+		document.querySelector("#guide-search").hidden = false;
+		const ready = fetch("/content/index.json")
+			.then((response) => {
+				if (!response.ok) throw new Error("Search index is unavailable");
+				return response.json();
+			})
+			.then((index) => {
+				const requested = new URLSearchParams(location.search).get("d");
+				const legacy = requested && index.find((item) => item.path === requested);
+				if (legacy) location.replace(`${legacy.url}${location.hash}`);
+				return index;
+			})
+			.catch(() => {
+				status.textContent = "Search is unavailable. Browse the guides below.";
+			});
+		const clear = () => {
+			search.value = "";
+			hits.replaceChildren();
+			status.textContent = "";
+		};
 		search.addEventListener("keydown", (event) => {
 			if (event.key === "ArrowDown" && hits.querySelector("a")) {
 				event.preventDefault();
 				hits.querySelector("a").focus();
-			} else if (event.key === "Escape") {
-				search.value = "";
-				hits.replaceChildren();
-				if (status) status.textContent = "";
+			} else if (event.key === "Escape" && search.value) {
+				event.preventDefault();
+				clear();
 			}
 		});
 		hits.addEventListener("keydown", (event) => {
@@ -55,18 +68,16 @@
 			} else if (event.key === "Escape") {
 				event.preventDefault();
 				search.focus();
-				search.value = "";
-				hits.replaceChildren();
-				if (status) status.textContent = "";
+				clear();
 			}
 		});
 		search.addEventListener("input", async () => {
-			await ready;
-			if (unavailable) return;
+			const index = await ready;
+			if (!index) return;
 			const query = search.value.trim().toLowerCase();
 			hits.replaceChildren();
 			if (query.length < 2) {
-				if (status) status.textContent = "";
+				status.textContent = "";
 				return;
 			}
 			const rank = (item) => {
@@ -84,7 +95,9 @@
 				)
 				.sort((a, b) => rank(b) - rank(a))
 				.slice(0, 10);
-			if (status) status.textContent = `${found.length ? `Found ${found.length} guides` : "No matching guides"}.`;
+			status.textContent = found.length
+				? `Showing ${found.length} ${found.length === 1 ? "guide" : "guides"}.`
+				: "No matching guides. Try a command or setting.";
 			for (const item of found) {
 				const row = document.createElement("li"),
 					link = document.createElement("a"),
@@ -101,24 +114,16 @@
 				row.append(link);
 				hits.append(row);
 			}
-			if (!found.length) {
-				const row = document.createElement("li");
-				row.textContent = "No guide matches. Try a model, command, or task name.";
-				hits.append(row);
-			}
 		});
 	}
-	const headings = [...article.querySelectorAll("h2[id]")];
 	const toc = [...document.querySelectorAll(".docs-toc a, .doc-toc-mobile a")];
-	if (headings.length && toc.length && "IntersectionObserver" in window) {
+	const headings = [...article.querySelectorAll("h2[id], .guide-step > div > h3[id]")];
+	if (headings.length && toc.length) {
 		let queued = false;
 		let active;
 		const update = () => {
 			queued = false;
-			const header =
-				parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header")) *
-					parseFloat(getComputedStyle(document.documentElement).fontSize) +
-				40;
+			const header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 8;
 			let current = headings[0];
 			for (const heading of headings) {
 				if (heading.getBoundingClientRect().top > header) break;
@@ -141,12 +146,7 @@
 		// The article is static; one animation-frame update keeps both table-of-contents views in sync.
 		window.addEventListener("scroll", schedule, { passive: true });
 		window.addEventListener("resize", schedule);
-		// The first update waits for an observer report, which arrives after layout,
-		// so reading heading positions does not force a synchronous reflow.
-		const initial = new IntersectionObserver(() => {
-			initial.disconnect();
-			update();
-		});
-		initial.observe(article);
+		document.fonts.ready.then(schedule);
+		schedule();
 	}
 })();

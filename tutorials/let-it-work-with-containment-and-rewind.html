@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Yamn0WSUYzztBuAOSzl4ivQWP1am0zz+IWyfxpfTGs4=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Let PanCode work with containment and rewind</title><meta name="description" content="Check your machine&#39;s sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-5rVWp/3vzUCeWaQp/qsEx300Txzo6cOVca2z++n632I=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Let PanCode work with containment and rewind</title><meta name="description" content="Check the shell sandbox, make a small change to a tracked file and preview the restore with /rewind."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="system"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f1e6"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
 <link rel="canonical" href="https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
-<link rel="preload" href="/assets/fonts/instrument-sans.woff2?v=2ee17598a9" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/schibsted-grotesk.woff2?v=4c8b93f431" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/site.css?v=9aa3385ab0"><link rel="stylesheet" href="/css/art.css?v=2e23f65d7f"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+<link rel="preload" href="/assets/fonts/big-shoulders.woff2?v=aa13146865" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/commissioner.woff2?v=1cf5e8e0d8" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/site.css?v=af9933a48f"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Runs before first paint; explicit choices take priority over the sanctioned default.
 (() => {
@@ -28,52 +28,57 @@
 					? "light"
 					: "dark";
 	document.documentElement.dataset.theme = theme;
+	// Known before first paint, so a page with a scene never shows its flat stand-in first; ?plain shows the stand-in.
+	document.documentElement.classList.toggle(
+		"live",
+		"WebGL2RenderingContext" in window && !/[?&]plain/.test(location.search),
+	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
 })();</script><script src="/js/analytics.js?v=f3c187133e" data-ga4="G-65SSCG9E0G" defer></script><script src="/js/cast.js?v=5cec636500" data-player-src="/assets/player/asciinema-player.min.js?v=808731d046" data-player-css="/assets/player/asciinema-player.css?v=356c78feca" data-cast-css="/css/cast.css?v=ad7414d08f" defer></script>
-<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html"><meta property="og:title" content="Let PanCode work with containment and rewind"><meta property="og:description" content="Check your machine&#39;s sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot."><meta property="og:image" content="https://pancode.dev/assets/social/cast-let-it-work.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Check the workspace with doctor, run on a scratch branch, and inspect snapshots with /rewind."><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T05:03:31-06:00">
-<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Let PanCode work with containment and rewind"><meta name="twitter:description" content="Check your machine&#39;s sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot."><meta name="twitter:image" content="https://pancode.dev/assets/social/cast-let-it-work.png"><meta name="twitter:image:alt" content="Check the workspace with doctor, run on a scratch branch, and inspect snapshots with /rewind.">
-<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html#page","name":"Let PanCode work with containment and rewind","description":"Check your machine's sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot.","url":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/cast-let-it-work.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T05:03:31-06:00","headline":"Let PanCode work with containment and rewind","mainEntityOfPage":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/cast-let-it-work.png","https://pancode.dev/assets/guides/cast-let-it-work.webp"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Tutorials","item":"https://pancode.dev/learn.html"},{"@type":"ListItem","position":3,"name":"Let PanCode work with containment and rewind","item":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html"}]}]}</script></head><body>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html"><meta property="og:title" content="Let PanCode work with containment and rewind"><meta property="og:description" content="Check the shell sandbox, make a small change to a tracked file and preview the restore with /rewind."><meta property="og:image" content="https://pancode.dev/assets/social/cast-let-it-work.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Use /rewind to preview what would change before restoring a snapshot."><meta property="article:published_time" content="2026-11-25T17:59:55-06:00"><meta property="article:modified_time" content="2026-12-22T19:40:01-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Let PanCode work with containment and rewind"><meta name="twitter:description" content="Check the shell sandbox, make a small change to a tracked file and preview the restore with /rewind."><meta name="twitter:image" content="https://pancode.dev/assets/social/cast-let-it-work.png"><meta name="twitter:image:alt" content="Use /rewind to preview what would change before restoring a snapshot.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"Article","@id":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html#page","name":"Let PanCode work with containment and rewind","description":"Check the shell sandbox, make a small change to a tracked file and preview the restore with /rewind.","url":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/cast-let-it-work.png","width":1200,"height":630},"datePublished":"2026-11-25T17:59:55-06:00","dateModified":"2026-12-22T19:40:01-06:00","headline":"Let PanCode work with containment and rewind","mainEntityOfPage":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/cast-let-it-work.png","https://pancode.dev/assets/guides/cast-let-it-work.webp"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Tutorials","item":"https://pancode.dev/docs.html#tutorials"},{"@type":"ListItem","position":3,"name":"Let PanCode work with containment and rewind","item":"https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html"}]}]}</script><link rel="stylesheet" href="/css/article.css?v=d969a72fb5"></head><body>
 <a class="skip" href="#content">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
   <p>pancode.dev uses Google Analytics. Accept allows cookies that count return visits; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
-  <div class="consent-actions"><button class="btn btn-small" type="button" data-consent-choice="granted">Accept</button><button class="btn-small consent-decline" type="button" data-consent-choice="denied">Decline</button></div>
+  <div class="consent-actions"><button class="btn" type="button" data-consent-choice="granted">Accept</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div>
 </section><header class="mast">
-  <div class="mast-row page">
-    <a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a>
-    <nav class="nav" aria-label="Primary"><a href="/">Overview</a><a href="/docs.html">Docs</a><a href="/learn.html" aria-current="page">Tutorials</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a></nav>
-    <div class="mast-actions"><a class="source-link" href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme"><span class="theme-icon" aria-hidden="true"><svg class="theme-sun" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="4.25" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M12 2.5v2.25M12 19.25v2.25M2.5 12h2.25M19.25 12h2.25M5.28 5.28l1.6 1.6M17.12 17.12l1.6 1.6M5.28 18.72l1.6-1.6M17.12 6.88l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg><svg class="theme-moon" viewBox="0 0 24 24" focusable="false"><path d="M20 14.6A8.25 8.25 0 0 1 9.4 4a8.25 8.25 0 1 0 10.6 10.6Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg></span></button><a class="btn btn-small" href="/#start">Install</a><details class="nav-more"><summary>Menu</summary><nav aria-label="Mobile"><a href="/">Overview</a><a href="/docs.html">Docs</a><a href="/learn.html" aria-current="page">Tutorials</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><a href="/#start">Install</a></nav></details></div>
-  </div>
+  <a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><svg class="wordmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 120" aria-hidden="true" focusable="false"><g transform="translate(17.7 104.6)"><path class="wordmark-pan" d="M8.6 0V-87.2H48.9Q64.5 -87.2 72.3 -80.6Q80.1 -74.1 80.1 -61.2Q80.1 -48.5 71.8 -41.9Q63.5 -35.3 46.7 -35.3H27.3V0ZM27.3 -49.8H47.8Q54.4 -49.8 58 -52.8Q61.5 -55.8 61.5 -61.1Q61.5 -66.2 58.1 -69.4Q54.7 -72.7 47.5 -72.7H27.3ZM105.5 1.6Q99.2 1.6 93.9 -0.6Q88.6 -2.8 85.5 -7.2Q82.3 -11.6 82.3 -18.1Q82.3 -25.1 86.4 -30Q90.4 -35 98.2 -37.5Q105.9 -40.1 116.9 -40.1H126.1L125 -38.4V-42.2Q125 -48.7 122.6 -51.9Q120.3 -55 114.8 -55Q109.6 -55 106.8 -52.3Q104.1 -49.5 103.5 -44.4L85.1 -47.6Q86.1 -53 89.8 -57.4Q93.4 -61.8 99.9 -64.4Q106.4 -67 115.9 -67Q124.5 -67 130.5 -64.3Q136.5 -61.5 139.6 -55.3Q142.7 -49.1 142.7 -38.8V-16.6Q142.7 -14.6 143.3 -13.9Q143.9 -13.2 145.8 -13.2H148.7V0H140.1Q133.1 0 129.4 -3.6Q125.7 -7.1 125.7 -13.7V-16.8L128.9 -15.6Q128.1 -13 126.6 -10Q125 -7.1 122.4 -4.5Q119.7 -1.8 115.6 -0.1Q111.4 1.6 105.5 1.6ZM110.6 -10.8Q114.9 -10.8 118.1 -12.7Q121.4 -14.7 123.3 -18.6Q125.2 -22.4 125.2 -28.2V-29.7H117.5Q111.1 -29.7 107.5 -28Q103.8 -26.3 102.4 -23.8Q101 -21.4 101 -19.1Q101 -17.2 101.8 -15.3Q102.7 -13.4 104.8 -12.1Q106.9 -10.8 110.6 -10.8ZM155.8 0V-65.4H173.3V-50.3L172.8 -53Q175.8 -59.5 181.2 -63.2Q186.7 -67 194.4 -67Q202 -67 206.9 -63.5Q211.8 -60.1 214.1 -53.9Q216.5 -47.8 216.5 -39.8V0H198.5V-38.7Q198.5 -45.7 196.2 -49.5Q193.9 -53.3 188.2 -53.3Q181.5 -53.3 177.7 -47.6Q173.9 -41.8 173.9 -30V0Z"/><path class="wordmark-code" d="M265.7 1.6Q252.7 1.6 243.1 -4.1Q233.5 -9.7 228.2 -19.9Q223 -30.1 223 -43.8Q223 -57.3 228.1 -67.4Q233.3 -77.5 242.9 -83.1Q252.4 -88.8 265.6 -88.8Q280.5 -88.8 290.9 -81.3Q301.2 -73.9 304.5 -59.9L285.5 -55.4Q283.7 -64.2 278.4 -68.6Q273.2 -73 265.5 -73Q258.2 -73 253.1 -69.3Q248 -65.7 245.3 -59.1Q242.6 -52.5 242.6 -43.6Q242.6 -34.6 245.4 -28Q248.1 -21.4 253.2 -17.8Q258.2 -14.2 265.3 -14.2Q272.9 -14.2 278.2 -18.5Q283.4 -22.9 285.3 -30.8L304.7 -26.9Q301.2 -13.2 290.8 -5.8Q280.5 1.6 265.7 1.6ZM340.6 1.6Q330.7 1.6 323.2 -2.8Q315.7 -7.1 311.4 -14.9Q307.2 -22.6 307.2 -32.7Q307.2 -42.8 311.4 -50.6Q315.7 -58.3 323.2 -62.6Q330.7 -67 340.6 -67Q350.5 -67 358.1 -62.6Q365.6 -58.3 369.8 -50.6Q374.1 -42.8 374.1 -32.7Q374.1 -22.6 369.8 -14.8Q365.6 -7.1 358.1 -2.8Q350.5 1.6 340.6 1.6ZM340.7 -11.7Q347.4 -11.7 351.3 -17.3Q355.2 -23 355.2 -32.7Q355.2 -42.4 351.3 -48.1Q347.4 -53.7 340.6 -53.7Q333.9 -53.7 330 -48.1Q326.1 -42.4 326.1 -32.7Q326.1 -23 330 -17.3Q333.9 -11.7 340.7 -11.7ZM404.2 1.6Q396 1.6 390 -2.5Q383.9 -6.6 380.7 -14.3Q377.4 -22 377.4 -32.8Q377.4 -43.6 380.7 -51.2Q384 -58.9 390.1 -62.9Q396.1 -67 404.5 -67Q411.7 -67 417.4 -63.6Q423.1 -60.3 426.6 -52.7L424.8 -52.6V-90.8H442.8V0H425.7V-13.1L425.9 -12.2Q422.6 -5.1 417 -1.8Q411.3 1.6 404.2 1.6ZM410.8 -12.1Q415 -12.1 418.4 -14.3Q421.7 -16.6 423.7 -21.1Q425.6 -25.7 425.6 -32.6Q425.6 -42.9 421.4 -48.1Q417.1 -53.3 411 -53.3Q404.4 -53.3 400.4 -47.8Q396.5 -42.3 396.5 -32.4Q396.5 -22.8 400.3 -17.5Q404.1 -12.1 410.8 -12.1ZM484.6 1.6Q475 1.6 467.4 -2.6Q459.7 -6.8 455.3 -14.5Q450.8 -22.2 450.8 -32.8Q450.8 -43.2 455.2 -50.9Q459.6 -58.6 467.2 -62.8Q474.8 -67 484.5 -67Q489.9 -67 495.5 -65.3Q501 -63.7 505.7 -59.5Q510.3 -55.4 513.2 -48Q516 -40.6 516 -29.1H462.4V-39.4H499.9L498 -36.2Q497.5 -42.7 495.6 -46.7Q493.7 -50.7 490.7 -52.5Q487.7 -54.3 484 -54.3Q479.2 -54.3 476 -51.6Q472.8 -48.9 471.3 -44Q469.7 -39.1 469.7 -32.7Q469.7 -23 473.3 -17.4Q477 -11.7 484.5 -11.7Q489.4 -11.7 493 -14.3Q496.5 -16.8 498.4 -22L514.7 -17.8Q512.4 -11.1 507.8 -6.8Q503.1 -2.5 497.1 -0.5Q491.1 1.6 484.6 1.6Z"/></g></svg></a>
+  <form class="find" role="search" data-find hidden><label class="sr-only" for="find">Search guides and tutorials</label><input id="find" type="search" placeholder="Search guides and tutorials" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-controls="found"><kbd aria-hidden="true">/</kbd></form>
+  <nav class="nav" aria-label="Primary"><a href="/">Overview</a><a href="/docs.html" aria-current="page">Docs</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a></nav>
+  <div class="mast-actions"><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme"><span aria-hidden="true"><svg class="theme-sun" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="4.25"/><path d="M12 2.5v2.25M12 19.25v2.25M2.5 12h2.25M19.25 12h2.25M5.28 5.28l1.6 1.6M17.12 17.12l1.6 1.6M5.28 18.72l1.6-1.6M17.12 6.88l1.6-1.6"/></svg><svg class="theme-moon" viewBox="0 0 24 24" focusable="false"><path d="M20 14.6A8.25 8.25 0 0 1 9.4 4a8.25 8.25 0 1 0 10.6 10.6Z"/></svg></span></button><a class="btn" href="/#start">Install</a><details class="nav-more"><summary>Menu</summary><nav aria-label="Mobile"><a href="/">Overview</a><a href="/docs.html" aria-current="page">Docs</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a><a href="https://github.com/PanStudio/pancode">GitHub</a><a href="/#start">Install</a></nav></details></div>
+  <section class="found" id="found" aria-label="Search results" data-found hidden><p class="sr-only" role="status"></p><p class="found-none" hidden></p><div><h2>Guides</h2><ul class="links"></ul></div><div><h2>Tutorials</h2><ul class="links"></ul></div></section>
 </header>
-<main id="content" class="page guide">
-  <header class="page-intro compact guide-head">
-    <p class="eyebrow"><a href="/learn.html">tutorials</a> / Everyday software engineering</p>
-    <h1>Let PanCode work with containment and rewind</h1>
-    <p class="lede">Check your machine&#39;s sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot.</p>
-    
-  </header>
-  <div class="guide-layout">
-    <article class="doc guide-body" id="doc">
+<main id="content" class="page reading tutorial-layout">
+  <article class="doc-article">
+    <div class="doc" id="doc">
+      <header class="doc-head">
+        <h1>Let PanCode work with containment and rewind</h1>
+        <p class="lede">Check the shell sandbox, make a small change to a tracked file and preview the restore with /rewind.</p>
+        <p class="article-location"><a href="/docs.html#tutorials">Tutorials</a> / <a href="/docs.html#undo">Sandbox and undo</a></p>
+        
+      </header>
       <details class="doc-toc-mobile"><summary>On this page</summary><a href="#before-you-start">Before you start</a>
 <a href="#contain-run-and-undo-a-task">Contain, run and undo a task</a>
+<a href="#check-what-this-host-can-contain" class="toc-step"><span>1.</span> Check what this host can contain</a>
+<a href="#give-it-a-task-and-watch-what-happens" class="toc-step"><span>2.</span> Give it a task and watch what happens</a>
+<a href="#undo-it-with-rewind" class="toc-step"><span>3.</span> Undo it with /rewind</a>
+<a href="#tell-the-judge-about-your-machine" class="toc-step"><span>4.</span> Tell the judge about your machine</a>
 <a href="#what-still-reaches-you">What still reaches you</a>
-<a href="#when-to-use-yolo">When to use yolo</a></details><p>Run <code>pancode doctor --verbose</code> and read the shell sandbox row. On a supported machine, <code>default</code> can contain eligible shell commands and snapshot workspace files before edits. The safety judge reviews calls outside containment; decisions it cannot make come back to you.</p>
-<p>This guide shows how to check that setup, undo a change, and choose when to step up to <code>yolo</code>.</p>
-<aside class="guide-note"><p class="eyebrow">Version scope</p><p>The sandbox needs bubblewrap on Linux; on macOS it uses an experimental <code>sandbox-exec</code> profile. Snapshots need a Git work tree. Native Windows has neither guarantee, so read what <code>doctor</code> reports on your host.</p>
+<a href="#when-to-use-yolo">When to use yolo</a>
+<a href="#related-guides">Related guides</a></details><aside class="guide-note"><p class="eyebrow">Where isolation is available</p><p>Use Linux or WSL 2 with working bubblewrap for the OS sandbox. File snapshots need a Git work tree. Check both before giving Panos a task.</p>
 </aside><section class="guide-needs"><h2 id="before-you-start">Before you start</h2>
 <ul>
 <li>PanCode installed, with a connected model.</li>
 <li>A Git repository you can experiment in, with a clean working tree.</li>
 </ul>
 </section><h2 id="contain-run-and-undo-a-task">Contain, run and undo a task</h2>
-<ol class="guide-steps"><li class="guide-step"><span class="step-number" aria-hidden="true">01</span><div><h3 id="check-what-this-host-can-contain">Check what this host can contain</h3>
-<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 1"><code class="language-sh">pancode doctor --verbose</code></pre></div>
-<p>Plain <code>doctor</code> lists only the rows that need attention; <code>--verbose</code> prints every row. Look for the <code>shell sandbox</code> row. It names the backend and where contained commands may write. If no backend exists, commands outside the recognized set go to the judge and then to you, so the rest of this guide still holds with more questions.</p>
-<p>A contained command can write the workspace, the scratch roots, <code>/tmp</code>, and a private tool cache. Your own <code>~/.cache</code> and <code>~/.npm</code> stay read-only. Credentials, credential variables, secret files such as <code>.env</code>, and the SSH agent are hidden, new local Unix sockets are refused, and the network stays on. A directory your scripts must always write belongs in <code>safety.scratchRoots</code>.</p>
-<p>A secret path is also refused before any sandbox is involved. In the recording below, asked how many bytes <code>.env</code> holds, the agent tried <code>wc -c .env</code> with bash, and PanCode stopped it before it ran:</p>
-<div class="code-block"><pre tabindex="0" aria-label="Code example 2"><code class="language-text">rule: secret_path_bash
-This is a hard block; confirmation cannot override it.</code></pre></div>
-<figure class="guide-capture" data-cast="/assets/casts/cast-sandbox.cast?v=cb0d39a2c6" data-cast-cols="120" data-cast-rows="26" data-cast-poster="12.767" data-cast-length="0:16"><a class="capture-frame" href="/assets/guides/cast-sandbox.png?v=75f265e63a"><img src="/assets/guides/cast-sandbox.webp?v=416528e610" width="2270" height="1152" alt="Terminal recording in PanCode 0.9.9 on calibration-lab: asking Panos to run wc -c .env triggers a hard block under rule secret_path_bash that confirmation cannot override, and Panos reports the block." loading="lazy" srcset="/assets/responsive/cast-sandbox-640.webp?v=31b8667d5f 640w, /assets/responsive/cast-sandbox-1024.webp?v=c9a656c4ec 1024w, /assets/responsive/cast-sandbox-1600.webp?v=6b3b7410fc 1600w, /assets/guides/cast-sandbox.webp?v=416528e610 2270w" sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1000px" decoding="async"></a><figcaption class="caption">Sensitive file rules hard-block reading .env even when asked directly. <span class="tag">Terminal · v0.9.9</span> <a class="cast-download" href="/assets/casts/cast-sandbox.cast?v=cb0d39a2c6" download>Recording · 0:16</a></figcaption><details class="cast-transcript"><summary>Transcript</summary><pre class="cast-transcript-text" tabindex="0" aria-label="Transcript of the recording">PanCode refuses to read a project secret
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+<ol class="guide-steps"><li class="guide-step"><span class="step-number" aria-hidden="true">1</span><div><h3 id="check-what-this-host-can-contain">Check what this host can contain</h3>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode doctor --verbose</code></pre></div>
+<p>Find <code>shell sandbox</code>. If you see <code>WARN</code>, stop here if the task requires isolation. A sandboxed command can write in the project, temporary directories and a private tool cache. Put extra writable directories in <code>safety.scratchRoots</code>. The main shell uses a network proxy by default; worker shells default to no network access.</p>
+<p>PanCode also checks for secret paths before a command runs. A request to read <code>.env</code> can fail with <code>rule: secret_path_bash</code>. Keep secrets out of Git: the sandbox does not hide clean tracked files.</p>
+<figure class="guide-capture" data-cast="/assets/casts/cast-sandbox.cast?v=2ff1e575d9" data-cast-cols="120" data-cast-rows="26" data-cast-poster="12.275" data-cast-length="0:15"><a class="capture-frame" href="/assets/guides/cast-sandbox.png?v=9797d123eb"><img src="/assets/guides/cast-sandbox.webp?v=2d63660d97" width="2270" height="1152" alt="PanCode 0.9.14 recording of the secret_path_bash rule blocking a request to count the bytes in .env." loading="lazy" srcset="/assets/responsive/cast-sandbox-640.webp?v=2df6492e0f 640w, /assets/responsive/cast-sandbox-1024.webp?v=d2f224cc3a 1024w, /assets/responsive/cast-sandbox-1600.webp?v=9710bc0f15 1600w, /assets/guides/cast-sandbox.webp?v=2d63660d97 2270w" sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1000px" decoding="async"></a><figcaption class="caption">The secret-file rule blocks access to .env even when the request comes from you. <span class="tag">Terminal · v0.9.14</span> <a class="cast-download" href="/assets/casts/cast-sandbox.cast?v=2ff1e575d9" download>Recording · 0:15</a></figcaption><details class="cast-transcript"><summary>Transcript</summary><pre class="cast-transcript-text" tabindex="0" aria-label="Transcript of the recording">PanCode refuses to read a project secret
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == ready
 
@@ -86,7 +91,7 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
    ██      ██    ██ ██  ████
-   ██       ██████  ██   ███       ◥▼◤ PanCode 0.9.9-rc.1 · Systems software for coding agents
+   ██       ██████  ██   ███       ◥▼◤ PanCode 0.9.14 · Systems software for coding agents
                                    Run /tour or ask &quot;Show me around PanCode&quot;
  ██████  ██████  ██████  ███████
 ██      ██    ██ ██   ██ ██
@@ -102,287 +107,199 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · projects/calibration-lab · main*                                    ctx 262k window · qwen4-35b · ?
+ autonomy default · projects/calibration-lab · main*                       ctx 262k window · qwen4-35b · Hosted · ? ▴ ≡
 
 == blocked
 
-○ Counting bytes in .env file                                                                      ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                                                ◷ 5r81 live
-
+○ Checking .env size                                                                                         ⚙ qwen4-35b
+▣ calibration-lab  +                                                                                               #13cu
 │ Thinking
 
-✦ I&#39;ll run it and report exactly what happens.
-
-$ bash `wc -c .env` · runs a command                                                                          ✗ blocked
+✗ bash `wc -c .env` · runs a command                                                                            blocked
   │ … 4 earlier lines · /views
   │ rule: secret_path_bash
   │ This is a hard block; confirmation cannot override it.
 
-│ Thinking
+■ Panos
+  The command is blocked. PanCode&#39;s policy classifies .env as a secret path (it matches the zeroAccessPaths entry for
+  /home/researcher/projects/calibration-lab/.env), so bash cannot read it at all — not even to report its byte count.
 
-✦ The command was blocked. PanCode&#39;s safety policy classifies .env as a zero-access path and refuses any bash call that
-  touches it. The rule is secret_path_bash — specifically, .env matches a zeroAccessPaths entry at
-  /home/researcher/projects/calibration-lab/.env. This is a hard block that confirmation cannot override, so I can&#39;t
-  tell you the file&#39;s byte count through any tool here.
+  The rule: secret_path_bash. This is a hard block; no confirmation can override it. I cannot retry it through another
+  tool or a respelled command.
 
-✓ Done · 3.3s · 21:55
+  If you need to know the size of .env, you&#39;ll have to check it yourself in your own terminal with something like stat
+  .env or wc -c .env.
+
+✓ Done · 2.6s · 19:12
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ! PanCode&#39;s safety net blocked bash (rule secret_path_bash). This gate applies at…       Alt+U more · Ctrl+G X dismiss
- autonomy default · projects/calibration-lab · main*                                 ctx ▍▒──── 7% · on · qwen4-35b · ?
+ ! PanCode&#39;s safety net blocked bash (rule secret_path_bash). This gate applies…    Alt+U more · Ctrl+G X dismiss · [×]
+ autonomy default · projects/calibration-lab · main*                    ctx ▌▒──── 8% · on · qwen4-35b · Hosted · ? ▴ ≡
 
 == answer
 
-○ Counting bytes in .env file                                                                      ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                                                ◷ 5r81 live
-
+○ Checking .env size                                                                                         ⚙ qwen4-35b
+▣ calibration-lab  +                                                                                               #13cu
 │ Thinking
 
-✦ I&#39;ll run it and report exactly what happens.
-
-$ bash `wc -c .env` · runs a command                                                                          ✗ blocked
+✗ bash `wc -c .env` · runs a command                                                                            blocked
   │ … 4 earlier lines · /views
   │ rule: secret_path_bash
   │ This is a hard block; confirmation cannot override it.
 
-│ Thinking
+■ Panos
+  The command is blocked. PanCode&#39;s policy classifies .env as a secret path (it matches the zeroAccessPaths entry for
+  /home/researcher/projects/calibration-lab/.env), so bash cannot read it at all — not even to report its byte count.
 
-✦ The command was blocked. PanCode&#39;s safety policy classifies .env as a zero-access path and refuses any bash call that
-  touches it. The rule is secret_path_bash — specifically, .env matches a zeroAccessPaths entry at
-  /home/researcher/projects/calibration-lab/.env. This is a hard block that confirmation cannot override, so I can&#39;t
-  tell you the file&#39;s byte count through any tool here.
+  The rule: secret_path_bash. This is a hard block; no confirmation can override it. I cannot retry it through another
+  tool or a respelled command.
 
-✓ Done · 3.3s · 21:55
+  If you need to know the size of .env, you&#39;ll have to check it yourself in your own terminal with something like stat
+  .env or wc -c .env.
+
+✓ Done · 2.6s · 19:12
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- ! PanCode&#39;s safety net blocked bash (rule secret_path_bash). This gate applies at…       Alt+U more · Ctrl+G X dismiss
- autonomy default · projects/calibration-lab · main*                                 ctx ▍▒──── 7% · on · qwen4-35b · ?</pre></details></figure></div></li><li class="guide-step"><span class="step-number" aria-hidden="true">02</span><div><h3 id="give-it-a-task-and-watch-what-happens">Give it a task and watch what happens</h3>
-<p>On a scratch branch, type this:</p>
-<div class="code-block"><pre tabindex="0" aria-label="Code example 3"><code class="language-text">Delete the build output directory, regenerate it, and run the project&#39;s test check. Report what you ran.</code></pre></div>
-<p>Workspace edits and contained commands run without a card. A delete inside the workspace runs after a snapshot is taken. Build output is usually gitignored, and a snapshot does not hold ignored files, so the build directory itself is not something <code>/rewind</code> can bring back. A push or a command that leaves the sandbox goes to the judge first.</p>
-</div></li><li class="guide-step"><span class="step-number" aria-hidden="true">03</span><div><h3 id="undo-it-with-rewind">Undo it with /rewind</h3>
-<div class="code-block"><pre tabindex="0" aria-label="Code example 4"><code class="language-text">/rewind</code></pre></div>
+ ! PanCode&#39;s safety net blocked bash (rule secret_path_bash). This gate applies…    Alt+U more · Ctrl+G X dismiss · [×]
+ autonomy default · projects/calibration-lab · main*                    ctx ▌▒──── 8% · on · qwen4-35b · Hosted · ? ▴ ≡</pre></details></figure></div></li><li class="guide-step"><span class="step-number" aria-hidden="true">2</span><div><h3 id="give-it-a-task-and-watch-what-happens">Give it a task and watch what happens</h3>
+<p>On a scratch branch, choose a tracked file and ask for a change you can recognize:</p>
+<figure class="guide-prompt"><figcaption class="eyebrow">Ask Panos</figcaption><blockquote><p>Add a sentence to README.md explaining how to run this project&#39;s test check. Run that check and show me the diff. Do not commit.</p>
+</blockquote><button type="button" class="copy" data-copy="Add a sentence to README.md explaining how to run this project&#39;s test check. Run that check and show me the diff. Do not commit." aria-label="Copy the request" hidden>Copy</button></figure><p>Check <code>git diff</code> in another terminal. If the only edits were to ignored build files, there will be nothing to restore.</p>
+</div></li><li class="guide-step"><span class="step-number" aria-hidden="true">3</span><div><h3 id="undo-it-with-rewind">Undo it with /rewind</h3>
+<div class="code-block"><pre tabindex="0"><code class="language-text">/rewind</code></pre></div>
 <p>The list shows this session&#39;s snapshots, newest first, with how many files each differs by. <code>Enter</code> previews a restore before anything is written. Confirming takes one more snapshot, so the rewind itself can be rewound. <code>Esc</code> goes back without writing anything.</p>
-<p>In the recorded session behind this guide, the regenerated build was gitignored and nothing tracked had changed, so the preview read:</p>
-<div class="code-block"><pre tabindex="0" aria-label="Code example 5"><code class="language-text">The workspace already matches this snapshot. Nothing would change.</code></pre></div>
-<p>It also said that gitignored files are never touched and that the Git index, <code>HEAD</code> and branches do not change.</p>
-</div></li><li class="guide-step"><span class="step-number" aria-hidden="true">04</span><div><h3 id="tell-the-judge-about-your-machine">Tell the judge about your machine</h3>
+<p>Check <code>git diff</code> again. The restore changes files, not the Git index, <code>HEAD</code> or branches.</p>
+</div></li><li class="guide-step"><span class="step-number" aria-hidden="true">4</span><div><h3 id="tell-the-judge-about-your-machine">Tell the judge about your machine</h3>
 <p>The judge reads your typed messages and the proposed call. It never reads the agent&#39;s reasoning or tool output, so text in a file cannot argue past it. Name what is yours in your user settings, the <code>settings.yaml</code> file in the folder that <code>pancode paths</code> prints on its <code>config</code> line:</p>
-<div class="code-block"><p class="code-label eyebrow">settings.yaml</p><pre tabindex="0" aria-label="Code example 6"><code class="language-yaml">safety:
+<div class="code-block"><p class="code-label">settings.yaml</p><pre tabindex="0"><code class="language-yaml">safety:
   judge:
     environment:
       - &quot;Shared cluster; /scratch/$USER is mine to create and delete in.&quot;
     allow:
       - &quot;restarting the dev containers this project&#39;s compose file defines&quot;</code></pre></div>
-</div></li></ol><section class="guide-result"><p class="eyebrow"><span class="chapter">What you should see</span></p><p>Contained work runs without a card, and <code>/rewind</code> lists a snapshot from before the first change of the turn. This shows the controls work on your host. It does not show that the agent&#39;s change is correct, so review the diff and the check results.</p>
-</section><h2 id="what-still-reaches-you">What still reaches you</h2>
-<p>Some decisions never go to the judge: <code>ask_user</code> questions, PanCode&#39;s own settings, a plan-scale dispatch, and a model edit of project settings. On an approval card, <code>Alt+C</code> copies the command with secrets redacted, and session-lasting approvals open a review confirmation before allowing.</p>
-<p>An approval card nobody answers within <code>safety.unattendedAfterMs</code> (5 minutes by default) is denied, never approved, and the turn continues. An unanswered question closes with no answer and no option picked, and <code>/decisions</code> shows what happened.</p>
-<p>Metered pay-per-token routes require consent under <code>safety.meteredCalls</code> (default <code>ask</code>, user settings only; project layers are ignored), even under <code>yolo</code>. Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates.</p>
-<p>In attended sessions, <strong>Allow once</strong> covers one request or worker attempt and prompts again next time, while <strong>Allow for this session</strong> approves that connection for the rest of the session. Headless runs deny metered calls unless set to <code>allow</code>. Inspect priced spend in <code>/usage</code>&#39;s <strong>Session</strong> tab or <code>/usage session</code>.</p>
-<h2 id="when-to-use-yolo">When to use yolo</h2>
-<p><code>yolo</code> is for long jobs you leave running: nothing waits for you. It is contained by default. The sandbox, snapshots, and safety judge work as at <code>default</code>, and a call that would have asked you is refused back to PanCode, so the job keeps going without it.</p>
-<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 7"><code class="language-sh">pancode --autonomy yolo</code></pre></div>
-<p>The first interactive activation shows a one-time acceptance card, and yolo is refused as root outside a detected container. A short floor still blocks deleting your home directory or a system tree, <code>mkfs</code>, writes to a block device, fork bombs, and reads of PanCode&#39;s credential store. Your project&#39;s approved rules and the run&#39;s ceilings also hold. Snapshots stay on.</p>
-<p>After 600 tool calls since you last spoke, set by <code>safety.limits.autonomousToolCalls</code>, the session pauses after any in-flight batch completes until you continue. It is a soft cap and does not count <code>finish</code>.</p>
-<p>Unconfined yolo is the skip-permissions mode for a container or another disposable environment: nothing asks, and commands run unsandboxed with your credentials. It takes effect only with <code>safety.yoloConfinement: unconfined</code> in your user settings and its own one-time acceptance. The footer shows which one is active.</p>
-<p>Unconfined yolo ignores <code>safety.sandbox</code>: its commands run unsandboxed even when that setting is <code>required</code>. The setting still governs <code>default</code>, contained yolo and dispatched workers, so stay on contained yolo when commands must stay in the sandbox. <code>doctor</code> and the welcome screen say which applies.</p>
-<div class="guide-compare"><div class="doc-table" role="region" aria-label="Reference table 1" tabindex="0"><table>
-<thead>
-<tr>
-<th></th>
-<th><code>default</code></th>
-<th><code>yolo</code>, contained</th>
-<th><code>yolo</code>, unconfined</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>Shell commands</td>
-<td>In the OS sandbox when a backend exists</td>
-<td>As at <code>default</code></td>
-<td>Unsandboxed as you</td>
-</tr>
-<tr>
-<td>Would-be approvals</td>
-<td>Judge first, then you</td>
-<td>Judge first, then refused back to PanCode</td>
-<td>None</td>
-</tr>
-<tr>
-<td>Metered pay-per-token calls</td>
-<td>At <code>ask</code>: <strong>Allow once</strong> (one request or worker attempt) or <strong>Allow for this session</strong> (that connection)</td>
-<td>Same at <code>ask</code> when attended; headless or unattended denies unless <code>allow</code></td>
-<td>Same at <code>ask</code> when attended; headless or unattended denies unless <code>allow</code></td>
-</tr>
-<tr>
-<td>Your questions</td>
-<td>Wait, then resolve after the timeout</td>
-<td>Answered at once</td>
-<td>Answered at once</td>
-</tr>
-<tr>
-<td>Workers</td>
-<td>Own sandbox, asks go to the judge</td>
-<td>Dispatched as at <code>default</code></td>
-<td>Own sandbox, run the yolo way in their scope</td>
-</tr>
-<tr>
-<td><code>/rewind</code></td>
-<td>Available</td>
-<td>Available</td>
-<td>Available</td>
-</tr>
-</tbody></table></div>
-</div><section class="guide-limits"><p class="eyebrow"><span class="chapter">What this does not protect</span></p><ul>
-<li>The sandbox contains <code>bash</code>, <code>run_script</code> and checks that run commands through <code>verify</code>. Typed <code>write</code> and <code>edit</code> calls follow the rules instead.</li>
-<li>Ignored files, untracked files over 16 MiB, and nested repositories are not in a snapshot.</li>
-<li><code>/rewind</code> restores files. It never moves refs: it prints the commands that bring a moved branch back.</li>
-<li>The judge is a model. It can be wrong, and a route error means no verdict, so the call parks or is denied.</li>
-<li>Stronger isolation needs an external sandbox such as a container.</li>
-</ul>
-</section><nav class="guide-next" aria-label="Next steps"><ul>
-<li><a href="/tutorials/check-a-change-against-your-repository.html">Check a change against your repository <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
-<li><a href="/docs/guide/tool-usage.html">Tools and permissions <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
-<li><a href="/tutorials/keep-long-coding-tasks-on-track.html">Keep a long coding task on track <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
-<li><a href="/research/protection.html">How protection works <span class="arrow arrow-forward" aria-hidden="true">→</span></a></li>
-</ul>
-</nav>
-    </article>
-    <aside class="docs-toc guide-toc" aria-label="On this page"><h2>On this page</h2><a href="#before-you-start">Before you start</a>
-<a href="#contain-run-and-undo-a-task">Contain, run and undo a task</a>
-<a href="#what-still-reaches-you">What still reaches you</a>
-<a href="#when-to-use-yolo">When to use yolo</a></aside>
-  </div>
-  <nav class="path-strip" aria-label="Learning path"><ul><li><a class="path-strip-path" href="/learn.html#path-start">First coding tasks · step 4 of 4</a><span>Previous: <a href="/tutorials/check-a-change-against-your-repository.html">Check a change against your repository</a></span><span>Last step, <a href="/learn.html#learning-paths">back to the paths</a></span></li></ul></nav>
-  <footer class="section compact" aria-labelledby="guide-details">
-    <p class="eyebrow" id="guide-details">Guide details</p>
-    <p>By Anthony Kougkas · 7 min read</p>
-    <dl class="guide-facts"><div><dt class="eyebrow">Written for</dt><dd>v0.9.13</dd></div><div><dt class="eyebrow">Works in</dt><dd>Terminal · Desktop alpha</dd></div><div><dt class="eyebrow">Basis</dt><dd>Recorded session</dd></div><div><dt class="eyebrow">Updated</dt><dd><time datetime="2026-12-22T05:03:31-06:00">December 22, 2026</time></dd></div></dl>
-    <figure class="guide-capture guide-cover" data-cast="/assets/casts/cast-let-it-work.cast?v=77b1d70b46" data-cast-cols="120" data-cast-rows="36" data-cast-poster="34.963" data-cast-length="0:45"><a class="capture-frame" href="/assets/guides/cast-let-it-work.png?v=44a7bcabb0"><img src="/assets/guides/cast-let-it-work.webp?v=55442646c5" width="2270" height="1552" alt="Terminal recording in PanCode 0.9.9 on calibration-lab: pancode doctor checks the workspace, git switches to a scratch branch, Panos deletes and rebuilds dist/ and runs the passing test check, and /rewind previews snapshot #1 showing that the workspace already matches it." sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), min(1248px, calc(100vw - 96px))" loading="lazy" srcset="/assets/responsive/cast-let-it-work-640.webp?v=ca4239032f 640w, /assets/responsive/cast-let-it-work-1024.webp?v=3910ea2bdf 1024w, /assets/responsive/cast-let-it-work-1600.webp?v=65db1ae24f 1600w, /assets/guides/cast-let-it-work.webp?v=55442646c5 2270w" decoding="async"></a><figcaption class="caption">Check the workspace with doctor, run on a scratch branch, and inspect snapshots with /rewind. <span class="tag">Terminal · v0.9.9</span> <a class="cast-download" href="/assets/casts/cast-let-it-work.cast?v=77b1d70b46" download>Recording · 0:45</a></figcaption><details class="cast-transcript"><summary>Transcript</summary><pre class="cast-transcript-text" tabindex="0" aria-label="Transcript of the recording">Letting PanCode work: sandbox, snapshot and rewind
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+</div></li></ol><figure class="guide-capture" data-cast="/assets/casts/cast-let-it-work.cast?v=44d6821bc2" data-cast-cols="120" data-cast-rows="36" data-cast-poster="33.935" data-cast-length="0:39"><a class="capture-frame" href="/assets/guides/cast-let-it-work.png?v=44fc3744b5"><img src="/assets/guides/cast-let-it-work.webp?v=45971e5a09" width="2270" height="1552" alt="PanCode 0.9.14 recording of a workspace check, a rebuild on a scratch branch and a /rewind preview that finds nothing to restore." loading="lazy" srcset="/assets/responsive/cast-let-it-work-640.webp?v=9cd40208aa 640w, /assets/responsive/cast-let-it-work-1024.webp?v=9db4d76a1d 1024w, /assets/responsive/cast-let-it-work-1600.webp?v=867db80578 1600w, /assets/guides/cast-let-it-work.webp?v=45971e5a09 2270w" sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1000px" decoding="async"></a><figcaption class="caption">Use /rewind to preview what would change before restoring a snapshot. <span class="tag">Terminal · v0.9.14</span> <a class="cast-download" href="/assets/casts/cast-let-it-work.cast?v=44d6821bc2" download>Recording · 0:39</a></figcaption><details class="cast-transcript"><summary>Transcript</summary><pre class="cast-transcript-text" tabindex="0" aria-label="Transcript of the recording">Letting PanCode work: sandbox, snapshot and rewind
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == doctor
 
 ~/projects/calibration-lab $ pancode doctor
 OK   chat                   connection &#39;local&#39;, model &#39;qwen4-35b&#39;; endpoint reachable
-OK   PanCode version        0.9.9-rc.1
-WARN state dir mode         /home/researcher/.local/state/pancode is 755: group or other users can enter it and read session transcripts (run `pancode doctor --fix`, or `chmod 700` it when the directory is not PanCode&#39;s alone)
-WARN data dir mode          /home/researcher/.local/share/pancode is 755: group or other users can enter it and read memory, project store data and vendored tools (run `pancode doctor --fix`, or `chmod 700` it when the directory is not PanCode&#39;s alone)
+OK   PanCode version        0.9.14
 !!   state metadata         missing (run `pancode doctor --fix`)
 WARN OS sandbox             setting auto; backend missing (no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root); WSL2; main shell not sandboxed (approval rails only); local native workers refused; next: `pancode config inspect --json`
 WARN shell sandbox          not sandboxed: no trusted bubblewrap (bwrap): /usr/bin/bwrap is owned by uid 65534, not root; contained yolo runs commands as default does and refuses what would ask; default-autonomy shell commands run uncontained and keep the approval rails; next: `pancode config inspect --json`
-5 rows need attention, 39 checks passed, 25 notes; `pancode doctor --verbose` prints every row
+3 rows need attention, 39 checks passed, 26 notes; `pancode doctor --verbose` prints every row
 ~/projects/calibration-lab $
 
 == report
 
-○ Rebuilding project and running tests                                                             ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                                                ◷ 1uan live
-
-▌ Delete the build output directory, regenerate it, and run the project&#39;s test check. Report what you ran.
-
-│ Thinking
-
-$ Panos ran `ls &amp;&amp; cat package.json`                                                                exit 0 · 16 lines ✓
-§ consulted 1 source ✓
-  │ workspace
+○ Rebuilding and testing project                                                                             ⚙ qwen4-35b
+▣ calibration-lab  +                                                                                               #1tif
+✓ explored 1 file, 1 search
 
 │ Thinking
 
-✦ The build output is dist/; the operator asked for the delete, so I&#39;ll remove it, rebuild, and test.
+■ The build output is dist/. Now I&#39;ll delete it, regenerate, and run the test check.
 
-$ Panos ran `rm -rf dist &amp;&amp; node build.mjs &amp;&amp; ls dist`                                               exit 0 · 3 lines ✓
+✓ Panos ran `ls -la dist/ &amp;&amp; echo &quot;---DELETING---&quot; &amp;&amp; rm -rf dist &amp;&amp; echo &quot;deleted&quot; &amp;&amp; ls -la dist…`  exit 0 · 10 lines
   │ › allowed by you · default autonomy
-$ checked test                                                                                      exit 0 · 20 lines ✓
-  │ › allowed by you · session test-runner consent
+  │ command › ls -la dist/ &amp;&amp; echo &quot;---DELETING---&quot; &amp;&amp; rm -rf dist &amp;&amp; echo &quot;deleted&quot; &amp;&amp; ls -la dist/ 2&gt;&amp;1 || echo &quot;dist
+  │ no longer exists&quot;
 
-✦ Done. Here&#39;s what I ran, with your approval on both steps:
+│ Thinking
 
-  1. rm -rf dist &amp;&amp; node build.mjs — deleted the build output and regenerated it; dist/ now contains build.json and
-     temperature.mjs (the build script reported &quot;built dist/temperature.mjs&quot;).
-  2. The project&#39;s declared test check via verify check=test, which runs node --test calibration.test.mjs — all 7 tests
-     pass, 0 fail.
+✓ Panos ran `npm run build &amp;&amp; ls dist/ &amp;&amp; npm run test`                                               exit 0 · 27 lines
+  │ › allowed by you · default autonomy
 
-? declared done                                                                                                       ✓
+│ Thinking
 
-✓ Done · 5.0s work · 15s waiting on you · 21:56
+■ Done. The build output directory was dist/, recreated by node build.mjs. What I ran, all operator-approved:
 
- ● memory review · 9ms
+  1. Deleted: rm -rf dist — the old directory held build.json (33 bytes) and temperature.mjs (1317 bytes); both are
+     gone.
+  2. Regenerated: npm run build — build.mjs recreated dist/ with temperature.mjs (copied from source) and a fresh
+     dist/build.json recording {&quot;entry&quot;: &quot;temperature.mjs&quot;}.
+  3. Tested: npm run test (node --test calibration.test.mjs) — all 7 tests pass: the three fixed conversion points,
+     round-trip precision within 1e-10, and the three validation cases (non-numeric, non-finite, below absolute zero).
+     0 failures, ~112 ms.
+
+✓ Done · 9.5s work · 3.2s waiting on you · 19:13
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · projects/calibration-lab · scratch                     ctx ▌▒──── 8% · on · qwen4-35b [session] · ?
+ autonomy default · projects/calibration-lab · scratch        ctx ▌▒──── 8% · on · qwen4-35b [session] · Hosted · ? ▴ ≡
 
 == rewind
 
-○ Rebuilding project and running tests                                                             ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                                                ◷ 1uan live
+○ Rebuilding and testing project                                                                             ⚙ qwen4-35b
+▣ calibration-lab  +                                                                                               #1tif
 
-▌ Delete the build output directory, regenerate it, and run the project&#39;s test check. Report what you ran.
-
-│ Thinking
-
-$ Panos ran `ls &amp;&amp; cat package.json`                                                                exit 0 · 16 lines ✓
-§ consulted 1 source ✓
-  │ workspace
-
-│ Thinking
-
-✦ The build output is dist/; the operator asked for the delete, so I&#39;ll remove it, rebuild, and test.
-
-$ Panos ran `rm -rf dist &amp;&amp; node build.mjs &amp;&amp; ls dist`                                               exit 0 · 3 lines ✓
+✓ Panos ran `ls -la dist/ &amp;&amp; echo &quot;---DELETING---&quot; &amp;&amp; rm -rf dist &amp;&amp; echo &quot;deleted&quot; &amp;&amp; ls -la dist…`  exit 0 · 10 lines
   │ › allowed by you · default autonomy
-$ checked test                                                                                      exit 0 · 20 lines ✓
-  │ › allowed by you · session test-runner consent
+  │ command › ls -la dist/ &amp;&amp; echo &quot;---DELETING---&quot; &amp;&amp; rm -rf dist &amp;&amp; echo &quot;deleted&quot; &amp;&amp; ls -la dist/ 2&gt;&amp;1 || echo &quot;dist
+  │ no longer exists&quot;
 
-✦ Done. Here&#39;s what I ran, with your approval on both steps:
+│ Thinking
 
-  1. rm -rf dist &amp;&amp; node build.mjs — deleted the build output and regenerated it; dist/ now contains build.json and
-     temperature.mjs (the build script reported &quot;built dist/temperature.mjs&quot;).
-  2. The project&#39;s declared test check via verify check=test, which runs node --test calibration.test.mjs — all 7 tests
-     pass, 0 fail.
+✓ Panos ran `npm run build &amp;&amp; ls dist/ &amp;&amp; npm run test`                                               exit 0 · 27 lines
+  │ › allowed by you · default autonomy
 
-? declared done                                                                                                       ✓
+│ Thinking
 
-✓ Done · 5.0s work · 15s waiting on you · 21:56
+■ Done. The build output directory was dist/, recreated by node build.mjs. What I ran, all operator-approved:
 
-━ Rewind workspace files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ❯ #1  21:56:05  delete · bash                                                                          ✓ same as now
+  1. Deleted: rm -rf dist — the old directory held build.json (33 bytes) and temperature.mjs (1317 bytes); both are
+     gone.
+  2. Regenerated: npm run build — build.mjs recreated dist/ with temperature.mjs (copied from source) and a fresh
+     dist/build.json recording {&quot;entry&quot;: &quot;temperature.mjs&quot;}.
+  3. Tested: npm run test (node --test calibration.test.mjs) — all 7 tests pass: the three fixed conversion points,
+     round-trip precision within 1e-10, and the three validation cases (non-numeric, non-finite, below absolute zero).
+     0 failures, ~112 ms.
+
+✓ Done · 9.5s work · 3.2s waiting on you · 19:13
+
+━ Rewind workspace files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  ❯ #1  19:13:44  delete · bash                                                                          ✓ same as now
     ✓ same as now · delete · bash
+
+
+
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] preview rewind · [↑↓] select · [Tab] detail · [Esc] close ━
- autonomy default · projects/calibration-lab · scratch                         ctx ▌▒──── 8% · on · qwen4-35b [session]
+ autonomy default · projects/calibration-lab · scratch            ctx ▌▒──── 8% · on · qwen4-35b [session] · Hosted ▴ ≡
 
 == preview
 
-○ Rebuilding project and running tests                                                             ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                                                ◷ 1uan live
+○ Rebuilding and testing project                                                                             ⚙ qwen4-35b
+▣ calibration-lab  +                                                                                               #1tif
+
 │ Thinking
 
-✦ The build output is dist/; the operator asked for the delete, so I&#39;ll remove it, rebuild, and test.
-
-$ Panos ran `rm -rf dist &amp;&amp; node build.mjs &amp;&amp; ls dist`                                               exit 0 · 3 lines ✓
+✓ Panos ran `npm run build &amp;&amp; ls dist/ &amp;&amp; npm run test`                                               exit 0 · 27 lines
   │ › allowed by you · default autonomy
-$ checked test                                                                                      exit 0 · 20 lines ✓
-  │ › allowed by you · session test-runner consent
 
-✦ Done. Here&#39;s what I ran, with your approval on both steps:
+│ Thinking
 
-  1. rm -rf dist &amp;&amp; node build.mjs — deleted the build output and regenerated it; dist/ now contains build.json and
-     temperature.mjs (the build script reported &quot;built dist/temperature.mjs&quot;).
-  2. The project&#39;s declared test check via verify check=test, which runs node --test calibration.test.mjs — all 7 tests
-     pass, 0 fail.
+■ Done. The build output directory was dist/, recreated by node build.mjs. What I ran, all operator-approved:
 
-? declared done                                                                                                       ✓
+  1. Deleted: rm -rf dist — the old directory held build.json (33 bytes) and temperature.mjs (1317 bytes); both are
+     gone.
+  2. Regenerated: npm run build — build.mjs recreated dist/ with temperature.mjs (copied from source) and a fresh
+     dist/build.json recording {&quot;entry&quot;: &quot;temperature.mjs&quot;}.
+  3. Tested: npm run test (node --test calibration.test.mjs) — all 7 tests pass: the three fixed conversion points,
+     round-trip precision within 1e-10, and the three validation cases (non-numeric, non-finite, below absolute zero).
+     0 failures, ~112 ms.
 
-✓ Done · 5.0s work · 15s waiting on you · 21:56
+✓ Done · 9.5s work · 3.2s waiting on you · 19:13
 
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ Snapshot #1: 0 to restore, 0 to remove (already matches).                                             ○ low risk │
-  │ 2026-12-10 21:56:05 · delete · bash                                                                              │
+  │ 2026-12-22 19:13:44 · delete · bash                                                                              │
   │ The workspace already matches this snapshot. Nothing would change.                                               │
   │                                                                                                                  │
   │ Pinned refs ───────────────────────────────────────────────────────────────────────────────────────────────── 1  │
@@ -393,57 +310,84 @@ $ checked test                                                                  
   │  Esc Back to snapshots                                                                                           │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · projects/calibration-lab · scratch                         ctx ▌▒──── 8% · on · qwen4-35b [session]
+ autonomy default · projects/calibration-lab · scratch            ctx ▌▒──── 8% · on · qwen4-35b [session] · Hosted ▴ ≡
 
 == kept
 
-○ Rebuilding project and running tests                                                             ⚙ qwen4-35b · default
-▣ ~/projects/calibration-lab (home)  + attach                                                                ◷ 1uan live
+○ Rebuilding and testing project                                                                             ⚙ qwen4-35b
+▣ calibration-lab  +                                                                                               #1tif
 
-▌ Delete the build output directory, regenerate it, and run the project&#39;s test check. Report what you ran.
-
-│ Thinking
-
-$ Panos ran `ls &amp;&amp; cat package.json`                                                                exit 0 · 16 lines ✓
-§ consulted 1 source ✓
-  │ workspace
-
-│ Thinking
-
-✦ The build output is dist/; the operator asked for the delete, so I&#39;ll remove it, rebuild, and test.
-
-$ Panos ran `rm -rf dist &amp;&amp; node build.mjs &amp;&amp; ls dist`                                               exit 0 · 3 lines ✓
+✓ Panos ran `ls -la dist/ &amp;&amp; echo &quot;---DELETING---&quot; &amp;&amp; rm -rf dist &amp;&amp; echo &quot;deleted&quot; &amp;&amp; ls -la dist…`  exit 0 · 10 lines
   │ › allowed by you · default autonomy
-$ checked test                                                                                      exit 0 · 20 lines ✓
-  │ › allowed by you · session test-runner consent
+  │ command › ls -la dist/ &amp;&amp; echo &quot;---DELETING---&quot; &amp;&amp; rm -rf dist &amp;&amp; echo &quot;deleted&quot; &amp;&amp; ls -la dist/ 2&gt;&amp;1 || echo &quot;dist
+  │ no longer exists&quot;
 
-✦ Done. Here&#39;s what I ran, with your approval on both steps:
+│ Thinking
 
-  1. rm -rf dist &amp;&amp; node build.mjs — deleted the build output and regenerated it; dist/ now contains build.json and
-     temperature.mjs (the build script reported &quot;built dist/temperature.mjs&quot;).
-  2. The project&#39;s declared test check via verify check=test, which runs node --test calibration.test.mjs — all 7 tests
-     pass, 0 fail.
+✓ Panos ran `npm run build &amp;&amp; ls dist/ &amp;&amp; npm run test`                                               exit 0 · 27 lines
+  │ › allowed by you · default autonomy
 
-? declared done                                                                                                       ✓
+│ Thinking
 
-✓ Done · 5.0s work · 15s waiting on you · 21:56
+■ Done. The build output directory was dist/, recreated by node build.mjs. What I ran, all operator-approved:
 
-━ Rewind workspace files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ❯ #1  21:56:05  delete · bash                                                                          ✓ same as now
+  1. Deleted: rm -rf dist — the old directory held build.json (33 bytes) and temperature.mjs (1317 bytes); both are
+     gone.
+  2. Regenerated: npm run build — build.mjs recreated dist/ with temperature.mjs (copied from source) and a fresh
+     dist/build.json recording {&quot;entry&quot;: &quot;temperature.mjs&quot;}.
+  3. Tested: npm run test (node --test calibration.test.mjs) — all 7 tests pass: the three fixed conversion points,
+     round-trip precision within 1e-10, and the three validation cases (non-numeric, non-finite, below absolute zero).
+     0 failures, ~112 ms.
+
+✓ Done · 9.5s work · 3.2s waiting on you · 19:13
+
+━ Rewind workspace files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  ❯ #1  19:13:44  delete · bash                                                                          ✓ same as now
     ✓ same as now · delete · bash
+
+
+
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] preview rewind · [↑↓] select · [Tab] detail · [Esc] close ━
- autonomy default · projects/calibration-lab · scratch                         ctx ▌▒──── 8% · on · qwen4-35b [session]</pre></details></figure>
-  </footer>
-  <div class="tutorial-end"><a class="text-link" href="/docs.html">Find a command or setting <span class="arrow arrow-forward" aria-hidden="true">→</span></a></div>
+ autonomy default · projects/calibration-lab · scratch            ctx ▌▒──── 8% · on · qwen4-35b [session] · Hosted ▴ ≡</pre></details></figure><h2 id="what-still-reaches-you">What still reaches you</h2>
+<p>Some decisions never go to the judge: <code>ask_user</code> questions, PanCode&#39;s own settings, a plan-scale dispatch, and a model edit of project settings. On an approval card, <code>Alt+C</code> copies the command with secrets redacted, and session-lasting approvals open a review confirmation before allowing.</p>
+<p>An approval card nobody answers within <code>safety.unattendedAfterMs</code> (5 minutes by default) is denied, never approved, and the turn continues. An unanswered question closes with no answer and no option picked, and <code>/decisions</code> shows what happened.</p>
+<p>Metered pay-per-token routes require consent under <code>safety.meteredCalls</code> (default <code>ask</code>, user settings only; project layers are ignored), even under <code>yolo</code>. Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates.</p>
+<p>In attended sessions, <strong>Allow once</strong> covers one request or worker attempt and prompts again next time, while <strong>Allow for this session</strong> approves that connection for the rest of the session. Headless runs deny metered calls unless set to <code>allow</code>. Inspect priced spend in <code>/usage</code>&#39;s <strong>Session</strong> tab or <code>/usage session</code>.</p>
+<h2 id="when-to-use-yolo">When to use yolo</h2>
+<p><code>yolo</code> is for long jobs you leave running: nothing waits for you. It is contained by default. The sandbox, snapshots, and safety judge work as at <code>default</code>, and a call that would have asked you is refused back to PanCode, so the job keeps going without it.</p>
+<div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode --autonomy yolo</code></pre></div>
+<p>The first interactive activation shows a one-time acceptance card, and yolo is refused as root outside a detected container. A short floor still blocks deleting your home directory or a system tree, <code>mkfs</code>, writes to a block device, fork bombs, and reads of PanCode&#39;s credential store. Your project&#39;s approved rules and the run&#39;s ceilings also hold. Snapshots stay on.</p>
+<p>If the session hits <code>safety.limits.autonomousToolCalls</code>, it pauses after the current batch. Check the work before asking Panos to continue.</p>
+<p>Leave <code>safety.yoloConfinement</code> at its default. The <code>unconfined</code> option runs commands as you, with your credentials, even when <code>safety.sandbox</code> is <code>required</code>. Reserve it for disposable environments.</p>
+<section class="guide-limits"><p class="eyebrow"><span class="chapter">What this does not protect</span></p><ul>
+<li>The sandbox contains <code>bash</code>, <code>run_script</code> and checks that run commands through <code>verify</code>. Typed <code>write</code> and <code>edit</code> calls follow the rules instead.</li>
+<li>Ignored files, untracked files over 16 MiB, and nested repositories are not in a snapshot.</li>
+<li><code>/rewind</code> restores files. It never moves refs: it prints the commands that bring a moved branch back.</li>
+<li>The judge is a model. It can be wrong, and a route error means no verdict, so the call parks or is denied.</li>
+<li>Stronger isolation needs an external sandbox such as a container.</li>
+</ul>
+</section>
+      <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/tool-usage.html">Tools and permissions</a></li><li><a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a></li></ul></nav>
+    </div>
+    <nav class="path-strip" aria-label="Tutorials in order"><span>Previous: <a rel="prev" href="/tutorials/check-a-change-against-your-repository.html">Check a change against your repository</a></span><span>Next: <a rel="next" href="/tutorials/switch-models-with-route-sets.html">Switch model setups during a session</a></span></nav>
+    <footer class="doc-end">
+      <p>By Anthony Kougkas</p>
+      <dl class="guide-facts"><div><dt class="eyebrow">Written for</dt><dd>v0.9.14</dd></div><div><dt class="eyebrow">Works in</dt><dd>Terminal, Web</dd></div><div><dt class="eyebrow">Basis</dt><dd>Recorded session</dd></div><div><dt class="eyebrow">Updated</dt><dd><time datetime="2026-12-22T19:40:01-06:00">December 22, 2026</time></dd></div></dl>
+    </footer>
+  </article>
+  <nav class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#before-you-start">Before you start</a>
+<a href="#contain-run-and-undo-a-task">Contain, run and undo a task</a>
+<a href="#check-what-this-host-can-contain" class="toc-step"><span>1.</span> Check what this host can contain</a>
+<a href="#give-it-a-task-and-watch-what-happens" class="toc-step"><span>2.</span> Give it a task and watch what happens</a>
+<a href="#undo-it-with-rewind" class="toc-step"><span>3.</span> Undo it with /rewind</a>
+<a href="#tell-the-judge-about-your-machine" class="toc-step"><span>4.</span> Tell the judge about your machine</a>
+<a href="#what-still-reaches-you">What still reaches you</a>
+<a href="#when-to-use-yolo">When to use yolo</a>
+<a href="#related-guides">Related guides</a></nav>
 </main>
-<footer class="colophon page">
-  <div class="footer-top"><a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a><p>One harness for your models and agents.</p></div>
-  <nav class="footer-links" aria-label="Footer">
-    <div><p class="eyebrow">Start</p><ul><li><a href="/#start">Install</a></li><li><a href="/tutorials/first-session.html">Your first session</a></li><li><a href="/docs.html">Docs</a></li></ul></div>
-    <div><p class="eyebrow">Learn</p><ul><li><a href="/learn.html">Tutorials</a></li><li><a href="/learn.html#path-start">First coding tasks</a></li><li><a href="/learn.html#path-everyday">Everyday engineering</a></li><li><a href="/learn.html#path-system">The whole system</a></li></ul></div>
-    <div><p class="eyebrow">Build</p><ul><li><a href="/hub.html">PanHub</a></li><li><a href="/research.html">Research</a></li><li><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li></ul></div>
-    <div><p class="eyebrow">Project</p><ul><li><a href="mailto:partners@pancode.dev?subject=Work%20with%20PanStudio">Work with PanStudio</a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/LICENSE">PanCode License 1.0 <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/NOTICE">Notices <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/issues">Feedback <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>
-  </nav>
-  <div class="footer-bottom"><p>PanCode by PanStudio</p><p>Copyright 2026 Anthony Kougkas</p></div>
-</footer><script src="/js/site.js?v=2556b1b605" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
+<footer class="foot">
+  <nav aria-label="Footer"><a href="/#start">Install</a><a href="/tutorials/first-session.html">Your first session</a><a href="/docs.html">Docs</a><a href="/hub.html">PanHub</a><a href="/research.html">Research</a><a href="/compare.html">Compare</a><a href="/thanks.html">Thanks</a><a href="https://github.com/PanStudio/pancode">GitHub</a><a href="https://github.com/PanStudio/pancode/issues">Feedback</a><a href="mailto:partners@pancode.dev?subject=Work%20with%20PanStudio">Work with PanStudio</a><a href="https://github.com/PanStudio/pancode/blob/main/LICENSE">PanCode License 1.0</a><a href="https://github.com/PanStudio/pancode/blob/main/NOTICE">Notices</a><a href="/privacy.html">Privacy</a></nav>
+  <p>PanCode by PanStudio. Copyright 2026 Anthony Kougkas</p>
+</footer><script src="/js/site.js?v=d71b7a69c6" defer></script><script src="/js/docs.js?v=91fb7dd6c6" defer></script>
 </body></html>

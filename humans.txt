@@ -5,7 +5,7 @@ Site: https://akougkas.io/
 GitHub: https://github.com/akougkas
 
 /* THANKS */
-The authors of the Pi agent framework, Schibsted Grotesk, Instrument Sans, IBM Plex Mono and marked.
+The authors of the Pi agent framework, Big Shoulders, Commissioner, IBM Plex Mono and marked.
 
 /* SITE */
 Publisher: PanStudio
