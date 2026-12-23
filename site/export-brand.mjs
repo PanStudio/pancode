@@ -24,7 +24,7 @@ await mkdir(join(out, "css"), { recursive: true });
 await mkdir(join(out, "assets/brand"), { recursive: true });
 await mkdir(join(out, "assets/fonts"), { recursive: true });
 await writeFile(join(out, marker), `${site}\n`);
-await writeFile(join(out, "css/pancode.css"), await tokenCSS());
+await writeFile(join(out, "css/pancode.css"), await tokenCSS((await designSystem()).type));
 await cp(join(site, "design-system.json"), join(out, "design-system.json"));
 for (const name of [
 	"pancode-mark.png",
