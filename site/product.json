@@ -20,11 +20,6 @@
 			"description": "Stand on Claude Code, Codex, Antigravity and your models. See what PanCode adds: its own window, scoped routes, declared checks, sandbox and goal threads.",
 			"preview": "tui-interop"
 		},
-		"/learn.html": {
-			"title": "PanCode tutorials: from first coding tasks to the whole system",
-			"description": "Follow tutorials from a first checked fix to multi-agent fleets on remote hosts and spreadsheet-to-report analysis in Knowledge work.",
-			"preview": "docs"
-		},
 		"/research.html": {
 			"title": "PanCode Open Research: architecture and planned studies",
 			"description": "Explore PanCode's five harness subsystems, build new ideas on the source skeleton, and follow the four studies planned on it.",
