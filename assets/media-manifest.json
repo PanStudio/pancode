@@ -81,8 +81,8 @@
 		{
 			"id": "tui-boot-png",
 			"source": "assets/screenshots/tui-boot.png",
-			"sha256": "d41b4a2ea1689b84de61b66e0ed35c9f6d8f5b0b59cb4e2fd2b0cbf7c59f576b",
-			"provenance": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
+			"sha256": "fb1bd88ef469bfa6ff7f5b74eee7f612cde6af58e222e4542783738f0f8f0497",
+			"provenance": "PanCode 0.9.14 (commit bcdf23d) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
 			"dimensions": {
 				"width": 2040,
 				"height": 1260
@@ -97,13 +97,13 @@
 			"copies": [
 				"site/assets/tui-boot.png"
 			],
-			"capturedVersion": "0.9.9-rc.1"
+			"capturedVersion": "0.9.14"
 		},
 		{
 			"id": "tui-boot-webp",
 			"source": "assets/screenshots/tui-boot.webp",
-			"sha256": "982dbe57d8c7f06d47a1487c8e031a1afbb2bbd98e9484e0709dae76a09aa95f",
-			"provenance": "PanCode 0.9.9-rc.1 installed on PATH, captured inside Linux PanTerm under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanTerm window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
+			"sha256": "b3e6e5f5f9dfed6037f967cec456c18c66d080f11c3d1f82dd2ea49e8e0d1f6a",
+			"provenance": "PanCode 0.9.14 (commit bcdf23d) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step.",
 			"dimensions": {
 				"width": 2040,
 				"height": 1260
@@ -118,7 +118,7 @@
 			"copies": [
 				"site/assets/tui-boot.webp"
 			],
-			"capturedVersion": "0.9.9-rc.1"
+			"capturedVersion": "0.9.14"
 		},
 		{
 			"id": "gui-pancode-mark",
@@ -236,18 +236,18 @@
 			"id": "social-link-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-card.png",
-			"sourceSha256": "dc9892580aa8a5e796c3480867c2439335af703858554294592f2cce58fa2b6d",
-			"sha256": "8ac9a2519289206113da83d5e2ad2102e1b247fc6eaa0b468f1200352dd5002f",
+			"sourceSha256": "94a3216aa64476bd9434c26a38af47c6352a405390bd823f3bb95dbbffa51781",
+			"sha256": "7b8fe8b2a3afc62e3193a60bcd89fea827ee6c18c319db8241d4e306050462fd",
 			"sources": [
 				"site/cards/link.html",
+				"site/cards/catalog.mjs",
+				"site/cards/landing-dark.webp",
+				"site/render-cards.mjs",
 				"site/css/cards.css",
 				"site/css/brand.css",
-				"site/assets/fonts/instrument-sans.woff2",
-				"site/assets/fonts/plex-400.woff2",
-				"site/assets/fonts/plex-500.woff2",
+				"site/assets/fonts/big-shoulders.woff2",
 				"assets/brand/pancode-mark.svg",
-				"assets/brand/pancode-display.svg",
-				"site/assets/fonts/schibsted-grotesk.woff2"
+				"assets/brand/pancode-wordmark.svg"
 			],
 			"dimensions": {
 				"width": 1200,
@@ -260,25 +260,25 @@
 				"linkedin",
 				"release"
 			],
-			"altTextSeed": "PanCode: every model, every agent, one session. Switch models mid-task and hand jobs to Claude Code or Codex, in the terminal, in CI and in ACP editors.",
+			"altTextSeed": "PanCode: Tell Panos what you need and keep the team when the models change",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-link-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-card-light.png",
-			"sourceSha256": "b80dcef40c5a2a3b8a7dd514620fb88cb0da601be6f657fc07e445d515dcd12a",
-			"sha256": "de4e35f027d2c0aa6bbf898bc5838f889dba94eafec944e107f29b15bb88a1eb",
+			"sourceSha256": "588b01691cb520b78102836ad3e795e477abb5bf064a726a5d1f0b2c6dfb5aa9",
+			"sha256": "8686c5590ceaeeee4508d10eda5601e5aa169f9a0101975646836d366766d195",
 			"sources": [
 				"site/cards/link-light.html",
+				"site/cards/catalog.mjs",
+				"site/cards/landing-light.webp",
+				"site/render-cards.mjs",
 				"site/css/cards.css",
 				"site/css/brand.css",
-				"site/assets/fonts/instrument-sans.woff2",
-				"site/assets/fonts/plex-400.woff2",
-				"site/assets/fonts/plex-500.woff2",
+				"site/assets/fonts/big-shoulders.woff2",
 				"assets/brand/pancode-mark-light.svg",
-				"assets/brand/pancode-display-light.svg",
-				"site/assets/fonts/schibsted-grotesk.woff2"
+				"assets/brand/pancode-wordmark-light.svg"
 			],
 			"dimensions": {
 				"width": 1200,
@@ -291,25 +291,25 @@
 				"linkedin",
 				"release"
 			],
-			"altTextSeed": "PanCode: every model, every agent, one session. Switch models mid-task and hand jobs to Claude Code or Codex, in the terminal, in CI and in ACP editors.",
+			"altTextSeed": "PanCode: Tell Panos what you need and keep the team when the models change",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-square-dark",
 			"template": "site/cards/square.html",
 			"output": "site/assets/social-square.png",
-			"sourceSha256": "f649fb258b86ba66e36f65da7103be53a5cc1f2a6a44a0849a7b7bb864a9b79c",
-			"sha256": "efe9d4c0f448cd0e8c0b6d5a7b180f66e1a9a9660845381125351529cfaea2f3",
+			"sourceSha256": "a51eaa238320e8c7557199eefed949e56b406d8701d5002acafbacbaeb159e5f",
+			"sha256": "ed9a60152f50f22d2acb9ce2f47bcf2ca826f2fabfddff1f782ddd34bbbe6511",
 			"sources": [
 				"site/cards/square.html",
+				"site/cards/catalog.mjs",
+				"site/cards/square-dark.webp",
+				"site/render-cards.mjs",
 				"site/css/cards.css",
 				"site/css/brand.css",
-				"site/assets/fonts/instrument-sans.woff2",
-				"site/assets/fonts/plex-400.woff2",
-				"site/assets/fonts/plex-500.woff2",
+				"site/assets/fonts/big-shoulders.woff2",
 				"assets/brand/pancode-mark.svg",
-				"assets/brand/pancode-display.svg",
-				"site/assets/fonts/schibsted-grotesk.woff2"
+				"assets/brand/pancode-wordmark.svg"
 			],
 			"dimensions": {
 				"width": 1080,
@@ -322,25 +322,25 @@
 				"instagram",
 				"release"
 			],
-			"altTextSeed": "PanCode: every model, every agent, one session. Switch models mid-task and hand jobs to Claude Code or Codex, in the terminal, in CI and in ACP editors.",
+			"altTextSeed": "PanCode: Tell Panos what you need and keep the team when the models change",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-square-light",
 			"template": "site/cards/square-light.html",
 			"output": "site/assets/social-square-light.png",
-			"sourceSha256": "97a350d4cda64779e3c2a0433c9e1b9583f6b46f33c78d1fa9abac0ec25da17e",
-			"sha256": "528e5ca740744996b227ba401e90272d8b1a4f7a9320f82da190524e43873fed",
+			"sourceSha256": "6108c60d0abd2e7ea7188016e639f026abfe29bf9be0bb2ae06f3815fffc7590",
+			"sha256": "f8087fcda0d316512dda20df56181f167d5b4b81376cded1cfc7455b9a09d9a2",
 			"sources": [
 				"site/cards/square-light.html",
+				"site/cards/catalog.mjs",
+				"site/cards/square-light.webp",
+				"site/render-cards.mjs",
 				"site/css/cards.css",
 				"site/css/brand.css",
-				"site/assets/fonts/instrument-sans.woff2",
-				"site/assets/fonts/plex-400.woff2",
-				"site/assets/fonts/plex-500.woff2",
+				"site/assets/fonts/big-shoulders.woff2",
 				"assets/brand/pancode-mark-light.svg",
-				"assets/brand/pancode-display-light.svg",
-				"site/assets/fonts/schibsted-grotesk.woff2"
+				"assets/brand/pancode-wordmark-light.svg"
 			],
 			"dimensions": {
 				"width": 1080,
@@ -353,7 +353,193 @@
 				"instagram",
 				"release"
 			],
-			"altTextSeed": "PanCode: every model, every agent, one session. Switch models mid-task and hand jobs to Claude Code or Codex, in the terminal, in CI and in ACP editors.",
+			"altTextSeed": "PanCode: Tell Panos what you need and keep the team when the models change",
+			"representation": "illustrative"
+		},
+		{
+			"id": "social-docs-dark",
+			"template": "site/cards/link.html",
+			"output": "site/assets/social-docs.png",
+			"sourceSha256": "a754db5bbd7355c5546ddbb76d61e9dd47d705fa411c06eb68caa996c53d5763",
+			"sha256": "0aef64868616a4f558f2faf9c5195dd491ca98c6d00f48f946cf7e88f829e524",
+			"sources": [
+				"site/cards/link.html",
+				"site/cards/catalog.mjs",
+				"site/cards/docs-dark.webp",
+				"site/render-cards.mjs",
+				"site/css/cards.css",
+				"site/css/brand.css",
+				"site/assets/fonts/big-shoulders.woff2",
+				"assets/brand/pancode-mark.svg",
+				"assets/brand/pancode-wordmark.svg"
+			],
+			"dimensions": {
+				"width": 1200,
+				"height": 630
+			},
+			"role": "Dark landscape social preview for docs",
+			"channels": [
+				"open-graph",
+				"x",
+				"linkedin",
+				"release"
+			],
+			"altTextSeed": "PanCode: Guides and tutorials",
+			"representation": "illustrative"
+		},
+		{
+			"id": "social-research-dark",
+			"template": "site/cards/link.html",
+			"output": "site/assets/social-research.png",
+			"sourceSha256": "adeb4c0a091ee128c414ad5722982e490d9f5b4ba3b84b503217ef11b1519877",
+			"sha256": "fc2d2dd3c37368f6def7b7023dae96c325cacba29954b425538b576388c43e51",
+			"sources": [
+				"site/cards/link.html",
+				"site/cards/catalog.mjs",
+				"site/cards/research-dark.webp",
+				"site/render-cards.mjs",
+				"site/css/cards.css",
+				"site/css/brand.css",
+				"site/assets/fonts/big-shoulders.woff2",
+				"assets/brand/pancode-mark.svg",
+				"assets/brand/pancode-wordmark.svg"
+			],
+			"dimensions": {
+				"width": 1200,
+				"height": 630
+			},
+			"role": "Dark landscape social preview for research",
+			"channels": [
+				"open-graph",
+				"x",
+				"linkedin",
+				"release"
+			],
+			"altTextSeed": "PanCode: Research on how PanCode runs agents",
+			"representation": "illustrative"
+		},
+		{
+			"id": "social-hub-dark",
+			"template": "site/cards/link.html",
+			"output": "site/assets/social-hub.png",
+			"sourceSha256": "149981839af151b356799fd6e8a8c18fb204f23ca1478db565123dc4774c851c",
+			"sha256": "dea795f37473fe6121c7e0b89626282114d1283a9d5c3b7aa207f40a45cf7640",
+			"sources": [
+				"site/cards/link.html",
+				"site/cards/catalog.mjs",
+				"site/cards/hub-dark.webp",
+				"site/render-cards.mjs",
+				"site/css/cards.css",
+				"site/css/brand.css",
+				"site/assets/fonts/big-shoulders.woff2",
+				"assets/brand/pancode-mark.svg",
+				"assets/brand/pancode-wordmark.svg"
+			],
+			"dimensions": {
+				"width": 1200,
+				"height": 630
+			},
+			"role": "Dark landscape social preview for hub",
+			"channels": [
+				"open-graph",
+				"x",
+				"linkedin",
+				"release"
+			],
+			"altTextSeed": "PanCode: PanHub skills, plugins and extensions",
+			"representation": "illustrative"
+		},
+		{
+			"id": "social-docs-light",
+			"template": "site/cards/link-light.html",
+			"output": "site/assets/social-docs-light.png",
+			"sourceSha256": "15694717eba91d2082cd3204f45e21ce8e9ded68ad949289e7dc78d15f863c37",
+			"sha256": "75464a555432f351b939f44bfe1b6901f6fba4b1ac55ac32f367ef874d1434eb",
+			"sources": [
+				"site/cards/link-light.html",
+				"site/cards/catalog.mjs",
+				"site/cards/docs-light.webp",
+				"site/render-cards.mjs",
+				"site/css/cards.css",
+				"site/css/brand.css",
+				"site/assets/fonts/big-shoulders.woff2",
+				"assets/brand/pancode-mark-light.svg",
+				"assets/brand/pancode-wordmark-light.svg"
+			],
+			"dimensions": {
+				"width": 1200,
+				"height": 630
+			},
+			"role": "Light landscape social preview for docs",
+			"channels": [
+				"open-graph",
+				"x",
+				"linkedin",
+				"release"
+			],
+			"altTextSeed": "PanCode: Guides and tutorials",
+			"representation": "illustrative"
+		},
+		{
+			"id": "social-research-light",
+			"template": "site/cards/link-light.html",
+			"output": "site/assets/social-research-light.png",
+			"sourceSha256": "1917f6d9fe003a4e6b841299a141a174cb90c347b30849b00672ca80840436e0",
+			"sha256": "cabd0a64fd2e93acf825d383ca6721989d378e11cff559ecd114313ed8ccf029",
+			"sources": [
+				"site/cards/link-light.html",
+				"site/cards/catalog.mjs",
+				"site/cards/research-light.webp",
+				"site/render-cards.mjs",
+				"site/css/cards.css",
+				"site/css/brand.css",
+				"site/assets/fonts/big-shoulders.woff2",
+				"assets/brand/pancode-mark-light.svg",
+				"assets/brand/pancode-wordmark-light.svg"
+			],
+			"dimensions": {
+				"width": 1200,
+				"height": 630
+			},
+			"role": "Light landscape social preview for research",
+			"channels": [
+				"open-graph",
+				"x",
+				"linkedin",
+				"release"
+			],
+			"altTextSeed": "PanCode: Research on how PanCode runs agents",
+			"representation": "illustrative"
+		},
+		{
+			"id": "social-hub-light",
+			"template": "site/cards/link-light.html",
+			"output": "site/assets/social-hub-light.png",
+			"sourceSha256": "2c5b73028ebbbecd0ccfd6155f77fd5f232c9730365b6147a18cd804d3776697",
+			"sha256": "95b1ee5fac3b32acb544daa0709768f6c3c953b5ce5b15ae015c1411f2a2a584",
+			"sources": [
+				"site/cards/link-light.html",
+				"site/cards/catalog.mjs",
+				"site/cards/hub-light.webp",
+				"site/render-cards.mjs",
+				"site/css/cards.css",
+				"site/css/brand.css",
+				"site/assets/fonts/big-shoulders.woff2",
+				"assets/brand/pancode-mark-light.svg",
+				"assets/brand/pancode-wordmark-light.svg"
+			],
+			"dimensions": {
+				"width": 1200,
+				"height": 630
+			},
+			"role": "Light landscape social preview for hub",
+			"channels": [
+				"open-graph",
+				"x",
+				"linkedin",
+				"release"
+			],
+			"altTextSeed": "PanCode: PanHub skills, plugins and extensions",
 			"representation": "illustrative"
 		}
 	]
