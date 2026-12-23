@@ -15,7 +15,7 @@ PanHub distributes three installable package kinds: `skill`, `plugin`, and `exte
 Every official catalog row carries two editorial classifications alongside its review tier:
 
 - **Browse domain (`category`):** one of six primary work areas across all three kinds: `developer-tools` (Developer tools), `planning-and-teamwork` (Planning, teamwork and learning), `science-and-data` (Science and data), `documents-and-knowledge` (Documents and knowledge), `papers-and-writing` (Papers, citations and writing), and `communications` (Communications).
-- **Lineage (`lineage`):** editorial authorship carried on official catalog offers, independent of byte origin and review tier: `native` (Native, authored and maintained by PanStudio), `curated` (Curated by PanStudio, naming upstream, immutable revision, licence and adaptation), `synthesized` (Synthesized by PanStudio), or `community` (Community, naming an independent publisher and repository). Operator and private indexes cannot confer official badges, and local, modified or unverifiable installed copies never inherit an offer's badge.
+- **Lineage (`lineage`):** editorial authorship carried on official catalog offers, independent of byte origin and review tier: `native` (Native, authored and maintained by Panmorphic), `curated` (Curated by Panmorphic, naming upstream, immutable revision, licence and adaptation), `synthesized` (Synthesized by Panmorphic), or `community` (Community, naming an independent publisher and repository). Operator and private indexes cannot confer official badges, and local, modified or unverifiable installed copies never inherit an offer's badge.
 
 The hub has three parts:
 
@@ -321,10 +321,10 @@ The bundled index carries four science plugins, published by `pancode` at tier `
 
 | Package | Skills | Servers it uses | Needs |
 | --- | --- | --- | --- |
-| `plugin:hpc` (0.5.2) | `hpc-modules`, `hpc-parallel-io`, `hpc-darshan` | its own `hpc` | the cluster's Lmod or Environment Modules, Spack, Darshan, parallel HDF5 and MPI builds |
-| `plugin:science-data` (0.5.2) | `science-data` | its own `catalog`; the built-in `data` tool and the `store` | a catalog file for searches outside the project |
-| `plugin:literature` (0.3.6) | `citation-check`, `hypothesis-workflow`; requires `skill:arxiv-literature` | none; the skills pair PanCode's scripts and `researcher` subagent with the `pancite` server from `plugin:pancite` (tools classed `read`, plus PanCite's MCP resources, prompts and skills) | `plugin:pancite` and `uvx` on `PATH`; network for every lookup |
-| `plugin:life-science` (0.1.3) | `pdb-structures`, `uniprot-proteins`, `pubchem-compounds` | none; `web_fetch` against the public, key-free RCSB PDB, UniProt and PubChem REST APIs | network for every lookup |
+| `plugin:hpc` (0.5.3) | `hpc-modules`, `hpc-parallel-io`, `hpc-darshan` | its own `hpc` | the cluster's Lmod or Environment Modules, Spack, Darshan, parallel HDF5 and MPI builds |
+| `plugin:science-data` (0.5.3) | `science-data` | its own `catalog`; the built-in `data` tool and the `store` | a catalog file for searches outside the project |
+| `plugin:literature` (0.3.7) | `citation-check`, `hypothesis-workflow`; requires `skill:arxiv-literature` | none; the skills pair PanCode's scripts and `researcher` subagent with the `pancite` server from `plugin:pancite` (tools classed `read`, plus PanCite's MCP resources, prompts and skills) | `plugin:pancite` and `uvx` on `PATH`; network for every lookup |
+| `plugin:life-science` (0.1.4) | `pdb-structures`, `uniprot-proteins`, `pubchem-compounds` | none; `web_fetch` against the public, key-free RCSB PDB, UniProt and PubChem REST APIs | network for every lookup |
 
 ```bash
 pancode hub install plugin:hpc --project
@@ -380,7 +380,7 @@ Run `/reload hub` and `/reload mcp` (or `/reload`) in a running session afterwar
 
 | Package | Skills | Agents | Needs |
 | --- | --- | --- | --- |
-| `plugin:ts-simplify` (0.1.1) | `ts-simplify` | `ts-simplifier`, a `workspace-edit` worker with the `git: worktree` allowance | the project's own typecheck, lint and test checks |
+| `plugin:ts-simplify` (0.1.2) | `ts-simplify` | `ts-simplifier`, a `workspace-edit` worker with the `git: worktree` allowance | the project's own typecheck, lint and test checks |
 
 ```bash
 pancode hub install plugin:ts-simplify --project
@@ -392,16 +392,16 @@ The `ts-simplify` skill keeps features, public behavior, exact types and speed u
 
 An external package lives in its owner's public repository and enters the hub in two steps: first, a maintainer independently enrolls the publisher, its authorized SSH signing key(s) (`allowedSigners`), and its allowed repository URL(s) in `hub/community/publishers.yaml`; second, the package enters as one row file, `hub/community/<publisher>/<name>.yaml`, naming the repository, one exact SSH-signed commit, the subdirectory, the tree digest, the domain (`category`), `lineage`, the licence and a tier. `pnpm hub:pin` and the hub review job verify the commit signature against the enrolled publisher key, refuse an unenrolled publisher, unapproved repository, bad signature or digest mismatch, and write the index row. A pull request from a fork may change one row file and nothing else, and the hub review job fetches the commit as data, validates it, recomputes its digests, and checks the licence and every `uvx` or `npx` launch pin. Independent submissions start at `listed` with lineage `community`; a maintainer moves a row to `verified` against the checklist in `hub/community/README.md`. `hub/TERMS.md` states what a listing promises, takedown and revocation.
 
-The bundled index holds six externally pinned rows, all published by `panstudio` at tier `verified` with lineage `native` (separately released PanStudio packages, not independent community work):
+The bundled index holds six externally pinned rows, all published by `panmorphic` at tier `verified` with lineage `native` (separately released Panmorphic packages, not independent community work):
 
 | Package | Licence | Provides | Source (repository at commit, subdirectory) |
 | --- | --- | --- | --- |
-| `plugin:panwrite` (1.4.0) | Apache-2.0 | seven academic research and writing skills (`panwrite-start-project`, `panwrite-plan-section`, `panwrite-write-section`, `panwrite-review-manuscript`, `panwrite-research-literature`, `panwrite-deliver-research`, `panwrite-manage-project`), eleven agents (`panwrite-argument-verifier`, `panwrite-citation-expert`, `panwrite-citation-formatter`, `panwrite-coherence-checker`, `panwrite-outliner`, `panwrite-plan-checker`, `panwrite-prose-polisher`, `panwrite-research-synthesizer`, `panwrite-section-planner`, `panwrite-section-reviewer`, `panwrite-section-writer`), two playbooks (`panwrite-plan-section`, `panwrite-draft-review`), the `/panwrite:` prompts and the `pancite` MCP server | `github.com/PanStudio/panwrite` at `503a5d79ac901c622880ca9df0e5770cdcbb5d22`, `pancode/plugin` |
-| `extension:panwrite` (1.4.0) | Apache-2.0 | the PanWrite writing desk for `plugin:panwrite`: paper state, gates and a write guard that run in code | `github.com/PanStudio/panwrite` at `503a5d79ac901c622880ca9df0e5770cdcbb5d22`, `pancode/extension` |
-| `plugin:keepindex` (1.4.0) | Apache-2.0 | a read-only search MCP server over indexed folders, vaults and collections, and the `keepindex-grounded-search` skill | `github.com/PanStudio/keepindex` at `6d3ccdfc6ccc8ae31f21a563148ce4226fa57082`, `pancode` |
-| `plugin:zulipchat` (0.8.3) | MIT | an MCP server (`uvx zulipchat-mcp@0.8.3`) and the `zulipchat` skill: Zulip messaging and search, and hand-off to Zulip agent bots | `github.com/PanStudio/zulipchat-mcp` at `3e1169ea7e4b318af10d470118513cbfdddea3df`, `pancode` |
-| `plugin:pantldr` (0.4.0) | Apache-2.0 | the PanTLDR MCP server (`uvx --from pantldr==0.4.0 pantldr-mcp`), which summarizes a source in the shape asked for, and the `pantldr` skill | `github.com/PanStudio/pantldr` at `4aea86d27e292a3306873f4638d76753d3f13bc0`, `pancode` |
-| `plugin:pancite` (0.5.0) | Apache-2.0 | the `pancite` MCP server (`uvx --from pancite==0.5.0`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature plugin's skills call | `github.com/PanStudio/pancite` at `d5178dd9dd585bea3fa7609d980e5d84c8f7b1ea`, `pancode` |
+| `plugin:panwrite` (1.4.0) | Apache-2.0 | seven academic research and writing skills (`panwrite-start-project`, `panwrite-plan-section`, `panwrite-write-section`, `panwrite-review-manuscript`, `panwrite-research-literature`, `panwrite-deliver-research`, `panwrite-manage-project`), eleven agents (`panwrite-argument-verifier`, `panwrite-citation-expert`, `panwrite-citation-formatter`, `panwrite-coherence-checker`, `panwrite-outliner`, `panwrite-plan-checker`, `panwrite-prose-polisher`, `panwrite-research-synthesizer`, `panwrite-section-planner`, `panwrite-section-reviewer`, `panwrite-section-writer`), two playbooks (`panwrite-plan-section`, `panwrite-draft-review`), the `/panwrite:` prompts and the `pancite` MCP server | `github.com/panmorphic/panwrite` at `503a5d79ac901c622880ca9df0e5770cdcbb5d22`, `pancode/plugin` |
+| `extension:panwrite` (1.4.0) | Apache-2.0 | the PanWrite writing desk for `plugin:panwrite`: paper state, gates and a write guard that run in code | `github.com/panmorphic/panwrite` at `503a5d79ac901c622880ca9df0e5770cdcbb5d22`, `pancode/extension` |
+| `plugin:keepindex` (1.4.0) | Apache-2.0 | a read-only search MCP server over indexed folders, vaults and collections, and the `keepindex-grounded-search` skill | `github.com/panmorphic/keepindex` at `6d3ccdfc6ccc8ae31f21a563148ce4226fa57082`, `pancode` |
+| `plugin:zulipchat` (0.8.3) | MIT | an MCP server (`uvx zulipchat-mcp@0.8.3`) and the `zulipchat` skill: Zulip messaging and search, and hand-off to Zulip agent bots | `github.com/panmorphic/zulipchat-mcp` at `3e1169ea7e4b318af10d470118513cbfdddea3df`, `pancode` |
+| `plugin:pantldr` (0.4.0) | Apache-2.0 | the PanTLDR MCP server (`uvx --from pantldr==0.4.0 pantldr-mcp`), which summarizes a source in the shape asked for, and the `pantldr` skill | `github.com/panmorphic/pantldr` at `4aea86d27e292a3306873f4638d76753d3f13bc0`, `pancode` |
+| `plugin:pancite` (0.5.0) | Apache-2.0 | the `pancite` MCP server (`uvx --from pancite==0.5.0`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature plugin's skills call | `github.com/panmorphic/pancite` at `d5178dd9dd585bea3fa7609d980e5d84c8f7b1ea`, `pancode` |
 
 Installing a row fetches that exact commit. A server an external plugin declares stays untrusted until `pancode mcp trust <id>`.
 
@@ -444,7 +444,7 @@ Every distributable byte is pinned by SHA-256, and the pins are generated, never
 
 `hub validate` and `hub:pin` also check skill authoring: a missing linked local file is an error; missing bare companion paths, unknown skills in routing clauses and a body over 120 lines are warnings. An optional `metadata.pancode-verified-at` must be a valid date; a future date or one older than 180 days warns, and a `pancode-` metadata key PanCode does not read warns. Every hub `SKILL.md` holds [Agent Skills](https://agentskills.io/specification) fields (plus top-level `disable-model-invocation: true` as the single deliberate extension honored by Claude Code and Copilot CLI), with PanCode's own fields as quoted `pancode-` strings under `metadata`, and every hub `plugin.json` matches the Agent Plugins 1.0.0 manifest schema; `pnpm run lint` fails on either. A catalog skill carries `name`, `description` and `license` frontmatter and `pancode-registry-id`, `pancode-source-url` and `pancode-audit: "pass"` metadata; its version is its package's `plugin.json` version. Every bundled skill also declares `pancode-triggers`, the requests it serves separated by `;`: the skill reminder offers a skill with triggers only when the operator names it or reaches two thirds of one trigger's terms, and offers a skill without them on lexical rank alone.
 
-The marketplace projection makes packs installable from the repository with `claude plugin marketplace add PanStudio/pancode`, then `claude plugin install <name>@pancode`. A pack is published there only when a peer host would load a real skill surface from it and nothing it would scan into a native component; `hub:pin` prints each pack it leaves out and why. See [coding agent interoperability](interop.md).
+The marketplace projection makes packs installable from the repository with `claude plugin marketplace add panmorphic/pancode`, then `claude plugin install <name>@pancode`. A pack is published there only when a peer host would load a real skill surface from it and nothing it would scan into a native component; `hub:pin` prints each pack it leaves out and why. See [coding agent interoperability](interop.md).
 
 ## Attended install rule
 
@@ -464,7 +464,7 @@ A marketplace offer is the unsolicited path, and it is local: the matcher in [pr
 
 - A whole-phrase match on an authored `triggers` entry (at least 4 characters), or an overlap of at least 3 distinctive name and description tokens, produces a `[Marketplace]` reminder. Both comparisons ignore case and accents and read a final sigma as σ, so a trigger matches with or without its accents. The model then asks with `ask_user` (header "Install skill"), offering exactly "Install for this project", "Install globally", "Not now" and "Never offer this skill". PanCode acts only on an answer bound to the offer and performs the install itself.
 - Each skill is offered at most once per session. "Not now" pauses offers for the session; "Never offer this skill" persists in `<configDir>/skill-promotion-declines.json`, keyed by name and catalog version. A turn with narrowed tools, disabled skills, or `answer` or `proposal` mode gets no offer.
-- A consented install passes `assertPromotionInstallSource`, which accepts only PanCode's own packs: the shipped index or `https://github.com/PanStudio/pancode/` URLs.
+- A consented install passes `assertPromotionInstallSource`, which accepts only PanCode's own packs: the shipped index or `https://github.com/panmorphic/pancode/` URLs.
 - Headless runs and ACP sessions get passive guidance (`install with pancode hub install <name>`) and no question. Workers never see offers.
 
 ## Operator ownership of installed skills

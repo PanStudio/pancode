@@ -41,7 +41,7 @@ The package has no runtime dependencies.
 PanCode's `data` tool reads files through this package. The tool is described in
 [Tool usage](https://pancode.dev/docs/guide/tool-usage.html) and ships in the `@panstudio/pancode` npm package
 (`npm install -g @panstudio/pancode`). The source is
-[packages/scidata](https://github.com/PanStudio/pancode/tree/main/packages/scidata).
+[packages/scidata](https://github.com/panmorphic/pancode/tree/main/packages/scidata).
 
 ## Limits
 

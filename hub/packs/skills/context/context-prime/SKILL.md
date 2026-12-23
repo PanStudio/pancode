@@ -6,8 +6,8 @@ allowed-tools: read grep ls find git context code_nav ask_user tasks monitor age
 metadata:
   pancode-triggers: "prime this repository; catch me up; where were we; get up to speed; resume repository work after a break"
   pancode-model-size: "any"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/context/context-prime"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/context/context-prime"
   pancode-audit: "pass"
 ---
 

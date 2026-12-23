@@ -20,4 +20,4 @@ Compare `completion.claimed` with `completion.assessed`. `--fail-on-verify` make
 
 **Planned, not yet run.** We'll try late edits, missing tests, [numerical drift](/research/scientific-and-hpc-workflows.html) and impossible requests with `PANCODE_RIGOR` set to `normal` and `high`. We'll count both unsupported claims that PanCode accepts and valid claims it rejects.
 
-[Report a missed edit](https://github.com/PanStudio/pancode/issues) with the order of writes and checks, or [contribute a regression test](../../../CONTRIBUTING.md).
+[Report a missed edit](https://github.com/panmorphic/pancode/issues) with the order of writes and checks, or [contribute a regression test](../../../CONTRIBUTING.md).

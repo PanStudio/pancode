@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "map this repository; map codebase; visualize repo; codebase overview; architecture diagram"
   pancode-model-size: "any"
   pancode-agents: "main architect documenter wiki-writer"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/map-codebase"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/planning/map-codebase"
   pancode-audit: "pass"
 ---
 

@@ -31,7 +31,7 @@ test("the former repository URL and the operator's name are refused", () => {
 });
 
 test("the project's repository URL is allowed; other GitHub URLs are refused", () => {
-	assert.deepEqual(privacyHits("see https://github.com/PanStudio/pancode/issues/new", []), []);
+	assert.deepEqual(privacyHits("see https://github.com/panmorphic/pancode/issues/new", []), []);
 	assert.deepEqual(privacyHits("see https://github.com/someone/else", []), [
 		'a URL ("https://github.com/someone/else")',
 	]);

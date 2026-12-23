@@ -14,7 +14,7 @@ pancode store tags
 ```
 
 The guide is [The store](https://pancode.dev/docs/guide/panstore.html); the source is
-[packages/store](https://github.com/PanStudio/pancode/tree/main/packages/store).
+[packages/store](https://github.com/panmorphic/pancode/tree/main/packages/store).
 
 ## Entry points
 

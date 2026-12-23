@@ -8,8 +8,8 @@ metadata:
   pancode-triggers: "merge conflict; fix these conflicts; finish the merge; finish the rebase; resolve conflict markers"
   pancode-model-size: "any"
   pancode-agents: "main coder git-master"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/resolve-merge-conflicts"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/git/resolve-merge-conflicts"
   pancode-audit: "pass"
 ---
 

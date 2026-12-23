@@ -12,4 +12,4 @@ In `settings.yaml`, change `context.memory.surfaces.delivery` from `decision` to
 
 Check whether Panos repeats the failed command before building. If other lessons changed too, you can't attribute a difference to this reminder alone.
 
-[Report a lesson](https://github.com/PanStudio/pancode/issues) that arrived too late, or [contribute a test](../../../CONTRIBUTING.md) for when PanCode should withhold it.
+[Report a lesson](https://github.com/panmorphic/pancode/issues) that arrived too late, or [contribute a test](../../../CONTRIBUTING.md) for when PanCode should withhold it.

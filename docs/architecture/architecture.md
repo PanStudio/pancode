@@ -280,7 +280,7 @@ and [dispatch.ts](../../src/tools/dispatch.ts) owns a separate cached dynamic im
 
 ## Boundary invariants
 
-`pnpm run lint` runs `biome check --error-on-warnings .` and then [check-hygiene.ts](https://github.com/PanStudio/pancode/blob/main/scripts/ci/check-hygiene.ts), which runs the boundary checker ([check-boundaries.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts)) against `src/` on a worker thread. Contract tests under `tests/contracts/` run it against synthetic fixtures that pin each rule's wording. Treat these checks as executable specifications. The checker reads import and export specifiers, dynamic `import("...")` calls, and `/// <reference>` directives in every `.ts`, `.tsx`, and `.mts` file under `src/`. Beyond `src/`, it scans `packages/` and `apps/` for the workspace package rules 19 to 21, and the graphical application's `client/` and `server/` for the telemetry rules 10 and 11. It does not scan `tests/` or `scripts/`.
+`pnpm run lint` runs `biome check --error-on-warnings .` and then [check-hygiene.ts](https://github.com/panmorphic/pancode/blob/main/scripts/ci/check-hygiene.ts), which runs the boundary checker ([check-boundaries.ts](https://github.com/panmorphic/pancode/blob/main/tests/boundaries/check-boundaries.ts)) against `src/` on a worker thread. Contract tests under `tests/contracts/` run it against synthetic fixtures that pin each rule's wording. Treat these checks as executable specifications. The checker reads import and export specifiers, dynamic `import("...")` calls, and `/// <reference>` directives in every `.ts`, `.tsx`, and `.mts` file under `src/`. Beyond `src/`, it scans `packages/` and `apps/` for the workspace package rules 19 to 21, and the graphical application's `client/` and `server/` for the telemetry rules 10 and 11. It does not scan `tests/` or `scripts/`.
 
 The [Pi library boundary table](pi-boundary.md) lists which helpers PanCode owns
 and what to recheck when upgrading `pi-ai` or `pi-tui`.
@@ -321,7 +321,7 @@ Turn modules and state machine files in `src/session-control/` (`turn-*.ts`, `ch
 
 The instant shell's Stage 0 owner is `src/interactive/terminal-lease.ts`. Its static value-import closure is what a cold `pancode` start pays before it can draw anything. Value importers outside that computed closure and outside the `src/interactive/**`, `src/session-control/**`, `src/engine/**`, and `src/acp/**` trees may enter those protected trees only through a module declared in `STAGE0_SEAMS` in `tests/boundaries/check-boundaries.ts`. Every `src/cli/**` import into the protected trees needs a declaration, type-only included. Each declaration carries a reason. A declared seam may not lead back into the Stage 0 closure unless the existing composition-root overlap is explicitly recorded in its `allowStage0OverlapFrom` list, and each exception names its permitted composition-root importer.
 
-The rule exists because a second, disjoint reacher into a module in the closure makes esbuild split that module out of the chunk it shared with its neighbours. [instant-shell-import-graph.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/extended/instant-shell-import-graph.test.ts) walks the built chunk that contains the Stage 0 owner and holds its static closure to fixed chunk-count and byte budgets. That test fails only after a full build, so the lint-time rule is the early warning.
+The rule exists because a second, disjoint reacher into a module in the closure makes esbuild split that module out of the chunk it shared with its neighbours. [instant-shell-import-graph.test.ts](https://github.com/panmorphic/pancode/blob/main/tests/extended/instant-shell-import-graph.test.ts) walks the built chunk that contains the Stage 0 owner and holds its static closure to fixed chunk-count and byte budgets. That test fails only after a full build, so the lint-time rule is the early warning.
 
 ### Rule 7: `turn-control` is pure
 
@@ -329,7 +329,7 @@ Files under `src/lib/turn-control/**` import no `src/interactive/**`, `src/engin
 
 ### Rules 8 and 9: Session control, engine and ACP do not depend on terminal rendering
 
-No file under `src/session-control/**` (rule 8) or under `src/engine/**` and `src/acp/**` (rule 9) may import `src/interactive/**`, including type-only imports. The TUI, headless main, and ACP server share the session-control contract; ACP reaches session behavior through that contract. Terminal rendering remains a consumer of session behavior. These are rules 8 and 9 in [check-boundaries.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts).
+No file under `src/session-control/**` (rule 8) or under `src/engine/**` and `src/acp/**` (rule 9) may import `src/interactive/**`, including type-only imports. The TUI, headless main, and ACP server share the session-control contract; ACP reaches session behavior through that contract. Terminal rendering remains a consumer of session behavior. These are rules 8 and 9 in [check-boundaries.ts](https://github.com/panmorphic/pancode/blob/main/tests/boundaries/check-boundaries.ts).
 
 ### Rule 25: The layers point down
 
@@ -339,7 +339,7 @@ Rule 25 counts value imports only: static, dynamic, side-effect, and re-export. 
 - (b) A file under `src/domains/<x>/**` value-imports another domain only through `src/domains/<y>/index.ts`. Keyed `src/domains/<x> -> src/domains/<y>`.
 - (c) A lifecycle domain, one named in `DOMAIN_START_ORDER` ([domain-contracts.ts](../../src/core/domain-contracts.ts)), value-imports another lifecycle domain only when that one comes earlier in the order. Keyed `<x> -> <y>`.
 
-The edges that existed when the rule landed are listed per key, with their counts, in [layer-exemptions.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/layer-exemptions.ts). A count may only shrink, the rule 23 pattern. The check fails when a key not listed gains a value import, when a listed key grows past its count, and when a listed key falls below its count or to zero, until the entry is lowered or removed. A new value import that crosses a layer goes down into `src/core` or `src/lib`, through the target's barrel, or into a domain that starts earlier; it never goes into the list.
+The edges that existed when the rule landed are listed per key, with their counts, in [layer-exemptions.ts](https://github.com/panmorphic/pancode/blob/main/tests/boundaries/layer-exemptions.ts). A count may only shrink, the rule 23 pattern. The check fails when a key not listed gains a value import, when a listed key grows past its count, and when a listed key falls below its count or to zero, until the entry is lowered or removed. A new value import that crosses a layer goes down into `src/core` or `src/lib`, through the target's barrel, or into a domain that starts earlier; it never goes into the list.
 
 ---
 

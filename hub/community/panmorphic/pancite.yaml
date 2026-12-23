@@ -1,6 +1,6 @@
 rows:
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: pancite
     version: 0.5.0
     description: >-
@@ -8,7 +8,7 @@ rows:
       resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API
       key is required for default searches.
     source:
-      repo: https://github.com/PanStudio/pancite
+      repo: https://github.com/panmorphic/pancite
       commit: d5178dd9dd585bea3fa7609d980e5d84c8f7b1ea
       subdir: pancode
     sha256: a008377087601fb22dfa9f2cfdb00b324d0786c4fbc40cf945df68a313a35069

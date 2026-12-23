@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "test-driven development; write the test first; red green; build this test-first; reproduce the bug with a test"
   pancode-model-size: "any"
   pancode-agents: "main coder"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/tdd"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/coding/tdd"
   pancode-audit: "pass"
 ---
 

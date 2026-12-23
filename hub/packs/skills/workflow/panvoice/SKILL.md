@@ -6,8 +6,8 @@ metadata:
   pancode-triggers: "set up panvoice; call panos from my phone; voice line to this session; phone approvals; push notifications for approvals"
   pancode-model-size: "any"
   pancode-verified-at: "2026-12-10"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/panvoice"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/workflow/panvoice"
   pancode-audit: "pass"
 ---
 
@@ -26,7 +26,7 @@ Done when all three commands succeed.
 ## 2. Install the daemon
 
 ```bash
-uv tool install --python 3.12 git+https://github.com/PanStudio/panvoice
+uv tool install --python 3.12 git+https://github.com/panmorphic/panvoice
 panvoice install --dry-run
 panvoice install
 ```

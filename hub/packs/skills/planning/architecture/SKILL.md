@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "how should we build this; pick the stack; architecture for this feature; decide the engineering approach; compare architecture options"
   pancode-model-size: "large"
   pancode-agents: "main"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/architecture"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/planning/architecture"
   pancode-audit: "pass"
 ---
 

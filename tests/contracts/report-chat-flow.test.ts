@@ -597,7 +597,7 @@ describe("report chat flow: (c) session-scoped review", () => {
 				title: dASent.title,
 				state: "sent",
 				sessionId: "sess-A",
-				url: "https://github.com/PanStudio/pancode/issues/42",
+				url: "https://github.com/panmorphic/pancode/issues/42",
 				number: 42,
 			});
 
@@ -621,7 +621,7 @@ describe("report chat flow: (c) session-scoped review", () => {
 			const rowsA = sessionReportStatus(stateDir, "sess-A");
 			deepStrictEqual(rowsA.map((row) => row.id).sort(), [dADraft.id, dASending.id, dASent.id].sort());
 			strictEqual(rowsA.find((row) => row.id === dASent.id)?.number, 42);
-			strictEqual(rowsA.find((row) => row.id === dASent.id)?.url, "https://github.com/PanStudio/pancode/issues/42");
+			strictEqual(rowsA.find((row) => row.id === dASent.id)?.url, "https://github.com/panmorphic/pancode/issues/42");
 			strictEqual(rowsA.find((row) => row.id === dADraft.id)?.url, null);
 			strictEqual(rowsA.find((row) => row.id === dASending.id)?.url, null);
 			deepStrictEqual(sessionReportStatus(stateDir, ""), []);

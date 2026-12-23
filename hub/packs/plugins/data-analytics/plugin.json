@@ -1,11 +1,11 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "data-analytics",
-	"version": "0.2.3",
+	"version": "0.2.4",
 	"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
 	"license": "LicenseRef-PanCode-1.0",
 	"author": { "name": "PanCode" },
-	"repository": "https://github.com/PanStudio/pancode",
+	"repository": "https://github.com/panmorphic/pancode",
 	"extensions": {
 		"dev.pancode": {
 			"manifestVersion": 1,

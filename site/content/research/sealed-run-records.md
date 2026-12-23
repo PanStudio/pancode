@@ -20,4 +20,4 @@ PanCode seals the filtered copy separately. `verified` means its files agree wit
 
 **Planned, not yet run.** We'll repeat the same task in clean checkouts with the commit, PanCode build, model and route fixed. We'll compare calls, token use, cost, duration and test outcomes, then check which differences another reader can explain from the archives alone.
 
-[Report a gap](https://github.com/PanStudio/pancode/issues) in what you could verify or [contribute an archive test](../../../CONTRIBUTING.md). Keep private run data out of the report.
+[Report a gap](https://github.com/panmorphic/pancode/issues) in what you could verify or [contribute an archive test](../../../CONTRIBUTING.md). Keep private run data out of the report.

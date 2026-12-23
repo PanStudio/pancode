@@ -6,8 +6,8 @@ allowed-tools: read grep ls find git context code_nav write edit ask_user
 metadata:
   pancode-triggers: "write a PRD; spec this product out; why are we building this; define a falsifiable product hypothesis; structure this product brain dump; create milestone prompts"
   pancode-model-size: "large"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/prd"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/planning/prd"
   pancode-audit: "pass"
 ---
 

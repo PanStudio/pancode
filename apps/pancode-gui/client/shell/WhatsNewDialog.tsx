@@ -4,7 +4,7 @@ import { Dialog } from "../interaction/Dialog.js";
 import { MarkdownContent } from "../render/Markdown.js";
 import type { WhatsNewSection } from "./whats-new-model.js";
 
-const RELEASE_TAG_BASE = "https://github.com/PanStudio/pancode/releases/tag/v";
+const RELEASE_TAG_BASE = "https://github.com/panmorphic/pancode/releases/tag/v";
 
 function releaseTagUrl(version: string): string {
 	return `${RELEASE_TAG_BASE}${version.replace(/^v/u, "")}`;

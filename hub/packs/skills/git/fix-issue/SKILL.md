@@ -8,8 +8,8 @@ metadata:
   pancode-triggers: "fix issue 123; take this ticket; resolve the bug in issue; implement this tracker issue; fix a GitHub issue end to end"
   pancode-model-size: "any"
   pancode-agents: "main coder"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/fix-issue"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/git/fix-issue"
   pancode-audit: "pass"
 ---
 

@@ -1,13 +1,13 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "hpc",
-	"version": "0.5.2",
+	"version": "0.5.3",
 	"description": "HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback.",
 	"license": "LicenseRef-PanCode-1.0",
 	"author": {
 		"name": "PanCode"
 	},
-	"repository": "https://github.com/PanStudio/pancode",
+	"repository": "https://github.com/panmorphic/pancode",
 	"keywords": ["hpc", "lmod", "spack", "mpi-io", "parallel-hdf5", "darshan"],
 	"extensions": {
 		"dev.pancode": {

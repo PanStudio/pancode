@@ -44,7 +44,7 @@ import {
 } from "./pin-hub-remote.js";
 
 const ROW_FILE = /^hub\/community\/([^/]+)\/([^/]+)\.yaml$/;
-const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panstudio", "panmorphic"]);
+const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panmorphic"]);
 
 interface ReviewFailure {
 	file: string;
@@ -290,7 +290,7 @@ export function reviewHubChanges(changed: ReadonlyArray<ChangedFile>, options: H
 						file: item.file,
 						row: ref,
 						message:
-							"a submission must declare community lineage; native, curated and synthesized are reserved for PanStudio",
+							"a submission must declare community lineage; native, curated and synthesized are reserved for Panmorphic",
 					});
 				const existingOwner = baseEntries.find(
 					(entry) =>

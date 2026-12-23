@@ -6,8 +6,8 @@ allowed-tools: read grep find ls git context write bash ask_user tasks monitor a
 metadata:
   pancode-triggers: "session handoff; notes for the next session; handoff to another agent; context is about to be lost; write a continuation brief"
   pancode-model-size: "any"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/context/context-handoff"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/context/context-handoff"
   pancode-audit: "pass"
 ---
 

@@ -68,7 +68,7 @@ export function parsePantermArchiveName(filename) {
 	return { filename, version, target };
 }
 
-const gh = (...args) => execFileSync("gh", [...args, "--repo", "PanStudio/pancode"], { encoding: "utf8" });
+const gh = (...args) => execFileSync("gh", [...args, "--repo", "panmorphic/pancode"], { encoding: "utf8" });
 
 /** The release of its own that holds the Linux and Windows archives of a window version no PanCode release has shipped yet. */
 export const windowTag = (version) => `window-${version}`;

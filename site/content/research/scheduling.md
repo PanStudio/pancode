@@ -18,4 +18,4 @@ Run `pancode evidence inspect <run-id>` with the reviewer's run ID. Compare the 
 
 **Planned, not yet run.** We'll compare a lone coder, a coder that checks and repairs its own patch, and a coder with a reviewer. We'll use public bugs and independent tests, then compare elapsed time and token use per accepted patch.
 
-[Suggest a bug](https://github.com/PanStudio/pancode/issues) with a regression test or [contribute a case](../../../CONTRIBUTING.md) for the [review workflow](/tutorials/run-a-playbook-and-land-it.html).
+[Suggest a bug](https://github.com/panmorphic/pancode/issues) with a regression test or [contribute a case](../../../CONTRIBUTING.md) for the [review workflow](/tutorials/run-a-playbook-and-land-it.html).

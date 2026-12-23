@@ -326,7 +326,7 @@ export const HUB_VERIFIED_LICENSES: ReadonlySet<string> = new Set([
 ]);
 const SHA256 = /^[a-f0-9]{64}$/;
 const SPDX = /^[A-Za-z0-9.+:() -]{1,128}$/u;
-const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panstudio", "panmorphic"]);
+const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panmorphic"]);
 const SHA1_OR_SHA256 = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
 /** Non-blank SPDX expression with no leading or trailing whitespace. */
@@ -376,7 +376,7 @@ function parseHubLineage(value: unknown, item: Record<string, unknown>, mode: Hu
 		const extra = Object.keys(record).filter((key) => key !== "kind");
 		if (extra.length > 0) return `native lineage has unknown field(s): ${extra.join(", ")}`;
 		if (publisher !== undefined && !FIRST_PARTY_PUBLISHERS.has(publisher))
-			return "native lineage is reserved for PanStudio first-party publishers";
+			return "native lineage is reserved for Panmorphic first-party publishers";
 		return { kind: "native" };
 	}
 	if (kind === "curated") {
@@ -385,7 +385,7 @@ function parseHubLineage(value: unknown, item: Record<string, unknown>, mode: Hu
 		);
 		if (extra.length > 0) return `curated lineage has unknown field(s): ${extra.join(", ")}`;
 		if (publisher !== undefined && !FIRST_PARTY_PUBLISHERS.has(publisher))
-			return "curated lineage is reserved for PanStudio first-party publishers";
+			return "curated lineage is reserved for Panmorphic first-party publishers";
 		const upstream = boundedText(record.upstream, HUB_LINEAGE_LIMITS.upstream);
 		if (!upstream) return `curated lineage requires upstream (1..${HUB_LINEAGE_LIMITS.upstream} chars)`;
 		const revision = boundedText(record.revision, HUB_LINEAGE_LIMITS.revision);
@@ -400,7 +400,7 @@ function parseHubLineage(value: unknown, item: Record<string, unknown>, mode: Hu
 		const extra = Object.keys(record).filter((key) => !["kind", "upstreams", "contribution"].includes(key));
 		if (extra.length > 0) return `synthesized lineage has unknown field(s): ${extra.join(", ")}`;
 		if (publisher !== undefined && !FIRST_PARTY_PUBLISHERS.has(publisher))
-			return "synthesized lineage is reserved for PanStudio first-party publishers";
+			return "synthesized lineage is reserved for Panmorphic first-party publishers";
 		if (!Array.isArray(record.upstreams) || record.upstreams.length > HUB_LINEAGE_LIMITS.upstreams)
 			return `synthesized lineage requires upstreams list (at most ${HUB_LINEAGE_LIMITS.upstreams} entries)`;
 		const upstreams: string[] = [];
@@ -422,7 +422,7 @@ function parseHubLineage(value: unknown, item: Record<string, unknown>, mode: Hu
 		if (extra.length > 0) return `community lineage has unknown field(s): ${extra.join(", ")}`;
 		if (item.source === undefined) return "community lineage requires an external pinned source";
 		if (publisher !== undefined && FIRST_PARTY_PUBLISHERS.has(publisher))
-			return "community lineage is for independent publishers, not PanStudio";
+			return "community lineage is for independent publishers, not Panmorphic";
 		if (typeof record.publisher !== "string" || !HUB_PUBLISHER_PATTERN.test(record.publisher))
 			return "community lineage requires a lowercase GitHub publisher";
 		if (publisher !== undefined && record.publisher !== publisher)

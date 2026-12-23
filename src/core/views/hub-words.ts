@@ -48,8 +48,8 @@ export type HubLineageKind = (typeof HUB_LINEAGE_KINDS)[number];
 
 export const HUB_LINEAGE_LABELS: Readonly<Record<HubLineageKind, string>> = {
 	native: "Native",
-	curated: "Curated by PanStudio",
-	synthesized: "Synthesized by PanStudio",
+	curated: "Curated by Panmorphic",
+	synthesized: "Synthesized by Panmorphic",
 	community: "Community",
 };
 
@@ -70,7 +70,7 @@ export type HubLineage =
 			kind: "synthesized";
 			/** Credited upstream sources when named; empty when not individually attributed (never invented). */
 			upstreams: string[];
-			/** PanStudio's cross-model synthesis and contribution. */
+			/** Panmorphic's cross-model synthesis and contribution. */
 			contribution: string;
 	  }
 	| {

@@ -6,8 +6,8 @@ allowed-tools: bash web_fetch read ls context pancode_hub ask_user
 metadata:
   pancode-triggers: "find a skill; is there a skill for this; install a skill; add an agent skill; search the skills marketplace"
   pancode-model-size: "any"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/find-skills"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/meta/find-skills"
   pancode-audit: "pass"
 ---
 

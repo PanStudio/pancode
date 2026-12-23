@@ -8,8 +8,8 @@ metadata:
   pancode-triggers: "file a ticket; open an issue for this; log this bug; ticket this behavior; create a tracker issue"
   pancode-model-size: "any"
   pancode-agents: "main"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/file-ticket"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/git/file-ticket"
   pancode-audit: "pass"
 ---
 
@@ -52,7 +52,7 @@ Done when every bullet is filled or marked unknown.
 
 ## 2. Repository and dedup
 
-When the repository is `PanStudio/pancode`, the session is PanCode and the
+When the repository is `panmorphic/pancode`, the session is PanCode and the
 working directory is not a checkout of that repository, stop here and draft a PanCode report instead: the `report` capability through
 `gateway` with `action="draft"` (`gateway(op="describe")` gives its fields).
 The operator reviews and sends it; never run `pancode report send` (the

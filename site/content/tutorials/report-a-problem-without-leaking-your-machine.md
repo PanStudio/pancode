@@ -20,7 +20,7 @@ Without `--body-file`, a terminal opens `$EDITOR` on a template. `--session <id>
 The preview opens with where the report would go, then the body exactly as it would be sent:
 
 ```text
-Public, posted from your gh account to github.com/PanStudio/pancode; nothing sent yet
+Public, posted from your gh account to github.com/panmorphic/pancode; nothing sent yet
 
 ----- title -----
 

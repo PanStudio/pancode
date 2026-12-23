@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "throwaway prototype; mock up this UI; prototype this state model; sanity-check this logic; what should this UI look like"
   pancode-model-size: "any"
   pancode-agents: "main"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/prototype"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/coding/prototype"
   pancode-audit: "pass"
 ---
 

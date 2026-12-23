@@ -61,7 +61,7 @@ The installer ends with the next step for this account, for example
 
 If pancode.dev is unreachable from the cluster, fetch the same script from the
 latest GitHub release,
-`https://github.com/PanStudio/pancode/releases/latest/download/install.sh`, and
+`https://github.com/panmorphic/pancode/releases/latest/download/install.sh`, and
 name the version with `--version`: the channel files that say which version
 `latest` is live on pancode.dev, while the bundles and `SHA256SUMS` come from
 GitHub.
@@ -110,7 +110,7 @@ leaves the active version as it was. Every release asset also carries a GitHub
 build attestation, which a connected machine with the GitHub CLI can check:
 
 ```bash
-gh attestation verify pancode-<version>-<target>.tar.gz --repo PanStudio/pancode
+gh attestation verify pancode-<version>-<target>.tar.gz --repo panmorphic/pancode
 ```
 
 The Node.js inside a bundle is pinned by SHA-256 in the repository, and the
@@ -297,7 +297,7 @@ home is on.
 
 On a cluster with no route out, install from a file. On a connected machine,
 download the bundle for the cluster's target and `install.sh` from the release
-page, `https://github.com/PanStudio/pancode/releases`, copy both over, and run:
+page, `https://github.com/panmorphic/pancode/releases`, copy both over, and run:
 
 ```bash
 sh install.sh --bundle pancode-<version>-<target>.tar.gz

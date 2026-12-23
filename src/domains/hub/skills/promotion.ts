@@ -139,7 +139,7 @@ export function matchMarketplaceSkills(
  * This gates the promotion flow only. Operator-driven installs through
  * `pancode hub install <url>` keep their existing behavior.
  */
-const OWN_MARKETPLACE_URL_PREFIX = "https://github.com/PanStudio/pancode/";
+const OWN_MARKETPLACE_URL_PREFIX = "https://github.com/panmorphic/pancode/";
 
 function isOwnMarketplaceSource(entry: Pick<MarketplaceSkill, "origin" | "sourceUrl">): boolean {
 	const source = entry.sourceUrl.trim();

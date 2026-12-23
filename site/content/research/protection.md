@@ -10,4 +10,4 @@ Use a disposable checkout. Before asking Panos to fix a test, write down which a
 
 Repeat with `safety.judge.enabled` set to `false` in your user `settings.yaml`, then restore the default `true`. Fewer prompts alone cannot tell you whether PanCode made the right calls. [Rewind](/tutorials/let-it-work-with-containment-and-rewind.html) can restore files, but it cannot undo a push.
 
-[Report a mismatch](https://github.com/PanStudio/pancode/issues) with a harmless example or [contribute a test](../../../CONTRIBUTING.md) for the decision you expected.
+[Report a mismatch](https://github.com/panmorphic/pancode/issues) with a harmless example or [contribute a test](../../../CONTRIBUTING.md) for the decision you expected.

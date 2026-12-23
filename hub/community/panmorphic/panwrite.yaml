@@ -1,11 +1,11 @@
 rows:
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: panwrite
     version: 1.4.0
     description: Portable, evidence-grounded academic research and writing workflows.
     source:
-      repo: https://github.com/PanStudio/panwrite
+      repo: https://github.com/panmorphic/panwrite
       commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
       subdir: pancode/plugin
     sha256: 508a5ef195ca3c52baa2b39246bd1c571994cae06b4dfd243ff1599d69555457
@@ -15,12 +15,12 @@ rows:
     lineage:
       kind: native
   - kind: extension
-    publisher: panstudio
+    publisher: panmorphic
     name: panwrite
     version: 1.4.0
     description: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.
     source:
-      repo: https://github.com/PanStudio/panwrite
+      repo: https://github.com/panmorphic/panwrite
       commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
       subdir: pancode/extension
     sha256: c370ea903a5b05d066cd7fbc941ac3f362fb616d4b3f61b4712171b48ff7e7be

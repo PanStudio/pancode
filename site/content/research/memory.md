@@ -12,4 +12,4 @@ Open `/context` during a [long task](/tutorials/keep-long-coding-tasks-on-track.
 
 **Planned, not yet run.** We'll repeat tasks that fill the context window, changing `context.workingSet.policy` in `settings.yaml` from `structural-v2` to `age-horizon`. We'll compare fresh input, cache rewrites and summary size, and check whether the final patches pass the same tests.
 
-[Suggest a task](https://github.com/PanStudio/pancode/issues) where an old result matters later, or [contribute a case](../../../CONTRIBUTING.md) that tests what [survives a summary](/research/context-and-retrieval.html).
+[Suggest a task](https://github.com/panmorphic/pancode/issues) where an old result matters later, or [contribute a case](../../../CONTRIBUTING.md) that tests what [survives a summary](/research/context-and-retrieval.html).

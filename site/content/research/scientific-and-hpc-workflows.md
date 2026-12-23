@@ -15,4 +15,4 @@ pancode store put results baseline.csv --note "reference output"
 pancode store verify results
 ```
 
-Store verification checks the saved files. It cannot establish that the solver is correct. [Propose a public reference case](https://github.com/PanStudio/pancode/issues) or [contribute a check](../../../CONTRIBUTING.md) for a known error.
+Store verification checks the saved files. It cannot establish that the solver is correct. [Propose a public reference case](https://github.com/panmorphic/pancode/issues) or [contribute a check](../../../CONTRIBUTING.md) for a known error.

@@ -64,7 +64,7 @@ function Install-Pancode {
 	$PackageName = "@panstudio/pancode"
 	$LauncherMark = "# pancode-installer launcher"
 	$mirror = if ($env:PANCODE_RELEASE_MIRROR) { $env:PANCODE_RELEASE_MIRROR.TrimEnd("/") } else { "" }
-	$ReleaseBase = if ($mirror) { $mirror } else { "https://github.com/PanStudio/pancode/releases/download" }
+	$ReleaseBase = if ($mirror) { $mirror } else { "https://github.com/panmorphic/pancode/releases/download" }
 	$ChannelBase = if ($mirror) { "$mirror/channel" } else { "https://pancode.dev/channel" }
 
 	function Say([string]$Text) { Write-Host "[install] $Text" }

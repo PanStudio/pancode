@@ -1,6 +1,6 @@
 rows:
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: keepindex
     version: 1.4.0
     description: >-
@@ -8,7 +8,7 @@ rows:
       Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and
       cites; KeepIndex retrieves.
     source:
-      repo: https://github.com/PanStudio/keepindex
+      repo: https://github.com/panmorphic/keepindex
       commit: 6d3ccdfc6ccc8ae31f21a563148ce4226fa57082
       subdir: pancode
     sha256: 105883566d8ffc8f4403acede397ed5816dc10cc506a59feac7d38c0d99ebbc6

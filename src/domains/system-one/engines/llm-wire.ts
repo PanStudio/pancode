@@ -63,7 +63,7 @@ const CHAT_WIRES: Readonly<Record<string, BaseStyle>> = {
 const UNSTOPPABLE_REASONING_MIN_MAX_TOKENS = 1_024;
 
 const OPENROUTER_HEADERS = {
-	"HTTP-Referer": "https://github.com/PanStudio/pancode",
+	"HTTP-Referer": "https://github.com/panmorphic/pancode",
 	"X-OpenRouter-Title": "PanCode",
 	"X-OpenRouter-Categories": "cli-agent",
 };

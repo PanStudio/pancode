@@ -17,4 +17,4 @@ pancode telemetry cost "$SESSION_ID"
 
 Compare total cost, including refreshes. PanCode estimates the split by source. Missing usage is unknown, not free.
 
-If you can reproduce an unexplained cache miss, [report the route and sequence of calls](https://github.com/PanStudio/pancode/issues) without prompt text. [Contribute a test](../../../CONTRIBUTING.md) for the case.
+If you can reproduce an unexplained cache miss, [report the route and sequence of calls](https://github.com/panmorphic/pancode/issues) without prompt text. [Contribute a test](../../../CONTRIBUTING.md) for the case.

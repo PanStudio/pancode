@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "create the stories; turn this PRD into issues; build the backlog; decompose this plan into tickets; create GitHub issues from this architecture"
   pancode-model-size: "any"
   pancode-agents: "main"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/backlog"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/planning/backlog"
   pancode-audit: "pass"
 ---
 

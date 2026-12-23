@@ -487,7 +487,7 @@ function createWhatsNewOpener(
 					.getSlashContext()
 					.notice(
 						"info",
-						`This release has no What's new page. The full changelog is at https://github.com/PanStudio/pancode/releases/tag/v${running}.`,
+						`This release has no What's new page. The full changelog is at https://github.com/panmorphic/pancode/releases/tag/v${running}.`,
 					);
 			}
 			return false;

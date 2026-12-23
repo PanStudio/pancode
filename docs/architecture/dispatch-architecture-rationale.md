@@ -21,7 +21,7 @@ settled runs keyed by `(role, connection, model, thinkingLevel, host)`, and run 
 
 ## Imports and dependency direction
 
-PanCode's public cross-domain surface goes through the owning domain's `index.ts` barrel. The [boundary checker](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts), run by
+PanCode's public cross-domain surface goes through the owning domain's `index.ts` barrel. The [boundary checker](https://github.com/panmorphic/pancode/blob/main/tests/boundaries/check-boundaries.ts), run by
 `pnpm run lint`, forbids cross-domain `extension.ts` imports, including types,
 requires `src/lib/turn-control/**` to reach other domains only through
 `index.ts`, and forbids cross-domain value imports of subpaths other than

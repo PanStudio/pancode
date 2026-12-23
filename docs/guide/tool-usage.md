@@ -1149,7 +1149,7 @@ The arXiv and repository-tree summaries apply only to a bodiless `GET` with no c
 
 ```text
 gateway(op="call", capability="web_fetch", args={url: "https://arxiv.org/abs/2303.17564"})
-gateway(op="call", capability="web_fetch", args={url: "https://github.com/PanStudio/pancode/tree/main/docs"})
+gateway(op="call", capability="web_fetch", args={url: "https://github.com/panmorphic/pancode/tree/main/docs"})
 gateway(op="call", capability="web_fetch", args={url: "https://example.com", format: "raw"})
 ```
 
@@ -1594,7 +1594,7 @@ Reached through the gateway in the main session only; workers never get it. Sour
 - `action: "review"` queues the operator's review overlay once the turn settles (or falls back to a `/report send` notice when another panel is active, or prints the terminal `pancode report send` command when no interactive surface is attached). Pass `draft_id` for one `rpt_...` draft from this session, pass `draft_ids` (non-empty array) to review specific drafts together, or omit both `draft_id` and `draft_ids` to batch all unsent drafts in this session in creation order. Passing both `draft_id` and `draft_ids` is refused, non-owned ids from other sessions are refused without revealing cross-session state, and drafts already `sending`, `sent`, or `withdrawn` are skipped.
 - `action: "offer"` asks the operator once through `ask_user` (Draft it, Not now, Don't ask again) under the same budget as PanCode's own suggestions. A no tells the agent not to raise it again, and "Don't ask again" sets `report.offers: off`.
 
-A `bash` command that files a `gh` issue against PanStudio/pancode still runs, and its result gains a note naming `/report`. See [Report a problem to the maintainers](troubleshooting.md#report-a-problem-to-the-maintainers).
+A `bash` command that files a `gh` issue against panmorphic/pancode still runs, and its result gains a note naming `/report`. See [Report a problem to the maintainers](troubleshooting.md#report-a-problem-to-the-maintainers).
 
 ## artifact: plans, reviews, and reports
 

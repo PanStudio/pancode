@@ -6,8 +6,8 @@ metadata:
   pancode-triggers: "use herdr; herdr operation not permitted; open a herdr pane; drive an agent in another herdr pane"
   pancode-model-size: "any"
   pancode-verified-at: "2026-12-08"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/herdr-contained"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/meta/herdr-contained"
   pancode-audit: "pass"
 ---
 

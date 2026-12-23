@@ -33,7 +33,7 @@ Both `pnpm hub:pin` and the hub review job require independent maintainer enroll
 - Push an SSH-signed commit signed by an enrolled key, never a branch or tag. A new version is a new signed commit and a new `sha256`.
 - Change one row file and nothing else. The hub review job fails a pull request from a fork that touches more.
 - State a licence, primary browse domain (`category`), and `lineage` (`kind: community` with your `publisher` and
-  `source`). `native`, `curated` and `synthesized` lineage are reserved for PanStudio maintainers.
+  `source`). `native`, `curated` and `synthesized` lineage are reserved for Panmorphic maintainers.
 - Start at `tier: listed`. A listed pack installs with foreign trust: its MCP servers and skills stay held until
   the operator trusts them.
 

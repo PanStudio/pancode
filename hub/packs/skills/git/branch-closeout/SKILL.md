@@ -8,8 +8,8 @@ metadata:
   pancode-triggers: "close out this branch; clean up merged branch; remove merged worktree; closeout branch; branch-closeout"
   pancode-model-size: "any"
   pancode-agents: "main git-master"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/branch-closeout"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/git/branch-closeout"
   pancode-audit: "pass"
 ---
 

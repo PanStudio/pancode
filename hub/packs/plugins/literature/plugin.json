@@ -1,13 +1,13 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "literature",
-	"version": "0.3.6",
+	"version": "0.3.7",
 	"description": "Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup.",
 	"license": "LicenseRef-PanCode-1.0",
 	"author": {
 		"name": "PanCode"
 	},
-	"repository": "https://github.com/PanStudio/pancode",
+	"repository": "https://github.com/panmorphic/pancode",
 	"keywords": ["literature", "citations", "doi", "crossref", "arxiv", "bibtex", "hypotheses"],
 	"extensions": {
 		"dev.pancode": {

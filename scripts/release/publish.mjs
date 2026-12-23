@@ -29,7 +29,7 @@ import { sha256File } from "../build/pinned-zig.mjs";
 import { releaseVersionErrors } from "./release-version-policy.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const REPOSITORY = "PanStudio/pancode";
+const REPOSITORY = "panmorphic/pancode";
 const REGISTRY = "https://registry.npmjs.org/";
 /** The pancode-agent App's bot; matches `PANCODE_COMMIT_IDENTITY` in src/core/commit-attribution.ts. */
 const COMMITTER = { name: "PanCode", email: "361236557+pancode-agent[bot]@users.noreply.github.com" };

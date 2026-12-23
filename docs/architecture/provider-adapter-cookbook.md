@@ -25,7 +25,7 @@ Three descriptor fields carry behavior beyond the template. `tier` contributes a
 
 Endpoint capacity counts streams per endpoint key ([endpoint-capacity.ts](../../src/domains/providers/endpoint-capacity.ts)). The `litellm` and `openrouter` runtimes are model routers (`isModelRoutedRuntime` in [model-routed-provider.ts](../../src/domains/providers/model-routed-provider.ts)): each model runs on its own backend deployment, so `modelEndpointKey` keys a stream as `<url>#model=<id>` and also counts it under the plain router URL. `recordDiscoveredEndpointSlots` persists per-model upstream slots discovered behind a model router alongside the router key. Dispatch admission and the settings endpoint rows read the router key and see unchanged totals, while background memory and the `title` role on a router with no declared or discovered router capacity admit against their own model's key, so a turn on another model does not mark them busy. Every other runtime, `openai-compat` included, keeps the plain URL as its key, because a generic protocol endpoint is often one local server that answers any model name.
 
-For an in-tree adapter alongside `src/domains/providers/runtimes/local-native/vllm.ts`, use erased engine types. Only `src/engine/**` imports `pi-ai` or `pi-tui`, including type-only imports ([check-boundaries.ts](https://github.com/PanStudio/pancode/blob/main/tests/boundaries/check-boundaries.ts)). The descriptor skeleton is:
+For an in-tree adapter alongside `src/domains/providers/runtimes/local-native/vllm.ts`, use erased engine types. Only `src/engine/**` imports `pi-ai` or `pi-tui`, including type-only imports ([check-boundaries.ts](https://github.com/panmorphic/pancode/blob/main/tests/boundaries/check-boundaries.ts)). The descriptor skeleton is:
 
 ```typescript
 import type { Api, Model } from "../../../../engine/types.js";
@@ -187,7 +187,7 @@ ignores it, the round falls back to `"required"` over the narrowed one-tool list
 refusal is kept per connection, endpoint and model in `tool-choice-routes.json` in the state root for a
 week, so later pinned rounds on that route narrow at once ([provider-payload.ts](../../src/engine/provider-payload.ts)).
 A text-only `none` is accepted.
-[thinking-off-wire.test.ts](https://github.com/PanStudio/pancode/blob/main/tests/extended/thinking-off-wire.test.ts) locks the local LM Studio and
+[thinking-off-wire.test.ts](https://github.com/panmorphic/pancode/blob/main/tests/extended/thinking-off-wire.test.ts) locks the local LM Studio and
 llama.cpp controls used when thinking is off. PanCode tests do not reconstruct the full adaptive or budget payload that `pi-ai` builds for Anthropic.
 
 ### 3.3 Thinking controls through LiteLLM
