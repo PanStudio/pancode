@@ -41,19 +41,16 @@
 			"preview": "tui-hub-installed"
 		},
 		"/privacy.html": {
-			"title": "Website privacy: your analytics choice · PanCode",
-			"description": "Choose whether pancode.dev may store analytics cookies in this browser. See what the website sends with or without cookies and how to change your choice.",
-			"preview": "cast-first-launch"
+			"title": "PanCode privacy: cookies, coding sessions and analytics",
+			"description": "Change your cookie choice on pancode.dev, check who receives your coding sessions and preview product analytics receipts locally."
 		},
 		"/404.html": {
 			"title": "Page not found · PanCode",
-			"description": "This address has no page. Find a command in the PanCode docs, start a tutorial or return to the product overview.",
-			"preview": "cast-first-launch"
+			"description": "Search the PanCode guides for a command or setting, find a tutorial or look up a package in PanHub."
 		},
 		"/thanks.html": {
-			"title": "Acknowledgments: a thank-you from PanCode",
-			"description": "Thank you to the authors who made their research available. Find their papers by title, author and year, with a link to each abstract.",
-			"preview": "tui-context"
+			"title": "PanCode acknowledgments: research on task memory",
+			"description": "Read the paper that shaped task memory in PanCode and check the requirements and past attempts available to Panos with /memory."
 		}
 	}
 }
