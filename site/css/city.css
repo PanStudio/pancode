@@ -507,7 +507,7 @@
 			margin-bottom: 0.1em;
 		}
 		.b.point strong {
-			font-size: 8vw;
+			font-size: calc(var(--m) * 0.088);
 		}
 		.b.point span {
 			display: none;
@@ -560,7 +560,7 @@
 		}
 		/* Sized so the longest part, the address with its pipe, stays on one line. */
 		.city .command-line code {
-			padding-inline: 10px;
+			padding-inline: 10px 6px;
 			font-size: min(3.15vw, calc((100vw - 128px) / 21.3), 14px);
 			line-height: 1.4;
 			white-space: normal;
