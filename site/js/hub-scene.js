@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The PanCode mark as a relief: one solid block for every package in PanHub, standing on the page. The page is the ground, one unit
 // is one CSS pixel, so a block at height 0 lies exactly where the mark's drawing puts it. No library. hub.js says where the blocks go.
-import { clamp, FACETS, mix } from "./docs-scene.js";
+import { clamp, FACETS } from "./docs-scene.js";
 import { inset, room } from "./hub-mark.js";
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 const HEAD = `#version 300 es
 precision highp float; precision highp sampler2D;
-uniform float night, eyeZ, top; uniform vec2 eye, view, res; uniform sampler2D relief;
+uniform float night, eyeZ, top; uniform vec2 eye, view; uniform sampler2D relief;
 const float TALL=256.;
 vec3 lin(vec3 c){return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c));}
 vec3 srgb(vec3 c){c=clamp(c,0.,1.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}
@@ -110,7 +110,7 @@ export function createRelief(canvas, blocks) {
 	};
 	const quad = mesh([2], [0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]);
 	// Local to the block's middle: a lid at 1 and walls from 0 to 1. A vertex keeps its place in the mark, for the colour, and its distance to the edge.
-	const parts = blocks.map(({ facet, poly, shut }) => {
+	const parts = blocks.map(({ facet, poly }) => {
 		const [cx, cy, r] = room(poly);
 		const solid = (outline) => {
 			const d = [];
@@ -143,7 +143,7 @@ export function createRelief(canvas, blocks) {
 			g,
 			ca: hex(c[0]),
 			cb: hex(c[1]),
-			whole: shut === false ? null : solid(poly),
+			whole: solid(poly),
 			cut: solid(inset(poly, 0.17)),
 		};
 	});
@@ -204,13 +204,13 @@ export function createRelief(canvas, blocks) {
 				.sort((a, b) => poses[b].up - poses[a].up);
 			const use = ({ p, u }) => {
 				gl.useProgram(p);
-				gl.uniform2f(u.view ?? null, W, H);
-				gl.uniform2f(u.eye ?? null, eye.x, eye.y);
-				gl.uniform1f(u.eyeZ ?? null, eye.z);
-				gl.uniform1f(u.night ?? null, night);
-				gl.uniform1f(u.top ?? null, top);
-				gl.uniform1i(u.relief ?? null, 0);
-				gl.uniform1i(u.faces ?? null, 1);
+				gl.uniform2f(u.view, W, H);
+				gl.uniform2f(u.eye, eye.x, eye.y);
+				gl.uniform1f(u.eyeZ, eye.z);
+				gl.uniform1f(u.night, night);
+				gl.uniform1f(u.top, top);
+				gl.uniform1i(u.relief, 0);
+				gl.uniform1i(u.faces, 1);
 				return u;
 			};
 			const go = (m) => {
@@ -226,10 +226,10 @@ export function createRelief(canvas, blocks) {
 			let u = use(P.relief);
 			for (const i of seen.toReversed()) {
 				const o = poses[i];
-				gl.uniform4f(u.at ?? null, o.x, o.y, o.u, 0);
-				gl.uniform1f(u.up ?? null, Math.max(0, o.up));
-				gl.uniform3fv(u.ca ?? null, parts[i].ca);
-				gl.uniform3fv(u.cb ?? null, parts[i].cb);
+				gl.uniform4f(u.at, o.x, o.y, o.u, 0);
+				gl.uniform1f(u.up, Math.max(0, o.up));
+				gl.uniform3fv(u.ca, parts[i].ca);
+				gl.uniform3fv(u.cb, parts[i].cb);
 				go(parts[i].cut);
 			}
 			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -254,7 +254,7 @@ export function createRelief(canvas, blocks) {
 				gl.enable(gl.SCISSOR_TEST);
 				gl.scissor(box[0] * ratio, (H - box[3]) * ratio, (box[2] - box[0]) * ratio, (box[3] - box[1]) * ratio);
 				u = use(P.ground);
-				gl.uniform3fv(u.shade ?? null, shade);
+				gl.uniform3fv(u.shade, shade);
 				go(quad);
 				gl.disable(gl.SCISSOR_TEST);
 			}
@@ -266,22 +266,22 @@ export function createRelief(canvas, blocks) {
 			for (const i of seen) {
 				const o = poses[i];
 				const p = parts[i];
-				gl.uniform4f(u.at ?? null, o.x, o.y, o.u, 0);
-				gl.uniform1f(u.up ?? null, Math.max(0, o.up));
-				gl.uniform4fv(u.ends ?? null, p.g);
-				gl.uniform3fv(u.ca ?? null, p.ca);
-				gl.uniform3fv(u.cb ?? null, p.cb);
-				gl.uniform1f(u.hot ?? null, o.hot);
-				gl.uniform1f(u.dim ?? null, o.dim);
-				gl.uniform1f(u.ink ?? null, o.ink);
+				gl.uniform4f(u.at, o.x, o.y, o.u, 0);
+				gl.uniform1f(u.up, Math.max(0, o.up));
+				gl.uniform4fv(u.ends, p.g);
+				gl.uniform3fv(u.ca, p.ca);
+				gl.uniform3fv(u.cb, p.cb);
+				gl.uniform1f(u.hot, o.hot);
+				gl.uniform1f(u.dim, o.dim);
+				gl.uniform1f(u.ink, o.ink);
 				// The tallest block near enough to put this one in its shade.
 				const over = seen.find((j) => {
 					const q = poses[j];
 					return Math.hypot(q.x - o.x, q.y - o.y) < parts[j].reach * q.u + p.reach * o.u + q.up * 0.7;
 				});
-				gl.uniform1f(u.top ?? null, poses[over].up);
-				gl.uniform4f(u.face ?? null, p.cx, p.cy, clamp(p.r * 1.62, 2, 9), 0);
-				gl.uniform4f(u.cell ?? null, (i % side) / side, Math.floor(i / side) / side, 1 / side, 1 / side);
+				gl.uniform1f(u.top, poses[over].up);
+				gl.uniform4f(u.face, p.cx, p.cy, clamp(p.r * 1.62, 2, 9), 0);
+				gl.uniform4f(u.cell, (i % side) / side, Math.floor(i / side) / side, 1 / side, 1 / side);
 				go(o.up < 0.5 ? p.whole : p.cut);
 			}
 			gl.disable(gl.CULL_FACE);
@@ -294,4 +294,3 @@ export function createRelief(canvas, blocks) {
 		},
 	};
 }
-export { clamp, mix };
