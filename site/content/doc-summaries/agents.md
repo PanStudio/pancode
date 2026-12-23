@@ -1,6 +1,6 @@
 ## See the agents
 
-List the agents available in this project, then pick one for the job. Its Markdown recipe declares the tools it may use, its budget and what it must return.
+List the agents available in this project, then pick one for the job. Each Markdown recipe declares the tools it may use, its budget and what it must return.
 
 ```sh
 pancode agents
@@ -31,11 +31,9 @@ When the main agent dispatches without naming an agent, the job picks one: inspe
 
 ## Coordinate parallel agents
 
-Parallel `architect` dispatches resolve separate plan paths strictly under `.pancode/artifacts/` from `intent.expected_outputs` or `intent.write_roots`, preventing false writer conflicts across concurrent design plans.
+Give each `architect` a different plan path under `.pancode/artifacts/` in `intent.expected_outputs` or `intent.write_roots`. Two workers should not write the same plan.
 
-Workers and sessions in the same trusted Git workspace share findings, claims, releases, reviews, messages, previews, and submissions through workspace ledgers. Coordinator-only entries, claim ownership, blinded compete slots, and one-hop task control stay isolated.
-
-Urgent mail from a direct creator or the operator aborts foreground `bash` and `run_script` calls, returning partial output (`abortCause: "urgent-mail"`) without cancelling the turn. Sessions publish metadata-only `active-tool.json` snapshots so `agents list` and `agents status` report elapsed time, output bytes, silence age, and a progress check cue after 120 seconds of silence.
+Workers in a trusted workspace can exchange findings and messages. Ask Panos to check a child session with the `agents` tool. Its `status` action reports the active tool, elapsed time and time since the last output, without sharing the command or the output itself.
 
 ## Add your own
 

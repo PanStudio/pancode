@@ -1,7 +1,5 @@
-Use local embeddings to find a run by what it did, even when you do not know its exact words. Worker recordings are a separate option: they save a redacted terminal cast alongside the run. Both features start off.
-
-::: note Beta, described for 0.9.13
-Semantic context and worker recording are off by default. Commands, supported formats, and the index layout may change between releases. Ordinary startup scans and embeds nothing until you configure the feature.
+::: note Off by default
+Semantic search needs an embedding connection. Worker recording is independent: skip to [Record a worker run](#record-a-worker-run) if you only need the terminal output.
 :::
 
 ::: needs
@@ -24,7 +22,7 @@ pancode semantic configure \
   --qualify
 ```
 
-Use your own connection and model names. `--qualify` sends fixed canary requests for each modality you chose and pins the text canary in the profile. It proves that the route accepts those requests and returns vectors of the expected shape. It does not measure retrieval quality, and it cannot read the model file's actual hash.
+Use your own connection and model names. For text alone, omit `--projector-identity` and the image and audio options. `--qualify` checks the response shape, not the file hash or the relevance of search results.
 
 ### Register a folder
 
@@ -48,9 +46,7 @@ pancode semantic search "Which run produced the delayed oscillation?" --limit 5
 
 ## Read a result
 
-Each hit names the exact path and, where it applies, the line, page, notebook cell, video frame, or audio offset. It carries a short excerpt and the generation it came from, and evidence and recording hits carry an evidence id. Search narrows where to look. PanCode still reads the original file, code, or receipt before it makes a claim.
-
-In a session, the agent searches through its `context` tool with bounded filters for source kind, run, dates, media type, and count. A question that mixes a run manifest, a code symbol, and a plot works better as one search per source. If the embedding route is down, search falls back to lexical candidates from the last complete generation.
+Open the path and location in a result to check the original code, receipt or figure. Ask Panos to narrow a search by source, run or date. If the embedding route is down, PanCode can still match words in the last complete index.
 
 ::: compare
 | Source | Indexed in this beta |
@@ -77,21 +73,10 @@ A changed serving build, model file, projector, or preprocessing recipe needs a 
 pancode run --agent coder --read-only --record "Check the experiment on the worker host"
 ```
 
-In a session, the dispatch tool accepts `record: true` for a call or a single task, including work placed on an SSH host. PanCode writes a bounded display stream beside the worker's own protocol. It copies a redacted `.cast` into the run's evidence bundle with the run, host, timestamps, byte count, and SHA-256.
+In a session, the dispatch tool accepts `record: true` for a call or a single task, including work placed on an SSH host. PanCode writes a limited transcript of the worker’s terminal output. It copies a redacted `.cast` into the run's evidence bundle with the run, host, timestamps, byte count, and SHA-256.
 
 A capture error or a partial run is labeled incomplete. The sealed run record, not the recording, decides whether the worker succeeded.
 
 Capture needs no extra program. For playback, `pancode programs install asciinema` installs a checksum-pinned asciinema. `pancode fleet hosts programs install <host> asciinema` previews the same user-level install on a worker host, and `--yes` performs it without sudo. asciinema is GPL-3.0-or-later, and its license and exact source ship with the pinned install.
 
-::: limits
-- Similarity finds candidates. It is not proof of a scientific result or of a worker's success, and run records and memory approval rules stay authoritative.
-- Matching model and projector hashes do not make vectors compatible across serving stacks. Keep each stack's index separate.
-- An extension can request embeddings only when its manifest declares the service and you approve it, and it never receives the connection's credentials.
-- A recording is bounded, timed terminal output. It is not a video of the screen.
-:::
-
-::: next
-- [Semantic context beta guide](/docs/guide/semantic-context.html)
-- [Run workers on another machine with hosts](/tutorials/run-workers-on-another-machine.html)
-- [Connect a model](/docs/guide/configuration-and-connections.html)
-:::
+Review the recording for sensitive information before sharing it. A `.cast` holds timed terminal output, not a screen video.

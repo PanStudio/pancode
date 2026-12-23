@@ -23,19 +23,17 @@ Alt+2, or Down on an empty composer, opens the **Agents** hub to inspect active 
 
 A steering message first reports queued, then received when the worker acknowledges it. Some external runtimes have no live steering channel; the interface identifies that limit. Review each run's recorded result before using its conclusions.
 
-Explicit urgent mail from the direct creator or the operator aborts a running foreground `bash` or `run_script` call, returning partial output (`abortCause: "urgent-mail"`) without cancelling the turn. Sessions also publish metadata-only `active-tool.json` snapshots so `agents list` and `agents status` show elapsed time, output bytes, silence age, and a progress check cue after 120 seconds of silence.
+Use `pancode evidence inspect <runId> --json` to see attempts, checks, review and what landed. The record identifies the agent and the version of its definition.
 
-## Route, share, and plan in parallel
+## Check capacity and choose a route
 
-Multi-target worker routes order candidates after measured history using live endpoint occupancy, fresh credential-matched quota warnings or denials, and known cost headroom, promoting at most one unconstrained later alternative. Deterministic cross-process reservations coordinate concurrent runs, and `pancode routes --why`, plan cards, and telemetry record the live reasons without extra settings keys.
+Run `pancode fleet capacity` before dispatch. It uses recorded information about your machines and routes to report `fits`, `blocked` or `unknown` with a reason. It starts nothing. PanCode checks again when work begins.
 
-Workers and sessions in the same trusted Git workspace share findings, claims, releases, reviews, messages, previews, and submissions through workspace ledgers. Coordinator-only entries, claim ownership, blinded compete slots, and one-hop task control or urgent interrupts stay isolated; same-workspace live sessions still exchange peer messages, replies, and withdrawals.
-
-Parallel `architect` tasks resolve distinct plan paths strictly under `.pancode/artifacts/` from `intent.expected_outputs` or `intent.write_roots`. That prevents false writer conflicts when several design plans run together.
+With several models on one route, use `pancode routes --why coder` to see how load, quota and remaining budget affected the choice. To switch workers across child sessions, ask Panos to change a route with `team` scope. A child's own override still wins.
 
 ## Permissions, sandbox, and merges
 
-Native workers run their shell, script, and verification commands in an OS sandbox: bubblewrap on Linux, or an experimental `sandbox-exec` profile on macOS. Under `safety.sandbox: auto`, a local host with no sandbox backend refuses native workers unless `safety.sandboxUnconfinedLocalWorkers: true` is set; `required` always refuses them, and `off` disables sandboxing.
+On Linux and WSL 2, use `pancode doctor --verbose` to check for working bubblewrap. With `safety.sandbox: auto`, a local host without a sandbox refuses native workers unless you set `safety.sandboxUnconfinedLocalWorkers: true`. Use `required` to refuse unsandboxed workers.
 
 Worker shell egress defaults to `off`. Configure `safety.egress.workers` (`proxied` with allowed origins or `open`) to allow worker network access.
 
@@ -57,7 +55,7 @@ For a script, `fleet run --output-format json` prints one result document. `flee
 
 A playbook combines workers into a workflow such as a review gate, competing solutions, or a council. Copy a built-in playbook with `pancode playbook new <name> --from sdlc`, check it with `pancode playbook validate <name>`, and inspect the approval preview before starting.
 
-Its steps work and commit in your checkout, so there is nothing to land afterwards. See [the playbook tutorial](/tutorials/run-a-playbook-and-land-it.html).
+The `sdlc` steps work and commit in your checkout, so there is nothing to land afterwards. See [the playbook tutorial](/tutorials/run-a-playbook-and-land-it.html).
 
 When Panos starts a playbook with read roots, write roots or relevant paths, every step gets them. A playbook call that also names expected outputs or checks is refused rather than dropping them. A playbook whose steps run in worktrees can start while another plan is running.
 
@@ -83,13 +81,9 @@ Remote native workers use SSH and need the same PanCode version and the project 
 
 A host receives work only after `pancode fleet hosts test <id> --record` passes for this project; the record lasts one day. Adding a host moves nothing by itself: unpinned work stays local.
 
-Cross-host agent mail pins outbound hosts strictly from user `fleet.hosts` settings, refusing unregistered or project-only hosts. The relay runs over SSH with mutual HMAC-SHA256 challenge-response and workspace fingerprints. Relays carry agent mail only and always reject operator mail.
+For agent mail, register the host under `fleet.hosts` in user settings and run 0.9.14 on both ends. Panos can list sessions on a host with the `agents` tool (`to="@<hostId>"`) and follow a child session (`to="session:<id>@<hostId>"`). Peers can exchange messages but cannot steer each other's tasks.
 
-On fleet hosts, direct creator-to-child launch pairs support task control, status watching, and urgent foreground command interrupts from the direct creator. Remote same-workspace peers allow `message`, `reply`, and `withdraw` only, with no task control or command interrupts. Use `agents list` with `to="@<hostId>"` and `agents status` with `to="session:<id>@<hostId>"` to inspect and watch remote tasks.
-
-Single-host SSH recovery v1 keeps remote results in an encrypted spool (AES-256-GCM records under HKDF-SHA256 per-lane keys) with a monotonic 8-hour expiry that fails closed on reboot. After local restart and verification, PanCode uses write-ahead apply intents and an Ed25519 post-seal deletion receipt. `safeToStop` is true only with a confirmed receipt and zero unaccounted work.
-
-Start locally with one worker. Use the full guide for remote-host configuration, capacity, recipes, and failure recovery.
+If the local process restarts, reconnect before the remote result expires. The host keeps a finished result for up to eight hours. A host reboot prevents recovery. Check `safeToStop` for this job before releasing the host.
 
 ## When a worker stops or fails
 
@@ -101,10 +95,10 @@ Some failures retry automatically and some never do:
 
 - A provider 429 retries on another connection after at least one second; a 401 or 403 also moves to another connection, and a 408 retries.
 - Other provider 4xx errors, cancellation, policy and permission refusals, and deterministic outcomes such as `worker_no_work` never retry.
-- Every role owes evidence: an explorer what it observed, a builder a change or a stated reason, a checker executed checks, a reviewer cited evidence. A worker that returns without it is retried once on another model.
+- A worker that returns without the expected evidence, such as a verifier with no check results, can retry once on another model.
 - No attempt retries automatically after it ran a state-changing call, or when its records cannot prove the checkout unchanged.
 - Backoff starts at 500 ms, doubles, and stops at 60 seconds.
 
 A remote host that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that host, and each reroute is recorded on the run.
 
-Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](../architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
+Read the stop reason in **Agents** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](../architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.

@@ -1,5 +1,3 @@
-Give a result a name such as `results:summary.parquet`. You and your workers can use that reference across linked worktrees without committing the data. The store also records where the file came from.
-
 ::: needs
 - PanCode installed, and a project in a Git repository.
 - A result file to keep, here `run-042.csv`.
@@ -7,16 +5,15 @@ Give a result a name such as `results:summary.parquet`. You and your workers can
 
 ## Put a result in the store
 
-The commands here use the local store on Linux.
-
-From the project folder:
+From the project folder on Linux, save a copy of the result:
 
 ```sh
 pancode store put results run-042.csv --note "baseline, 64 ranks"
 ```
 
 ::: result What you should see
-PanCode prints a confirmation line (with `<size>` standing for the file's byte size): `stored results:run-042.csv (<size>) from /home/alice/proj/run-042.csv`. The `results` tag did not exist, so the put created it.
+The new reference is `results:run-042.csv`. If the `results` tag did not exist, `put` created it.
+
 :::
 
 A tag is a named container and a blob is a file in it; `results:run-042.csv` names one blob. List what you have with `pancode store tags` and `pancode store list results`.
@@ -39,7 +36,7 @@ To check a whole tag at once, run `pancode store verify results`. It prints a co
 
 ## Read it from a script
 
-`store get` prints the path of a read-only copy, so a script reads the stored bytes without any chance of changing them:
+`store get` prints the path of a read-only copy, so a script reads the stored bytes without editing the original:
 
 ```sh
 python3 analyze.py "$(pancode store get results:run-042.csv)"
@@ -76,11 +73,4 @@ When the agent would replace a blob or remove one, it asks you first and names t
 - `put` copies bytes. A large dataset takes its size again in the store.
 - Above 64 MiB the record omits the hash; `pancode store verify results --hash-large` hashes such blobs and records the digest as a note.
 - `pancode reset --data`, `reset --all`, and `uninstall` without `--keep-data` delete the store, and nothing recovers it.
-:::
-
-::: next
-- [Keep results in the store](/docs/guide/panstore.html)
-- [The store tool and its limits](/docs/guide/tool-usage.html)
-- [Workers and fleets](/docs/guide/fleet-dispatch.html)
-- [Install on a cluster](/docs/guide/hpc-clusters.html)
 :::
