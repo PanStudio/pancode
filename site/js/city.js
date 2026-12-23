@@ -278,7 +278,7 @@ void main(){int b=int(vL.x+.5);vec4 g=uG[b];vec2 q=g.zw-g.xy;float t=clamp(dot(v
   // The sun again, thrown up off the water: a moving net of light that is strongest near the waterline.
   if(!roof&&uLow<.5&&uSun.y>.05){vec3 w=vec3(vP.x+uSun.x*vP.y/uSun.y,0,vP.z+uSun.z*vP.y/uSun.y);irr+=uSunCol*c*ripple(w.xz)*.42*smoothstep(.05,.45,uSun.y)*exp(-vP.y*.16)*sunlit(w,-1);}}
  vec3 night=lin(flat_)*(.05+.28*exp(-vP.y*.32)*(.6+.4*noise(vP.xz*.2+uT*.15)))*vec3(1.1,.8,.6)+al*vec3(.02,.03,.045);
- vec3 col=al*mix(irr,vec3(.05,.10,.20)*(1.-uNight)*1.6,uNight)+(roof?lin(flat_)*.42:night)*uNight;
+ vec3 col=al*mix(irr,vec3(.05,.10,.20)*(1.-uNight)*1.6,uNight)+(roof?lin(flat_)*(.42-.24*uMoon):night)*uNight;
  if(uMoon>0.)col+=(al*irr+(roof?vec3(0):panes(b,px)))*uMoon;
  vec3 d=vP-uEye;float f=1.-exp(-max(length(d)-40.,0.)/900.);col=mix(col,uHor,f*(1.-uFlat));
  o=done(col);o.rgb=mix(o.rgb,roof?flat_:srgb(uZen),uFlat);}`;

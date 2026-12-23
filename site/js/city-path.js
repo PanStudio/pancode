@@ -40,7 +40,7 @@ const TALL_STOPS = {
 	steer: { t: [7.7, 5.7, 28], az: -5, el: 2, s: 15.2, w: 6.9, fov: 40 },
 	switch: { t: [-3.06, 18.4, 13.7], az: W_AZ + 4, el: 6, s: 15.6, w: 7.1, fov: 40 },
 	routes: { t: [-9, 18.4, 1.7], az: W_AZ - 3, el: 6, s: 15.6, w: 7.1, fov: 40 },
-	checks: { t: [0, 19.1, -4.5], az: N_AZ + 3, el: 13, s: 15.6, w: 7.1, fov: 40 },
+	checks: { t: [0, 19.7, -4.5], az: N_AZ + 3, el: 22, s: 15.6, w: 7.1, fov: 40 },
 	arena: { t: [8.6, 18.4, 2.5], az: E_AZ - 3, el: 6, s: 15.6, w: 7.1, fov: 40 },
 	memory: { t: [-28, 5.7, 0], az: -450 - 4, el: 2, s: 15.2, w: 6.9, fov: 40 },
 	ssh: { t: [0, 7.6, -28], az: -540 + 4, el: 2, s: 19, w: 8.6, fov: 40 },

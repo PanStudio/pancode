@@ -38,8 +38,8 @@ function layout() {
 	tall = matchMedia("(max-width: 820px) and (max-aspect-ratio: 1)").matches;
 	keys = tall ? TALL : WIDE;
 	track = city$.offsetHeight - parseFloat(getComputedStyle(city$).paddingBottom) - h;
-	const m = tall ? Math.min(w - 36, h * 0.52) : Math.min(h * 0.84, w * 0.5),
-		cy = tall ? h * 0.5 : h * 0.525;
+	const m = tall ? Math.min(w - 36, h * 0.5) : Math.min(h * 0.84, w * 0.5),
+		cy = tall ? Math.max(m / 2 + 74, h * 0.4) : h * 0.525;
 	plan = { s: (56 * h) / m, sx: 0, sy: 1 - (2 * cy) / h }; // 56 units of stone across m pixels
 	stage.style.setProperty("--m", `${m}px`);
 	stage.style.setProperty("--mx", `${(w - m) / 2}px`);
@@ -207,7 +207,7 @@ async function start() {
 		root.classList.add("lit");
 	};
 	await fit(true);
-	addEventListener("resize", () => fit());
+	new ResizeObserver(() => fit()).observe(stage);
 	const progress = () => {
 		return clamp((header - city$.getBoundingClientRect().top) / track) * LAST;
 	};
