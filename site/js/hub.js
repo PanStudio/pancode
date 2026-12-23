@@ -142,10 +142,16 @@ find("main").append(dialog);
 let shown = null;
 const show = (item, box) => {
 	if (shown === item) return;
-	shown?.card.after(shown.view);
+	const last = shown;
+	last?.card.after(last.view);
 	shown = item;
 	scene?.rest(Boolean(item));
-	if (!item) return dialog.close();
+	if (!item) {
+		dialog.close();
+		// The dialog gives the focus back to what opened it. A package opened by its address has only its card.
+		if (document.activeElement === document.body) find("h3 a", last.card).focus({ preventScroll: true });
+		return;
+	}
 	dialog.append(item.view);
 	dialog.setAttribute("aria-label", find("h2", item.view).textContent);
 	if (!dialog.open) dialog.showModal();

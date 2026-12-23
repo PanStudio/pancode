@@ -58,6 +58,9 @@ export function stage(rows, go) {
 	let H = 1;
 	let mark = { x: 0, y: 0, u: 1 };
 	let places = {};
+	let foot = 0;
+	// How far each area is on its way from the mark to its tile, 0 to 1.
+	const moved = Object.fromEntries([...tiles.keys()].map((id) => [id, 0]));
 	let found = null;
 	let warm = null;
 	let hover = -1;
@@ -83,32 +86,30 @@ export function stage(rows, go) {
 		const b = page(home);
 		mark = { x: b.x + b.w / 2, y: b.y + b.h / 2, u: Math.min(b.w, b.h) / 56 };
 		places = {};
+		foot = mark.y + mark.u * 40;
 		for (const [id, el] of tiles) {
 			const r = page(el.querySelector(".hub-tile-stage"));
 			if (!r.w) continue;
 			const [x0, y0, x1, y1] = boxes[id];
 			const u = Math.min(r.w / (x1 - x0), r.h / (y1 - y0), mark.u * 1.1) * 0.8;
-			// An area leaves the mark in time to stand on its tile when the tile is read.
-			const until = Math.max(H * 0.45, r.y - H * 0.42);
+			foot = Math.max(foot, r.y + r.h);
 			places[id] = {
 				x: r.x + r.w / 2 - ((x0 + x1) / 2) * u,
 				y: r.y + r.h / 2 - ((y0 + y1) / 2) * u,
 				u,
-				from: Math.max(H * 0.1, until - H * 0.75),
-				until,
+				// An area leaves when its tile comes into view, and at the latest while the mark still shows.
+				at: Math.min(r.y - H * 0.72, mark.y + mark.u * 8),
 			};
 		}
 		wake();
 	};
-	const gone = (there) => (there ? clamp((scrollY - there.from) / (there.until - there.from)) : 0);
 	const pose = (i, now, dt) => {
 		const s = state[i];
 		const p = S.parts[i];
 		const there = places[rows[i].area];
 		const age = born === null ? 0 : (now - born) / 1000;
 		const still = calm.matches;
-		const t = gone(there);
-		const e = still ? +(t > 0.5) : smooth(0, 1, clamp(t * 1.5 - (s.far / 40) * 0.5));
+		const e = smooth(0, 1, clamp(moved[rows[i].area] * 1.5 - (s.far / 40) * 0.5));
 		const a = { x: mark.x + (p.cx - 32) * mark.u, y: mark.y + (p.cy - 32) * mark.u, u: mark.u };
 		const b = there ? { x: there.x + p.cx * there.u, y: there.y + p.cy * there.u, u: there.u } : a;
 		const wave = still
@@ -172,7 +173,8 @@ export function stage(rows, go) {
 		tag.style.transform = `translate(${(t.x + (left ? -1 : 1) * S.parts[hover].r * poses[hover].u).toFixed(1)}px,${t.y.toFixed(1)}px)`;
 	};
 	const frame = (now) => {
-		const dt = Math.min(0.05, (now - before) / 1000);
+		// A frame can carry a time from before the call that asked for it.
+		const dt = Math.min(0.25, Math.max(0, now - before) / 1000);
 		pace += (Math.min(200, now - before) - pace) * 0.12;
 		before = now;
 		// Where frames come slowly the blocks still answer, and stand still in between.
@@ -185,12 +187,15 @@ export function stage(rows, go) {
 			push[j] *= Math.exp(-dt * 1.4);
 			lean[j] += (push[j] - lean[j]) * (1 - Math.exp(-dt * 5));
 		}
-		const seen = [...tiles.values()].some((el) => {
-			const b = el.getBoundingClientRect();
-			return b.height && b.top < H && b.bottom > 0;
-		});
-		if (scrollY < mark.y + mark.u * 40 || seen) {
-			const t = gone(places[rows[0].area]);
+		for (const id in moved) {
+			const goal = +(scrollY > places[id]?.at);
+			moved[id] = calm.matches || born === null ? goal : clamp(moved[id] + (goal ? dt : -dt) / 1.1);
+			busy ||= moved[id] !== goal;
+		}
+		const shown = scrollY < foot;
+		canvas.style.visibility = shown ? "" : "hidden";
+		if (shown) {
+			const t = clamp(scrollY / mark.y);
 			eye.x = mix(mark.x + W * 0.2, W * 0.5, t) + lean[0] * W * 0.22;
 			eye.y = mix(mark.y + H * 0.16, H * 0.55, t) + lean[1] * H * 0.25;
 			eye.z = Math.max(760, Math.min(1250, W * 0.8));
@@ -215,7 +220,8 @@ export function stage(rows, go) {
 			}
 		} else {
 			busy = false;
-			S.draw([], eye);
+			hover = -1;
+			name();
 		}
 		if (busy) requestAnimationFrame(frame);
 		else running = false;

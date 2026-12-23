@@ -1506,8 +1506,13 @@ const hubMark = `<svg viewBox="4 4 56 56"><defs>${hubGradients("hub")}</defs><g 
 	.join("")}</g><g class="hub-pieces">${hubAreaPieces
 	.flatMap(({ pieces }) => pieces.map(([row, piece]) => `<a href="#${hubId(row.ref)}" tabindex="-1">${piece}</a>`))
 	.join("")}</g></svg>`;
+// /hub gives an extension that belongs to a plugin no row of its own, so it counts fewer than the catalog holds.
+const hubShared = hubGroups.match(/ class="hub-pair"/g)?.length ?? 0;
 const hubSlots = {
 	"hub-count": String(hubCatalog.rows.length),
+	"hub-shared": hubShared
+		? ` In <code>/hub</code> an extension made for a plugin shares the plugin’s row, so it counts ${hubCatalog.rows.length - hubShared}.`
+		: "",
 	"hub-mark": hubMark,
 	"hub-areas": hubDomainRows
 		.map(
