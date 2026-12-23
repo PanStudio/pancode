@@ -21,7 +21,7 @@ function start() {
 		sign,
 		lens,
 		pixel,
-		frame,
+		queued = false,
 		seen = true,
 		born = 0,
 		last = 0;
@@ -48,7 +48,7 @@ function start() {
 		wake();
 	};
 	const draw = (now) => {
-		frame = 0;
+		queued = false;
 		const dt = Math.min(0.05, (now - last) / 1000 || 0.016),
 			still = calm.matches,
 			t = still ? 60 : (now - born) / 1000,
@@ -76,7 +76,8 @@ function start() {
 		if (busy && seen) wake();
 	};
 	const wake = () => {
-		frame ||= requestAnimationFrame(draw);
+		if (!queued) requestAnimationFrame(draw);
+		queued = true;
 	};
 	const pick = (x, y) => {
 		if (!pixel) return null;

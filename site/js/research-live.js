@@ -12,7 +12,7 @@ if (matchMedia("(hover: hover)").matches) {
 	let art,
 		drawCover,
 		box,
-		frame = 0,
+		queued = false,
 		last = 0,
 		inside = false,
 		opened = 0;
@@ -23,7 +23,7 @@ if (matchMedia("(hover: hover)").matches) {
 		queued = true;
 	};
 	const draw = (now) => {
-		frame = 0;
+		queued = false;
 		const dt = Math.min(0.05, (now - last) / 1000 || 0.016),
 			ease = Math.min(1, dt * 6);
 		last = now;
@@ -38,7 +38,7 @@ if (matchMedia("(hover: hover)").matches) {
 		});
 		canvas.classList.add("on");
 		const rest = Math.abs(opened) + Math.abs(at[0]) + Math.abs(at[1]);
-		if (inside || rest > 0.01) frame = requestAnimationFrame(draw);
+		if (inside || rest > 0.01) wake();
 		else {
 			canvas.classList.remove("on");
 			canvas.remove();
@@ -61,7 +61,7 @@ if (matchMedia("(hover: hover)").matches) {
 			box.append(canvas);
 			art.size(canvas.clientWidth, canvas.clientHeight, Math.min(devicePixelRatio || 1, 2));
 		}
-		frame ||= requestAnimationFrame(draw);
+		wake();
 	};
 	for (const item of document.querySelectorAll(".story, .story-head")) {
 		const next = item.querySelector("[data-cover]");
