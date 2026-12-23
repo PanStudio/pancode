@@ -499,18 +499,26 @@ html[data-theme="light"] {
 	.hub-group-name span {
 		color: var(--muted);
 	}
+	/* Every row fills the width, however many cards a search leaves. */
 	.hub-cards {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 19.5rem), 1fr));
+		display: flex;
+		flex-wrap: wrap;
 		gap: var(--pad);
 	}
 	.hub-cards > li {
 		display: grid;
+		flex: 1 1 19.5rem;
+		max-width: calc(50% - var(--pad) / 2);
 	}
-	.hub-pair {
-		grid-column: span 2;
+	.hub-cards > li:has(+ .hub-pair:not([hidden])) {
+		max-width: none;
+	}
+	/* A plugin and its extension stay beside each other. */
+	.hub-cards > .hub-pair:not(:has(> [hidden])) {
+		flex: 2 1 calc(39rem + var(--pad));
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--pad);
+		max-width: none;
 	}
 	.hub-card {
 		position: relative;
@@ -986,10 +994,14 @@ html[data-theme="light"] {
 			min-height: 2.75rem;
 		}
 		.hub-cards {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(min(100%, 19.5rem), 1fr));
 			gap: 0 var(--space-6);
 		}
-		.hub-pair {
-			grid-column: auto;
+		.hub-cards > li {
+			max-width: none;
+		}
+		.hub-cards > .hub-pair:not(:has(> [hidden])) {
 			grid-template-columns: minmax(0, 1fr);
 			gap: 0;
 		}
