@@ -1,33 +1,24 @@
-Pick the check that would catch this bug. Ask PanCode to run it by name, then inspect whether the result still applies after the last edit. A passing check only covers the behavior it tests.
-
 ::: needs
 - A Git repository with a test or build check it already declares, such as a package script or a CI step.
 - PanCode with a model that supports tool calling.
-- Time to read the resolved command each check runs.
 :::
 
 ## Start with checks the project already owns
 
-The verifier derives checks from supported build systems, project scripts, and CI definitions. When it cannot resolve a requested check, it should not substitute an arbitrary command and call it a pass.
+Ask Panos to use `verify` so you can trace the result to a script, build target or CI definition in the repository.
 
 ::: prompt
 Run this project's test check through verify. Report its exit status, failures, and anything you could not check.
 :::
 
 ::: capture tui-verify-table
-The same request in the temperature-calibration example, with the check's working directory named.
 :::
 
-Read the resolved command and working directory in the tool activity. A recognized test runner runs without a card, and other commands may ask first. `verify` is subject to command admission: naming a check does not grant permission to run it, and a denied command is not a validation result.
+Check the command and working directory. If PanCode asks for approval, the **Effect** row explains what it expects the command to do. A denial is not a test failure.
 
-A check that cannot start is not a failed check. When the shell cannot find the check's program, or a Node script stops on a package the project declares but never installed, `verify` reports the check as unverified. Install the project's dependencies and run it again.
-
-When a command does ask, the terminal approval card names the tool and the exact command. Its **effect** row says in plain words what a recognized command changes, and warns when PanCode cannot classify the command at all.
-
-::: capture tui-approval-effect
+::: note If the check never starts
+A missing package manager, runtime or declared dependency can leave a check unavailable. Install what the message names and run the check again. In a task worktree the shared Git directory is read-only, so move `git fetch` out of the check.
 :::
-
-The [tools guide](/docs/guide/tool-usage.html) covers discovery and execution. The [temperature-calibration example](/tutorials/temperature-calibration.html) follows a small numerical correction with recorded test results.
 
 ## Declare what particular changes require
 
@@ -50,7 +41,7 @@ rules:
 
 ### List every input the result depends on
 
-`inputs` feeds freshness. Include fixtures, configuration, helper files, and lockfiles; this example assumes the root package declares a `test` script and keeps npm's lockfile. A pnpm or Yarn project lists `pnpm-lock.yaml` or `yarn.lock` instead. `verify` runs a package script as `npm run <id>` either way.
+PanCode checks these files for changes after the test. Include fixtures, configuration, helper files, and lockfiles; this example assumes the root package declares a `test` script and keeps npm's lockfile. A pnpm or Yarn project lists `pnpm-lock.yaml` or `yarn.lock` instead. `verify` runs a package script as `npm run <id>` either way.
 
 ### Name existing checks, not commands
 
@@ -61,14 +52,11 @@ rules:
 `allowLimitations: false` means a reported limitation does not satisfy the rule.
 :::
 
-PanCode does not write this policy for you. Review it as a repository contract: a command that passes a narrow subset of tests should not satisfy a policy that requires the full declared test check.
+PanCode does not write this policy for you. If the rule names the full test suite, a filtered run cannot satisfy it.
 
 ## Inspect freshness after editing
 
-::: diagram check-freshness
-:::
-
-PanCode compares source, check-declaration, and policy fingerprints. A passing check becomes stale after relevant inputs change, and a later failure supersedes an earlier pass of the same check.
+A later failure replaces an earlier pass. Changing the policy or the check definition also invalidates a pass.
 
 If a worker edits a covered file after the pass, rerun the check before you accept the patch.
 
@@ -76,26 +64,13 @@ Required checks run through `verify` without argument or working-directory overr
 
 ## Read the result where you work
 
-On the desktop alpha, the Session column's **Artifacts** card lists outputs and session records, **Changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/views` opens artifacts and run records.
+On the web, the Session column's **Artifacts** card lists outputs and session records, **Changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/views` opens artifacts and run records.
 
 ::: capture tui-view-result
 :::
 
-::: result What to look for
-The actual check, its result, and any missing evidence. A sealed run record is an inspectable account of the run, and `pancode telemetry verify` checks its journals. It is not a certificate that every scientific or operational requirement was met.
-:::
+Use `pancode evidence inspect <runId> --json` to trace the attempts, checks and review for one run. `pancode telemetry verify` checks the journals, not the behavior of the code.
 
-::: limits
-- Snapshots need Git and a workspace at the repository root. They cover tracked and nonignored untracked source within the documented bounds.
-- They do not establish the state of external datasets, installed dependencies, running services, or other hidden inputs.
-- A valid policy selects high rigor by default and asks to continue for outstanding checks when recovery is possible; normal rigor makes the assessment advisory. Neither grants extra execution authority.
-- Numerical comparisons, integration tests, and human review may still be necessary.
-:::
-
-::: next
-- [Coordinate the coding agents you already use](/tutorials/coordinate-your-coding-agents.html)
-- [A numerical change, checked with PanCode](/tutorials/temperature-calibration.html)
-- [Quality policy guide](/docs/guide/quality-policy.html)
-- [Install PanCode](/#start)
-- [How accounting works](/research/accounting.html)
+::: limits What a snapshot misses
+Source snapshots need a Git workspace at the repository root. They do not capture external datasets, installed dependencies or running services. If those affect the result, check them separately.
 :::

@@ -1,8 +1,6 @@
 ## The PanCode window
 
-Bare `pancode` runs in the terminal you start it from. On native Linux x64 (glibc 2.28+), WSL x64, macOS (arm64 and x64) and native Windows x64, the installer places the PanCode window (PanTerm 0.5.32-21) beside `pancode`, launched from your app menu, Start Menu or `~/Applications/PanCode.app`.
-
-In the PanCode window, PanCode runs fullscreen at your monitor's refresh rate with a visible tab strip and bundled font (`interface.mode` and `interface.frameRate` override those defaults). On Linux GNOME under Wayland, the window uses an integrated title bar; KDE Plasma, X11, Windows and macOS keep native title bars.
+Run `pancode` in a project to work in your current terminal. To use the PanCode window, start PanCode from the app menu, Start Menu or `~/Applications/PanCode.app`. The installer includes the window on Linux x64 with glibc 2.28 or newer, WSL 2 x64, Macs with Apple silicon and Windows x64.
 
 ## Panos at home and the native sidebar
 
@@ -10,7 +8,7 @@ Opening PanCode from your app launcher, Start Menu or the installer's choice `1`
 
 New tabs opened with `+` start independent home sessions, and `/restart` preserves them. Plain terminals in `~` keep the pre-boot Home list (`interface.home: off` skips it). Set `window.restoreOnLaunch: true` in user settings to reopen and resume saved tabs, sessions and fleet host tabs automatically when the PanCode window starts.
 
-The PanCode window includes a native collapsible, drag-resizable vertical left sidebar toggled with **Ctrl+Shift+B**. It shows **Workspace** and **Projects** with inline new-tab actions, conditional **Islands** cards, and live tabs, while the top bar displays a breadcrumb and waiting badge. Keeping navigation in the window leaves the full terminal width for PanCode.
+Press **Ctrl+Shift+B** to show or hide the sidebar. Use `+` beside a project to open it in a new tab. A badge marks tabs that need your answer.
 
 Your first interactive launch shows a once-only skippable four-step tour (`Meet Panos`, `Models and routes`, `Approvals`, `Where to go next`), or a one-line notice in screen-reader and ASCII mode, never on resume. Use **Left**/**Backspace**, **Right**, **Esc** to skip, or **Enter** to advance and send `Show me around PanCode` on step 4; replay with `/tour`.
 
@@ -18,9 +16,7 @@ Your first interactive launch shows a once-only skippable four-step tour (`Meet 
 
 Press **Alt+I** (`Ctrl+G` then `i`) in the PanCode window to open the Panes & Tabs manager. From there you can focus, hide, show, move, rename or close visible tabs, splits, floats and hidden tabs, or toggle the quick shell (**Alt+~**) without restarting running processes.
 
-Dispatched workers show on the Agents hub (**Alt+2** or `/fleet`), where pressing `o` opens a live worker view tab. Panos manages tabs and split panes through the `terminal` tool over `PANTERM_CONTROL` (asking confirmation past 8 owned surfaces or for unowned surfaces) and coordinates sessions through one-hop `agents` mail.
-
-Outside the PanCode window, the `terminal` tool binds to `herdr`, `tmux`, or `zellij` through `TerminalBinding` when running inside one of those multiplexers (precedence: PanCode window, then `herdr`, `tmux`, `zellij`). Inside `screen`, PanCode runs in that pane like any other program.
+Dispatched workers show on the Agents hub (**Alt+2** or `/fleet`), where pressing `o` opens a live worker view tab. Ask Panos to open a split with the `terminal` tool. Outside the PanCode window, it can control panes in `herdr`, `tmux` or `zellij`.
 
 ## The window folder hook
 

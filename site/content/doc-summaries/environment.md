@@ -19,7 +19,7 @@ pancode paths --json
 | `PANCODE_NODE` | Point PanCode at a supported Node.js binary: Node.js 24.7.0 to <26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused) |
 | `PANCODE_RELEASE_MIRROR` | Read releases and the channel files from a mirror, for the installer and the update check |
 
-Individual directory overrides take precedence over the shared root. Separate state is useful for an isolated evaluation or a dedicated automation environment.
+For a separate CI environment, set `PANCODE_HOME` before running PanCode.
 
 ## How each directory is resolved
 
@@ -45,7 +45,7 @@ An isolated root still reads other coding agents' user skills and prompts from y
 
 ## Credentials and terminal behavior
 
-Supported providers can read their conventional credential variables, such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENROUTER_API_KEY`, when that provider is selected. Prefer PanCode's managed authentication flow for normal interactive setup, and keep secrets out of project settings and transcripts.
+Use `pancode auth login <connection>` for interactive setup. In CI, pass a credential through the environment instead of checking it into project settings.
 
 | Variable | Used for |
 | --- | --- |
@@ -71,5 +71,3 @@ PANCODE_RENDER_TRACE="$PWD/render.jsonl" pancode
 ```
 
 Setting it to `1` writes a file named `1` in the working directory.
-
-The full guide lists provider-specific inputs, behavior overrides, and diagnostic switches. Use it when preparing automation or collecting a trace; most installations need no environment variables.

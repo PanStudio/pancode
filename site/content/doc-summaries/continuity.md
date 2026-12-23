@@ -10,9 +10,9 @@ Use `/resume` to reopen a terminal conversation. Give it a recognizable name wit
 
 ## Keep long work focused
 
-Open `/context` to inspect context usage, output reservation, remaining headroom, and any pending handoff. With `context.compaction.auto` (`true` by default), PanCode starts summarization asynchronously on a frozen prefix snapshot while your foreground turn continues, then applies the summary at a clean turn or tool boundary and rebases newer turns.
+Open `/context` to see how much space is left for the conversation and whether a handoff is pending. By default, PanCode summarizes older messages in the background at `context.compaction.maxTokens` and keeps newer turns. It can also compact once if the provider rejects an oversized request.
 
-Branch navigation, `/rewind`, a route change, or manual compaction discards an in-flight background summary cleanly. You can also request a focused summary at any time:
+Branch navigation, `/rewind`, a route change, or manual compaction discards a summary still in progress. You can also request a focused summary at any time:
 
 ```text
 /context compact Keep the objective, decisions, changed files, test results, and remaining work.
@@ -30,10 +30,13 @@ Enable the opt-in per-machine Home map (`context.homeMap.enabled: true`, `false`
 
 ## Recover an interrupted handoff
 
-If `/context` shows a pending handoff, use its exact ID:
+If `/context` shows a pending handoff, use its exact ID with **one** of these commands:
 
 ```text
 /context recover <handoffId> reduce
+```
+
+```text
 /context recover <handoffId> deliver
 ```
 
