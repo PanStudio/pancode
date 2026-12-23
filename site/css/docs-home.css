@@ -157,6 +157,9 @@ html[data-theme="light"] {
 		margin-bottom: 1.5rem;
 		color: var(--ink-soft);
 	}
+	.say + .say {
+		margin-top: -0.75rem;
+	}
 	.step h3 {
 		padding: 0.5rem 0 0.5625rem;
 		border-top: var(--rule);

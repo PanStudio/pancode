@@ -59,7 +59,7 @@
 				"Rewind"
 			],
 			"title": "Keep commands in a sandbox and undo edits",
-			"text": "On Linux and WSL 2 with bubblewrap installed, shell commands run in a sandbox that hides your SSH keys, your cloud logins and the `.env` files in your project that Git does not track. Commands that need your logins, such as `git push`, run outside it. Before such a command runs, a model compares it with what you asked for. If the command does not fit, PanCode refuses it or asks you. `pancode doctor --verbose` shows whether your machine has a sandbox; native Windows has none. In a Git repository, `/rewind` shows what would change before it restores your files.",
+			"text": "On Linux and WSL 2 with bubblewrap installed, shell commands run in a sandbox that hides your SSH keys, your cloud logins and your project’s untracked `.env` files. `git push` and other commands that need your logins run outside it. Before one of them runs, a model compares it with what you asked for. If it does not fit, PanCode refuses it or asks you.\n\n`pancode doctor --verbose` shows whether your machine has a sandbox; native Windows has none. In a Git repository, `/rewind` shows what would change before it restores your files.",
 			"guides": [
 				"guide/sandbox-and-safety.md"
 			],
