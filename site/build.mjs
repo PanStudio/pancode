@@ -620,10 +620,10 @@ ${path === "/404.html" ? "" : siteFaces.preload.map((name) => `<link rel="preloa
 <meta name="robots" content="${["/404.html", "/specimen.html"].includes(path) ? "noindex" : "index,follow,max-image-preview:large,max-snippet:-1"}"><script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
 }
 function shell(html, path, title, description, type, options) {
-	const active = path.startsWith("/docs/")
+	const active = /^\/(?:docs|tutorials)\//.test(path)
 		? "/docs.html"
 		: (articles.find((item) => item.url === path)?.collection.listing ?? path);
-	const header = mast.replace(/href="(\/|\/docs.html(?:#tutorials)?|\/research.html|\/hub.html)"/g, (all, href) =>
+	const header = mast.replace(/href="(\/|\/docs.html|\/research.html|\/hub.html)"/g, (all, href) =>
 		href === active ? `${all} aria-current="page"` : all,
 	);
 	let number = 0;

@@ -101,18 +101,17 @@ export async function checkPolicy() {
 	const partials = await readFile(join(root, "partials.html"), "utf8");
 	for (const label of ["Primary", "Mobile"]) {
 		const nav = partials.match(new RegExp(`<nav[^>]*aria-label="${label}"[^>]*>([\\s\\S]*?)<\\/nav>`))?.[1] ?? "";
-		const links = [...nav.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].slice(0, 5);
+		const links = [...nav.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].slice(0, 4);
 		if (
-			JSON.stringify(links.map((link) => [link[1], link[2]]).slice(0, 4)) !==
+			JSON.stringify(links.map((link) => [link[1], link[2]]).slice(0, 3)) !==
 				JSON.stringify([
 					["/", "Overview"],
 					["/docs.html", "Docs"],
-					["/docs.html#tutorials", "Tutorials"],
 					["/research.html", "Research"],
 				]) ||
-			(links[4] && links[4][1] !== "/hub.html")
+			(links[3] && links[3][1] !== "/hub.html")
 		)
-			errors.push(`${label} navigation must start with Overview, Docs, Tutorials, Research, then PanHub`);
+			errors.push(`${label} navigation must start with Overview, Docs, Research, then PanHub`);
 	}
 	// One platform: PanStore and PanHub are parts of PanCode. Nothing a
 	// visitor or crawler reads names PanSDK, a product family or the removed
