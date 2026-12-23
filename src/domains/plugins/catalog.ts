@@ -326,7 +326,7 @@ export const HUB_VERIFIED_LICENSES: ReadonlySet<string> = new Set([
 ]);
 const SHA256 = /^[a-f0-9]{64}$/;
 const SPDX = /^[A-Za-z0-9.+:() -]{1,128}$/u;
-const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panstudio"]);
+const FIRST_PARTY_PUBLISHERS: ReadonlySet<string> = new Set(["pancode", "panstudio", "panmorphic"]);
 const SHA1_OR_SHA256 = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
 /** Non-blank SPDX expression with no leading or trailing whitespace. */
