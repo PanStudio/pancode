@@ -6,7 +6,7 @@ import { clamp, createScene, mix, PIECES, smooth, TALL, WIDE } from "./docs-scen
 // Addresses from before this page: ?d= named a guide, and /docs.html held the install guide with its sections.
 const guide = new URLSearchParams(location.search).get("d");
 if (/^guide\/[a-z0-9-]+\.md$/.test(guide)) location.replace(`/docs/${guide.slice(0, -3)}.html${location.hash}`);
-else if (location.hash.length > 1 && !document.getElementById(decodeURIComponent(location.hash.slice(1))))
+else if (/^#[a-z0-9-]+$/.test(location.hash) && !document.getElementById(location.hash.slice(1)))
 	location.replace(`/docs/install.html${location.hash}`);
 
 const $ = (s) => document.querySelector(s),

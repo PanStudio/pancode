@@ -502,9 +502,7 @@ function head(
 ) {
 	const url = `${product.origin}${path}`;
 	const article = articles.find((item) => item.url === path);
-	// A cover from a previous release must not stand in for the current product.
-	if (!preview || (captures[preview] && captures[preview].version !== product.version))
-		preview = article ? (article.collection.id === "research" ? "research" : "docs") : "landing";
+	preview ??= article ? (article.collection.id === "research" ? "research" : "docs") : "landing";
 	const image = pageCards[preview] ?? social.images[preview];
 	const imageUrl = `${product.origin}/${image.path}`;
 	const imageAlt = image.alt ?? captures[preview].caption;
@@ -700,12 +698,10 @@ function directives(markdown, render) {
 	flush();
 	return html;
 }
-// A walkthrough can ship before its recording is refreshed. Never illustrate a command with an older release.
-function currentCaptures(args) {
-	return args.split(/\s+/).filter((id) => {
-		if (!captures[id]) throw new Error(`Unknown capture: ${id}`);
-		return captures[id].version === product.version;
-	});
+function captureIds(args) {
+	const ids = args.split(/\s+/);
+	for (const id of ids) if (!captures[id]) throw new Error(`Unknown capture: ${id}`);
+	return ids;
 }
 function captureFigure(id, { frame = false } = {}) {
 	const item = captures[id];
@@ -757,8 +753,7 @@ function directive(name, args, inner, render) {
 		case "note":
 			return `<aside class="guide-note"><p class="eyebrow">${escapeHtml(args || "Note")}</p>${render(inner)}</aside>`;
 		case "capture": {
-			const ids = currentCaptures(args);
-			if (!ids.length) return "";
+			const ids = captureIds(args);
 			if (ids.length === 1) return captureFigure(ids[0]);
 			const caption = inner.trim()
 				? `<figcaption class="caption">${render(inner).replace(/<\/?p>/g, "")}</figcaption>`
@@ -1251,7 +1246,7 @@ for (const item of articles) {
 	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(item.url, html, pageTitle(item.title), item.description, "Article", {
 		sources: articleSources(item, markdown),
-		...(item.cover && captures[item.cover].version === product.version ? { preview: item.cover } : {}),
+		preview: item.cover,
 	});
 }
 
@@ -1356,9 +1351,9 @@ const hubRow = (row, companion) => {
 		["Publisher and tier", `${escapeHtml(row.publisher)}, <a href="#tiers">${escapeHtml(row.tier)}</a>`],
 		["Licence", escapeHtml(row.licence ?? "")],
 		["Source", hubSource(row)],
-		["SHA-256", `<code>${row.sha256}</code>`],
-		["Permissions", row.envelopeDigest ? `<code>${row.envelopeDigest}</code>` : ""],
-		["MCP servers pinned as", row.mcpDigest ? `<code>${row.mcpDigest}</code>` : ""],
+		["SHA-256", `<code>${escapeHtml(row.sha256)}</code>`],
+		["Permissions", row.envelopeDigest ? `<code>${escapeHtml(row.envelopeDigest)}</code>` : ""],
+		["MCP servers pinned as", row.mcpDigest ? `<code>${escapeHtml(row.mcpDigest)}</code>` : ""],
 	]
 		.filter(([, value]) => value)
 		.map(
@@ -1428,7 +1423,7 @@ const hubSlots = {
 	"hub-source": `From <a href="${repository}/blob/${hubCommit ?? ref}/${hubCatalog.source.path}">${escapeHtml(hubCatalog.source.path)}</a> in PanCode ${escapeHtml(product.version)}, SHA-256 <code class="hub-sha" data-hub-sha256>${hubCatalog.source.sha256}</code>`,
 };
 let hubHtml = await read("hub.html");
-for (const [name, value] of Object.entries(hubSlots)) hubHtml = hubHtml.replaceAll(`<!-- ${name} -->`, value);
+for (const [name, value] of Object.entries(hubSlots)) hubHtml = hubHtml.replaceAll(`<!-- ${name} -->`, () => value);
 await writePage("/hub.html", hubHtml, product.hub.title, product.hub.description, "WebPage", {
 	sources: ["content/hub-catalog.json", "hub.html", "product.json"],
 });
@@ -1577,7 +1572,7 @@ function plainDirectives(markdown) {
 			next: () => labelled("Next steps"),
 			capture: () =>
 				[
-					...currentCaptures(args).map((id) =>
+					...captureIds(args).map((id) =>
 						[
 							`![${captures[id].alt}](/${captures[id].image})\n\n*${captures[id].caption}*`,
 							...(captures[id].cast
