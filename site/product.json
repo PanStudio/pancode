@@ -11,8 +11,8 @@
 		"ga4": "G-65SSCG9E0G"
 	},
 	"hub": {
-		"title": "PanHub: add skills, plugins and extensions to PanCode",
-		"description": "Browse skills, plugins and extensions by domain, check their origin and contents, preview what they install, and copy the exact command."
+		"title": "PanHub: skills, agents, plugins and extensions for PanCode",
+		"description": "Search skills, agents, MCP servers and extensions for PanCode. Read what each package contains and may run, then install it with one command."
 	},
 	"pages": {
 		"/compare.html": {
@@ -31,8 +31,8 @@
 			"preview": "docs"
 		},
 		"/hub.html": {
-			"title": "PanHub: add skills, plugins and extensions to PanCode",
-			"description": "Browse skills, plugins and extensions by domain, check their origin and contents, preview what they install, and copy the exact command.",
+			"title": "PanHub: skills, agents, plugins and extensions for PanCode",
+			"description": "Search skills, agents, MCP servers and extensions for PanCode. Read what each package contains and may run, then install it with one command.",
 			"preview": "hub"
 		},
 		"/privacy.html": {
