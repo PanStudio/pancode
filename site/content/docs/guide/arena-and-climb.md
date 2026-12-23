@@ -2,7 +2,7 @@
 
 Give several models one task and vote blind, or improve one measured number and keep only real gains.
 
-Both commands work in rounds. In a round, coders get the same task, each in its own copy of the project, and a winner is picked. Your checkout is never touched, and the result is a branch.
+Give the same task to several coders. Each works in a separate copy of the project. A winning change stays on a branch until you merge it.
 
 | You want to | Use |
 | --- | --- |
@@ -45,11 +45,11 @@ pancode arena vote <id> A
 pancode arena standings
 ```
 
-You see the changes as A and B, with a command that prints each diff. Who built which shows only after your vote. `tie` and `none` are votes too. `--pick judge` lets a model choose, and `--pick check` takes the best number.
+You see the changes as A and B, with a command that prints each diff. PanCode reveals the models after you vote. `tie` and `none` are votes too. `--pick judge` lets a model choose, and `--pick check` takes the best number.
 
 A shell cannot show the approval card for a model you pay for by the token. Set `safety.meteredCalls: allow` in your user settings first.
 
-## Improve a number, and keep only real gains
+## Improve a metric over several rounds
 
 ```sh
 pancode climb "Make summary() in stats.py faster without changing any answer" \
@@ -64,7 +64,7 @@ pancode climb "Make summary() in stats.py faster without changing any answer" \
 
 `--max-time` stops at a time and `--max-cost-usd` at an amount spent. Ctrl+C cancels in a shell, and `/arena cancel <id>` or `/climb cancel <id>` in a session. `resume <id>` goes on, and the round that was cut off runs again.
 
-A cost limit can be passed a little, because coders that are running finish.
+Allow for work in progress when setting the budget. Coders already running can finish after the limit is reached.
 
 ## Take the result
 

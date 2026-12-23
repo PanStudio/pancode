@@ -23,9 +23,9 @@ pancode store stat results:summary.parquet
 
 > Run the analysis script on `data:measurements.h5`, put its summary into the `results` tag, and tell me whether the stored baseline has drifted.
 
-The agent reaches the store through its `store` tool. Reads run without asking. Creating a tag, a put and a note are judged as writes. Removing a blob, or a put that replaces one, asks first and names the blob; a replacing put also states its size. The store keeps no earlier versions.
+Panos reads through the `store` tool without asking. Creating a tag, saving a file or adding a note counts as a write. Removing a blob, or a put that replaces one, asks first and names the blob; a replacing put also states its size. The store keeps no earlier versions.
 
-When a `run_script` run declares a store blob as an input and its output is put back, the record names the script and that input.
+If you use `run_script`, declare stored files as inputs. PanStore can then link each saved output to its script and inputs.
 
 ## Let workers write
 

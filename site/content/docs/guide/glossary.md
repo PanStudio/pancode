@@ -2,16 +2,13 @@
 
 Plain-language meanings of the words PanCode uses, from target to worktree.
 
-## Words you meet first
-
-Look up a word from the terminal, then follow its guide to use it. The full reference links each definition to its source type.
-
 ## Sessions and models
 
 | Term | What it means |
 | --- | --- |
 | Session | One conversation with PanCode in a project. It is saved, so you can resume it later. See [Commands and modes](/docs/guide/commands-and-modes.html). |
 | Connection | A place PanCode sends prompts to: a provider account or a local model server, with its default model. See [Configuration and connections](/docs/guide/configuration-and-connections.html). |
+| Setup | A named set of jobs and models from `routeSets` in `settings.yaml`. Open `/routes` to check which assignments it controls. |
 | Chat route | The connection and model your main conversation uses right now. |
 | Compaction | Shortening a long conversation into a summary so it fits the model's context window. See [Context continuity](/docs/guide/context-continuity.html). |
 | Handbook | `PANCODE.md` at the repository root: the project's name, conventions and rules, written by you and kept in Git. |
@@ -22,8 +19,8 @@ Look up a word from the terminal, then follow its guide to use it. The full refe
 
 | Term | What it means |
 | --- | --- |
-| Autonomy level | How much PanCode may do without you: `default` asks when something is risky, `yolo` never waits for you. See [Sandbox and safety](/docs/guide/sandbox-and-safety.html). |
-| Sandbox | An operating-system wall around shell commands. Inside it a command can write only to the project and scratch folders and cannot read your credentials. |
+| Autonomy level | How much PanCode may do without you: `default` can ask for approval. Contained `yolo` refuses ordinary calls that would need it. See [Sandbox and safety](/docs/guide/sandbox-and-safety.html). |
+| Sandbox | On Linux and WSL 2, bubblewrap can restrict what shell commands read and write. Check `pancode doctor --verbose`. |
 | Contained | A command that runs inside the sandbox. At `default` most contained work runs without asking. |
 | Safety judge | A model that checks a risky call against what you asked for, before you are asked. It allows it, refuses it, or passes it to you. |
 | Approval card | The question PanCode shows when a call needs your answer. One nobody answers is denied after a timeout. |
@@ -38,7 +35,7 @@ Look up a word from the terminal, then follow its guide to use it. The full refe
 | Dispatch | Handing a task to a worker, with `/run` in a session or `pancode run --agent` from a shell. |
 | Worktree | A separate checkout of your repository on its own branch, where a worker can change files without touching yours. |
 | Run record | The sealed record of a finished worker run: what it did, what it changed and which checks passed. `/views verify <runId>` checks it. |
-| Check (verifier) | A command in `.pancode/verifiers.yaml` that decides whether work is right, such as a test suite or a benchmark. |
+| Check (verifier) | A test, build or benchmark the project declares, for example in `.pancode/verifiers.yaml`. |
 | Peer | Another coding agent, such as Claude Code, Codex or OpenCode, that PanCode hands a task to. See [Coding agent interoperability](/docs/guide/interop.html). |
 | Store | A place outside your working tree for result files and datasets, shared by every checkout of the project. See [Store](/docs/guide/panstore.html). |
 | Sweep | A set of run directories for one experiment, each checked on its own. See [project checks](/docs/guide/tool-usage.html#verify-using-your-projects-checks). |

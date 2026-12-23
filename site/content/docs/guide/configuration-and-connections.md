@@ -2,9 +2,9 @@
 
 Set up local models, institutional endpoints, and cloud connections.
 
-## Connect the way you already work
+## Add a connection
 
-Run `pancode configure`. Choose a detected connection or add an API key, subscription, model server, gateway or team setup file. In the local desktop alpha, choose **Guided setup**.
+Run `pancode configure`. Choose a detected connection or add an API key, subscription, model server, gateway or team setup file. In the web app, choose **Guided setup**.
 
 1. Provide what the row asks for: paste a key, sign in to a subscription in the browser, or enter a server's address.
 2. For a model server or gateway, PanCode checks reachability and reads the model list.
@@ -23,7 +23,9 @@ Start LM Studio, Ollama, llama.cpp, vLLM or SGLang with a tool-calling model, th
 
 `routes` in `settings.yaml` assigns each role (`main`, side roles such as `memory`, `compaction`, `judge` and `triage`, agent groups `agents.fast`, `agents.balanced`, `agents.deep` and individual agent ids) to `connection[/model][:thinking]`. Named tables under `routeSets` switch together with `routes.use`.
 
-Open `/routes` in a session to inspect or change routes, or `/routes use <set>` to switch sets for that session. Press `u` in `/routes` to preview each `routeSets` entry's description and resolved key model assignments, warning when a session override shadows a route.
+Open `/routes` for **Who does what**. Press **Tab** to choose **This session**, **This folder** (`.pancode/settings.local.yaml`) or **Everywhere** (user settings). Select a job, press **Enter** and choose a model. Use **Space** to tick every job it should handle, then **Enter** to save. In `/model`, press `s` to start with **Main chat** selected.
+
+PanCode calls a named route set a **Setup**. Use `/routes use <set>` to switch for this session. A job you pinned separately can still use a different model.
 
 From a shell, `pancode routes`, `pancode routes --why <role>`, `pancode routes set`, `pancode routes use` and `pancode routes plan` inspect and write across user, project and local scopes. See [Switch models with route sets](/tutorials/switch-models-with-route-sets.html).
 
@@ -41,7 +43,7 @@ Run `pancode configure --settings`, open `/settings` in a session, or choose **S
 | Workspace | New windows, Git, task copies, store, hub, external agents, and plugins |
 | Advanced | Maintenance, timing and size limits, experimental engines, telemetry, and raw collections |
 
-**Use connection default** lets a route inherit its connection's model. In the terminal, save to the session, thread, project, or user scope where offered. Configure edits user defaults; desktop saved settings apply to new conversations. Active conversation controls keep their own scope.
+**Use connection default** lets a route inherit its connection's model. On the web, open **Settings**, then **Models** and **Who does what**. Use `pancode configure --settings` to edit user defaults from the shell.
 
 ## Check the connection
 
@@ -54,7 +56,7 @@ If setup fails, check credentials, the endpoint address, and whether the local m
 
 ## Servers without a built-in runtime
 
-Every connection names a runtime, which fixes how PanCode talks to the server. `pancode configure --list` prints the runtime ids you can choose. Amazon Bedrock is not in that list, but a `bedrock` connection in your configuration runs.
+A runtime tells PanCode which API to use. `pancode configure --list` prints the runtime ids you can choose. Amazon Bedrock is not in that list, but a `bedrock` connection in your configuration runs.
 
 | Kind of server | Runtimes |
 | --- | --- |
@@ -69,4 +71,4 @@ Local runtimes probe the server, report the loaded models, and price usage as fr
 
 When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart.
 
-A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](../architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+If a runtime fails to load, check stderr. The [provider adapter cookbook](../architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.

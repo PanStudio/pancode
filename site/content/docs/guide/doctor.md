@@ -32,7 +32,7 @@ Doctor exits 0 when no row is an error, 1 when one is, and 2 on a usage error.
 | WARN | Worth attention; PanCode can still work |
 | !! | A broken requirement; doctor exits with an error |
 
-A live model list, a cached list, and a provider catalog are distinct evidence. A reachable endpoint does not establish that a model will answer well or call tools. The capacity row reports CPUs and available memory; it does not measure GPU memory or model fit.
+Check whether the model list came from the live endpoint, the cache or a catalog. A reachable endpoint does not prove that a model can use tools. Run `pancode doctor --deep` to test a tool call or `pancode fleet capacity` to check whether a job fits.
 
 ## Common rows and their fix
 
@@ -65,6 +65,6 @@ pancode doctor --deep
 
 Deep checks send model requests and may consume tokens. Allow more time for a cold local model with `--tools-timeout <seconds>`. Use `--json` for structured findings.
 
-A `tools <connection>` row is `OK` when the model streamed a valid tool call and `WARN` when the call was malformed or the connection did not answer. A `validator <n>` row says whether each validator command would run without an approval ask; nothing is executed. In a session, use `/doctor --deep`.
+A `tools <connection>` row is `OK` when the model streamed a valid tool call and `WARN` when the call was malformed or the connection did not answer. A `validator <n>` row says whether each validator command would run without asking for approval; nothing is executed. In a session, use `/doctor --deep`.
 
 If a connection remains unavailable, follow [troubleshooting](/docs/guide/troubleshooting.html).

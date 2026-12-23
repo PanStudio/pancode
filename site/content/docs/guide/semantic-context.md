@@ -2,26 +2,9 @@
 
 Search your project by meaning with a local embedding route.
 
-## What it does
+## Choose what to index
 
-Search code maps, wiki pages, approved memory, authorized evidence, worker output and registered folders by meaning. This beta index uses a separate local embedding connection. Until you configure it, startup scans and embeds nothing.
-
-## Set it up and search
-
-Create a connection for an embedding route you already run. PanCode does not start a server for it. Then configure, refresh, and search:
-
-```sh
-pancode semantic configure --help
-pancode semantic inbox preview ./experiment-data
-pancode semantic inbox add ./experiment-data --id experiments
-pancode semantic refresh
-pancode semantic status
-pancode semantic search "Which run produced the delayed oscillation?" --limit 5
-```
-
-`--qualify` checks that a route accepts requests and returns vectors of the right shape. It does not check retrieval quality. A result is a candidate to read, and it does not prove anything by itself.
-
-Follow [the tutorial](/tutorials/semantic-context-and-recordings.html) for a full walkthrough.
+Use a local embedding connection to search code, wiki pages, approved memory, run records and folders you register. This beta feature is off by default. Set up the server first. PanCode does not start it for you.
 
 ## Configure the embedding model
 
@@ -29,15 +12,23 @@ Follow [the tutorial](/tutorials/semantic-context-and-recordings.html) for a ful
 
 ```sh
 pancode semantic configure \
-  --connection embeddings --model embeddinggemma-300m \
+  --connection local-embed --model embeddinggemma-2-q8 \
   --asset-identity sha256:<gguf-sha256> \
-  --modality text --modality image \
+  --modality text \
   --qualify
 ```
 
 `--background`, off by default, allows refreshes at session start and after code map changes. Run `pancode semantic qualify` again after changing the serving build or model.
 
 ## Register inboxes
+
+```sh
+pancode semantic inbox preview ./experiment-data
+pancode semantic inbox add ./experiment-data --id experiments
+pancode semantic refresh
+pancode semantic status
+pancode semantic search "Which run produced the delayed oscillation?" --limit 5
+```
 
 `inbox add` previews the work before saving a folder, which stays private to its project unless you pass `--scope user`. Ignore files and the project's read policy apply, and symlinks and credential-shaped files are refused. `inbox list` and `inbox remove <id>` manage them. An interrupted `refresh` keeps the last complete generation.
 

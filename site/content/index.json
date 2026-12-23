@@ -16,8 +16,7 @@
       "Open a project",
       "Update, roll back and remove",
       "Give PanCode a useful first task",
-      "Keep going",
-      "When you need more detail"
+      "Keep going"
     ]
   },
   {
@@ -33,7 +32,7 @@
       "Work on the cluster",
       "Old glibc, proxies, and quotas",
       "Verified downloads",
-      "Airgapped sites and your own Node"
+      "Install offline or use a system runtime"
     ]
   },
   {
@@ -44,7 +43,7 @@
     "excerpt": "Set up local models, institutional endpoints, and cloud connections.",
     "summary": "connect-model.md",
     "headings": [
-      "Connect the way you already work",
+      "Add a connection",
       "Use a local model server",
       "Routes and route sets",
       "Settings",
@@ -111,7 +110,7 @@
       "What a sandboxed command may do",
       "What the sandbox hides",
       "Commands that leave the sandbox",
-      "Stricter or looser",
+      "Set a sandbox policy",
       "Metered API call approval",
       "Project configuration and /trust"
     ]
@@ -146,7 +145,7 @@
       "See and approve lessons",
       "Turn it off or route it elsewhere",
       "Settings",
-      "Home map and background compaction",
+      "Undo a forgotten note",
       "Choose a cheap or local background model",
       "Cost and budget"
     ]
@@ -196,7 +195,7 @@
       "Query tables directly",
       "Start a project with the data-analytics pack",
       "Ask PanCode to analyse a dataset",
-      "Follow outputs on the board",
+      "Review results on the Board",
       "Limits"
     ]
   },
@@ -244,7 +243,7 @@
     "headings": [
       "Delegate a focused task",
       "Follow the work",
-      "Route, share, and plan in parallel",
+      "Check capacity and choose a route",
       "Permissions, sandbox, and merges",
       "Run a playbook when you need one",
       "Compete, score and share a budget",
@@ -290,7 +289,7 @@
     "description": "Scaffold, validate and test a PanCode extension, and write an MCP tool server with a declared policy, using the unstable pancode/sdk imports.",
     "summary": "sdk.md",
     "headings": [
-      "What the extension API holds",
+      "Choose an import",
       "Start an extension",
       "Write a tool server",
       "Limits"
@@ -305,10 +304,10 @@
     "summary": "interoperability.md",
     "headings": [
       "Bring an installed coding agent",
-      "Delegate to the Antigravity CLI",
+      "Delegate through a local sign-in",
       "Review resources from another agent",
       "Connect an ACP frontend",
-      "Pi libraries and the optional CLI"
+      "Use a headless worker"
     ]
   },
   {
@@ -354,7 +353,7 @@
     "description": "Name the declared checks a change requires in PanCode, run them, and see whether passing results still match the files.",
     "summary": "quality.md",
     "headings": [
-      "Tell PanCode what “checked” means in your project",
+      "Require a check for specific files",
       "Run the declared checks",
       "Review freshness"
     ]
@@ -370,7 +369,7 @@
     "headings": [
       "Declare the checks",
       "Compare models blind",
-      "Improve a number, and keep only real gains",
+      "Improve a metric over several rounds",
       "Limits, cancel and resume",
       "Take the result"
     ]
@@ -398,7 +397,7 @@
     "excerpt": "Find settings layers, save scopes, and the full configuration reference.",
     "summary": "configuration.md",
     "headings": [
-      "Prefer the Settings Center",
+      "Open settings",
       "Know where a change is saved",
       "Notable user and context keys",
       "Look up an exact key"
@@ -427,7 +426,7 @@
     "excerpt": "Bring a decision model, name a route, and read its limits.",
     "summary": "system-one.md",
     "headings": [
-      "What it is",
+      "Give Panos a decision tool",
       "Name a route",
       "The two consult forms",
       "The judge screen",
@@ -445,7 +444,7 @@
     "description": "Keep named files away from model targets you did not choose: declare sources and recipients, approve the policy, and read a refusal.",
     "summary": "information-flow.md",
     "headings": [
-      "What it does",
+      "Restrict a destination",
       "Declare and approve",
       "Example policy",
       "What acquires a label",
@@ -461,7 +460,6 @@
     "description": "Plain-language meanings of the terms PanCode uses, such as target, sandbox, worker, worktree and run record, with the guide for each.",
     "summary": "glossary.md",
     "headings": [
-      "Words you meet first",
       "Sessions and models",
       "Safety",
       "Workers and results",
@@ -477,8 +475,7 @@
     "description": "Search your project by meaning with a local embedding route: configure the model, index code and notes, and ask PanCode in plain words.",
     "summary": "semantic-context.md",
     "headings": [
-      "What it does",
-      "Set it up and search",
+      "Choose what to index",
       "Configure the embedding model",
       "Register inboxes",
       "Search and ask",

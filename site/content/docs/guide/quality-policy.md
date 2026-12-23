@@ -2,7 +2,7 @@
 
 Choose the declared checks a change requires and inspect verification freshness.
 
-## Tell PanCode what “checked” means in your project
+## Require a check for specific files
 
 Name the check a change requires. For example, require `test` when a worker edits `src/` or `tests/`. PanCode tracks whether its last result still matches those inputs.
 
@@ -28,7 +28,7 @@ The policy names existing checks; it cannot introduce shell commands or bypass a
 
 ## Review freshness
 
-PanCode compares source, check-declaration, and policy fingerprints. Edits after a passing run can make the result **stale**; a later failing run supersedes an earlier pass. Missing or unavailable evidence remains unverified.
+PanCode compares the inputs, the check definition and the policy with the copies it saw at the last run. Edits after a passing run can make the result **stale**; a later failing run supersedes an earlier pass. If a required program is missing, the check is unavailable, not a failed test. Install the missing program and rerun the check.
 
 A valid policy selects high rigor by default, which requests continuation for outstanding checks when recovery is possible. Setting `PANCODE_RIGOR=normal` makes the assessment advisory. Neither mode grants additional execution authority. A turn the agent declared `partly_done` or `not_done` through `finish` settles as declared, and a declared `done` with a required check still open is assessed as partly done.
 

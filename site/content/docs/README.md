@@ -4,7 +4,7 @@ Install, update, and launch PanCode on your machine.
 
 ## Install
 
-Choose your platform below and install the latest release. On Windows, the installer recommends Linux (WSL 2) for the OS sandbox and native workers, and also offers Plain Windows. Connect a tool-calling model when you first open a project.
+Use the installer on Linux x64 with glibc 2.28 or newer, a Mac with Apple silicon or Windows x64. On other systems, use a package manager with your own Node.js. On Windows, the installer recommends Linux (WSL 2) for the OS sandbox and native workers, and also offers Plain Windows. Connect a tool-calling model when you first open a project.
 
 ::: tabs Install method
 ### Linux and macOS
@@ -15,7 +15,7 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 The installer verifies the release bundle's SHA-256 before unpacking it. It includes Node.js, needs no root and writes the launcher to `~/.local/bin/pancode`. Versions live under `~/.local/share/pancode-install` on Linux or `~/Library/Application Support/pancode/install` on macOS.
 
-On an interactive desktop session, the installer sets up the PanCode window (packaged for native Linux x64 glibc 2.28+, macOS arm64 and macOS x64) and attempts to set up the background service. On Linux, the background service requires a running systemd user session.
+On an interactive desktop session, the installer sets up the PanCode window (packaged for Linux x64 with glibc 2.28 or newer and Macs with Apple silicon) and attempts to set up the background service. On Linux, the background service requires a running systemd user session.
 
 Choosing `1) PanCode (default)` opens the PanCode window when available, and falls back to running `pancode` in your terminal otherwise. The Claude Agent SDK downloads only when you choose to install it.
 
@@ -25,9 +25,9 @@ Pass options after `sh -s --`. For example, `--modify-path` adds the launcher di
 curl -fsSL https://pancode.dev/install.sh | sh -s -- --modify-path
 ```
 
-On an x64 login node with glibc 2.17 or newer, see [Install on a cluster](/docs/guide/hpc-clusters.html).
+For a login node with an older glibc or no internet access, see [Install on a cluster](/docs/guide/hpc-clusters.html).
 
-Linux uses bubblewrap (`bwrap`) when installed and usable. The macOS `sandbox-exec` profile has not been verified on a real Mac. Check your machine with [Sandbox and safety](/docs/guide/sandbox-and-safety.html).
+On Linux and WSL 2, run `pancode doctor --verbose` to check whether bubblewrap can isolate shell commands. See [Sandbox and safety](/docs/guide/sandbox-and-safety.html).
 
 ### Windows
 
@@ -51,7 +51,7 @@ From CMD (`C:\>` without `PS`), run the installer with:
 powershell -NoProfile -Command "irm https://pancode.dev/install.ps1 | iex"
 ```
 
-**Plain Windows** installs under `%LOCALAPPDATA%\pancode\install` with the `%USERPROFILE%\.local\bin\pancode.exe` launcher and needs no administrator rights. It bundles Node.js and places the PanCode window beside PanCode on Windows x64 (Windows ARM64 runs in your own terminal). Shell commands rely on approval rules.
+**Plain Windows** installs under `%LOCALAPPDATA%\pancode\install` with the `%USERPROFILE%\.local\bin\pancode.exe` launcher and needs no administrator rights. It bundles Node.js and places the PanCode window beside PanCode on Windows x64. Shell commands rely on approval rules.
 
 **WSL 2 (Linux distribution shell):** you can also run the Linux installer directly inside an existing WSL 2 distribution. PanCode uses your distribution's Linux tools, sandboxes commands when bubblewrap (`bwrap`) is installed and usable, and opens the PanCode window on Windows for WSL x64.
 
@@ -59,7 +59,7 @@ powershell -NoProfile -Command "irm https://pancode.dev/install.ps1 | iex"
 curl -fsSL https://pancode.dev/install.sh | sh
 ```
 
-WSL ARM64 runs in your own terminal. PowerShell shows `PS C:\>` at the prompt; if `curl ... | sh` does not recognize `sh`, you are in Windows rather than WSL.
+PowerShell shows `PS C:\>` at the prompt; if `curl ... | sh` does not recognize `sh`, you are in Windows rather than WSL.
 
 ### npm
 
@@ -108,11 +108,11 @@ Pick a subscription, API key or server. Ordinary chat connections are tested, te
 
 After importing settings, use `pancode connections --probe --connection <id>` to check that the endpoint answers. Substitute your connection's ID.
 
-Use `/config` to add another connection during a session. The [local desktop alpha](/docs/guide/gui.html) shares these settings and can run setup too.
+Use `/config` to add another connection during a session. The [web app](/docs/guide/gui.html) shares these settings and can run setup too.
 
 ## Update, roll back and remove
 
-Installer installs update themselves in the background, at most once a day. On Linux and macOS, npm, pnpm, bun, and volta installs whose prefix you own update after an interactive session quits and no other process of that install remains.
+If you used the installer, PanCode updates itself in the background, at most once a day. On Linux and macOS, npm, pnpm, bun, and volta installs whose prefix you own update after an interactive session quits and no other process of that install remains.
 
 Set `interface.autoUpdate: false` or `PANCODE_AUTO_UPDATE=0` to keep only the notice. `/upgrade` reviews an update from inside the terminal. From the shell, update with the tool that installed it:
 
@@ -126,7 +126,7 @@ The installer keeps the previous version. `pancode upgrade --rollback` makes it 
 
 If an upgrade is refused over a setting the installed version cannot repair, the installer prints the new version's own `doctor --fix` command to run.
 
-`pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the desktop app's background service, every installed version of an installer install, and the package of an npm global install. It previews what it will delete, asks first, and stops with exit 1 while a session is open on this state directory.
+`pancode uninstall` removes your settings, credentials, sessions and caches, the launcher, the desktop app's background service, the versions the installer put on your machine, and the package of an npm global install. It previews what it will delete, asks first, and stops with exit 1 while a session is open on this state directory.
 
 Add `--keep-binary` to keep the program, `--keep-config` to keep settings and credentials, or `--dry-run` to only look. Removing the program with npm or bun keeps those files. Project `.pancode/` directories are never removed.
 
@@ -142,13 +142,13 @@ Then ask for one change with a finish line, such as the test that must pass:
 
 > The test in tests/test_solver.py fails. Make the smallest fix, run the tests, show me the diff, and tell me anything you could not verify.
 
-`/views` shows the evidence for the change, `/usage` what it cost, and `/rewind` restores your files from the snapshot taken before it. The same task runs from a script, which prints the answer and exits with a status your CI can read:
+`/views` shows the evidence for the change, `/usage` what it cost, and `/rewind` restores your files from the snapshot taken before it. For a read-only question from a script, use `pancode run`, which prints the answer and exits with a status your CI can read:
 
 ```sh
 pancode run --read-only "Summarize this repository and how to run its tests."
 ```
 
-Follow the [desktop and terminal walkthrough](/tutorials/desktop-and-terminal.html), or try [a numerical change with seven tests](/tutorials/temperature-calibration.html).
+Follow the [desktop and terminal walkthrough](/tutorials/desktop-and-terminal.html), or try [a numerical change with a tolerance check](/tutorials/temperature-calibration.html).
 
 ## Keep going
 
@@ -156,7 +156,3 @@ Follow the [desktop and terminal walkthrough](/tutorials/desktop-and-terminal.ht
 - [Commands and shortcuts](/docs/guide/commands-and-modes.html): the controls you'll use most.
 - [Tools and permissions](/docs/guide/tool-usage.html): understand changes and review checks.
 - [Check your installation](/docs/guide/doctor.html): diagnose a connection or setup problem.
-
-## When you need more detail
-
-These web guides cover the essentials. Detailed documentation ships with PanCode; ask it to look up the bundled guide for the feature you're using. Each page also links to its full source guide.

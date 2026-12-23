@@ -2,7 +2,7 @@
 
 Find settings layers, save scopes, and the full configuration reference.
 
-## Prefer the Settings Center
+## Open settings
 
 Open `/settings` in a session, choose **Settings** on the desktop, or launch the settings screen from a shell:
 
@@ -10,7 +10,7 @@ Open `/settings` in a session, choose **Settings** on the desktop, or launch the
 pancode configure --settings
 ```
 
-Configure, desktop Settings, and terminal `/settings` share seven areas: Models, Chat and display, Workers, Context and memory, Safety and limits, Workspace, and Advanced (terminal `/settings` adds **Everyday settings** first). Every key also works in `settings.yaml`, and `/routes` or `pancode routes` edits model routes across scopes. See [Connect a model](/docs/guide/configuration-and-connections.html) for the walkthrough.
+Use **Models** to manage connections. Open `/routes` to assign jobs to models. To change a default by hand, edit `settings.yaml`. See [Connect a model](/docs/guide/configuration-and-connections.html).
 
 ## Know where a change is saved
 
@@ -19,7 +19,7 @@ Configure, desktop Settings, and terminal `/settings` share seven areas: Models,
 | User defaults | `settings.yaml` in PanCode's configuration directory |
 | Shared project settings | `.pancode/settings.yaml` |
 | Local project settings | `.pancode/settings.local.yaml` |
-| Active session | The session/project/global choices offered by supported terminal controls |
+| Active session | Choose **This session** in `/routes` to avoid changing a file |
 
 Find the resolved locations on your machine:
 
@@ -47,7 +47,7 @@ Saved routes seed a new session. A settings write from another process does not 
 
 ## Look up an exact key
 
-For defaults, CLI flags, project file ownership and MCP trust, follow **Full guide on GitHub** at the end of this page. You can also ask PanCode to look up a key in its bundled documentation.
+Ask Panos to look up the key in the bundled documentation. Use `pancode config get <path>` to check its current value.
 
 Settings validation is strict. If you have a version-1 file, move `settings.yaml` aside so the next `pancode` run writes a fresh version-2 file; for unknown keys in a version-2 file, run `pancode doctor --fix`. For connection and installation diagnostics, use [doctor](/docs/guide/doctor.html).
 

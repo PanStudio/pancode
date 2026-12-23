@@ -7,12 +7,12 @@ Resolve common connection, terminal, and runtime problems.
 | You see | Do this |
 | --- | --- |
 | `pancode: command not found` after installing | Open a new shell, or run the `export PATH=...` line the installer printed last. |
-| `pancode refuses Node.js 26.x ... (CVE-2026-143945)` | PanCode requires Node.js 24.7.0 to <26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused). Switch to Node.js 24.7.0 to <26, or 26.15.1+, reinstall with the installer, or set `PANCODE_NODE`. |
+| `pancode refuses Node.js 26.x ... (CVE-2026-143945)` | Use a runtime in `>=24.7.0 <26` or `>=26.15.1`. Reinstall with the installer or set `PANCODE_NODE` to a supported binary. |
 | `<connection> at <url> did not answer (...)` | Start the model server. If it is already running, check its address in `/config`. |
 | `<provider> has no key or sign-in stored.` or HTTP 401 | Run the `pancode auth login` command it names, or fix the key in `/config`. |
 | `Metered call denied: ...` in a headless run | `safety.meteredCalls` defaults to `ask` (user layer only) and denies unattended metered routes. Pick a non-metered route or set `safety.meteredCalls: allow` in user settings. |
 | `... reports no tool support` | Pick a model that calls tools with `/model`. |
-| `shell sandbox` is `WARN` in doctor | On Linux, install `bubblewrap`. PanCode still works; more commands ask first. |
+| `shell sandbox` is `WARN` in doctor | On Linux or WSL 2, install `bubblewrap` and check `pancode doctor --verbose` again before relying on isolation. |
 | A call was denied because nobody answered | Name the action in your request, or set `safety.unattendedAfterMs: 0` to wait for you. |
 
 ## A connection is unavailable
@@ -62,7 +62,7 @@ With a signed-in `gh`, PanCode searches GitHub for the same problem, then posts 
 
 ## Exit codes
 
-Every `pancode` command uses the same exit codes, so a script can tell why a run stopped:
+For a failed command, check the exit status before parsing the output:
 
 | Code | Meaning |
 | --- | --- |
@@ -72,9 +72,9 @@ Every `pancode` command uses the same exit codes, so a script can tell why a run
 | `3` | A dispatched worker was stopped by its permission refusal limit (`permission_required`), or a headless yolo run ended after too many safety-judge blocks (`judge-streak`). |
 | `4` | The priced spend ceiling was reached: `safety.limits.sessionCostUsd` (5 USD by default) or `run --max-cost-usd`. A headless yolo run that reaches its autonomous tool-call, time or token cap also exits 4. |
 | `5` | `pancode run --answers <file.yaml>` met an author question the file does not script. |
-| `75` | An install or upgrade is busy; nothing changed, so retry later. |
+| `75` | An install or upgrade is busy, a fleet is still running or a keyed run has no result yet. |
 | `124` | `pancode run --timeout` elapsed. |
-| `141` | The reader of a `pancode run` stdout closed, as in `pancode run ... \| head -1`. |
+| `141` | The reader closed the output pipe on an otherwise successful run, as in `pancode run ... \| head -1`. |
 | `129`, `130`, `143` | Stopped by SIGHUP, SIGINT, or SIGTERM. |
 
 A few commands, such as `fleet events` and `telemetry verify`, give small codes their own meaning; the full guide lists them. In a headless `pancode run`, the answer or JSON stream goes to stdout, while progress and diagnostics go to stderr. [Automate with pancode run](/docs/guide/exit-codes-and-output.html) has the details.

@@ -33,14 +33,12 @@ pancode hub disable hpc
 pancode hub enable hpc
 ```
 
-Installation records a digest covering the complete package tree (a local-directory install records its installed tree rather than a remote catalog pin). Drifted content is blocked from loading; `drift` checks installed bytes against the recorded digest rather than approving edits, and replacing modified bytes requires `--force`.
-
-In the interactive TUI, open `/hub plugins` to browse plugins, press Enter on an installed copy for its members or on an uninstalled offer for catalog hints, and review lifecycle actions. Run `/reload hub` after changing recipes externally.
+If installed files no longer match their recorded digest, PanCode will not load the package. Use `pancode hub drift hpc` to identify changes. It does not approve them. Run `/reload hub` after updating a plugin from another shell.
 
 ## Choose the right kind of extension
 
-A plugin carries content. An extension is code that runs in its own process, declares everything it may do, and loads only after you approve those capabilities; manage it with `pancode hub`. The runtime is sandboxed where the host has a backend.
+A plugin carries content. An extension is code that runs in its own process, declares everything it may do, and loads only after you approve those capabilities; manage it with `pancode hub`. Check `/extensions` for the permissions and confinement of each runtime.
 
 Project extensions also need `pancode config trust extensions`; see [the extension tutorial](/tutorials/write-an-extension-with-declared-capabilities.html). Adding or changing an extension's command tool needs a restart, because `/reload hub` refreshes plugin content and never changes tool schemas.
 
-See [PanHub](/docs/guide/panhub.html) for everyday PanHub controls. The full plugin guide covers private catalogs and package authoring.
+See [PanHub](/docs/guide/panhub.html) for everyday PanHub controls.

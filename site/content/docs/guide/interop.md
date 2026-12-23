@@ -18,21 +18,15 @@ In the terminal, `/hub interop` shows available connections. Supported managed m
 
 Managed ACP and headless runs record results in sealed run records. For a headless task, `--worktree` preserves a Git task branch for review; it does not confine the peer's filesystem or network access.
 
-A peer that runs its own tool loop is refused write-capable work unless you trust it with `trustedUnmediated: true` in your user settings: on the connection for a headless peer, or on its external-agent entry for an ACP peer.
+Check your user `settings.yaml` before you delegate edits. PanCode trusts user-defined `claude-code` and `codex-cli` connections to run their own tools by default. Set `trustedUnmediated: false` to refuse writes. For `opencode-cli` and `pi-cli`, writes require `trustedUnmediated: true`. Project settings cannot grant this trust.
 
-## Delegate to the Antigravity CLI
+## Delegate through a local sign-in
 
 The Antigravity CLI (`agy`) is a built-in ACP peer with the id `antigravity`. Sign in with `agy`, add the connection with `pancode configure --interop`, then run `/run antigravity <task>`. PanCode uses the `agy` login already on the machine and needs `agy` 1.5.1 or later.
 
 `agy` is also a fleet connection beside Copilot, Claude and Codex. Add it with `pancode configure`, **Add a connection**. Its models come live from your signed-in `agy`.
 
-It serves workspace-edit workers (`coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master`), read-only shadow recipes (`scout`, `beta-scout`, `oracle`, `researcher`, `provenance`, `world-knowledge`), and authored `workspace-edit` or `read-only` recipes.
-
 A read-only run needs `pancode-policy` or `deny-all` governance: `agy` stays in its default mode, PanCode denies every write and command, and the run stops immediately if `agy` switches modes. Panos chat on `agy` is not supported, and `agy` never runs on a remote fleet host.
-
-Before it starts `agy`, PanCode resolves the profile folders and the recognized sign-in files in them, when present. Where the system has Unix user IDs, each must belong to you and no one else may write it.
-
-Windows has no user ID to compare, so that check does not run there. PanCode reads metadata only, verified on Linux, and never reads `agy`'s credentials.
 
 A dispatch can name a model and a thinking level, and a `<model>-<level>` id selects both. When `agy` does not offer the choice, the run fails and lists the values it does offer. A question from `agy` appears as a card headed "Delegated agent"; with no operator attached, it is cancelled.
 
@@ -40,7 +34,7 @@ A steer reaches `agy` as its own prompt while the turn keeps running. When the `
 
 ## Review resources from another agent
 
-PanHub can discover supported foreign resources and review their origin, scope, trust, and actual availability before adoption. It identifies unsupported components rather than treating an entire foreign package as compatible.
+Check what PanHub can import before adopting a plugin from another agent. Unsupported components stay out of the import.
 
 Run `pancode interop adopt <host> --dry-run`, for example with `claude-code`, `codex`, or `copilot`, to see the plan. Run it again without `--dry-run` to approve it into user scope, or add `--project`. In the terminal, `o` in `/hub` opens the same review.
 
@@ -65,10 +59,10 @@ These launch options are the operator's limits; a client can narrow them but nev
 
 `pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr.
 
-The [ACP protocol reference](../architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
+For a read-only account of session and run states, use `pancode acp --guardian --grant-file <path>`. The observer receives no task text and cannot control the sessions. Delete the grant file to stop access.
 
-## Pi libraries and the optional CLI
+<div id="pi-libraries-and-the-optional-cli"></div>
 
-PanCode runs its own agent loop. It uses `@earendil-works/pi-ai` for provider adapters and `@earendil-works/pi-tui` for terminal rendering. Both versions are pinned; npm installs include the patched `pi-tui`. See the [library boundary](../architecture/pi-boundary.md) for upgrade checks.
+## Use a headless worker
 
-To use the separate `pi` CLI as a worker, install it, sign in and configure a `pi-cli` connection. For writes, set `trustedUnmediated: true` on that user connection: the peer runs its own tools.
+PanCode uses `@earendil-works/pi-ai` for provider adapters and `@earendil-works/pi-tui` to render the terminal. Neither gives you the separate `pi` command. To use it as a worker, install the CLI, sign in and configure a `pi-cli` connection.

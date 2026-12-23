@@ -30,7 +30,7 @@ Any number of tasks can be open. Up to four turns run at once by default, and th
 
 A task with no running turn that no window has shown for five minutes is paused. Its conversation stays readable, and **Resume task** continues it.
 
-The workspace menu orders projects by recency. Session sidebar rows prioritize the selected conversation and attention items with explicit approval and question labels so waiting tasks stay easy to spot above idle sessions.
+Use the workspace menu to switch projects. In the sidebar, look for an approval or a question beside a session that needs your input.
 
 ## Read the Session column
 
@@ -38,12 +38,12 @@ Beside each conversation, the Session column shows the workspace's path, branch 
 
 Type `/` in the composer for session commands such as `/context`, `/usage`, `/tree`, `/fork`, and `/handoff`.
 
-Diff views expand and collapse in both directions with keyboard focus when reviewing changes. Multi-step interview prompts route directly to the next unanswered question so you move straight through remaining items.
+Expand a file under **Changes** to review its diff. To change which models work on the task, open **Settings**, **Models**, then **Who does what**.
 
 ## Approvals
 
-With **Ask first**, reads, edits, and recognized commands run, and unrecognized shell commands, large dispatch plans, and anything that publishes outside the project wait on a card. The card states what the call is, what allowing it authorizes, and what it can affect. Choose **Allow once** or **Reject**.
+With **Ask first**, Panos can read and edit workspace files. On Linux and WSL 2 with a working sandbox, contained shell commands can run without a prompt. The safety judge reviews commands that need to leave the sandbox. If it cannot decide, check the command and folder before you choose **Allow once** or **Reject**.
 
-**Run without approvals** stops the cards for one task after a second confirmation. By default the sandbox, snapshots, and safety judge stay on, and a call that would have waited for you is refused back to PanCode. It lasts until the task closes or is paused.
+**Run without approvals** takes a second confirmation. With the default confinement, PanCode declines calls that need your approval. The choice lasts until the task closes or pauses.
 
 If a project carries settings, hooks, safety rules, extensions, or plugins you have not approved, the app lists the ignored files above the conversation with the command that reviews them.

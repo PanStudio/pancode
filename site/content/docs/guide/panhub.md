@@ -4,9 +4,7 @@ Find, install and manage skills, plugins, extensions and other packs.
 
 ## Find a useful skill
 
-Open `/hub` or press **Alt+L**. Browse catalog offers by work domain, search with `/`, and press Enter on an installed copy to open its members or on an uninstalled catalog offer to view its hints.
-
-Packages come as skills, plugins or extensions. Catalog offers with editorial lineage show a badge (`Native`, `Curated by PanStudio`, `Synthesized by PanStudio`, or `Community`), while local, modified or unverifiable installed copies do not inherit an offer's badge.
+Open `/hub` or press **Alt+L**. Use `/` to search and **Enter** to see the contents of an installed pack or the details of one you might install.
 
 `pancode hub update --all` updates eligible copies, `pancode hub package <directory>` turns a skill directory into a package, and `pancode hub validate <path>` checks what you author.
 
@@ -58,9 +56,7 @@ Valid, compatible, approved project copies take precedence over matching user co
 
 ## Verify the remote index
 
-Signed remote catalog updates come from `integrations.hub.index` on `pancode hub refresh` and during periodic freshness checks. Client refresh enforces dual verification: both the Ed25519 signature (`index.envelope.json` with `signing.json`) and the detached ML-DSA-65 companion signature (`index.mldsa65.json`) must verify over the same statement bytes using root-signed key certificates.
-
-If either signature, certificate, sequence, or hash check fails, PanCode refuses the update and keeps the previously verified index. Run `pancode hub status` to inspect both root key sets, signing keys, certificate sequences, expiry, and any last refusal.
+Run `pancode hub refresh` to fetch the catalog configured in `integrations.hub.index`. PanCode checks both signatures before accepting a new index. If verification fails, it keeps the previous one. Use `pancode hub status` to check the signing keys and the reason for a refusal.
 
 ## Trust project packages
 
@@ -83,6 +79,6 @@ After changing skills or plugins through another process, run:
 
 Disabling a skill or plugin prevents subsequent discovery without stopping an in-flight tool or erasing instructions already read. Disabling or removing a running extension can stop its process and leave hooks fail-closed until `/reload`.
 
-Disable deletes no files; `hub enable <ref>` restores the copy. Installs from another process need `/reload hub`, or `/reload` for extensions. `/skill off` clears an active skill's armed tool surface without erasing earlier context.
+`pancode hub disable <ref>` keeps the package files. Use `pancode hub enable <ref>` to restore the copy. `/skill off` clears an active skill without erasing earlier instructions.
 
 For bundles of related resources, see [plugins](/docs/guide/plugins.html). To review resources from other coding agents, see [interoperability](/docs/guide/interop.html).

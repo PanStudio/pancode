@@ -8,13 +8,6 @@ Use a plugin for content such as skills and playbooks. Choose an extension for c
 
 ## Manage extensions
 
-```sh
-pancode hub list --kind extension
-pancode hub install <path|extension:<id>>
-pancode hub disable extension:<id>
-pancode hub remove extension:<id>
-```
-
 `hub install` prints what the package would be allowed to do and records the digest of that declaration. If the manifest changes between review and apply, the install refuses and asks for a fresh review. In a session, `/extensions` shows each package's state, commands, and confinement.
 
 | Command | What it does |
@@ -48,9 +41,9 @@ Extensions can add hooks at prompt submit and around tool calls, runtime tools t
 
 At `api: 2`, a hook can pin one small context block that stays in the conversation, a tool can return a short `summary` with a `detail_ref` the model pages through on demand, and `runtime.promote` attaches up to four of the package's tools to every request.
 
-The runtime runs inside bubblewrap on Linux or Seatbelt on macOS when a backend exists; without one, it runs with your permissions.
+Check confinement in `/extensions`. On Linux or WSL 2, look for a working bubblewrap backend. Without confinement the extension runs with your permissions.
 
-Approval covers the manifest's `runtime` block, the capability envelope: commands, hooks, tools with their action class, interface slots, content the runtime may see (`prompt`, `tool-args`, `tool-results`, `assistant-text`), file roots, and whether it may run programs or use the network.
+Read the manifest's `runtime` block before approving it. Check the commands, hooks, tools with their action class, interface slots, content the runtime may see (`prompt`, `tool-args`, `tool-results`, `assistant-text`), file roots, and whether it may run programs or use the network.
 
 Command tools under `capabilities.tools` run a `node` or `python3` script per call. The command runs inside your session's OS sandbox when admission contains the call, as it contains `bash` at `default`; otherwise it runs with your access. Prefer a runtime tool when confinement matters.
 
@@ -59,6 +52,8 @@ Command tools under `capabilities.tools` run a `node` or `python3` script per ca
 ```sh
 pancode extensions init <id> --template status
 ```
+
+PanCode 0.9.14 rejects manifests with `cli`, `state.project`, command `alias` or `long`, or the `runs`, `worktrees`, `verify` or `claims` services. Extensions cannot register a top-level CLI command or start a worker.
 
 The templates are `status`, `hook`, `panel`, `tool`, and `workspace`. Follow [the extension tutorial](/tutorials/write-an-extension-with-declared-capabilities.html) for the whole path. A project's own extensions also need `pancode config trust extensions`.
 
