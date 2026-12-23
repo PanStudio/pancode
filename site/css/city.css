@@ -507,7 +507,7 @@
 			margin-bottom: 0.1em;
 		}
 		.b.point strong {
-			font-size: 8vw;
+			font-size: calc(var(--m) * 0.088);
 		}
 		.b.point span {
 			display: none;
