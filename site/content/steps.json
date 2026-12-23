@@ -42,7 +42,7 @@
 				"Run your tests"
 			],
 			"title": "Check a change with your own tests",
-			"text": "In `.pancode/quality.yaml`, write which test has to pass after a change to `src/`. Panos runs it and reports the exit status. If someone edits `src/` after the test passed, PanCode marks that result as stale, so you know to run it again.",
+			"text": "In `.pancode/quality.yaml`, say which check a change to `src/` needs, such as your test script. If Panos stops before that check has run, PanCode sends it back once. If Panos edits `src/` after the check passed, the result is stale and the check has to run again.",
 			"guides": [
 				"guide/quality-policy.md",
 				"guide/tool-usage.md"
@@ -59,7 +59,7 @@
 				"Rewind"
 			],
 			"title": "Keep commands in a sandbox and undo edits",
-			"text": "On Linux and WSL, shell commands run in a sandbox that cannot read your SSH keys, cloud logins or `.env` files. Commands that need your logins, such as `git push`, run outside it: PanCode checks each one against what you asked for, and asks you when it cannot decide. `pancode doctor --verbose` shows whether your machine has a sandbox; native Windows has none. In a Git repository, `/rewind` shows what would change before it restores your files.",
+			"text": "On Linux and WSL 2 with bubblewrap installed, shell commands run in a sandbox that hides your SSH keys, your cloud logins and the `.env` files in your project that Git does not track. Commands that need your logins, such as `git push`, run outside it. A model first compares each one with what you asked for, and PanCode refuses it or asks you when it does not fit. `pancode doctor --verbose` shows whether your machine has a sandbox; native Windows has none. In a Git repository, `/rewind` shows what would change before it restores your files.",
 			"guides": [
 				"guide/sandbox-and-safety.md"
 			],
@@ -75,7 +75,7 @@
 				"Switch models"
 			],
 			"title": "Switch models and come back tomorrow",
-			"text": "Save one set of models for your subscription and one for your own servers, then change between them with `/routes use`. The next day, `pancode --continue` opens your latest session.",
+			"text": "Save one set of models for your subscription and one for your own servers, then change between them with `/routes use`. The next day, `pancode --continue` opens the last session of that project.",
 			"guides": [
 				"guide/context-continuity.md",
 				"guide/proactive-memory.md"
@@ -93,7 +93,7 @@
 				"CI jobs"
 			],
 			"title": "Run it from a script or a CI job",
-			"text": "`pancode run` takes one task with a time limit and a spending limit. It can print its result as JSON, and your job can fail on its exit code. It cannot stop to ask for permission, so write what it may do into the task, for example “commit the fix, do not push”.",
+			"text": "`pancode run` takes one task with a time limit and a limit on priced spending. It can print its result as JSON, and with `--exit-code` your job fails when the work is not finished. It cannot stop to ask for permission, so write what it may do into the task, for example “commit the fix, do not push”.",
 			"guides": [
 				"guide/exit-codes-and-output.md"
 			],
@@ -111,7 +111,7 @@
 				"Delegate"
 			],
 			"title": "Give parts of a job to other agents",
-			"text": "Send one part of a change to another coding agent installed on your machine and review its diff in your own session. Or put a question to several agents with `/poll`: each answers alone and PanCode counts the votes.",
+			"text": "Send one part of a change to another coding agent installed on your machine. With `--worktree` it works on a branch of its own, and you review the diff before you merge it. Or put a question to several models with `/poll`: each answers alone and PanCode counts the votes.",
 			"guides": [
 				"guide/fleet-dispatch.md",
 				"guide/interop.md",
@@ -131,7 +131,7 @@
 				"SSH hosts"
 			],
 			"title": "Run jobs on other machines",
-			"text": "Your conversation stays on the laptop while a worker agent edits and tests on a machine you reach over SSH. A job that takes hours keeps running after you close the laptop and leaves its branch for you to collect. PanCode also installs on a cluster’s login node without root.",
+			"text": "Your conversation stays on the laptop while a worker agent edits and tests on a machine you reach over SSH. A long job in the background keeps running after you close the laptop, up to the time limit you give it, and its edits come back as a branch. PanCode also installs on a cluster’s login node without root.",
 			"guides": [
 				"guide/hpc-clusters.md"
 			],
