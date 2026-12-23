@@ -886,7 +886,7 @@ function createReportBatchReview(options: ReportBatchReviewOptions): ReportBatch
 		forgotten: [],
 		headPlan: entries[0]?.plan ?? {
 			postedAs: "writes a file",
-			destination: "github.com/PanStudio/pancode",
+			destination: "github.com/panmorphic/pancode",
 			actions: [],
 		},
 		step: "review",

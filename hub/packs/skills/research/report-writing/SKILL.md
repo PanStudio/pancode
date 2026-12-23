@@ -6,8 +6,8 @@ allowed-tools: read grep find ls code_nav git data write edit artifact verify ga
 metadata:
   pancode-triggers: "write a report from these findings; draft an executive brief or memo; structure these slides and figure titles; rewrite and tighten this draft; turn this analysis into a visual report"
   pancode-model-size: "any"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/report-writing"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/research/report-writing"
   pancode-audit: "pass"
 ---
 

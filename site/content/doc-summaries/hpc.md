@@ -37,7 +37,7 @@ curl -fsSL https://pancode.dev/install.sh | sh -s -- --install-dir /project/$USE
 
 ## Verified downloads
 
-The installer compares the bundle's SHA-256 with the release's `SHA256SUMS`, and a mismatch stops the install. Every release file also has a GitHub build attestation, which `gh attestation verify <file> --repo PanStudio/pancode` checks on a machine with the GitHub CLI.
+The installer compares the bundle's SHA-256 with the release's `SHA256SUMS`, and a mismatch stops the install. Every release file also has a GitHub build attestation, which `gh attestation verify <file> --repo panmorphic/pancode` checks on a machine with the GitHub CLI.
 
 ## Install offline or use a system runtime
 

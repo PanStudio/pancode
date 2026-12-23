@@ -10,8 +10,8 @@ metadata:
   pancode-model-size: "large"
   pancode-agents: "main"
   pancode-provisional: "true"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/planning/tech-spec"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/planning/tech-spec"
   pancode-audit: "pass"
 ---
 

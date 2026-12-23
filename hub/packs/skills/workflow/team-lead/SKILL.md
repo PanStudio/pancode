@@ -6,8 +6,8 @@ metadata:
   pancode-triggers: "run parallel lanes; lead a multi-lane effort; coordinate peer sessions in worktrees; orchestrate implement and review lanes"
   pancode-model-size: "any"
   pancode-verified-at: "2026-12-10"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/team-lead"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/workflow/team-lead"
   pancode-audit: "pass"
 ---
 

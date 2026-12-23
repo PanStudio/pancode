@@ -124,7 +124,7 @@ development tree is becoming.
 ### What the installer downloads
 
 The installer downloads one bundle for your system from the GitHub release,
-`https://github.com/PanStudio/pancode/releases/download/v<version>/pancode-<version>-<target>.tar.gz`,
+`https://github.com/panmorphic/pancode/releases/download/v<version>/pancode-<version>-<target>.tar.gz`,
 and unpacks it. A bundle holds Node.js (24.22.3 in PanCode 0.9.0), npm, and PanCode
 with the dependency tree the release was tested with, so nothing is resolved from
 a package registry when you install. A bundle is about 85 MB and unpacks to about
@@ -147,13 +147,13 @@ Every release asset also carries a GitHub build attestation, which you can check
 yourself:
 
 ```bash
-gh attestation verify pancode-<version>-<target>.tar.gz --repo PanStudio/pancode
+gh attestation verify pancode-<version>-<target>.tar.gz --repo panmorphic/pancode
 ```
 
 The Node.js inside a bundle is pinned by SHA-256 in
-[node-runtime.json](https://github.com/PanStudio/pancode/blob/main/scripts/release/node-runtime.json). The release
+[node-runtime.json](https://github.com/panmorphic/pancode/blob/main/scripts/release/node-runtime.json). The release
 signature on Node's own checksum list is verified when that pin is written, by
-[pin-node.mjs](https://github.com/PanStudio/pancode/blob/main/scripts/release/pin-node.mjs), so the installer needs no
+[pin-node.mjs](https://github.com/panmorphic/pancode/blob/main/scripts/release/pin-node.mjs), so the installer needs no
 OpenPGP tools.
 
 The installer finds the version to install in the channel file: one line at
@@ -600,14 +600,14 @@ When PanCode boots (or after a reset), it calls `initializePancodeHome()` (see [
 Use the local source installer from the cloned repository:
 
 ```bash
-git clone https://github.com/PanStudio/pancode.git
+git clone https://github.com/panmorphic/pancode.git
 cd pancode
 pnpm run install:local
 hash -r
 pancode --version
 ```
 
-[install-local.sh](https://github.com/PanStudio/pancode/blob/main/scripts/maint/install-local.sh) is idempotent and auditable. Its flags are `--skip-deps`, `--no-build`, `--dry-run`, `--force` (`-f`) and `--help` (`-h`); an unknown option exits 1. It:
+[install-local.sh](https://github.com/panmorphic/pancode/blob/main/scripts/maint/install-local.sh) is idempotent and auditable. Its flags are `--skip-deps`, `--no-build`, `--dry-run`, `--force` (`-f`) and `--help` (`-h`); an unknown option exits 1. It:
 
 - verifies `node` satisfies `package.json` `engines.node`;
 - runs `pnpm install --frozen-lockfile` to sync dependencies with the workspace lockfile unless `--skip-deps` is passed;

@@ -14,4 +14,4 @@ Ask Panos to continue without repeating the constraint. Compare the output with 
 
 Use `/context recall <ref>` to recover a saved tool result. To look for the rule in project material instead, [configure semantic search](/docs/guide/semantic-context.html), then run `pancode semantic search "output format"`. Finding the rule again doesn't mean it survived compaction.
 
-[Report a missing constraint](https://github.com/PanStudio/pancode/issues) with a public fixture or [contribute a test](../../../CONTRIBUTING.md) that checks the output.
+[Report a missing constraint](https://github.com/panmorphic/pancode/issues) with a public fixture or [contribute a test](../../../CONTRIBUTING.md) that checks the output.

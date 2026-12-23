@@ -163,7 +163,7 @@ jobs:
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: PanStudio
+          owner: panmorphic
           repositories: pancode
           permission-contents: write
       # One commit writes signing.json, index.yaml, index.envelope.json and index.mldsa65.json together,

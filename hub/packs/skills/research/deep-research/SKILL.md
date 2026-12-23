@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "run deep research on; investigate this question thoroughly; evaluate these sources and tradeoffs; test alternative explanations for; find the switching value for this decision"
   pancode-model-size: "large"
   pancode-agents: "researcher oracle"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/deep-research"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/research/deep-research"
   pancode-audit: "pass"
 ---
 

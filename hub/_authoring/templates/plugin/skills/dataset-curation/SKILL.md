@@ -6,7 +6,7 @@ allowed-tools: read grep find ls
 metadata:
   pancode-triggers: "curate dataset; fair data check; validate dataset schema; dataset curation"
   pancode-registry-id: "dataset-curation"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/_authoring/templates/plugin"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/_authoring/templates/plugin"
 ---
 
 # Dataset Curation Skill

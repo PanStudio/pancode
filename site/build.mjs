@@ -500,12 +500,12 @@ const founder = {
 	"@id": `${product.origin}/#founder`,
 	name: "Anthony Kougkas",
 	url: "https://akougkas.io/",
-	jobTitle: "Founder, PanStudio",
+	jobTitle: "Founder, Panmorphic",
 };
 const publisher = {
 	"@type": "Organization",
 	"@id": `${product.origin}/#publisher`,
-	name: "PanStudio",
+	name: "Panmorphic",
 	url: `${product.origin}/`,
 	founder: { "@id": founder["@id"] },
 };
@@ -1372,7 +1372,7 @@ const hubOrigin = ({ lineage }) =>
 		synthesized: () =>
 			`${escapeHtml(lineage.contribution)}${lineage.upstreams?.length ? ` Credits ${hubJoin(lineage.upstreams.map(hubLink))}.` : ""}`,
 		community: () => `${escapeHtml(lineage.publisher)}, ${hubLink(lineage.source)}`,
-	})[lineage.kind]?.() ?? "Written by PanStudio.";
+	})[lineage.kind]?.() ?? "Written by Panmorphic.";
 const hubId = (ref) => ref.replace(":", "-");
 const hubByRef = new Map(hubCatalog.rows.map((row) => [row.ref, row]));
 const hubPick = (ref) => {
@@ -1390,7 +1390,7 @@ const hubCommand = (command, spoken) =>
 // A description ends with the jobs it leaves to other packages; those sentences are for the product view.
 const hubSay = (row) => row.description.split(/(?<=\.) (?=Not )(.*)/s);
 const hubMaker = (row) =>
-	`By ${["pancode", "panstudio"].includes(row.publisher) ? "PanStudio" : escapeHtml(row.publisher)}, ${row.tier === "core" ? "ships with PanCode" : row.tier}`;
+	`By ${["pancode", "panmorphic"].includes(row.publisher) ? "Panmorphic" : escapeHtml(row.publisher)}, ${row.tier === "core" ? "ships with PanCode" : row.tier}`;
 const hubMeta = (row) => {
 	const limits = hubSay(row)[1];
 	const list = (kind) => hubNames(row, kind).map((name) => `<li><code>${escapeHtml(name)}</code></li>`);

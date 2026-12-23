@@ -6,7 +6,7 @@
  */
 
 /** The one repository reports go to. No function takes a destination from a caller's text. */
-export const REPORT_REPOSITORY = "PanStudio/pancode";
+export const REPORT_REPOSITORY = "panmorphic/pancode";
 
 /** Character bounds enforced on a report's canonical title before saving or sending. */
 export const REPORT_TITLE_MIN = 10;

@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "page throws on load; console error in the browser; failing request in the web app; layout broken at mobile width; check the page in a browser; playwright step file; screenshot the web app"
   pancode-model-size: "any"
   pancode-agents: "main"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/coding/web-debug"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/coding/web-debug"
   pancode-audit: "pass"
 ---
 

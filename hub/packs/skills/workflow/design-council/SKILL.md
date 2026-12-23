@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "convene a design council; debate this design; get multiple expert perspectives; weigh the architecture options; what would experts say"
   pancode-model-size: "large"
   pancode-agents: "scout researcher provenance oracle"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/design-council"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/workflow/design-council"
   pancode-audit: "pass"
 ---
 

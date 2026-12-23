@@ -11,7 +11,7 @@ import { buildResponsiveHint, ScrollingBody, showPancodeOverlayFrame } from "./o
 import { markdownRows } from "./overlays/list-overlay-model.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 
-const RELEASE_TAG_BASE = "https://github.com/PanStudio/pancode/releases/tag/v";
+const RELEASE_TAG_BASE = "https://github.com/panmorphic/pancode/releases/tag/v";
 
 interface OpenWhatsNewOverlayOptions {
 	readonly to?: string;

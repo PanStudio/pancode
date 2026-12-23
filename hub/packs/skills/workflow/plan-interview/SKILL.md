@@ -6,8 +6,8 @@ allowed-tools: read grep ls find git context code_nav ask_user
 metadata:
   pancode-triggers: "review this plan through an interview; interview me about this plan; stress-test this design; poke holes in this idea; clarify this plan one question at a time"
   pancode-model-size: "large"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/plan-interview"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/workflow/plan-interview"
   pancode-audit: "pass"
 ---
 

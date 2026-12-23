@@ -6,8 +6,8 @@ allowed-tools: read grep find ls context write edit bash ask_user
 metadata:
   pancode-triggers: "write a SKILL.md; create a new skill; improve this skill; why isn't this skill firing; prune a skill body; make this workflow a skill; package what we just did"
   pancode-model-size: "large"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/skill-authoring"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/meta/skill-authoring"
   pancode-audit: "pass"
 ---
 

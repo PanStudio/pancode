@@ -20,12 +20,12 @@
 	],
 	"type": "module",
 	"license": "SEE LICENSE IN LICENSE",
-	"author": "PanStudio <contact@pancode.dev> (https://pancode.dev)",
+	"author": "Panmorphic <contact@pancode.dev> (https://pancode.dev)",
 	"homepage": "https://pancode.dev/",
-	"bugs": "https://github.com/PanStudio/pancode/issues",
+	"bugs": "https://github.com/panmorphic/pancode/issues",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/PanStudio/pancode.git"
+		"url": "git+https://github.com/panmorphic/pancode.git"
 	},
 	"engines": {
 		"node": ">=24.7.0 <26 || >=26.15.1"

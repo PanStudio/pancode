@@ -130,7 +130,7 @@ If an upgrade is refused over a setting the installed version cannot repair, the
 
 Add `--keep-binary` to keep the program, `--keep-config` to keep settings and credentials, or `--dry-run` to only look. Removing the program with npm or bun keeps those files. Project `.pancode/` directories are never removed.
 
-If pancode.dev is unreachable, the latest GitHub release carries the installer, at `https://github.com/PanStudio/pancode/releases/latest/download/install.sh`. Run it with `--version <x.y.z>`, because the file that says which version is latest lives on pancode.dev.
+If pancode.dev is unreachable, the latest GitHub release carries the installer, at `https://github.com/panmorphic/pancode/releases/latest/download/install.sh`. Run it with `--version <x.y.z>`, because the file that says which version is latest lives on pancode.dev.
 
 ## Give PanCode a useful first task
 

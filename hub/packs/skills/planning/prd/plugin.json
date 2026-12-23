@@ -1,7 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "prd",
-	"version": "0.5.0",
+	"version": "0.5.1",
 	"description": "Takes an idea to a product requirements document through a phase-gated interview: the problem, its evidence and a falsifiable hypothesis first (intent depth, with zero engineering decisions), then features, stack, data model and milestone prompt files a coding agent can run cold (build depth). Not for engineering decisions; use architecture. Not for slicing a milestone into a sprint; use sprint-plan.",
 	"license": "LicenseRef-PanCode-1.0",
 	"extensions": {

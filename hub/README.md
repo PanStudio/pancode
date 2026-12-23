@@ -51,7 +51,7 @@ The same sources are usable by Claude Code and Codex with no converted copy and 
 
 ```bash
 # Claude Code: the repository is a standard marketplace
-claude plugin marketplace add PanStudio/pancode
+claude plugin marketplace add panmorphic/pancode
 claude plugin install tdd@pancode
 claude plugin install hpc@pancode      # hpc skills and the hpc MCP server
 

@@ -6,8 +6,8 @@ metadata:
   pancode-triggers: "verify my PanCode fix; smoke the candidate build; check the live smoke route; choose a focused PanCode test"
   pancode-model-size: "any"
   pancode-verified-at: "2026-12-05"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-test"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/meta/pancode-test"
   pancode-audit: "pass"
 ---
 

@@ -129,6 +129,6 @@ A scaffolded package resolves only `pancode/sdk/extension` and `pancode/sdk/test
 
 - Extension API guide, with every entry point and the authoring commands: https://pancode.dev/docs/guide/sdk.html
 - Extensions and runtime api 2: https://pancode.dev/docs/guide/harness-extensions.html
-- The `hpc` plugin, whose MCP server is built on this API: https://github.com/PanStudio/pancode/tree/main/hub/packs/plugins/hpc
-- Source: https://github.com/PanStudio/pancode/tree/main/packages/sdk
-- PanCode: https://github.com/PanStudio/pancode
+- The `hpc` plugin, whose MCP server is built on this API: https://github.com/panmorphic/pancode/tree/main/hub/packs/plugins/hpc
+- Source: https://github.com/panmorphic/pancode/tree/main/packages/sdk
+- PanCode: https://github.com/panmorphic/pancode

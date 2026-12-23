@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "plan an executable sprint; slice this plan; make this plan executable; turn this milestone into a sprint; write dependency-ordered vertical slices"
   pancode-model-size: "any"
   pancode-agents: "architect"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/workflow/sprint-plan"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/workflow/sprint-plan"
   pancode-audit: "pass"
 ---
 

@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "search arXiv; summarize an arXiv paper; compare these papers; find recent research papers; build a literature survey; bibtex for this arxiv paper"
   pancode-model-size: "any"
   pancode-agents: "researcher"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/arxiv-literature"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/research/arxiv-literature"
   pancode-audit: "pass"
 ---
 

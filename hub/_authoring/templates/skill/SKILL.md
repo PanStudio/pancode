@@ -7,7 +7,7 @@ metadata:
   pancode-triggers: "citation check; verify citations; check bibliography; validate doi"
   pancode-model-size: "any"
   pancode-registry-id: "citation-check"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/_authoring/templates/skill"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/_authoring/templates/skill"
 ---
 
 # Citation Check

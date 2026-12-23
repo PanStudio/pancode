@@ -14,4 +14,4 @@ Start from the original commit. With `mode: "compete"` in a [dispatch](/docs/gui
 
 Run your independent test on the selected patch. Compare the time and work across all candidates with the single run. An unpriced local route still uses your machine, and a winning patch can still fail the test.
 
-[Suggest a bug](https://github.com/PanStudio/pancode/issues) with several plausible fixes or [contribute a test](../../../CONTRIBUTING.md) that distinguishes them.
+[Suggest a bug](https://github.com/panmorphic/pancode/issues) with several plausible fixes or [contribute a test](../../../CONTRIBUTING.md) that distinguishes them.

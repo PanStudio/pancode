@@ -37,10 +37,10 @@ function readPackageJson(root: string): PackageJsonShape | null {
 }
 
 function repositoryMatches(value: unknown): boolean {
-	if (typeof value === "string") return value.includes("PanStudio/pancode");
+	if (typeof value === "string") return value.includes("panmorphic/pancode");
 	if (!value || typeof value !== "object") return false;
 	const url = (value as { url?: unknown }).url;
-	return typeof url === "string" && url.includes("PanStudio/pancode");
+	return typeof url === "string" && url.includes("panmorphic/pancode");
 }
 
 function hasGitMarker(root: string): boolean {

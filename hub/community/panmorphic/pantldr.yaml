@@ -1,11 +1,11 @@
 rows:
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: pantldr
     version: 0.4.0
     description: Point it at anything. Get back what it means, in the shape you asked for.
     source:
-      repo: https://github.com/PanStudio/pantldr
+      repo: https://github.com/panmorphic/pantldr
       commit: 4aea86d27e292a3306873f4638d76753d3f13bc0
       subdir: pancode
     sha256: 6981d5dbcb3646181e50daf5cac7948256b6f32a8efd75746736e3145b46acae

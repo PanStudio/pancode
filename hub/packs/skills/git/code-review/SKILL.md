@@ -7,8 +7,8 @@ metadata:
   pancode-triggers: "review this change; review my branch; code review since main; review this PR; check this diff against the issue"
   pancode-model-size: "any"
   pancode-agents: "main"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/code-review"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/git/code-review"
   pancode-audit: "pass"
 ---
 

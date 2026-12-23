@@ -260,7 +260,7 @@ PanTerm is provisioned and launched by PanCode with `--config-dir <dir>` pointin
 PanCode-generated `config.toml` that sets `[shell].program`. Standalone invocation without
 `[shell].program` (or `-e`) exits non-zero by design.
 
-Source, lockfile, and build instructions: `https://github.com/PanStudio/pancode` (`apps/panterm/`).
+Source, lockfile, and build instructions: `https://github.com/panmorphic/pancode` (`apps/panterm/`).
 """
     return text.encode("utf-8")
 

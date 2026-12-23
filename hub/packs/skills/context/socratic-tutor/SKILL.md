@@ -8,8 +8,8 @@ metadata:
   pancode-triggers: "teach me this codebase; tutor me on this repo; quiz me on this code; onboard me to this repository; help me master this codebase"
   pancode-model-size: "any"
   pancode-agents: "main"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/context/socratic-tutor"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/context/socratic-tutor"
   pancode-audit: "pass"
 ---
 

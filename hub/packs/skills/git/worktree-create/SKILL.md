@@ -8,8 +8,8 @@ metadata:
   pancode-triggers: "create a git worktree; set up worktrees for these branches; spin up parallel branches; prepare parallel worktrees"
   pancode-model-size: "any"
   pancode-agents: "main git-master"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/worktree-create"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/git/worktree-create"
   pancode-audit: "pass"
 ---
 

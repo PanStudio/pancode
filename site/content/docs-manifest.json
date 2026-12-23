@@ -12,13 +12,13 @@
     {
       "path": "README.md",
       "source": "README.md",
-      "sha256": "65ae5ef666beadfcd55040de7efd3f2ed54cd033d0b3a5d357f80aa64586c3a2",
+      "sha256": "2ee5706f5b048003a6f94562953a23779483ba962cbdadde318f544a0e958fe2",
       "sourceSha256": "913a3918ffec011000a719a7ce8a62a173a3c953811d69eaa6c884d9c164db59"
     },
     {
       "path": "guide/hpc-clusters.md",
       "source": "docs/guide/hpc-clusters.md",
-      "sha256": "2a0dc3a19f60eff7c3219000df5d80820bfb41e37a52b950cbf7d902cef3a384",
+      "sha256": "6b5314f451de29d37ececbceb5dfb16ae4002ee0d281a0ddf42ba9526e4f81f5",
       "sourceSha256": "76210f9809b4a81236b6e8d03b968d6c56c9cfdce6c5f80e936d73aa89cca13e"
     },
     {

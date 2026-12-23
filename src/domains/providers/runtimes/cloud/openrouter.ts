@@ -14,7 +14,7 @@ import { probeWithModelListing, trimTrailingSlash } from "../common/probe-helper
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const OPENROUTER_HEADERS = {
-	"HTTP-Referer": "https://github.com/PanStudio/pancode",
+	"HTTP-Referer": "https://github.com/panmorphic/pancode",
 	"X-OpenRouter-Title": "PanCode",
 	"X-OpenRouter-Categories": "cli-agent",
 };

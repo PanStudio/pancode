@@ -86,7 +86,7 @@ It rewrites `scripts/release/node-runtime.json` with the archive URL and SHA-256
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify pancode-<version>-<target>.tar.gz --repo PanStudio/pancode
+gh attestation verify pancode-<version>-<target>.tar.gz --repo panmorphic/pancode
 npm audit signatures
 ```
 
@@ -94,12 +94,12 @@ Every release asset that the release run built, and `SHA256SUMS`, carries a GitH
 
 ## Owner configuration
 
-Configured once on `PanStudio/pancode`, a repository of the GitHub organization PanStudio.
+Configured once on `panmorphic/pancode`, a repository of the GitHub organization Panmorphic.
 
 **npm.** The scope `@panstudio` is the npm organization `panstudio`. After the first version exists:
 
 ```bash
-npm trust github @panstudio/pancode --file ci.yml --repo PanStudio/pancode --env release --allow-publish --allow-stage-publish
+npm trust github @panstudio/pancode --file ci.yml --repo panmorphic/pancode --env release --allow-publish --allow-stage-publish
 ```
 
 Then set the package to require two-factor authentication and disallow tokens. No workflow holds an npm token; the `npm` job authenticates with the run's OIDC identity, which npm accepts only from `ci.yml` in the `release` environment.
@@ -108,7 +108,7 @@ Then set the package to require two-factor authentication and disallow tokens. N
 
 **The `hub-signing` environment** (used by `.github/workflows/hub-index.yml` once `HUB_SIGNING` is `on`) has the owner as required reviewer and a branch policy admitting `main` and `v[0-9][0-9][0-9]*`, although the workflow signs only `main`. `release.mjs` starts it after every release and gives the approval its `publish` job waits for with the owner's login. It also runs every Monday, and asks the owner for that approval only when the published index has less than 14 days left, so a month without a release does not let it expire. An approval left open keeps later weekly runs waiting behind it. A change under `hub/` that reaches `main` without a release is published with `gh workflow run hub-index.yml --ref main`. It holds the `HUB_SIGNING_KEY` and `HUB_PQ_SIGNING_KEY` secrets plus the `pancode-agent` variable `RELEASE_APP_ID` and secret `RELEASE_APP_PRIVATE_KEY`, kept out of repository-level secrets so only protected environments can mint the App token. Only its `publish` job uses the environment: it installs no dependencies, signs and verifies both chains (Ed25519 + detached ML-DSA-65 sidecar) with `scripts/hub/hub-sign.mjs` on plain Node against `hub/keys/signing.json` and `hub/keys/signing.mldsa65.json`, and pushes all four `/hub-index/` files to `gh-pages`. The `check` job before it installs dependencies and checks the index against the last published one with no environment and no secrets. The first publication, when `gh-pages` has no `hub-index/index.yaml` yet, needs the repository variable `HUB_INDEX_BOOTSTRAP` set to `true`; `check` refuses otherwise.
 
-**The GitHub App `pancode-agent`** has Contents read and write, Workflows read and write and Metadata read, no webhook, is owned by the PanStudio organization and is installed on this repository only. Its bot is also the identity PanCode's commit attribution names, and `publish` commits to `gh-pages` as that bot. `publish` mints its installation token after approval and uses it for the release, the tag, `main` and `gh-pages`. Workflows permission lets the `main` promotion carry workflow changes, and the App's `gh-pages` push starts the Pages build, which a `GITHUB_TOKEN` push does not.
+**The GitHub App `pancode-agent`** has Contents read and write, Workflows read and write and Metadata read, no webhook, is owned by the Panmorphic organization and is installed on this repository only. Its bot is also the identity PanCode's commit attribution names, and `publish` commits to `gh-pages` as that bot. `publish` mints its installation token after approval and uses it for the release, the tag, `main` and `gh-pages`. Workflows permission lets the `main` promotion carry workflow changes, and the App's `gh-pages` push starts the Pages build, which a `GITHUB_TOKEN` push does not.
 
 **Rulesets.** `main` cannot be deleted or force-pushed by anyone. Changes reach `main` by pull request with `ci (24)`, and the App bypasses that to promote a release that the gate passed on the maintainer's machine. Only the App creates `v*` tags. Nobody updates or deletes a `v*` tag. A version branch matching either Branch rule above cannot be deleted or force-pushed.
 
@@ -126,7 +126,7 @@ comments on the pull request; it writes no file, branch or commit in this
 repository. Set it up before the repository is made public:
 
 1. Publish the text of `CLA.md` as a public gist owned by `akougkas`.
-2. Sign in at cla-assistant.io as `akougkas` and link `PanStudio/pancode` to that
+2. Sign in at cla-assistant.io as `akougkas` and link `panmorphic/pancode` to that
    gist.
 3. Allowlist the `pancode-agent` GitHub App, so its pull requests and pushes
    need no signature.

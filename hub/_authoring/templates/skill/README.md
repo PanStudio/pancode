@@ -54,7 +54,7 @@ reads it as a string (`"true"`, `"2026-12-09"`):
 | `pancode-agents` | Space-separated PanCode agent ids | Records the agents the skill was written for. |
 | `pancode-provisional` | `"true"` | Records that the skill's procedure is still settling. |
 | `pancode-verified-at` | A `YYYY-MM-DD` date | `hub validate` warns once it is 180 days old, and a load tells the model its age. |
-| `pancode-registry-id` | `PanStudio/pancode` for a catalog skill | The catalog entry the skill claims to be; part of its pinned hash. |
+| `pancode-registry-id` | `panmorphic/pancode` for a catalog skill | The catalog entry the skill claims to be; part of its pinned hash. |
 | `pancode-source-url` | The skill's source URL, ending in its catalog path | Where the catalog row points. Required for a catalog skill. |
 | `pancode-audit` | `pass`, `warn`, `fail` or `unknown` | The published audit verdict; a catalog skill carries `pass`. |
 

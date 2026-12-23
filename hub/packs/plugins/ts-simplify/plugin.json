@@ -1,11 +1,11 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "ts-simplify",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "Behavior-preserving TypeScript simplification: a ts-simplify skill (doctrine, equivalence traps, anti-patterns, per-step checklist) and a ts-simplifier agent that binds it, removing dead code, single-use abstractions, duplicate helpers and needless indirection in small checked steps without changing features, exact types or speed.",
 	"license": "LicenseRef-PanCode-1.0",
 	"author": { "name": "PanCode" },
-	"repository": "https://github.com/PanStudio/pancode",
+	"repository": "https://github.com/panmorphic/pancode",
 	"extensions": {
 		"dev.pancode": {
 			"manifestVersion": 1,

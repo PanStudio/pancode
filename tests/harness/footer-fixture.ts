@@ -40,7 +40,7 @@ export function footerState(): FooterDashboardRenderState {
 			branch: "v050",
 			dirty: false,
 			projectType: "typescript",
-			remote: "PanStudio/pancode",
+			remote: "panmorphic/pancode",
 		},
 		session: {
 			connection: "gateway · node-b/local-27b-flash@q4_k_m",

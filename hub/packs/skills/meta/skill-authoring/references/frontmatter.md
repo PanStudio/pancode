@@ -57,7 +57,7 @@ metadata:
 - `pancode-verified-at`: a `YYYY-MM-DD` date for a skill whose facts expire
   (queue limits, module versions, endpoints); `hub validate` warns after 180
   days.
-- Catalog only: `pancode-registry-id` (`PanStudio/pancode`),
+- Catalog only: `pancode-registry-id` (`panmorphic/pancode`),
   `pancode-source-url` (ending in the catalog path) and `pancode-audit`
   (`pass`, `warn`, `fail` or `unknown`; a published catalog skill carries
   `pass`).

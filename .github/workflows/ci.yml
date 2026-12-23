@@ -176,7 +176,7 @@ jobs:
         with:
           name: release
           path: ${{ runner.temp }}/release
-      # `gh attestation verify <file> --repo PanStudio/pancode`. The window archives are not built in this run, so
+      # `gh attestation verify <file> --repo panmorphic/pancode`. The window archives are not built in this run, so
       # it signs only the checksum list that names them.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -192,7 +192,7 @@ jobs:
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: PanStudio
+          owner: panmorphic
           repositories: pancode
           permission-contents: write
           permission-workflows: write

@@ -6,8 +6,8 @@ allowed-tools: read grep write edit bash
 metadata:
   pancode-triggers: "build a PanCode extension; add an extension hook; create an extension workspace; debug extension reload"
   pancode-model-size: "large"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/extension-authoring"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/meta/extension-authoring"
   pancode-audit: "pass"
 ---
 

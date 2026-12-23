@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://pancode.dev"><img src="https://raw.githubusercontent.com/PanStudio/pancode/main/assets/banner.webp" alt="PanCode: systems software for coding agents" width="100%" /></a>
+  <a href="https://pancode.dev"><img src="https://raw.githubusercontent.com/panmorphic/pancode/main/assets/banner.webp" alt="PanCode: systems software for coding agents" width="100%" /></a>
 </p>
 
 # PanCode
@@ -11,7 +11,7 @@ new session. PanCode can fix a failing test itself or hand the job to Claude Cod
 or Codex as a worker. Review the diff and see which tests ran before you keep the
 change.
 
-PanCode is [source-available](LICENSE) from PanStudio.
+PanCode is [source-available](LICENSE) from Panmorphic.
 
 <p align="center">
   <a href="LICENSE"><img alt="PanCode License 1.0" src="https://img.shields.io/badge/license-PanCode%201.0-07e4b4?labelColor=000000&amp;style=flat-square" /></a>
@@ -73,7 +73,7 @@ npm install -g @panstudio/pancode
 From source, build the v0.9.14 release:
 
 ```bash
-git clone --branch v0.9.14 https://github.com/PanStudio/pancode.git
+git clone --branch v0.9.14 https://github.com/panmorphic/pancode.git
 cd pancode
 corepack enable pnpm
 pnpm run install:local
@@ -264,13 +264,13 @@ you from inside a session.
 ## Contribute and get help
 
 Questions are welcome as
-[issues](https://github.com/PanStudio/pancode/issues/new?template=question.yml). To ask one or
+[issues](https://github.com/panmorphic/pancode/issues/new?template=question.yml). To ask one or
 report a bug, run `/report` inside PanCode or `pancode report` in a shell: it
 fills in your version and setup, masks private details, and shows you the
 text before it is sent. Multiple issues can be drafted in one turn and reviewed
 or sent together with `/report send --all` or `pancode report send --all`.
 
-[Issues](https://github.com/PanStudio/pancode/issues) ·
+[Issues](https://github.com/panmorphic/pancode/issues) ·
 [Contributing and conduct](CONTRIBUTING.md) ·
 [Changelog](CHANGELOG.md) ·
 [Security](CONTRIBUTING.md#reporting-a-vulnerability)
@@ -282,7 +282,7 @@ PanCode is source-available under the PanCode License 1.0. In plain words:
 - PanCode is free to use for individuals, for small organizations (fewer than
   100 people and under 1,000,000 USD in yearly revenue), and for
   noncommercial research and teaching.
-- Larger organizations need a commercial license from PanStudio. One person
+- Larger organizations need a commercial license. One person
   may evaluate PanCode for such an organization for up to 32 days.
 - Nobody may sell PanCode or offer it as a paid hosted service. Using PanCode
   to produce your own work, paid work included, is not selling it.
@@ -291,7 +291,7 @@ This summary is not the license. The full terms are in [LICENSE](LICENSE).
 
 ## Author
 
-PanCode is written and maintained by [PanStudio](https://github.com/PanStudio).
+PanCode is written and maintained by [Panmorphic](https://github.com/panmorphic).
 For a commercial license, write to `contact@pancode.dev`.
 
 PanCode speaks [ACP](https://agentclientprotocol.com) and [MCP](https://modelcontextprotocol.io).

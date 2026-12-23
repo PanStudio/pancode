@@ -1,7 +1,7 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "fix-issue",
-	"version": "0.5.1",
+	"version": "0.5.2",
 	"description": "Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, reproduces it, fixes it and proves the fix against the acceptance criteria, ending with one local commit on a topic branch. Not for filing; use file-ticket. Not for pushing or PRs; use ship.",
 	"license": "LicenseRef-PanCode-1.0",
 	"extensions": {

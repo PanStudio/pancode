@@ -24,7 +24,7 @@ import { publishedWindows, readPantermLockVersion, windowTag } from "./panterm.m
 import { releaseVersionErrors } from "./release-version-policy.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const REPOSITORY = "PanStudio/pancode";
+const REPOSITORY = "panmorphic/pancode";
 const started = Date.now();
 const read = (command, ...args) => execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim();
 const api = (path, ...args) => JSON.parse(read("gh", "api", `repos/${REPOSITORY}/${path}`, ...args) || "null");

@@ -8,8 +8,8 @@ metadata:
   pancode-triggers: "ship this; commit this; commit and open the PR; push and open a pull request; get this up for review"
   pancode-model-size: "any"
   pancode-agents: "main coder git-master"
-  pancode-registry-id: "PanStudio/pancode"
-  pancode-source-url: "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/git/ship"
+  pancode-registry-id: "panmorphic/pancode"
+  pancode-source-url: "https://github.com/panmorphic/pancode/tree/main/hub/packs/skills/git/ship"
   pancode-audit: "pass"
 ---
 
