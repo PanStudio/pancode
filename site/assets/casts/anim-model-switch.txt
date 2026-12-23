@@ -1,5 +1,5 @@
 Switch models mid-session with /model
-Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == ready
 
@@ -9,19 +9,7 @@ Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 
 
-
-   ████  ██ ██ ██  █
-   ██ ██ █████ ███ █
-   ████  ██ ██ ██ ██
-   ██    ██ ██ ██  █
-   ██     ███  ██  █      ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
-                          Run /tour or ask "Show me around PanCode"
- ████  ███  ████  █████
-██    ██ ██ ██ ██ ██
-██    ██ ██ ██ ██ ████
-██    ██ ██ ██ ██ ██
- ████  ███  ████  █████
-
+◥▼◤ PanCode 0.9.14 · Systems software for coding agents
 
 
 
@@ -32,7 +20,28 @@ Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · calibration-lab · main                          ctx 262k window · qwen4-35b · ?
+ autonomy default · calibration-lab · main                 ctx 262k window · qwen4-35b · Hosted ▴ ≡
+
+== models
+
+
+
+
+◥▼◤ PanCode 0.9.14
+
+
+
+━ Models ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  all · 3 of 3 models · 1 connection · 3 hosted · ✓ current local · qwen4-35b
+      model         ctx  price  caps  data    connection  runtime
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ❯ ✓ qwen4-35b    262k  ?      T     Hosted  local       LiteLLM gateway
+      qwen3.8-27b  262k  ?      TVR   Hosted  local       LiteLLM gateway
+      gemma-4-26b  131k  ?      T     Hosted  local       LiteLLM gateway
+
+  ✓ local · qwen4-35b · healthy 9ms · in use, its connection's default · Hosted · saved API key
+━━━━━━━━━━━━━━━━━ [type] filter · [Enter] use · [s] more · [Tab] focus/all · [*] fav · [Esc] close ━
+ autonomy default · calibration-lab · main                 ctx 262k window · qwen4-35b · Hosted ▴ ≡
 
 == switched-2
 
@@ -42,18 +51,7 @@ Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 
 
-
-
-
-
-
-◥▼◤ PanCode 0.9.9
-
-
-
-
-
-
+◥▼◤ PanCode 0.9.14
 
 
 
@@ -64,8 +62,7 @@ Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · calibration-lab · main        ctx 262k window · low · qwen3.8-27b [session] · ?
- Thinking set to low
+ calibration-lab · main                    Thinking set to low · qwen3.8-27b [session] · Hosted ▴ ≡
 
 == switched-3
 
@@ -75,18 +72,7 @@ Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 
 
 
-
-
-
-
-
-
-◥▼◤ PanCode 0.9.9
-
-
-
-
-
+◥▼◤ PanCode 0.9.14
 
 
 
@@ -97,5 +83,4 @@ Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…  ? keys · / commands
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- autonomy default · calibration-lab · main        ctx 131k window · off · gemma-4-26b [session] · ?
- Thinking set to low
+ calibration-lab · main                    Thinking set to low · gemma-4-26b [session] · Hosted ▴ ≡

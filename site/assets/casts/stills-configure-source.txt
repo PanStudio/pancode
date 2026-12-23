@@ -1,5 +1,5 @@
 Guided setup: choose how to connect
-Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == tui-configure-source
 

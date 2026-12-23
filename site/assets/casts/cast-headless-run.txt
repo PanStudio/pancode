@@ -1,28 +1,26 @@
 An unattended PanCode run with JSON output
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == answer
 
 ~/projects/calibration-lab $ pancode run --output-format stream-json "Run the test check and report how many tests pass." > run.jsonl; echo "exit $?"
 exit 0
 ~/projects/calibration-lab $ jq -r 'select(.type == "run_end").result.text' run.jsonl
-Done. I ran the `test` check: 6 of 7 tests pass, 1 fails.
+6 of 7 tests pass; the check exits with code 1 because one test fails: "absolute zero: 0 K = -273.15°C = -459.67°F".
 
-The failure is `absolute zero: 0 K = -273.15°C = -459.67°F` at calibration.test.mjs:19. The code rejects the boundary value with `RangeError: Kelvin temperature 0 is below absolute zero (0 K)` at temperature.mjs:22 — the guard uses a strict `< 0` check against a limit that 0 K should satisfy, or the conversion path passes a value just under zero. Everything else (freezing/boiling conversions, round trips, and the three error-input tests) passes. The tree is dirty on `main`, so this failure may come from uncommitted edits rather than the last commit.
-
-You asked only to run and report, so I haven't changed anything.
+The failure is a boundary bug: `kelvinToCelsius` in temperature.mjs:22 rejects 0 K with "Kelvin temperature 0 is below absolute zero (0 K)", so its guard is stricter than `<` against a 0 floor would suggest — it rejects the exact absolute-zero value instead of allowing it. The other six tests (freezing point, boiling point, round trips, and the three rejection tests) all pass. I only ran the check as asked; I haven't touched the source.
 ~/projects/calibration-lab $
 
 == run-end
 
   "tools": {
-    "calls": 3,
+    "calls": 2,
     "refused": 0,
     "writes": 0
   },
   "safety": {
     "decisions": {
-      "allowed": 3,
+      "allowed": 2,
       "blocked": 0,
       "guardBlocked": 0,
       "permissionRequested": 0
@@ -39,9 +37,9 @@ You asked only to run and report, so I haven't changed anything.
     "undelivered": []
   },
   "timings": {
-    "sessionReadyMs": 748,
-    "firstRequestMs": 1074,
-    "firstTokenMs": 1902
+    "sessionReadyMs": 2395,
+    "firstRequestMs": 3314,
+    "firstTokenMs": 5267
   }
 }
 ~/projects/calibration-lab $

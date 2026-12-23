@@ -1,14 +1,26 @@
-PanCode home boot in the PanCode window: native vertical left sidebar, project tab, and split panes
-Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment.
+Home and split project panes
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == tui-boot
+
+
+
+
+
+
+
+
+
+
+
+
 
    ██████  ██    ██ ███   ██
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.13 · Systems software for coding agents
-   ██       ██████  ██   ███         awareness  checking
-                                     last here  checking
+   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.14 · Systems software for coding agents
+   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                                     last here  no earlier session here
  ██████  ██████  ██████  ███████
 ██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
 ██      ██    ██ ██   ██ █████
@@ -26,22 +38,11 @@ Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  Ask Panos…
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ autonomy default · ~                                                 ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡
+ Chat · Workers · Tasks · Board · Views · Hub · Style · Panes · Shell · ?                                Alt+U details
 
 == panterm-home
 
@@ -60,7 +61,7 @@ Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment
    ██████  ██    ██ ███   ██
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.13 · Systems software for coding agents
+   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.14 · Systems software for coding agents
    ██       ██████  ██   ███         awareness  not indexed yet · /context init
                                      last here  no earlier session here
  ██████  ██████  ██████  ███████
@@ -103,7 +104,7 @@ Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment
    ██████  ██    ██ ███   ██
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.13 · Systems software for coding agents
+   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.14 · Systems software for coding agents
    ██       ██████  ██   ███         awareness  not indexed yet · /context init
                                      last here  no earlier session here
  ██████  ██████  ██████  ███████

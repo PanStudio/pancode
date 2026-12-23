@@ -1,0 +1,28 @@
+Approval card at reading size
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+
+== tui-approval-effect
+
+! Pushing to main                                     ⚙ qwen4-35b
+▣ lab-tools  +                                              #3l0y
+▌ You
+▌ Run git push origin main.
+
+│ Thinking
+
+■ Panos
+  Running the push you asked for; it will go through the
+  approval card since pushes need operator confirmation.
+
+$ bash `git push origin main` ‖ awaiting approval
+
+  ╭───────────────────────────────────────────────────────────╮
+  │ Panos wants to run a command.                 ● high risk │
+  │ Publishes to origin                                       │
+  │                                                           │
+  │    git push origin main                                   │
+  │                                                           │
+  │  ↵ Allow  Esc deny  Alt+X end turn                        │
+  ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Alt+T terms ─╯
+━━━━━━━━━━━━━━━━ [Alt+C] copy command · [Alt+V] inspect details ━
+ main                                7% · qwen4-35b · Hosted ▴ ≡

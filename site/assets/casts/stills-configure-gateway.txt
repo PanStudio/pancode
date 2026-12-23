@@ -1,5 +1,5 @@
 Guided setup: detected local model server
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == tui-configure-detected
 
@@ -8,12 +8,13 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 │
 │  Choose what you already use. PanCode checks the endpoint and model list when the provider allows it.
 │  Before saving, PanCode sends the model one short test message (a few tokens; paid providers bill it).
-│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode settings only after the test
-│  message, except a browser sign-in you complete.
+│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode
+│  settings only after the test message, except a browser sign-in you complete.
+│  Looking for models and agents on this computer...
 │
 │  PanCode found a way to reach a model:
 │
-│  ❯ A model server at http://127.0.0.1:4000 (LiteLLM gatewa…  model qwen4-35b, run by user researcher
+│  ❯ A model server at http://127.0.0.1:4000 (Generic OpenAI…  model qwen4-35b, run by user researcher
 │    Set up something else                                     an API key, a subscription, or a server
 │
 │  ↑↓ move · Enter select · Esc cancel · q quit
@@ -25,26 +26,23 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 │
 │  Choose what you already use. PanCode checks the endpoint and model list when the provider allows it.
 │  Before saving, PanCode sends the model one short test message (a few tokens; paid providers bill it).
-│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode settings only after the test
-│  message, except a browser sign-in you complete.
+│  Esc goes back a step, and from the first step leaves without saving. Your choices are written to your PanCode
+│  settings only after the test message, except a browser sign-in you complete.
+│  Looking for models and agents on this computer...
 │
-●  Using        A model server at http://127.0.0.1:4000 (LiteLLM gateway)
+●  Using        A model server at http://127.0.0.1:4000 (Generic OpenAI-compatible)
 │
-│  Testing litellm / qwen4-35b ...
+│  Testing openai-compat / qwen4-35b ...
 │
-◇  Testing litellm / qwen4-35b ... answered in 0.2 s.
-◇  connection litellm saved, runtime litellm
-◇  chat runs on litellm, model qwen4-35b
-◇  fleet default is litellm
+◇  Testing openai-compat / qwen4-35b ... answered in 0.3 s.
+◇  connection openai-compat saved, runtime openai-compat
+◇  chat runs on openai-compat, model qwen4-35b
+◇  fleet default is openai-compat
 ◇  settings written to ~/.config/pancode/settings.yaml
-◇  Saved. Chat and workers use this model. Change it any time with /model or /config.
+◇  Change the model any time with /model or /config.
 │
-│  Computed default routes (not written; defaults stay computed unless pinned via `/routes` or `pancode routes set`): main -> litellm/qwen4-35b
-│  (saved) side -> litellm/qwen4-35b (only capable model available for side) comms -> main (follows main, the model the operator is talking to)
-│  agents.fast -> litellm/qwen4-35b (only capable model available for agents.fast) agents.balanced -> litellm/qwen4-35b (only capable model
-│  available for agents.balanced) agents.deep -> litellm/qwen4-35b (only capable model available for agents.deep) vision: unrouted (no available
-│  OpenAI-compatible model supports image input) decide: unrouted (no configured connection implements decide) embed: unrouted (no configured
-│  connection implements embed)
+│  PanCode will use qwen4-35b for everything. Change this later with /model.
+│  Using PanCode from a phone needs Tailscale on this computer and on the phone. Everything else works without it.
 │
 │  Start PanCode:
 ●    pancode
@@ -52,6 +50,3 @@ Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that mo
 ●    pancode configure
 │
 └  Done
-
-~/projects/calibration-lab $
-~/projects/calibration-lab $
