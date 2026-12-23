@@ -39,7 +39,7 @@ NPM_PACKAGE="@panstudio/pancode"
 # Mirrors the floor of package.json engines.node, for the advice printed where no bundle fits.
 # engines.node also excludes Node 26.0.0 to 26.15.0 (V8 JSON.parse memory corruption, CVE-2026-143945).
 NODE_MIN="24.7.0"
-RELEASE_BASE="https://github.com/PanStudio/pancode/releases/download"
+RELEASE_BASE="https://github.com/panmorphic/pancode/releases/download"
 CHANNEL_BASE="https://pancode.dev/channel"
 LAUNCHER_MARK="# pancode-installer launcher"
 MANIFEST_KIND="pancode-installer"
