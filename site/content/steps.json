@@ -1,0 +1,144 @@
+{
+	"steps": [
+		{
+			"id": "start",
+			"name": "First session",
+			"labels": [
+				"First session"
+			],
+			"title": "Install PanCode and fix one failing test",
+			"text": "Run the installer, type `pancode` in a project and connect a model. Then name a failing test and ask Panos to find the cause, fix it and run that test. Read the diff before you commit.",
+			"guides": [
+				"README.md",
+				"guide/show-me-around.md",
+				"guide/commands-and-modes.md"
+			],
+			"tutorials": [
+				"first-session"
+			]
+		},
+		{
+			"id": "connect",
+			"name": "Connect a model",
+			"labels": [
+				"Connect a model",
+				"Pick a model"
+			],
+			"title": "Use the models you already have",
+			"text": "Use a subscription you already pay for, an API key, or a model on your own machine. PanCode looks for model servers on their default ports and offers what it finds. It sends the model you choose one short test request before you start.",
+			"guides": [
+				"guide/configuration-and-connections.md"
+			],
+			"tutorials": [
+				"choose-model-for-your-project",
+				"run-on-a-local-model"
+			]
+		},
+		{
+			"id": "check",
+			"name": "Check a change",
+			"labels": [
+				"Project checks",
+				"Run your tests"
+			],
+			"title": "Check a change with your own tests",
+			"text": "In `.pancode/quality.yaml`, write which test has to pass after a change to `src/`. Panos runs it and reports the exit status. If someone edits `src/` after the test passed, PanCode marks that result as stale, so you know to run it again.",
+			"guides": [
+				"guide/quality-policy.md",
+				"guide/tool-usage.md"
+			],
+			"tutorials": [
+				"check-a-change-against-your-repository"
+			]
+		},
+		{
+			"id": "undo",
+			"name": "Sandbox and undo",
+			"labels": [
+				"Sandbox",
+				"Rewind"
+			],
+			"title": "Keep commands in a sandbox and undo edits",
+			"text": "On Linux and WSL, shell commands run in a sandbox that cannot read your SSH keys, cloud logins or `.env` files. Commands that need your logins, such as `git push`, run outside it: PanCode checks each one against what you asked for, and asks you when it cannot decide. `pancode doctor --verbose` shows whether your machine has a sandbox; native Windows has none. In a Git repository, `/rewind` shows what would change before it restores your files.",
+			"guides": [
+				"guide/sandbox-and-safety.md"
+			],
+			"tutorials": [
+				"let-it-work-with-containment-and-rewind"
+			]
+		},
+		{
+			"id": "switch",
+			"name": "Switch models",
+			"labels": [
+				"Resume work",
+				"Switch models"
+			],
+			"title": "Switch models and come back tomorrow",
+			"text": "Save one set of models for your subscription and one for your own servers, then change between them with `/routes use`. The next day, `pancode --continue` opens your latest session.",
+			"guides": [
+				"guide/context-continuity.md",
+				"guide/proactive-memory.md"
+			],
+			"tutorials": [
+				"switch-models-with-route-sets",
+				"keep-long-coding-tasks-on-track"
+			]
+		},
+		{
+			"id": "ci",
+			"name": "Scripts and CI",
+			"labels": [
+				"pancode run",
+				"CI jobs"
+			],
+			"title": "Run it from a script or a CI job",
+			"text": "`pancode run` takes one task with a time limit and a spending limit. It can print its result as JSON, and your job can fail on its exit code. It cannot stop to ask for permission, so write what it may do into the task, for example “commit the fix, do not push”.",
+			"guides": [
+				"guide/exit-codes-and-output.md"
+			],
+			"tutorials": [
+				"script-pancode-in-ci",
+				"run-it-unattended-within-limits",
+				"see-what-a-session-cost-and-what-a-run-did"
+			]
+		},
+		{
+			"id": "agents",
+			"name": "Other agents",
+			"labels": [
+				"Workers",
+				"Delegate"
+			],
+			"title": "Give parts of a job to other agents",
+			"text": "Send one part of a change to another coding agent installed on your machine and review its diff in your own session. Or put a question to several agents with `/poll`: each answers alone and PanCode counts the votes.",
+			"guides": [
+				"guide/fleet-dispatch.md",
+				"guide/interop.md",
+				"guide/built-in-agents.md"
+			],
+			"tutorials": [
+				"coordinate-your-coding-agents",
+				"ask-several-agents-at-once",
+				"run-a-playbook-and-land-it"
+			]
+		},
+		{
+			"id": "machines",
+			"name": "Other machines",
+			"labels": [
+				"Clusters",
+				"SSH hosts"
+			],
+			"title": "Run jobs on other machines",
+			"text": "Your conversation stays on the laptop while a worker agent edits and tests on a machine you reach over SSH. A job that takes hours keeps running after you close the laptop and leaves its branch for you to collect. PanCode also installs on a cluster’s login node without root.",
+			"guides": [
+				"guide/hpc-clusters.md"
+			],
+			"tutorials": [
+				"run-workers-on-another-machine",
+				"run-work-overnight-on-a-remote-host"
+			]
+		}
+	]
+}

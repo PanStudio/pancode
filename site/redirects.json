@@ -1,11 +1,12 @@
 {
+	"/learn.html": "/docs.html#tutorials",
 	"/start.html": "/#start",
 	"/capabilities.html": "/#what",
 	"/harness.html": "/#what",
 	"/vision.html": "/",
 	"/library.html": "/docs/guide/panhub.html",
 	"/share.html": "/",
-	"/docs/guide/installation-and-lifecycle.html": "/docs.html",
+	"/docs/guide/installation-and-lifecycle.html": "/docs/install.html",
 	"/experimental.html": "/research.html",
 	"/experimental/system-one-decisions.html": "/research/system-one-decisions.html",
 	"/experimental/diffusion-models.html": "/tutorials/diffusion-models.html",

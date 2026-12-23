@@ -22,6 +22,11 @@
 					? "light"
 					: "dark";
 	document.documentElement.dataset.theme = theme;
+	// Known before first paint, so a page with a scene never shows its flat stand-in first; ?plain shows the stand-in.
+	document.documentElement.classList.toggle(
+		"live",
+		"WebGL2RenderingContext" in window && !/[?&]plain/.test(location.search),
+	);
 	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
 	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
 })();

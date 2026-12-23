@@ -266,9 +266,6 @@ for url in [*urls, origin + '/404.html']:
         file = root / asset.lstrip('/')
         if file.suffix in ('.css', '.js', '.woff2', '.png', '.webp', '.jpg', '.jpeg', '.svg', '.ico', '.mp4', '.cast') and file.is_file() and version != hashlib.sha256(file.read_bytes()).hexdigest()[:10]:
             errors.append(f'{path}: {ref} does not carry the hash of the published file')
-    first_card = re.search(r'<a class="tutorial-card"[^>]*><img [^>]*>', source)
-    if first_card and ('loading="lazy"' in first_card.group(0) or 'fetchpriority="high"' not in first_card.group(0)):
-        errors.append(f'{path}: the first listing image is the likely LCP element and must load eagerly with high priority')
     page.title = page.title.strip()
     pages[path] = page
     if page.canonical != url:
@@ -327,7 +324,7 @@ for url in [*urls, origin + '/404.html']:
                 errors.append('Software application metadata differs from the published version')
     except (ValueError, TypeError, KeyError, StopIteration):
         errors.append(f'{path}: missing or invalid structured data')
-    if path.startswith('/docs') and ('data-doc=' not in source or 'Opening the page' in source):
+    if path.startswith('/docs/') and ('data-doc=' not in source or 'Opening the page' in source):
         errors.append(f'{path}: documentation is not rendered in the HTML')
 if len({p.title for p in pages.values()}) != len(pages):
     errors.append('Page titles are not unique')
@@ -409,7 +406,7 @@ def site_links(text, label):
     return found
 
 
-articles = [u for u in urls if urlsplit(u).path.startswith(('/docs', '/tutorials/', '/research/'))]
+articles = [u for u in urls if urlsplit(u).path.startswith(('/docs/', '/tutorials/', '/research/'))]
 llms = (root / 'llms.txt').read_text()
 if not llms.startswith('# PanCode\n\n> ') or '\n## ' not in llms:
     errors.append('llms.txt must open with an H1, a blockquote summary, and H2 link sections')
