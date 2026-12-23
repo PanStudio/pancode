@@ -1194,10 +1194,7 @@ const tutorialTemplate = await read("tutorial.html");
 const researchTemplate = await read("research-article.html");
 const researchArticles = articles.filter((item) => item.collection.id === "research");
 for (const item of researchArticles) {
-	const markdown = await read(`${item.folder}/${item.source}`);
-	checkState(item, markdown);
-	const lastmod = lastModified(articleSources(item, markdown));
-	item.updated = lastmod ? updatedOn(lastmod) : "";
+	checkState(item, await read(`${item.folder}/${item.source}`));
 }
 for (const item of articles) {
 	const folder = item.folder;

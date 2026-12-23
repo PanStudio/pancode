@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// The mark in front of the title: it arrives whole, comes apart into its five parts, and goes further apart as the page moves on.
+// The mark in front of the title: it closes, comes apart into its five parts, and goes further apart as the page moves on.
 // Every part is a topic; the links beside the picture do the same work without it.
 import { clamp, createEnamel, hex, openMark, outline, TOPICS } from "./research-art.js";
 
@@ -13,9 +13,10 @@ const $ = (s) => document.querySelector(s),
 
 function start() {
 	const art = createEnamel(canvas);
-	if (!art) return root.classList.add("still");
+	if (!art) return;
 	let W,
 		H,
+		X = 0,
 		night,
 		paper,
 		sign,
@@ -33,10 +34,16 @@ function start() {
 	const layout = () => {
 		const box = stage.getBoundingClientRect(),
 			spot = $(".stone").getBoundingClientRect();
-		W = Math.round(box.width);
+		const middle = spot.left - box.left + spot.width / 2,
+			reach = spot.width * 1.35;
+		// The canvas is only as wide as the parts and their shadows go.
+		X = Math.max(0, Math.round(middle - reach));
+		W = Math.min(Math.round(box.width), Math.round(middle + reach)) - X;
 		H = Math.round(box.height);
-		art.size(W, H, Math.min(devicePixelRatio || 1, 2, Math.sqrt(3.2e6 / (W * H))));
-		lens = { u: spot.width / 64, x: spot.left - box.left + spot.width / 2, y: spot.top - box.top + spot.height / 2 };
+		canvas.style.left = `${X}px`;
+		canvas.style.width = `${W}px`;
+		art.size(W, H, Math.min(devicePixelRatio || 1, 2, Math.sqrt(2.4e6 / (W * H))));
+		lens = { u: spot.width / 64, x: middle - X, y: spot.top - box.top + spot.height / 2 };
 		wake();
 	};
 	const colours = () => {
@@ -51,24 +58,24 @@ function start() {
 		queued = false;
 		const dt = Math.min(0.05, (now - last) / 1000 || 0.016),
 			still = calm.matches,
-			t = still ? 60 : (now - born) / 1000,
+			t = still ? 60 : born ? Math.max(0, now - born) / 1000 : 0,
 			past = still ? 0 : clamp(scrollY / (H * 0.85));
 		last = now;
 		at.x += (to.x - at.x) * Math.min(1, dt * 5);
 		at.y += (to.y - at.y) * Math.min(1, dt * 5);
-		let busy = !still;
+		let busy = !still && born > 0;
 		for (const part of TOPICS) {
 			const gap = (over === part ? 1 : 0) - hot[part];
 			hot[part] += gap * (still ? 1 : Math.min(1, dt * 7));
 			busy ||= Math.abs(gap) > 0.01;
 		}
-		const mark = openMark({ t, past, at, hot, sign, paper, sway: still ? 0 : clamp((t - 2) / 3) });
+		const mark = openMark({ t, past, at, hot, sign, paper, sway: still ? 0 : clamp((t - 3) / 3) });
 		fronts = mark.fronts;
 		// The parts rise a little faster than the page, so none meets the foot of the picture.
 		pixel = art.draw({
 			lens: { ...lens, y: lens.y - past * H * 0.2 },
 			light: [-0.55 + at.x * 0.7, 0.85 - at.y * 0.5, 0.95],
-			wall: { z: -34, shade: (night ? 0.8 : 0.4) * clamp(mark.open), soft: 0.03, foot: H * 0.16 },
+			wall: { z: -34, shade: (night ? 0.8 : 0.4) * clamp(mark.open), soft: 0.03 },
 			plates: mark.plates,
 			night,
 			reach: 84 + past * 40,
@@ -103,10 +110,10 @@ function start() {
 			y = e.clientY - box.top,
 			link = e.target.closest?.("a[data-topic]");
 		if (!calm.matches) {
-			to.x = (x / W) * 2 - 1;
+			to.x = (x / box.width) * 2 - 1;
 			to.y = (y / H) * 2 - 1;
 		}
-		const part = link ? link.dataset.topic : e.target.closest("a, p") ? null : pick(x, y);
+		const part = link ? link.dataset.topic : e.target.closest("a, p") ? null : pick(x - X, y);
 		stage.style.cursor = part && !link ? "pointer" : "";
 		point(part);
 	});
@@ -117,7 +124,7 @@ function start() {
 	stage.addEventListener("click", (e) => {
 		if (e.target.closest("a")) return;
 		const box = stage.getBoundingClientRect(),
-			part = pick(e.clientX - box.left, e.clientY - box.top);
+			part = pick(e.clientX - box.left - X, e.clientY - box.top);
 		if (part) links[part].click();
 	});
 	for (const t of TOPICS) {
@@ -133,18 +140,17 @@ function start() {
 	addEventListener("scroll", () => seen && wake(), { passive: true });
 	canvas.addEventListener("webglcontextlost", (e) => {
 		e.preventDefault();
-		root.classList.remove("live");
-		root.classList.add("still");
+		stage.classList.remove("drawn");
 	});
 	colours();
 	layout();
-	born = performance.now();
-	draw(born);
-	root.classList.add("live");
+	// The picture of the open mark stays until the first frame, which looks the same, has been drawn.
+	const first = () => {
+		if (!art.ready()) return setTimeout(first, 30);
+		stage.classList.add("drawn");
+		born = performance.now();
+		wake();
+	};
+	first();
 }
-try {
-	start();
-} catch (e) {
-	root.classList.add("still");
-	throw e;
-}
+start();

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The Research pages as HTML: the topics, each a part of the mark, and the front page from content/research.json.
-import { FACETS } from "./js/docs-scene.js";
 
 // Each topic is one subsystem and one part of the mark: a facet, or the sign between the facets.
 const PATHS = {
@@ -28,20 +27,6 @@ export const glyph = (id) =>
 			.map(([name, d]) => `<path${name === id ? ' class="is"' : ""} fill-rule="evenodd" d="${d}"/>`)
 			.join(""),
 	);
-const whole = () => {
-	const names = { memory: "left", drivers: "top", scheduling: "right", accounting: "point" },
-		ramps = Object.entries(FACETS).map(
-			([name, { g, c }]) =>
-				`<linearGradient id="stone-${name}" gradientUnits="userSpaceOnUse" x1="${g[0]}" y1="${g[1]}" x2="${g[2]}" y2="${g[3]}"><stop stop-color="${c[0]}"/><stop offset="1" stop-color="${c[1]}"/></linearGradient>`,
-		);
-	return svg(
-		'class="whole"',
-		`<defs>${ramps.join("")}</defs>${Object.entries(names)
-			.map(([id, name]) => `<path fill="url(#stone-${name})" d="${PATHS[id]}"/>`)
-			.join("")}`,
-	);
-};
-
 const topic = (item) => {
 	const found = topics.find((t) => t.name === item.category);
 	if (!found) throw new Error(`Research article ${item.slug} names an unknown topic: ${item.category}`);
@@ -68,7 +53,7 @@ const pictures = (slug, sizes, eager = false) =>
 const picture = (item, sizes, eager) =>
 	`<div class="picture" data-cover="${item.slug}">${pictures(item.slug, sizes, eager)}</div>`;
 const story = (item, esc, { sizes, id = "", tag = "h3", label = "", rel = "", text = item.finding }) =>
-	`<li class="story" data-topic="${topic(item).id}"${id && ` id="${id}"`}>${picture(item, sizes)}<div class="words">${label && `<p class="which">${label}</p>`}<${tag}><a href="${item.url}"${rel && ` rel="${rel}"`}>${esc(item.title)}</a></${tag}><p class="line">${esc(text)}</p><p class="facts"><span class="topic">${glyph(topic(item).id)}${esc(item.category)}</span>${state(item)}</p><p class="facts"><span>${esc(item.time)} read</span>${item.updated ? `<span>Updated ${item.updated}</span>` : ""}</p></div></li>`;
+	`<li class="story" data-topic="${topic(item).id}"${id && ` id="${id}"`}>${picture(item, sizes)}<div class="words">${label && `<p class="which">${label}</p>`}<${tag}><a href="${item.url}"${rel && ` rel="${rel}"`}>${esc(item.title)}</a></${tag}><p class="line">${esc(text)}</p><p class="facts"><span class="topic">${glyph(topic(item).id)}${esc(item.category)}</span>${state(item)}<span>${esc(item.time)} read</span></p></div></li>`;
 
 export function researchFront(items, esc) {
 	const first = new Set(),
@@ -78,7 +63,12 @@ export function researchFront(items, esc) {
 	for (const item of items)
 		if (!item.finding) throw new Error(`Research article ${item.slug} needs a finding or a limit.`);
 	return {
-		"research-stone": `${whole()}${["dark", "light"].map((theme) => `<img class="still-${theme}" src="/assets/research/stone-${theme}.webp" width="1100" height="1100" alt="" loading="lazy">`).join("")}`,
+		"research-stone": ["dark", "light"]
+			.map(
+				(theme) =>
+					`<img class="on-${theme}" src="/assets/research/stone-${theme}.webp" width="1100" height="1100" alt="" loading="lazy" fetchpriority="high">`,
+			)
+			.join(""),
 		"research-topics": topics
 			.map(
 				(t) =>

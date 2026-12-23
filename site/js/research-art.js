@@ -101,11 +101,11 @@ const solid = (name) => {
 			const n = norm([b[1] - a[1], b[0] - a[0], 0]);
 			for (const [p, z] of [
 				[a, 0],
+				[b, -1],
 				[a, -1],
-				[b, -1],
 				[a, 0],
-				[b, -1],
 				[b, 0],
+				[b, -1],
 			])
 				put(p, z, n);
 		});
@@ -129,21 +129,25 @@ vec2 phase(vec2 p){ vec2 c=tune.xy; float f=tune.z, r=length(p-c);
 	if(cut==3) return vec2(inside(p)*f*1.4,0.);
 	float a=atan(p.y-c.y,p.x-c.x)/6.2831853*floor(f*42.), l=log(max(r,.5))*f*6.5; return vec2(a+l,a-l); }
 `;
-const FRAME = `uniform mat4 vp, sun; uniform vec3 eye, L; uniform float night; uniform sampler2DShadow dark; uniform sampler2D tint;
+const FRAME = `uniform mat4 vp, sun; uniform vec3 eye, L; uniform float night; uniform sampler2DShadow dark;
 float lit(vec3 w, float soft){ vec4 q=sun*vec4(w,1.); vec3 s=q.xyz*.5+.5; if(any(lessThan(s,vec3(0.)))||any(greaterThan(s,vec3(1.)))) return 1.; float k=0., a=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.283;
-	for(int i=0;i<12;i++){ float t=float(i)*2.39996+a, r=sqrt((float(i)+.5)/12.)*soft; k+=texture(dark,vec3(s.xy+vec2(cos(t),sin(t))*r,s.z-.0012)); } return k/12.; }
-// The shadow on the page and the colour the enamel throws into it.
-vec4 thrown(vec3 w, float soft){ vec3 s=(sun*vec4(w,1.)).xyz*.5+.5; vec4 c=vec4(0.); float a=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.283; for(int i=0;i<28;i++){ float t=float(i)*2.39996+a, r=sqrt((float(i)+.5)/28.)*soft; vec2 q=s.xy+vec2(cos(t),sin(t))*r; if(q==clamp(q,0.,1.)) c+=texture(tint,q); } return c/28.; }
+	for(int i=0;i<7;i++){ float t=float(i)*2.39996+a, r=sqrt((float(i)+.5)/7.)*soft; k+=texture(dark,vec3(s.xy+vec2(cos(t),sin(t))*r,s.z-.0012)); } return k/7.; }
 `;
 const SH = {
 	depth: [
 		"layout(location=0) in vec3 p; uniform mat4 m, sun; uniform float t; void main(){ gl_Position=sun*m*vec4(p.xy,p.z*t,1.); }",
 		"uniform vec3 ca, cb; out vec4 o; void main(){ o=vec4((ca+cb)*.5,1.); }",
 	],
-	wall: [
+	// The shadow on the page and the colour the enamel throws into it: soft, so it is drawn at a quarter of the size.
+	thrown: [
 		"layout(location=0) in vec3 p; uniform mat4 vp; uniform float z; out vec3 w; void main(){ w=vec3(p.xy*900.,z); gl_Position=vp*vec4(w,1.); }",
-		`${FRAME} uniform vec4 ground; uniform vec3 ground2; uniform float shade, soft, foot; uniform vec2 res; ${ENGRAVE} in vec3 w; out vec4 o;
-		void main(){ vec4 q4=thrown(w,soft); float s=q4.a; vec3 hue=q4.rgb/max(s,1e-3); if(ground.a<.5){ float k=s*shade*smoothstep(0.,foot,gl_FragCoord.y); o=vec4(night>.5 ? hue*k*.11 : hue*hue*.62*k,k); return; }
+		`uniform mat4 sun; uniform sampler2D tint; uniform float soft; in vec3 w; out vec4 o;
+		void main(){ vec2 s=(sun*vec4(w,1.)).xy*.5+.5; o=vec4(0.); if(any(lessThan(s,vec2(-soft)))||any(greaterThan(s,vec2(1.+soft)))) return; for(int i=0;i<24;i++){ float t=float(i)*2.39996, r=sqrt((float(i)+.5)/24.)*soft; vec2 q=s+vec2(cos(t),sin(t))*r; if(q==clamp(q,0.,1.)) o+=textureLod(tint,q,3.); } o/=24.; }`,
+	],
+	wall: [
+		"layout(location=0) in vec3 p; uniform mat4 vp; uniform float z; out vec3 w; void main(){ w=vec3(p.xy*900.,z); gl_Position=vp*vec4(w,1.); gl_Position.z=gl_Position.w*.99999; }",
+		`${FRAME} uniform vec4 ground; uniform vec3 ground2; uniform sampler2D veil; uniform float shade; uniform vec2 foot; uniform vec2 res; ${ENGRAVE} in vec3 w; out vec4 o;
+		void main(){ vec4 q4=texture(veil,gl_FragCoord.xy/res); float s=q4.a; vec3 hue=q4.rgb/max(s,1e-3); if(ground.a<.5){ float k=s*shade*smoothstep(foot.x,foot.y,gl_FragCoord.y)*smoothstep(0.,res.x*.05,min(gl_FragCoord.x,res.x-gl_FragCoord.x)); o=vec4(night>.5 ? hue*k*.11 : hue*hue*.62*k,k); return; }
 		vec2 uv=vec2(w.x,-w.y)*tune.w+32.; vec2 q=phase(uv); float e=.02; vec2 g=vec2(phase(uv+vec2(e,0.)).x-q.x,phase(uv+vec2(0.,e)).x-q.x); g=(fract(g+.5)-.5)/e; float len=length(g), px=length(fwidth(uv))*len*.7, vis=smoothstep(.55,.2,px); vec2 dir=g/max(len,1e-4);
 		vec3 N=normalize(vec3(-vec2(dir.x,-dir.y)*cos(q.x*6.2831853)*.5*vis,1.)), V=normalize(eye-w), H=normalize(L+V), T=vec3(-dir.y,-dir.x,0.); float th=dot(T,H), sheen=pow(max(0.,1.-th*th),90.);
 		vec2 v=gl_FragCoord.xy/res; vec3 c=mix(ground.rgb,ground2,smoothstep(.1,1.1,v.y*.65+v.x*.45)); float d=dot(N,L)-L.z;
@@ -181,9 +185,8 @@ export const place = ([x, y, z], yaw = 0, pitch = 0, roll = 0, s = 1) => {
 export const inside = (m, [x, y, z]) => [0, 1, 2].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]);
 export const chain = mul;
 
-const EYE = 150,
-	MAP = 2048;
-export function createEnamel(canvas, { alpha = true, keep = false } = {}) {
+const EYE = 150;
+export function createEnamel(canvas, { alpha = true, keep = false, map: MAP = 1024 } = {}) {
 	const gl = canvas.getContext("webgl2", {
 		antialias: true,
 		alpha,
@@ -240,22 +243,45 @@ export function createEnamel(canvas, { alpha = true, keep = false } = {}) {
 	gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
 	const tint = gl.createTexture();
 	gl.bindTexture(gl.TEXTURE_2D, tint);
-	gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, MAP, MAP);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+	gl.texStorage2D(gl.TEXTURE_2D, 5, gl.RGBA8, MAP, MAP);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
 	gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tint, 0);
+	const cast = gl.createTexture(),
+		quarter = gl.createFramebuffer();
 	gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
 	let W = 1,
-		H = 1;
+		H = 1,
+		qw = 1,
+		qh = 1;
+	let fence = null;
 	return {
+		// Whether a frame has been drawn to the end, not only asked for.
+		ready() {
+			return fence !== null && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED;
+		},
 		size(w, h, dpr) {
 			W = w;
 			H = h;
 			canvas.width = Math.round(w * dpr);
 			canvas.height = Math.round(h * dpr);
+			qw = Math.ceil(canvas.width / 4);
+			qh = Math.ceil(canvas.height / 4);
+			gl.activeTexture(gl.TEXTURE0);
+			gl.bindTexture(gl.TEXTURE_2D, cast);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, qw, qh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+			for (const [k, v] of [
+				[gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+				[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+				[gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+			])
+				gl.texParameteri(gl.TEXTURE_2D, k, v);
+			gl.bindFramebuffer(gl.FRAMEBUFFER, quarter);
+			gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cast, 0);
+			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		},
 		// lens: { u: pixels per grid unit at z = 0, x, y: where the middle of the mark lands }. light: where the light stands.
-		// wall: { z, shade, soft, foot } for shadows alone on the page behind, gone by the last `foot` pixels, plus { ground, ground2, cut, tune } for an engraved ground.
+		// wall: { z, shade, soft } for shadows alone on the page behind, plus { ground, ground2, cut, tune } for an engraved ground.
 		// plates: { part, m, t, flat, hot, deep, cut, tune, c }. Returns a function from world points to pixels.
 		draw({ lens, light, wall: back, plates, night, reach = 64, aim = [0, 0, 0] }) {
 			const f = lens.u * EYE,
@@ -315,6 +341,7 @@ export function createEnamel(canvas, { alpha = true, keep = false } = {}) {
 			gl.viewport(0, 0, MAP, MAP);
 			gl.clearColor(0, 0, 0, 0);
 			gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+			gl.enable(gl.CULL_FACE);
 			gl.enable(gl.POLYGON_OFFSET_FILL);
 			gl.polygonOffset(1.5, 2);
 			let u = use("depth");
@@ -328,33 +355,29 @@ export function createEnamel(canvas, { alpha = true, keep = false } = {}) {
 				gl.drawArrays(gl.TRIANGLES, 0, solids[s.part].n);
 			}
 			gl.disable(gl.POLYGON_OFFSET_FILL);
+			gl.disable(gl.DEPTH_TEST);
+			gl.bindTexture(gl.TEXTURE_2D, tint);
+			gl.generateMipmap(gl.TEXTURE_2D);
+			gl.bindFramebuffer(gl.FRAMEBUFFER, quarter);
+			gl.viewport(0, 0, qw, qh);
+			u = use("thrown");
+			gl.uniform1i(u.tint, 0);
+			gl.uniform1f(u.z, back.z);
+			gl.uniform1f(u.soft, back.soft);
+			gl.bindVertexArray(wall.v);
+			gl.drawArrays(gl.TRIANGLES, 0, 6);
+			gl.enable(gl.DEPTH_TEST);
 			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 			gl.viewport(0, 0, canvas.width, canvas.height);
 			gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 			gl.activeTexture(gl.TEXTURE1);
-			gl.bindTexture(gl.TEXTURE_2D, tint);
+			gl.bindTexture(gl.TEXTURE_2D, cast);
 			gl.activeTexture(gl.TEXTURE0);
 			gl.bindTexture(gl.TEXTURE_2D, tex);
-			u = use("wall");
-			gl.uniform1i(u.dark, 0);
-			gl.uniform1i(u.tint, 1);
-			gl.uniform1f(u.z, back.z);
-			gl.uniform1f(u.shade, back.shade);
-			gl.uniform1f(u.soft, back.soft);
-			gl.uniform1f(u.foot, ((back.foot ?? 0) * canvas.height) / H + 1e-3);
-			gl.uniform4f(u.ground, ...(back.ground ?? [0, 0, 0]), back.ground ? 1 : 0);
-			gl.uniform3f(u.ground2, ...(back.ground2 ?? [0, 0, 0]));
-			gl.uniform1i(u.cut, back.cut ?? 1);
-			gl.uniform1i(u.part, back.part ?? 2);
-			gl.uniform4f(u.tune, ...(back.tune ?? [32, 32, 1, 1]));
-			gl.uniform2f(u.res, canvas.width, canvas.height);
-			gl.depthMask(false);
-			gl.bindVertexArray(wall.v);
-			gl.drawArrays(gl.TRIANGLES, 0, 6);
-			gl.depthMask(true);
 			u = use("plate");
 			gl.uniform1i(u.dark, 0);
-			for (const s of plates) {
+			// Nearest first, so what they hide costs nothing; the page behind comes last for the same reason.
+			for (const s of [...plates].sort((a, b) => b.m[14] - a.m[14])) {
 				const q = PARTS[s.part],
 					[ca, cb] = s.c ?? q.c;
 				gl.uniformMatrix4fv(u.m, false, s.m);
@@ -371,7 +394,26 @@ export function createEnamel(canvas, { alpha = true, keep = false } = {}) {
 				gl.bindVertexArray(solids[s.part].v);
 				gl.drawArrays(gl.TRIANGLES, 0, solids[s.part].n);
 			}
+			u = use("wall");
+			gl.uniform1i(u.veil, 1);
+			gl.uniform1f(u.z, back.z);
+			gl.uniform1f(u.shade, back.shade);
+			// Shadows on the page fade out below the mark, always at the same distance from it.
+			const low = (units) => ((H - lens.y - units * lens.u) * canvas.height) / H;
+			gl.uniform2f(u.foot, low(44), low(22));
+			gl.uniform4f(u.ground, ...(back.ground ?? [0, 0, 0]), back.ground ? 1 : 0);
+			gl.uniform3f(u.ground2, ...(back.ground2 ?? [0, 0, 0]));
+			gl.uniform1i(u.cut, back.cut ?? 1);
+			gl.uniform1i(u.part, back.part ?? 2);
+			gl.uniform4f(u.tune, ...(back.tune ?? [32, 32, 1, 1]));
+			gl.uniform2f(u.res, canvas.width, canvas.height);
+			gl.bindVertexArray(wall.v);
+			gl.drawArrays(gl.TRIANGLES, 0, 6);
 			gl.bindVertexArray(null);
+			if (!fence) {
+				fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+				gl.flush();
+			}
 			return ([X, Y, Z]) => {
 				const k = f / (EYE - Z);
 				return [lens.x + X * k, lens.y - Y * k];
@@ -395,12 +437,16 @@ const POSE = {
 	scheduling: { by: [15, -5, 8], turn: [-0.14, 0.05, -0.05], tune: [32, 32, 1.05, 1] },
 };
 const PLATES = 7,
+	SHUT = 1.15,
+	ease = (x) => x * x * (3 - 2 * x),
 	spring = (t) => (t <= 0 ? 0 : 1 - Math.exp(-4.6 * t) * (Math.cos(4.4 * t) + 0.75 * Math.sin(4.4 * t)));
-// t: seconds since the whole mark stood there. past: how far the page has moved on, 0 to 1. at: the pointer, -1 to 1 each way.
+// t: seconds since the scene took over from the still picture of the open mark. It closes, stands whole for a moment, and opens. past: how far the page has moved on, 0 to 1. at: the pointer, -1 to 1 each way.
 // hot: how much each part is pointed at. sign: the metal of the sign; closed, it takes the colour of the paper and is the gap again.
-export function openMark({ t = 60, past = 0, at = { x: 0, y: 0 }, hot = {}, sway = 0, sign, paper }) {
-	const open = spring(t - 0.35),
-		flat = 1 - clamp((t - 0.15) / 0.7),
+export function openMark({ t: since = 60, past = 0, at = { x: 0, y: 0 }, hot = {}, sway = 0, sign, paper }) {
+	const t = since - SHUT,
+		shut = (k = 0) => 1 - ease(clamp((since - 0.1 - k * 0.03) / 0.7)),
+		open = t < 0 ? shut() : spring(t - 0.2),
+		flat = t < 0 ? ease(clamp((since - 0.55) / 0.35)) : 1 - clamp((t - 0.1) / 0.7),
 		body = place(
 			[0, 0, 0],
 			(-0.44 + at.x * 0.2 - past * 0.3 + Math.sin(t * 0.42) * 0.045 * sway) * open,
@@ -412,7 +458,7 @@ export function openMark({ t = 60, past = 0, at = { x: 0, y: 0 }, hot = {}, sway
 	TOPICS.forEach((part, k) => {
 		const { by, turn, tune } = POSE[part],
 			h = hot[part] ?? 0,
-			o = spring(t - 0.35 - k * 0.06),
+			o = t < 0 ? shut(k) : spring(t - 0.2 - k * 0.06),
 			wide = o * (1 + h * 0.12),
 			[ax, ay] = PARTS[part].at,
 			gap = mix(0.86, 2 + h * 2.1 + past * 3.6 + Math.sin(t * 0.6 + k * 1.3) * 0.16 * sway, clamp(o, 0, 1.2)),

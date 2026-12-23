@@ -41,7 +41,7 @@ const setup = async () => {
 	const { createEnamel, hex, openMark } = await import("/js/research-art.js"),
 		{ drawCover } = await import("/js/research-covers.js"),
 		big = document.createElement("canvas"),
-		enamel = createEnamel(big, { keep: true });
+		enamel = createEnamel(big, { keep: true, map: 2048 });
 	// Drawn at twice the size and scaled down once, so the engraving stays clean.
 	const shrink = (w, h, type, quality) => {
 		const c = document.createElement("canvas");
@@ -64,7 +64,7 @@ const setup = async () => {
 		enamel.draw({
 			lens: { u: 1100 / 64 / 2.2, x: 550, y: 550 },
 			light: [-0.55, 0.85, 0.95],
-			wall: { z: -34, shade: night ? 0.8 : 0.4, soft: 0.03, foot: 120 },
+			wall: { z: -34, shade: night ? 0.8 : 0.4, soft: 0.03 },
 			plates: openMark({ sign: (night ? ["ink1", "ink3"] : ["slate4", "slate2"]).map(ink), paper: [0, 0, 0] }).plates,
 			night,
 			reach: 84,
