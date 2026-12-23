@@ -14,7 +14,7 @@ In the terminal, `/hub interop` shows available connections. Supported managed m
 
 Managed ACP and headless runs record results in sealed run records. For a headless task, `--worktree` preserves a Git task branch for review; it does not confine the peer's filesystem or network access.
 
-A peer that runs its own tool loop is refused write-capable work unless you trust it with `trustedUnmediated: true` in your user settings: on the connection for a headless peer, or on its external-agent entry for an ACP peer.
+Check your user `settings.yaml` before you delegate edits. PanCode trusts user-defined `claude-code` and `codex-cli` connections to run their own tools by default. Set `trustedUnmediated: false` to refuse writes. For `opencode-cli` and `pi-cli`, writes require `trustedUnmediated: true`. Project settings cannot grant this trust.
 
 ## Delegate through a local sign-in
 
@@ -57,6 +57,8 @@ These launch options are the operator's limits; a client can narrow them but nev
 
 For a read-only account of session and run states, use `pancode acp --guardian --grant-file <path>`. The observer receives no task text and cannot control the sessions. Delete the grant file to stop access.
 
+<div id="pi-libraries-and-the-optional-cli"></div>
+
 ## Use a headless worker
 
-To use the separate `pi` CLI as a worker, install it, sign in and configure a `pi-cli` connection. For writes, set `trustedUnmediated: true` on that user connection: the peer runs its own tools.
+PanCode uses `@earendil-works/pi-ai` for provider adapters and `@earendil-works/pi-tui` to render the terminal. Neither gives you the separate `pi` command. To use it as a worker, install the CLI, sign in and configure a `pi-cli` connection.
