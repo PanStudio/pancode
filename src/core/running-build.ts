@@ -5,7 +5,7 @@ import { hostname, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { runningBuildId } from "./build-info.js";
 import { makeDirectorySync } from "./make-directory.js";
-import { isInstalledPackageName, PACKAGE_NAME, readPancodeVersion, resolvePackageRoot } from "./package-root.js";
+import { isInstalledPackageName, readPancodeVersion, resolvePackageRoot } from "./package-root.js";
 import { processAlive, processBirthToken, processStartedAtMs } from "./process-identity.js";
 import { safeResourceWriteAsync } from "./safe-resource-write.js";
 import { isRecord } from "./type-guards.js";
@@ -293,7 +293,7 @@ export function staleRunningBuilds(state = resolvePancodeDirs().state): RunningB
 				const root = entry.replace(/\/dist\/(?:cli\/index|gui\/server)\.js$/, "");
 				if (
 					!existsSync(join(root, ".git")) ||
-					JSON.parse(readFileSync(join(root, "package.json"), "utf8")).name !== PACKAGE_NAME
+					!isInstalledPackageName(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).name)
 				)
 					continue;
 				const started = processStartedAtMs(pid);

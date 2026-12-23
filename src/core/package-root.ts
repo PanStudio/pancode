@@ -11,9 +11,9 @@ declare const __PANCODE_PANTERM_VERSION__: string | undefined;
 export const PACKAGE_NAME = "@panmorphic/pancode";
 
 /**
- * The name in an installed copy's package.json. The installers and update checks of 0.9.14 refuse a bundle that does not
- * carry the npm name of their own day, so scripts/release/bundle.mjs still writes that one and `pancode upgrade` crosses
- * the rename. Drop it here, in the installers and in native-install.cjs once no supported bundle carries it.
+ * The name in an installed copy's package.json. The installers and update checks of 0.9.14 and older refuse a bundle
+ * that does not carry the npm name of their own day, so scripts/release/bundle.mjs still writes that one and
+ * `pancode upgrade` crosses the rename. To drop it, change bundle.mjs first and the readers in a later release.
  */
 export const isInstalledPackageName = (name: unknown): boolean =>
 	name === PACKAGE_NAME || name === "@panstudio/pancode";

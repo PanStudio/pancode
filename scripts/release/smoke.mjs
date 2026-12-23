@@ -72,6 +72,8 @@ function nextRelease(bundle, version, target, scratch, mirror, assets, pantermFi
 	execFileSync(TAR, ["-xzf", bundle, "-C", tree]);
 	for (const file of [join(tree, "lib", "node_modules", "pancode", "package.json"), join(tree, "bundle.json")]) {
 		const value = JSON.parse(readFileSync(file, "utf8"));
+		if (file.endsWith("package.json") && value.name !== "@panstudio/pancode")
+			throw new Error(`the bundle says ${value.name}; 0.9.14 and older upgrade only to @panstudio/pancode`);
 		writeFileSync(file, `${JSON.stringify({ ...value, version: next }, null, "\t")}\n`);
 	}
 	const directory = join(mirror, `v${next}`);

@@ -9,7 +9,7 @@ const { pathToFileURL } = require("node:url");
 const crypto = require("node:crypto");
 const os = require("node:os");
 const MARK = "# pancode-installer launcher";
-// Bundles carry the second name so that 0.9.14 can upgrade to them (src/core/package-root.ts).
+// Bundles carry the second name so that 0.9.14 and older can upgrade to them (src/core/package-root.ts).
 const PACKAGE_NAMES = ["@panmorphic/pancode", "@panstudio/pancode"];
 const SCHEMA = 3;
 

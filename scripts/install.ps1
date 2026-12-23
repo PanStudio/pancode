@@ -62,8 +62,6 @@ function Install-Pancode {
 	[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 	$PackageName = "@panmorphic/pancode"
-	# The npm name up to 0.9.14. Bundles still carry it inside, because the installer of 0.9.14 refuses any other.
-	$OldPackageName = "@panstudio/pancode"
 	$LauncherMark = "# pancode-installer launcher"
 	$mirror = if ($env:PANCODE_RELEASE_MIRROR) { $env:PANCODE_RELEASE_MIRROR.TrimEnd("/") } else { "" }
 	$ReleaseBase = if ($mirror) { $mirror } else { "https://github.com/panmorphic/pancode/releases/download" }
@@ -2228,7 +2226,8 @@ function Install-Pancode {
 			if ($LASTEXITCODE -ne 0 -or -not $ran) { Fail "the bundled Node in $bundleFile does not run" }
 			Ok "Node v$ran runs ($build)"
 			$pkg = Get-Content -LiteralPath $pkgJson -Raw | ConvertFrom-Json
-			if ($pkg.name -notin $PackageName, $OldPackageName) { Fail "$bundleFile does not hold the $PackageName package" }
+			# Bundles still carry the npm name up to 0.9.14, because the installers of 0.9.14 and older refuse any other.
+			if ($pkg.name -notin $PackageName, "@panstudio/pancode") { Fail "$bundleFile does not hold the $PackageName package" }
 			$final = Join-Path $installRoot "versions\$($pkg.version)"
 			if (Test-Path -LiteralPath $final) { $final = "$final-$(Get-Date -Format yyyyMMddHHmmss)-$PID" }
 			Move-DirectoryWithRetry $staging $final
