@@ -1,0 +1,95 @@
+/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+@layer page {
+	.research-group {
+		display: grid;
+		grid-template-columns: 20% minmax(0, 1fr);
+		border-top: var(--rule);
+		padding-bottom: var(--space-5);
+	}
+	.research-group h2 {
+		padding-top: var(--space-3);
+		padding-right: var(--space-4);
+	}
+	.research-group .doc {
+		padding-block: var(--space-4) var(--space-7);
+	}
+	.research-group li {
+		display: grid;
+		grid-template-columns: 44% 1fr;
+		align-items: baseline;
+		column-gap: var(--space-5);
+		padding-block: var(--space-3);
+	}
+	.research-group li + li {
+		border-top: var(--hair);
+	}
+	.research-group li a {
+		justify-self: start;
+	}
+	.research-group li p {
+		color: var(--ink-soft);
+		font: var(--type-body);
+	}
+	.compare-table {
+		margin-bottom: var(--space-7);
+		border-bottom: 0;
+		table-layout: fixed;
+		font: var(--type-body);
+	}
+	.compare-table thead th:first-child {
+		width: 20%;
+	}
+	.compare-table tr > :last-child {
+		padding-right: 0;
+	}
+	.compare-table caption {
+		font: var(--type-small);
+	}
+	.compare .command-line code {
+		white-space: normal;
+	}
+	@media (max-width: 70rem) {
+		.research-group li {
+			display: block;
+		}
+	}
+	@media (max-width: 48rem) {
+		.research-group {
+			display: block;
+		}
+		.compare-table,
+		.compare-table :is(caption, tbody, tr, th, td) {
+			display: block;
+		}
+		.compare-table {
+			border-top: 0;
+		}
+		.compare-table thead {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		.compare-table tbody tr {
+			border-top: var(--rule);
+			padding-block: var(--space-3) var(--space-5);
+		}
+		.compare-table :is(th, td) {
+			padding: 0;
+			border: 0;
+		}
+		.compare-table tbody th {
+			font: var(--type-title);
+		}
+		.compare-table td::before {
+			display: block;
+			content: attr(data-label);
+			margin-top: var(--space-3);
+			color: var(--muted);
+			font: var(--type-small);
+			font-weight: 600;
+		}
+	}
+}

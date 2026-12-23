@@ -70,9 +70,6 @@ const collections = [
 		label: "Research",
 		listing: "/research.html",
 		items: research,
-		title: "Research: the harness as a systems problem · PanCode",
-		description:
-			"PanCode treats the coding-agent harness as systems software: five subsystems with source maps, limits and a first experiment, and open questions to take up.",
 	},
 ];
 const articles = collections.flatMap((collection) =>
@@ -1442,71 +1439,27 @@ await writePage("/hub.html", hubHtml, product.hub.title, product.hub.description
 	sources: ["content/hub-catalog.json", "hub.html", "product.json"],
 });
 
-for (const collection of collections.filter((item) => item.id === "research")) {
-	const listed = articles.filter((item) => item.collection === collection);
-	// An index lists guides in groups, one row each: a link, a description and the reading time.
-	const indexGroups = (groups, description) =>
-		groups
-			.map(
-				([name, items]) =>
-					`<div class="index-group"><h2>${escapeHtml(name)}</h2><ul class="index-rows">${items
-						.map(
-							(item) =>
-								`<li><a href="${item.url}">${escapeHtml(item.title)}</a><span class="index-desc">${description(item)}</span><span class="caption">${escapeHtml(item.time)}</span></li>`,
-						)
-						.join("")}</ul></div>`,
-			)
-			.join("\n");
-	// Research: the five subsystems in order, then the open questions under the subsystem each belongs to.
-	if (collection.id === "research") {
-		await writeFile(join(out, "css/research-hero.css"), minifyCss(await read("css/research-hero.css")));
-		await cp(join(root, "js/research-hero.js"), join(out, "js/research-hero.js"));
-	}
-	const subsystems = collection.id === "research" ? listed.slice(0, 5) : [];
-	const researchTask = {
-		drivers: "Route",
-		memory: "Remember",
-		scheduling: "Delegate",
-		protection: "Contain",
-		accounting: "Verify",
-	};
-	const researchSubsystems = subsystems.length
-		? `<ol class="subsystem-list">${subsystems
-				.map((item, number) => {
-					if (!researchTask[item.slug]) throw new Error(`Research subsystem ${item.slug} has no PanCode task.`);
-					if (!item.question) throw new Error(`Research subsystem ${item.slug} has no question.`);
-					return `<li><span class="step-number">${String(number + 1).padStart(2, "0")}</span><a href="${item.url}"><h2>${escapeHtml(item.title)}</h2></a><span class="tag">${researchTask[item.slug]}</span><p>${escapeHtml(item.question)}</p></li>`;
-				})
-				.join("")}</ol>`
-		: "";
-	const subsystemOf = (item) => item.category.split(" · ")[0];
-	const researchQuestions = subsystems.length
-		? indexGroups(
-				subsystems
-					.map((subsystem) => subsystem.title.split(":")[0])
-					.map((name) => [name, listed.slice(5).filter((item) => subsystemOf(item) === name)])
-					.filter(([, items]) => items.length),
-				(item) => escapeHtml(item.status),
-			)
-		: "";
-	if (
-		subsystems.length &&
-		listed.slice(5).some((item) => !subsystems.some((s) => s.title.startsWith(`${subsystemOf(item)}:`)))
-	)
-		throw new Error("Every research question's category must start with the name of a subsystem.");
-	await writePage(
-		collection.listing,
-		(await read(collection.listing.slice(1)))
-			.replace("<!-- research-subsystems -->", researchSubsystems)
-			.replace("<!-- research-questions -->", researchQuestions),
-		collection.title,
-		collection.description,
-		"WebPage",
-		{
-			sources: [collection.listing.slice(1), `content/${collection.id}.json`],
-		},
-	);
+await writeFile(join(out, "css/research.css"), minifyCss(await read("css/research.css")));
+const researchArticles = articles.filter((item) => item.collection.id === "research");
+let researchQuestions = "";
+for (const [category, items] of Map.groupBy(researchArticles, (item) => item.category)) {
+	const rows = items
+		.map((item) => {
+			if (!item.finding) throw new Error(`Research question ${item.slug} needs a finding or a limit.`);
+			return `<li><a href="${item.url}">${escapeHtml(item.title)}</a><p>${escapeHtml(item.finding)}</p></li>`;
+		})
+		.join("");
+	researchQuestions += `<section class="research-group"><h2>${escapeHtml(category)}</h2><ul class="links">${rows}</ul></section>\n`;
 }
+const researchMeta = pageMeta["/research.html"];
+await writePage(
+	"/research.html",
+	(await read("research.html")).replace("<!-- research-questions -->", researchQuestions),
+	researchMeta.title,
+	researchMeta.description,
+	"WebPage",
+	{ sources: ["research.html", "content/research.json"] },
+);
 
 // Pages listed in product.json that nothing above wrote: a top-level template with the page's own name.
 const listedPages = [];
