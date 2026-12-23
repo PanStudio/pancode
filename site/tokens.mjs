@@ -7,9 +7,13 @@ const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 export async function designSystem() {
 	return JSON.parse(await readFile(file("design-system.json"), "utf8"));
 }
-/** Font files and license texts of one set of faces: `siteType` for the site, `type` for PanCode's own window and the brand kit. */
-export function fontFiles({ faces, licenses }) {
-	return [...faces.map((face) => face.file), ...licenses];
+/** The site's own faces and scale, type.json; `type` in design-system.json is what PanCode's own window and the brand kit ship. */
+export async function siteType() {
+	return JSON.parse(await readFile(file("type.json"), "utf8"));
+}
+/** Font files and license texts every consumer of the identity ships, in publication order. */
+export function fontFiles(design) {
+	return [...design.type.faces.map((face) => face.file), ...design.type.licenses];
 }
 const TERMINAL_GROUND_FILE = file("../src/core/theme-token-hex.ts");
 const TERMINAL_GROUND_START =
@@ -39,10 +43,10 @@ export async function terminalGroundSource() {
 	if (start < 0 || end < start) throw new Error("src/core/theme-token-hex.ts lost its generated-rows markers.");
 	return source.slice(0, start) + rows + source.slice(end + TERMINAL_GROUND_END.length);
 }
-/** The tokens as CSS, with one of the two sets of faces. */
-export async function tokenCSS(set = "siteType") {
+/** The tokens as CSS, set in the site's type unless another is given. */
+export async function tokenCSS(set) {
 	const design = await designSystem();
-	const type = design[set];
+	const type = set ?? (await siteType());
 	const { palette, themes, code, space, layout, radius, elevation, glow, motion, defaultTheme } = design;
 	if (!["dark", "light", "system"].includes(defaultTheme))
 		throw new Error("defaultTheme must be dark, light, or system.");

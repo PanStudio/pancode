@@ -1,0 +1,112 @@
+{
+	"families": {
+		"display": {
+			"family": "Big Shoulders",
+			"fallback": "Impact, \"Arial Narrow\", sans-serif",
+			"use": "Every heading. Weight 800, tight leading, sentence case, one colour."
+		},
+		"text": {
+			"family": "Commissioner",
+			"fallback": "\"Gill Sans\", \"Trebuchet MS\", sans-serif",
+			"use": "Everything that is read: body, navigation, links, controls, tables. Weights 400, 500 and 600."
+		},
+		"mono": {
+			"family": "IBM Plex Mono",
+			"fallback": "ui-monospace, monospace",
+			"use": "Commands, code, keys and paths, and nothing else. Weights 400 and 500."
+		}
+	},
+	"faces": [
+		{
+			"family": "Big Shoulders",
+			"style": "normal",
+			"weight": "600 900",
+			"file": "big-shoulders.woff2"
+		},
+		{
+			"family": "Commissioner",
+			"style": "normal",
+			"weight": "300 700",
+			"file": "commissioner.woff2"
+		},
+		{
+			"family": "IBM Plex Mono",
+			"style": "normal",
+			"weight": "400",
+			"file": "plex-400.woff2"
+		},
+		{
+			"family": "IBM Plex Mono",
+			"style": "normal",
+			"weight": "500",
+			"file": "plex-500.woff2"
+		}
+	],
+	"preload": [
+		"big-shoulders.woff2",
+		"commissioner.woff2"
+	],
+	"licenses": [
+		"Big-Shoulders-OFL.txt",
+		"Commissioner-OFL.txt",
+		"IBM-Plex-Mono-OFL.txt"
+	],
+	"scale": {
+		"display": {
+			"size": "clamp(3.25rem, 8.6vw, 8.75rem)",
+			"line": 0.88,
+			"weight": 800,
+			"tracking": "-0.012em",
+			"face": "display"
+		},
+		"headline": {
+			"size": "clamp(2.25rem, 4.6vw, 4.5rem)",
+			"line": 0.94,
+			"weight": 800,
+			"tracking": "-0.01em",
+			"face": "display"
+		},
+		"section": {
+			"size": "clamp(1.875rem, 2.5vw, 2.5rem)",
+			"line": 1,
+			"weight": 800,
+			"tracking": "-0.004em",
+			"face": "display"
+		},
+		"title": {
+			"size": "1.25rem",
+			"line": 1.28,
+			"weight": 500,
+			"tracking": "0",
+			"face": "text"
+		},
+		"lede": {
+			"size": "1.25rem",
+			"line": 1.5,
+			"weight": 400,
+			"tracking": "0",
+			"face": "text"
+		},
+		"body": {
+			"size": "1.0625rem",
+			"line": 1.6,
+			"weight": 400,
+			"tracking": "0",
+			"face": "text"
+		},
+		"small": {
+			"size": "0.96875rem",
+			"line": 1.45,
+			"weight": 400,
+			"tracking": "0",
+			"face": "text"
+		},
+		"code": {
+			"size": "0.9375rem",
+			"line": 1.65,
+			"weight": 400,
+			"tracking": "0",
+			"face": "mono"
+		}
+	}
+}
