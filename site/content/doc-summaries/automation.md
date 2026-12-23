@@ -7,7 +7,7 @@ pancode run --timeout 15m --max-cost-usd 2 "Run the test check and fix the faili
 echo "exit $?"
 ```
 
-Nobody is there to approve anything, so a request that would ask you is denied, and PanCode continues another way or reports what it could not do. Name the actions the job needs in the prompt, such as "commit the fix", because the safety judge decides from your words.
+PanCode denies requests that would need your approval. Name the actions the job needs in the prompt, such as "commit the fix", because the safety judge decides from your words.
 
 Because `pancode run` is unattended, metered pay-per-token connections are denied under the default `safety.meteredCalls: ask` policy. Set `safety.meteredCalls: allow` in user settings when a script needs a metered API key, or route the run to a subscription, or to a local-native or declared free route without positive connection pricing rates.
 
@@ -18,15 +18,16 @@ Stdin is read only when you pass `-`. `pancode run -` takes the task from stdin,
 | Code | Meaning |
 | --- | --- |
 | `0` | The run finished. |
-| `1` | The task failed, including a run that changed nothing because its actions were refused. With `--fail-on-verify`, a failed check also exits 1, and with `--exit-code`, so does a run the agent declared unfinished, with cause `incomplete`. |
+| `1` | The task failed, including a run that changed nothing because its actions were refused. With `--fail-on-verify`, a failed check also exits 1, and with `--exit-code`, so does a run PanCode assessed as partly done or not done, with cause `incomplete`. |
 | `2` | Nothing started: an unknown flag, connection or agent, an empty task, a session open in another process, or a refused admission or capability request. |
 | `3` | A worker was stopped by permission refusals, the safety judge kept blocking, or `--on-permission fail` met a request nobody could approve. |
 | `4` | A limit stopped the run: a spend ceiling, `--max-requests`, `--max-tool-calls`, or a `yolo` run's autonomous tool-call, time, or token cap. |
 | `5` | A `--answers` file did not script a question only the author may answer. |
+| `75` | A repeated keyed request or `--result` has no result yet. |
 | `124` | `--timeout` ran out. |
 | `129`, `130`, `143` | A signal stopped the run (SIGHUP, SIGINT, SIGTERM). |
 
-The full guide lists the codes other commands use.
+For safe retries of a main run, combine `--idempotency-key <key>` with `--output-format json`. Repeat only the same request. `pancode run --status key:<key>` returns its status. `pancode run --result handle:<handle>` reads the result without starting a run.
 
 ## Bound the run
 
@@ -41,7 +42,7 @@ The full guide lists the codes other commands use.
 
 ## Read structured output
 
-`--output-format json` writes one JSON document on stdout: a `run_end` result with the answer in `result.text`, the `exitCode`, the `outcome`, the `causes` that ended the run, and usage. `-o <path>` also saves the final answer to a file when the run exits 0.
+`--output-format json` writes one JSON document on stdout: a `run_end` result with the answer in `result.text`, the `exitCode`, the `outcome`, the `causes` that ended the run, and usage. On a main run, `answerDelivery` tells you whether the answer arrived whole (`delivered`), was cut short (`truncated`) or never arrived (`none`). Check `completion` separately. `-o <path>` also saves the final answer to a file when the run exits 0.
 
 `--output-format stream-json` writes one JSON event per line: the session, the model's text and each tool call, then the same `run_end` result as the last line. Dispatch on each frame's `type` and ignore kinds you do not know, because new ones are added.
 

@@ -1,11 +1,5 @@
-Write an extension when a pack of prompts or skills is not enough. Its code runs in a separate process. Start with a scaffold, test it, then review the capabilities it asks to use.
-
-::: note Version scope
-This guide describes runtime api 2. The runtime runs inside bubblewrap on Linux or Seatbelt on macOS when a backend exists. Check `/extensions` for the confinement your host gives it.
-:::
-
 ::: needs
-- PanCode installed, on Linux or macOS for a confined runtime.
+- PanCode installed. For OS isolation, use Linux or WSL 2 with working bubblewrap.
 - Node.js (`>=24.7.0 <26 || >=26.15.1`; Node 26.0.0 through 26.15.0 are rejected) and a little TypeScript. The scaffold includes an entrypoint and a test.
 :::
 
@@ -20,7 +14,7 @@ This creates the package under `.pancode/dev/extensions/lint-status/` and prints
 
 ### Read the manifest
 
-`pancode-extension.yaml` holds the declaration. PanCode discovers and validates it without importing or executing package code. The `runtime` block is the capability envelope, which is the part you consent to.
+`pancode-extension.yaml` holds the declaration. PanCode discovers and validates it without importing or executing package code. Check `runtime.api: 2` and read the `runtime` block. You will approve these permissions at install time.
 
 ### Validate and test
 
@@ -29,7 +23,7 @@ pancode extensions validate .pancode/dev/extensions/lint-status
 pancode extensions test .pancode/dev/extensions/lint-status
 ```
 
-Tests can use the package's test host, which drives the same registration code the runtime uses, with in-memory state and a fake clock.
+If you adapted an older package, remove `cli`, `state.project`, command `alias` and `long` fields and the retired `runs`, `worktrees`, `verify` and `claims` services. PanCode rejects those declarations.
 
 ### Install and review
 
@@ -52,9 +46,7 @@ The install prints what the package would be allowed to do, then records the dig
 ::: capture cli-extension-validate
 :::
 
-::: result What you should see
-The extension listed with its confinement, and its status in the session. This shows it loaded under the approved envelope. It does not make the code safe, so review what you install as you would any dependency.
-:::
+If the extension does not appear in `/extensions`, check the validation output against `pancode-extension.yaml`. A successful validation does not replace a review of the code.
 
 ## Choose plugin or extension
 
@@ -72,9 +64,4 @@ A project's own extensions also need `pancode config trust extensions`. To try i
 - Without a sandbox backend, an extension runtime runs with your permissions.
 - Dev extensions load in terminal sessions. The desktop PanHub page shows the terminal command for extension lifecycle actions.
 - Reinstalling changed content needs a fresh approval.
-:::
-
-::: next
-- [Add skills and plugins deliberately](/tutorials/add-skills-and-plugins-deliberately.html)
-- [Install plugins](/docs/guide/plugins.html)
 :::

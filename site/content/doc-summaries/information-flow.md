@@ -1,4 +1,4 @@
-## What it does
+## Restrict a destination
 
 Approve a project rule that names both the source and its permitted destinations. Once PanCode observes content matching that source, it checks the labels before sending bytes to a model or mediated outbound tool.
 
@@ -11,7 +11,6 @@ Put `informationFlow` in the project's `.pancode/safety.yaml`, with each source 
 ```sh
 pancode config trust safety
 pancode config trust safety --hash <reviewed-sha256>
-pancode config trust safety --revoke
 ```
 
 Restart PanCode after approving. An unapproved edit can only forbid more.
@@ -39,7 +38,7 @@ informationFlow:
 
 After approval and restart, reading `secrets/notes.txt` labels the session. Requests to the `local` connection still go out; switching to a cloud connection refuses the next request before it sends. `recipients: []` forbids every transfer.
 
-The first `config trust safety` command is read-only and prints the digest to approve. After `--revoke`, rules left in the file label content without allowing any recipient.
+The first `config trust safety` command is read-only and prints the digest to approve. After `pancode config trust safety --revoke`, rules left in the file label content without allowing any recipient.
 
 ## What acquires a label
 
@@ -58,4 +57,4 @@ A refusal names the rule, the source path or tool, the requested destination, an
 | Approved rule names no recipient | Start a new session for work that must leave |
 | Runtime cannot admit its own model requests | Use a native HTTP connection, or add its pinned connection to every rule |
 
-Claude Code, Codex, and other external runtimes are refused whenever a rule does not allow their pinned connection. At `yolo`, mediated outbound tools skip the label check, but model requests are still checked.
+Claude Code, Codex, and other external runtimes are refused whenever a rule does not allow their pinned connection. Contained `yolo` still enforces labels. Unconfined `yolo` skips the label check for `web_fetch`, `web_read` and MCP calls, but PanCode still checks model requests.
