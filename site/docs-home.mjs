@@ -40,7 +40,12 @@ export function docsHome({ steps, guides, tutorials, commands, escapeHtml }) {
 		`<li><a href="${item.url}">${escapeHtml(item.title)}</a>${item.time ? `<span class="minutes">${escapeHtml(item.time)}</span>` : ""}`;
 	const links = (items) =>
 		`<ul class="links">${items.map((item) => `${row(item)}<p>${escapeHtml(item.line)}</p></li>`).join("")}</ul>`;
-	const prose = (text) => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+	const prose = (text) =>
+		escapeHtml(text)
+			.replace(/`([^`]+)`/g, "<code>$1</code>")
+			.split("\n\n")
+			.map((part) => `<p class="say">${part}</p>`)
+			.join("");
 	const pick = (list, key, value, step) => {
 		const item = list.find((candidate) => candidate[key] === value);
 		if (!item) throw new Error(`content/steps.json: step ${step.id} names an unknown page: ${value}`);
@@ -77,7 +82,7 @@ export function docsHome({ steps, guides, tutorials, commands, escapeHtml }) {
 			.map((step, i) => {
 				const next = steps[i + 1];
 				return `<section class="step" id="${step.id}" data-name="${escapeHtml(step.name)}" aria-labelledby="${step.id}-title">
-<div class="west"><h2 id="${step.id}-title">${escapeHtml(step.title)}</h2><p class="say">${prose(step.text)}</p>${i ? "" : commands}<h3>Guides</h3>${links(step.guides.map((path) => pick(guides, "path", path, step)))}</div>
+<div class="west"><h2 id="${step.id}-title">${escapeHtml(step.title)}</h2>${prose(step.text)}${i ? "" : commands}<h3>Guides</h3>${links(step.guides.map((path) => pick(guides, "path", path, step)))}</div>
 <div class="east"><h3>Tutorials</h3>${links(step.tutorials.map((slug) => pick(tutorials, "slug", slug, step)))}<p class="on"><button type="button" class="done" aria-pressed="false" hidden><span class="tick" aria-hidden="true"></span><span>Mark as done</span></button><a href="#${next?.id ?? "all"}">Next: ${escapeHtml(next?.name ?? "All guides and tutorials")}</a></p></div>
 </section>`;
 			})
