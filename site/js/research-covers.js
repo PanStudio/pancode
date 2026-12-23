@@ -244,7 +244,6 @@ const COVERS = {
 		}).flat(),
 	}),
 };
-export const SLUGS = Object.keys(COVERS);
 // look: where the pointer is over the cover, -1 to 1. opened: 0 at rest.
 export function drawCover(art, slug, { width, height, night, look = [0, 0], opened = 0 }) {
 	const c = COVERS[slug](night, opened),
