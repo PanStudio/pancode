@@ -245,8 +245,7 @@
 	}
 
 	/* Reading order carries through to the links at the foot of each article. */
-	.doc .guide-next ul,
-	.path-strip ul {
+	.doc .guide-next ul {
 		list-style: none;
 		padding: 0;
 	}
@@ -259,7 +258,7 @@
 		border-top: var(--rule);
 	}
 	.article-next,
-	.path-strip li {
+	.path-strip {
 		display: grid;
 		gap: var(--space-2);
 		margin-top: var(--space-7);
@@ -267,7 +266,7 @@
 		border-top: var(--rule);
 	}
 	.article-next a,
-	.path-strip-path {
+	.path-strip a[rel="next"] {
 		font: var(--type-title);
 	}
 	.doc-end,

@@ -107,7 +107,7 @@ export async function checkPolicy() {
 				JSON.stringify([
 					["/", "Overview"],
 					["/docs.html", "Docs"],
-					["/learn.html", "Tutorials"],
+					["/docs.html#tutorials", "Tutorials"],
 					["/research.html", "Research"],
 				]) ||
 			(links[4] && links[4][1] !== "/hub.html")
@@ -128,7 +128,7 @@ export async function checkPolicy() {
 		"redirects.json",
 		"content/tutorials.json",
 		"content/research.json",
-		"content/paths.json",
+		"content/steps.json",
 		"content/captures.json",
 	]) {
 		const text = (await readFile(join(root, file), "utf8")).replace(/\bfont-family\b/g, "");

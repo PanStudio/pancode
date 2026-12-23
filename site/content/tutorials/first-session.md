@@ -12,7 +12,7 @@ On Windows x64, open PowerShell and choose WSL 2 or Plain Windows:
 irm https://pancode.dev/install.ps1 | iex
 ```
 
-For other systems, follow the [package manager instructions](/docs.html).
+For other systems, follow the [package manager instructions](/docs/install.html).
 
 ## 2. Open your project
 
