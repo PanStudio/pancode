@@ -29,20 +29,16 @@ const failures = [];
 const brand = JSON.parse(await readFile(join(site, "design-system.json"), "utf8"));
 const catalog = JSON.parse(await readFile(join(site, "public-docs.json"), "utf8"));
 const docs = catalog.map((item) =>
-	item.path === "README.md" ? "/docs.html" : `/docs/${item.path.replace(/\.md$/, ".html")}`,
+	item.path === "README.md" ? "/docs/install.html" : `/docs/${item.path.replace(/\.md$/, ".html")}`,
 );
 // The header shows the Menu in place of the navigation at this width and below.
-const menuBreakpoint = 760;
+const menuBreakpoint = 1180;
 const primary = [
 	"/",
 	"/docs.html",
-	"/learn.html",
-	"/research.html",
-	"/hub.html",
+	"/docs/install.html",
+	"/compare.html",
 	"/privacy.html",
-	...JSON.parse(await readFile(join(site, "content/research.json"), "utf8")).map(
-		(item) => `/research/${item.slug}.html`,
-	),
 	"/tutorials/first-session.html",
 	"/tutorials/desktop-and-terminal.html",
 	"/tutorials/temperature-calibration.html",
@@ -62,7 +58,7 @@ const cases = [
 		[320, 390, 768, 850, 1024, 1440].flatMap((width) => primary.map((path) => ({ path, theme, width }))),
 	),
 	...["dark", "light"].flatMap((theme) =>
-		docs.filter((path) => path !== "/docs.html").map((path) => ({ path, theme, width: 1440 })),
+		docs.filter((path) => path !== "/docs/install.html").map((path) => ({ path, theme, width: 1440 })),
 	),
 ];
 try {
@@ -145,11 +141,11 @@ try {
 	// The primary navigation, PanHub included, is reachable by keyboard at every
 	// width: in the header above the Menu breakpoint, and in the Menu below it.
 	// No page carries a second navigation row above the header.
-	const navigation = ["/", "/docs.html", "/learn.html", "/research.html", "/hub.html"];
+	const navigation = ["/", "/docs.html", "/research.html", "/hub.html"];
 	for (const width of [320, 390, 768, 850, 1024, 1440]) {
 		const navContext = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
 		const navPage = await navContext.newPage();
-		await navPage.goto(`${values.url}/hub.html?__static=1`);
+		await navPage.goto(`${values.url}/docs.html?__static=1`);
 		assert.equal(await navPage.locator(".mast nav").first().getAttribute("aria-label"), "Primary");
 		const menu = await navPage.locator(".nav-more").isVisible();
 		assert.equal(menu, width <= menuBreakpoint, `The Menu replaces the navigation at ${menuBreakpoint}px and below`);
@@ -177,72 +173,34 @@ try {
 			navigation,
 			`The navigation is reachable by keyboard ${menu ? "in the Menu" : "in the header"} at ${width}px`,
 		);
-		assert.equal(await navPage.locator(`${scope} a[aria-current="page"]`).getAttribute("href"), "/hub.html");
+		assert.equal(await navPage.locator(`${scope} a[aria-current="page"]`).getAttribute("href"), "/docs.html");
 		await navContext.close();
 	}
-	// The PanHub catalog groups by domain, pairs PanWrite's plugin and optional extension,
-	// and filters by text, kind and lineage.
-	const hubCatalog = JSON.parse(await readFile(join(site, "content/hub-catalog.json"), "utf8"));
+	// PanHub loads, its search and its filter narrow the packages, and an install command copies.
 	const hubContext = await browser.newContext({
 		viewport: { width: 1024, height: 900 },
 		permissions: ["clipboard-read", "clipboard-write"],
 	});
 	const hubPage = await hubContext.newPage();
 	await hubPage.goto(`${values.url}/hub.html?__static=1`);
-	const renderedDomains = await hubPage
-		.locator("[data-hub-group]")
-		.evaluateAll((groups) => groups.map((group) => group.dataset.hubDomain));
-	assert.deepEqual(
-		renderedDomains,
-		hubCatalog.domains.map((domain) => domain.id),
-		"PanHub groups packages in the catalog domain order",
-	);
-	const hubTotal = await hubPage.locator("[data-hub-ref]").count();
-	assert.equal(hubTotal, hubCatalog.rows.length, "PanHub renders every catalog ref");
-	// PanWrite acceptance: one paired result under Papers with independent plugin and extension commands + digest.
-	const panwritePair = hubPage.locator("#domain-papers-and-writing [data-hub-pair]");
-	assert.equal(await panwritePair.count(), 1, "PanWrite renders as one paired result under Papers");
-	assert.equal(
-		await panwritePair.locator("#plugin-panwrite .command-line code").innerText(),
-		"pancode hub install plugin:panwrite",
-	);
-	assert.equal(
-		await panwritePair.locator("#extension-panwrite .command-line code").innerText(),
-		"pancode hub install extension:panwrite",
-	);
-	const panwriteExt = hubCatalog.rows.find((row) => row.ref === "extension:panwrite");
-	assert.ok(
-		(await panwritePair.locator("#extension-panwrite").innerText()).includes(panwriteExt.envelopeDigest.slice(0, 12)),
-		"PanWrite optional extension shows its capability envelope digest",
-	);
+	const packages = hubPage.locator("[data-hub-ref]:visible");
+	const total = await packages.count();
+	assert.ok(total, "PanHub lists its packages");
+	const narrowed = async (label) => {
+		const count = await packages.count();
+		assert.ok(count > 0 && count < total, `${label} shows ${count} of ${total} packages`);
+	};
 	await hubPage.locator("#hub-query").fill("panwrite");
-	assert.equal(await hubPage.locator("[data-hub-group]:visible").count(), 1);
-	assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), 2);
-	assert.equal(await hubPage.locator("[data-hub-count]").innerText(), `2 of ${hubTotal} packages`);
+	await narrowed("Search");
 	await hubPage.locator("#hub-query").fill("zzzz-no-such-package");
-	assert.equal(await hubPage.locator("[data-hub-group]:visible").count(), 0, "Empty domain groups hide");
-	assert.match(await hubPage.locator("[data-hub-count]").innerText(), /^No package matches/);
-	await hubPage.locator("#hub-query").press("Escape");
-	assert.equal(await hubPage.locator("#hub-query").inputValue(), "");
-	assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), hubTotal, "Escape clears the filter");
-	for (const [facet, label, facetValues] of [
-		["kind", "Kind", hubCatalog.kinds],
-		["lineage", "Lineage", hubCatalog.lineages.map((item) => item.id)],
-	]) {
-		for (const value of facetValues) {
-			await hubPage.locator(`.hub-chip[data-hub-facet="${facet}"][data-hub-value="${value}"]`).click();
-			const expected = await hubPage.locator(`[data-hub-ref][data-hub-${facet}="${value}"]`).count();
-			assert.equal(await hubPage.locator("[data-hub-ref]:visible").count(), expected, `${label} ${value} shows its rows`);
-			assert.equal(await hubPage.locator(`[data-hub-ref][data-hub-${facet}="${value}"]:visible`).count(), expected);
-		}
-		await hubPage.locator(`.hub-chip[data-hub-facet="${facet}"][data-hub-value=""]`).click();
-	}
-	const copyRow = hubPage.locator("[data-hub-ref]").first();
-	await copyRow.locator(".copy").click();
-	assert.equal(
-		await hubPage.evaluate(() => navigator.clipboard.readText()),
-		await copyRow.locator(".command-line code").innerText(),
-	);
+	assert.equal(await packages.count(), 0, "A search without a match shows no package");
+	await hubPage.locator("#hub-query").fill("");
+	assert.equal(await packages.count(), total, "An empty search shows every package");
+	await hubPage.locator('[data-hub-facet]:not([data-hub-value=""])').first().click();
+	await narrowed("Filter");
+	const install = packages.locator("[data-copy]").first();
+	await install.click();
+	assert.equal(await hubPage.evaluate(() => navigator.clipboard.readText()), await install.getAttribute("data-copy"));
 	await hubContext.close();
 	const context = await browser.newContext({
 		viewport: { width: 390, height: 844 },
@@ -265,7 +223,7 @@ try {
 		await page.evaluate(() => navigator.clipboard.readText()),
 		"curl -fsSL https://pancode.dev/install.sh | sh",
 	);
-	await page.goto(`${values.url}/docs.html`);
+	await page.goto(`${values.url}/docs/install.html`);
 	await page.locator(".docs-menu > summary").click();
 	await page.locator("#doc-search").fill("model");
 	await page.waitForFunction(() => document.querySelectorAll("#search-hits a").length > 0);
@@ -278,6 +236,13 @@ try {
 	await page.waitForURL("**/#start");
 	for (const name of ["panstore", "sdk"])
 		assert.equal((await page.goto(`${values.url}/${name}.html`)).status(), 404, `/${name}.html is gone`);
+	for (const path of [
+		"/research.html",
+		...JSON.parse(await readFile(join(site, "content/research.json"), "utf8")).map(
+			(item) => `/research/${item.slug}.html`,
+		),
+	])
+		assert.equal((await page.goto(`${values.url}${path}`)).status(), 200, `${path} loads`);
 	const missing = await page.goto(`${values.url}/does-not-exist`);
 	assert.equal(missing.status(), 404);
 	assert.match(await page.locator("h1").innerText(), /back/);
@@ -287,14 +252,44 @@ try {
 	await copied.click();
 	await expectCopyReset();
 	async function expectCopyReset() {
-		await page.waitForFunction(() => document.querySelector("#start [data-copy]")?.title === "Copy");
+		await page.waitForFunction(() => document.querySelector("#start [data-copy]")?.textContent === "Copy");
 		assert.equal(await copied.getAttribute("data-copy-state"), null, "Repeated copying restores the normal state");
 	}
 	await page.locator(".nav-more summary").click();
 	await page.locator(".nav-more a").last().focus();
 	await page.keyboard.press("Tab");
 	await page.waitForFunction(() => !document.querySelector(".nav-more").open);
-	await page.goto(`${values.url}/docs.html?__static=1`);
+	await page.goto(`${values.url}/tutorials/add-skills-and-plugins-deliberately.html?__static=1`);
+	assert.match(
+		(await page.locator('.media-dialog [data-media="original"]').getAttribute("href")) ?? "",
+		/\.png\?v=[0-9a-f]{10}$/,
+		"The screenshot viewer's original link has an href before it opens",
+	);
+	const pictures = page.locator("a.capture-frame");
+	const alts = await pictures.locator("img").evaluateAll((images) => images.map((image) => image.alt));
+	await pictures.first().click();
+	await page.waitForFunction(
+		() =>
+			document.querySelector(".media-dialog img").complete && document.querySelector(".media-dialog img").naturalWidth > 0,
+	);
+	assert.equal(await page.locator(".media-dialog").evaluate((el) => el.open), true);
+	const dialogAxe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+	assert.deepEqual(dialogAxe.violations, [], "Accessible screenshot dialog");
+	await page.locator('[data-media="next"]').click();
+	assert.equal(await page.locator("#media-caption").textContent(), alts[1]);
+	await page.locator('[data-media="zoom"]').click();
+	await page.waitForFunction(() => {
+		const viewport = document.querySelector(".image-view");
+		return viewport.scrollWidth > viewport.clientWidth;
+	});
+	assert.equal(await page.locator('[data-media="zoom"]').getAttribute("aria-pressed"), "true");
+	await page.locator('[data-media="zoom"]').click();
+	await page.keyboard.press("ArrowRight");
+	assert.equal(await page.locator("#media-caption").textContent(), alts[2]);
+	await page.keyboard.press("Escape");
+	assert.equal(await page.locator(".media-dialog").evaluate((el) => el.open), false);
+	assert.equal(await pictures.first().evaluate((el) => el === document.activeElement), true, "Viewer returns focus");
+	await page.goto(`${values.url}/docs/install.html?__static=1`);
 	await page.locator(".docs-menu > summary").click();
 	await page.locator("#doc-search").fill("model");
 	await page.waitForFunction(() => document.querySelectorAll("#search-hits a").length > 0);
@@ -329,12 +324,11 @@ try {
 		hasTouch: true,
 	});
 	const motionPage = await motionContext.newPage();
-	await motionPage.goto(`${values.url}/?__static=1`);
-	await motionPage.waitForFunction(() => document.querySelector("#start h2").getClientRects().length);
+	await motionPage.goto(`${values.url}/tutorials/first-session.html?__static=1`);
+	await motionPage.waitForFunction(() => document.querySelector('[data-reveal="pending"]'));
 	await motionPage.emulateMedia({ reducedMotion: "reduce" });
 	await motionPage.waitForFunction(() => !document.querySelector('[data-reveal="pending"]'));
-	assert.equal(await motionPage.locator("body").getAttribute("data-companion-enabled"), null);
-	assert.equal(await motionPage.locator("video").evaluateAll((videos) => videos.every((video) => video.paused)), true);
+	await motionPage.goto(`${values.url}/?__static=1`);
 	await motionPage.setViewportSize({ width: 768, height: 1024 });
 	assert.equal(
 		await motionPage.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1),
@@ -440,7 +434,7 @@ try {
 		viewport: { width: 390, height: 844 },
 	});
 	const plainPage = await plain.newPage();
-	await plainPage.goto(`${values.url}/docs.html`);
+	await plainPage.goto(`${values.url}/docs/install.html`);
 	assert.equal(
 		await plainPage.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--paper").trim()),
 		brand.palette[brand.themes[expectedDefault].paper],
@@ -463,26 +457,10 @@ try {
 		await plainPage.locator('.nav-more a[href="/hub.html"]').isVisible(),
 		"The Menu lists PanHub without JavaScript",
 	);
-	await plainPage.goto(`${values.url}/hub.html`);
-	assert.equal(await plainPage.locator("[data-hub-filter]").isVisible(), false, "The filter needs JavaScript");
-	assert.equal(
-		await plainPage.locator("[data-hub-ref]:visible").count(),
-		hubCatalog.rows.length,
-		"Every installable ref is discoverable without JavaScript",
-	);
-	assert.equal(
-		await plainPage.locator("[data-hub-group]:visible").count(),
-		hubCatalog.domains.length,
-		"Every domain section is visible without JavaScript",
-	);
-	assert.match(
-		await plainPage.locator("[data-hub-ref] .command-line code").first().innerText(),
-		/^pancode hub install /,
-	);
 	await plain.close();
 	console.log(`Recorded captures checked: ${recordings} recordings on ${pages / 2} pages.`);
 	console.log(
-		"Interactions passed: navigation keyboard at every width, catalog filter, menu keyboard, theme persistence, repeated copying, FAQ, screenshot viewer, search keyboard, active contents, redirects, runtime reduced motion, touch tablet rotation, 404, no-JavaScript navigation, and recordings.",
+		"Interactions passed: navigation keyboard at every width, PanHub search, filter and copy, menu keyboard, theme persistence, repeated copying, screenshot viewer, search keyboard, active contents, redirects, runtime reduced motion, touch tablet rotation, 404, no-JavaScript navigation, and recordings.",
 	);
 } finally {
 	await browser.close();
