@@ -460,6 +460,9 @@ html[data-theme="light"] {
 		background: var(--paper-overlay);
 		font: var(--type-small);
 	}
+	body:has(.consent:not([hidden])) {
+		padding-bottom: 6rem;
+	}
 	.consent-actions {
 		display: flex;
 		gap: 0.75rem;
