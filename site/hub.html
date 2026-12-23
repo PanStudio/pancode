@@ -1,65 +1,76 @@
 <!doctype html>
-<html lang="en"><head><!-- site-head --></head><body>
+<html lang="en"><head><!-- site-head --><link rel="stylesheet" href="/css/hub.css"></head><body>
 <a class="skip" href="#content">Skip to content</a><!-- site-header -->
 <main id="content" class="page hub">
-  <header class="page-intro compact hub-head">
-    <div class="section-heading hub-head-copy">
-      <p class="eyebrow"><span class="brand-pan">Pan</span><span class="brand-code">Hub</span> · <!-- hub-count --> packages</p>
-      <h1>Extend PanCode <em>for your work.</em></h1>
-      <p class="lede">Install skills, plugins and extensions per project or globally, here or with <code>/hub</code>. Copy any command below; add <code>--project</code> for this repository.</p>
-    </div>
-    <div class="hub-head-preview">
-      <div class="command-line">
-        <code id="preview-pack">pancode hub install skill:tdd <span class="nobr">--project</span> <span class="nobr">--dry-run</span></code>
-        <button class="copy" type="button" hidden data-copy-from="#preview-pack" aria-label="Copy the preview install command">Copy</button>
-      </div>
-      <p class="hub-preview-caption">Dry run previews what installs and where it lands without writing files.</p>
-    </div>
+  <header class="page-intro">
+    <h1>Give Panos new skills with one command</h1>
+    <p class="lede">PanHub is PanCode’s catalog: <!-- hub-count --> packages with skills, agents, MCP servers and extensions. Run the command beside the one you want, or type <code>/hub</code> in a session and install it there. PanCode checks the <span class="nobr">SHA-256</span> of every package before it installs. <a href="#safe">Why it is safe to install</a></p>
   </header>
-  <section id="catalog" aria-label="PanHub package catalog">
-  <!-- hub-domains -->
-  <details class="hub-about"><summary>How review tiers, digests and trust work</summary>
-    <div class="doc hub-intro">
-      <div class="hub-about-guide">
-        <div>
-          <p class="eyebrow">What you install</p>
-          <p>A <strong>skill</strong> teaches one reusable procedure. A <strong>plugin</strong> bundles related skills, agent recipes, prompt commands, playbooks or MCP servers under one install. An <strong>extension</strong> adds executable PanCode commands, hooks or UI and asks for capability review before running.</p>
-        </div>
-        <div>
-          <p class="eyebrow">Where it comes from</p>
-          <p><strong>Native</strong> packages are authored by PanStudio. <strong>Curated by PanStudio</strong> packages adapt a named upstream project with credit and licence. <strong>Synthesized by PanStudio</strong> packages combine patterns across models into a PanCode workflow. <strong>Community</strong> packages are authored and published independently.</p>
-        </div>
+  <div class="hub-catalog" id="catalog">
+    <div class="hub-rail">
+      <div data-hub-filter>
+        <label class="sr-only" for="hub-query">Search packages</label>
+        <input id="hub-query" type="search" placeholder="Search packages" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p class="hub-status"><span role="status" data-hub-count><!-- hub-count --> of <!-- hub-count --> packages</span> <button type="button" data-hub-clear hidden>Clear</button></p>
       </div>
-      <p>Authorship badges say who wrote or adapted a package. Review tiers are separate policy gates; nothing installs automatically, and a listing is not an endorsement.</p>
-      <h2 id="tiers">Review tiers</h2>
-      <div class="doc-table" role="region" aria-label="PanHub review tiers" tabindex="0"><table><thead><tr><th>Tier</th><th>Requirement</th><th>Installs as</th></tr></thead><tbody>
-      <tr><th scope="row"><code>core</code></th><td>First-party, bundled in <code>hub/packs/</code></td><td>Trusted</td></tr>
-      <tr><th scope="row"><code>verified</code></th><td>Reviewed; allowlisted license; exact commit pin</td><td>Trusted</td></tr>
-      <tr><th scope="row"><code>listed</code></th><td>Valid row, reachable commit, matching digest</td><td>Foreign; skills and prompts need trusted project imports</td></tr>
-      </tbody></table></div>
-      <p>Every package pins its file tree by SHA-256. Extensions also carry a capability envelope digest, and plugins with MCP servers pin their server declarations. Core MCP servers are trusted with their pinned files; others need explicit trust. <a href="/docs/guide/panhub.html">Read about scopes, updates, revocation and submissions</a>.</p>
+      <details class="hub-more" data-hub-more>
+        <summary>Areas and filters</summary>
+        <nav aria-label="Areas"><ul class="hub-areas"><!-- hub-areas --></ul></nav>
+        <div class="hub-facets" data-hub-facets>
+          <div class="hub-facet" role="group" aria-labelledby="hub-scope"><span id="hub-scope">Install for</span><button type="button" data-hub-scope="" aria-pressed="true">You</button><button type="button" data-hub-scope=" --project" aria-pressed="false">This project</button></div>
+          <!-- hub-facets -->
+        </div>
+      </details>
     </div>
-  </details>
-  <!-- hub-filter --><!-- hub-groups -->
-  <p class="hub-source caption"><!-- hub-source --></p>
+    <div class="hub-list">
+      <!-- hub-groups -->
+      <p class="hub-none" data-hub-none hidden>Panos can write the skill with you. Type <code>/skill skill-authoring</code> in a session and describe the job.</p>
+      <p class="caption"><!-- hub-source --></p>
+    </div>
+  </div>
+  <section class="section hub-part" aria-labelledby="safe">
+    <h2 id="safe">Why it is safe to install</h2>
+    <div class="doc">
+      <p>PanCode hashes the whole file tree of a package and refuses it unless the SHA-256 matches its index. The index ships inside PanCode, and a newer one counts only with two valid signatures. Edit one installed file and the package stops loading.</p>
+      <p>A matching hash proves you got the listed files, not that they suit you. Every entry links to its source, and <code>--dry-run</code> shows the plan without installing anything.</p>
+    </div>
   </section>
-  <section class="hub-partner" aria-labelledby="hub-partner-title">
-    <div class="section-heading">
-      <p class="eyebrow">Work with PanStudio</p>
-      <h2 id="hub-partner-title">Need a custom pack?</h2>
+  <section class="section hub-part" aria-labelledby="use">
+    <h2 id="use">Use what you installed</h2>
+    <div class="doc">
+      <p>Start a new session, or type <code>/reload hub</code> in an open one. An extension needs <code>/reload extensions</code>.</p>
+      <p>Describe the job and Panos loads a skill that fits. To choose it yourself, name it: <code>/skill tdd add a retry to the upload</code>. If <code>tdd</code> is not installed, PanCode offers to install it and then runs it.</p>
+      <p><code>pancode hub update --all</code> updates your skills and plugins. Update an extension by name, because each update shows what the new version may do. <code>pancode hub remove skill:tdd</code> takes a package out.</p>
     </div>
-    <ul class="cards partner-cards">
-      <li class="card partner-card">
-        <h3>Customize with PanStudio</h3>
-        <p>Commission private skills, plugins, MCP integrations or domain packs tailored to your stack and workflows. Write to partners@pancode.dev.</p>
-        <a class="btn-ghost" href="mailto:partners@pancode.dev?subject=PanStudio%20custom%20pack">Customize with PanStudio <span aria-hidden="true">→</span></a>
-      </li>
-      <li class="card partner-card">
-        <h3>Research partnership</h3>
-        <p>Partner with PanStudio to publish domain packs, benchmarks or new agent capabilities on PanHub. Write to partners@pancode.dev.</p>
-        <a class="btn-ghost" href="mailto:partners@pancode.dev?subject=PanHub%20research%20partnership">Start a research partnership <span aria-hidden="true">→</span></a>
-      </li>
-    </ul>
+  </section>
+  <section class="section hub-part" aria-labelledby="may-do">
+    <h2 id="may-do">What a package may do</h2>
+    <dl class="hub-terms">
+      <div><dt>Skill</dt><dd>Instructions Panos reads for one kind of job. Installing it runs nothing. The commands Panos runs while following it ask for the same approvals as any other command.</dd></div>
+      <div><dt>Plugin</dt><dd>Skills, agents, prompts, playbooks and MCP servers installed together. Installing it runs nothing.</dd></div>
+      <div><dt>MCP server</dt><dd>A program that gives Panos tools. PanCode starts one by itself only when it ships in the release and runs from the plugin’s own pinned files. Any other waits for <code>pancode mcp trust</code> and its name.</dd></div>
+      <div><dt>Extension</dt><dd>Code that adds commands, hooks or a view and runs in its own process. <code>--dry-run</code> prints its commands, hooks, files, programs and network use. <code>/hub</code> shows the same list and waits for you. These limits catch mistakes and do not stop hostile code, so install an extension only from a publisher you trust.</dd></div>
+    </dl>
+  </section>
+  <section class="section hub-part" aria-labelledby="tiers">
+    <h2 id="tiers">Who reviewed it</h2>
+    <dl class="hub-terms">
+      <div><dt>core</dt><dd>PanStudio wrote or adapted it, and it ships in the PanCode release.</dd></div>
+      <div><dt>verified</dt><dd>It lives in its publisher’s repository. The index names one signed commit that passed the full review, under a licence on the approved list.</dd></div>
+      <div><dt>listed</dt><dd>The commit exists and its hash matches. Its skills and prompts stay off until you set <code>integrations.hub.trustProjectImports</code> to <code>true</code>.</dd></div>
+      <div><dt>revoked</dt><dd>PanCode refuses to install it, and an installed copy stops loading.</dd></div>
+    </dl>
+    <p class="hub-note">A listing is not an endorsement. The <a href="/docs/guide/panhub.html">PanHub guide</a> covers scopes, updates, signatures and private indexes.</p>
+  </section>
+  <section class="section hub-part" aria-labelledby="publish">
+    <h2 id="publish">Add your own</h2>
+    <div class="doc">
+      <p>Write a <code>SKILL.md</code> in a folder, pack it, and it installs like the rest:</p>
+      <pre><code>pancode hub package ./my-skill
+pancode hub register ./my-skill
+pancode hub install skill:my-skill</code></pre>
+      <p>To offer it to everyone, follow <a href="/docs/guide/panhub.html">the submission steps</a>. For a private package built with PanStudio, write to <a href="mailto:partners@pancode.dev?subject=PanHub%20package">partners@pancode.dev</a>.</p>
+    </div>
   </section>
 </main>
 <!-- site-footer --><script src="/js/site.js" defer></script><script src="/js/hub.js" defer></script>
