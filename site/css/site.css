@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
 /* The shared language: ground, type, rules, links, buttons, header, search, footer. Blocks inside a page are in
    components.css; a page's own layout is in a file of its own, in the layer `page`. */
-@layer base, blocks, page, landing, research-hero, identity;
+@layer base, blocks, page;
 
 :root {
 	--edge: clamp(20px, 3.2vw, 56px);

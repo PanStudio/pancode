@@ -3,7 +3,7 @@
 /* Blocks any page may use: commands, code, tables, notes, tabs, steps, pictures, the picture viewer, prose. */
 @layer blocks {
 	/* A command to run, on one dark slab with Copy at its end. */
-	:is(.command-line, .installer-command) {
+	.command-line {
 		display: flex;
 		align-items: stretch;
 		width: fit-content;
@@ -11,7 +11,7 @@
 		background: var(--slab);
 		color: var(--slab-ink);
 	}
-	:is(.command-line, .installer-command) code {
+	.command-line code {
 		flex: 1;
 		min-width: 0;
 		padding: 0.8125rem 1rem;
@@ -20,10 +20,7 @@
 		white-space: nowrap;
 		scrollbar-width: thin;
 	}
-	.installer-prompt {
-		display: none;
-	}
-	:is(.command-line, .installer-command) button {
+	.command-line button {
 		display: grid;
 		flex: none;
 		place-items: center;
@@ -32,26 +29,13 @@
 		color: var(--slab-act);
 		font-weight: 600;
 	}
-	:is(.command-line, .installer-command) button:hover {
+	.command-line button:hover {
 		background: var(--slab-act);
 		color: var(--pancode-slate1);
 	}
-	:is(.command-line, .installer-command) :focus-visible {
+	.command-line :focus-visible {
 		outline-offset: -3px;
 		outline-color: var(--slab-act);
-	}
-	.copy-icon {
-		width: 1.25rem;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 1.75;
-	}
-	[data-copy-icon] .copied-icon,
-	[data-copy-state="success"] .copy-icon:not(.copied-icon) {
-		display: none;
-	}
-	[data-copy-state="success"] .copied-icon {
-		display: block;
 	}
 
 	/* Code to read keeps the theme's own ground. */
@@ -305,7 +289,7 @@
 		.code-block > pre:first-child {
 			padding-top: 2.5rem;
 		}
-		:is(.command-line, .installer-command) {
+		.command-line {
 			width: 100%;
 		}
 		.guide-step {
