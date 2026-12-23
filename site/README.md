@@ -26,11 +26,11 @@ PanCode is one platform: the site has no product family, no page for PanStore or
 
 ## Design and prose rules
 
-- `design-system.json` is the sanctioned palette, semantic theme map, type, space, radius, elevation, glow and motion tokens, and the voice and copy policy.
+- `type.json` holds the site's faces and type scale. `design-system.json` is the sanctioned palette, semantic theme map, space, radius, elevation and motion tokens, and the copy policy; its `type` is what PanCode's own window and the brand kit ship.
 - `tokens.mjs` generates `css/brand.css`; component CSS cannot introduce literal colors.
 - `DESIGN.md` documents the PanCode identity, naming, writing, copyright, and accessibility rules.
 - `partials.html` supplies one header and footer. Primary navigation is Overview, Docs, Tutorials, Research, PanHub.
-- `art/<name>.svg` is a drawing the build inlines wherever a template or partial writes `<!-- art:<name> -->`; a missing file fails the build. Drawings carry classes only, coloured by `css/art.css`, so they follow the theme. `policy.mjs` rejects inline styles, literal colours and scripts in them.
+- `art/<name>.svg` is a drawing the build inlines wherever a template or partial writes `<!-- art:<name> -->`; a missing file fails the build. Drawings carry classes only, coloured in the CSS, so they follow the theme. `policy.mjs` rejects inline styles, literal colours and scripts in them.
 - `policy.mjs` runs on every build and checks palette drift, color declarations, art, motion tokens, public copy length, disallowed phrases, navigation, attribution, and documentation boundaries.
 
 The identity is a cool graphite dark and a cream light with a brand green, an azure secondary and cool near-white ink. The wordmark sets Pan in the green and Code in the azure. The mark is a stone of four facets with the for-all sign as the channel between them; its hand-written SVG sources are `assets/brand/pancode-mark.svg` and its small and light cuts at the repository root, `node site/render-brand.mjs` renders them into `site/assets/brand/`, and the provenance file there records the rendered hash and dimensions.
