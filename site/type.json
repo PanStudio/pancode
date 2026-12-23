@@ -42,15 +42,8 @@
 			"file": "plex-500.woff2"
 		}
 	],
-	"preload": [
-		"big-shoulders.woff2",
-		"commissioner.woff2"
-	],
-	"licenses": [
-		"Big-Shoulders-OFL.txt",
-		"Commissioner-OFL.txt",
-		"IBM-Plex-Mono-OFL.txt"
-	],
+	"preload": ["big-shoulders.woff2", "commissioner.woff2"],
+	"licenses": ["Big-Shoulders-OFL.txt", "Commissioner-OFL.txt", "IBM-Plex-Mono-OFL.txt"],
 	"scale": {
 		"display": {
 			"size": "clamp(3.25rem, 8.6vw, 8.75rem)",
