@@ -18,8 +18,8 @@ vec4 look(vec2 p,float l){vec2 q=p/view;q.y=1.-q.y;return textureLod(relief,(q+.
 float tall(vec2 p,float l){return look(p,l).r*TALL;}
 // The sun stands to the upper left, before the page. A point is in shade when something between it and the sun stands taller than the ray.
 const vec3 SUN=vec3(-.36,-.42,.83);
-float sunlit(vec3 p){float s=1.,n=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))),step_=(top+4.-p.z)/22.;vec2 d=SUN.xy/SUN.z;
- for(int i=0;i<22;i++){float h=(float(i)+n)*step_+.8;float o=tall(p.xy+d*h,min(1.+h*.018,3.))-p.z-h;s=min(s,1.-smoothstep(-.12*h-1.2,.12*h+1.2,o));}
+float sunlit(vec3 p){if(top<=p.z)return 1.;float s=1.,n=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))),k=ceil(clamp((top+4.-p.z)/5.,4.,22.)),step_=(top+4.-p.z)/k;vec2 d=SUN.xy/SUN.z;
+ for(float i=0.;i<k&&s>.01;i++){float h=(i+n)*step_+.8;float o=tall(p.xy+d*h,min(1.+h*.018,3.))-p.z-h;s=min(s,1.-smoothstep(-.12*h-1.2,.12*h+1.2,o));}
  return s;}
 float open(vec3 p){return 1./(1.+max(tall(p.xy,3.)-p.z,0.)*.014+max(tall(p.xy,5.)-p.z,0.)*.020);}
 `;
@@ -139,6 +139,7 @@ export function createRelief(canvas, blocks) {
 			cx,
 			cy,
 			r,
+			reach: Math.max(...poly.map(([x, y]) => Math.hypot(x - cx, y - cy))),
 			g,
 			ca: hex(c[0]),
 			cb: hex(c[1]),
@@ -196,7 +197,11 @@ export function createRelief(canvas, blocks) {
 		/** poses[i]: { x, y, u, up, hot, dim, ink }: the middle of the block in the window, pixels per grid unit, height. eye: { x, y, z } in the same pixels. */
 		draw(poses, eye) {
 			const top = Math.max(0, ...poses.map((o) => o.up));
-			const seen = poses.map((_, i) => i).filter((i) => poses[i].y > -300 && poses[i].y < H + 300);
+			// From the tallest down, so what a tall block hides is never coloured in.
+			const seen = poses
+				.map((_, i) => i)
+				.filter((i) => poses[i].y > -300 && poses[i].y < H + 300)
+				.sort((a, b) => poses[b].up - poses[a].up);
 			const use = ({ p, u }) => {
 				gl.useProgram(p);
 				gl.uniform2f(u.view ?? null, W, H);
@@ -219,7 +224,7 @@ export function createRelief(canvas, blocks) {
 			gl.clearColor(0, 0, 0, 0);
 			gl.clear(gl.COLOR_BUFFER_BIT);
 			let u = use(P.relief);
-			for (const i of [...seen].sort((a, b) => poses[a].up - poses[b].up)) {
+			for (const i of seen.toReversed()) {
 				const o = poses[i];
 				gl.uniform4f(u.at ?? null, o.x, o.y, o.u, 0);
 				gl.uniform1f(u.up ?? null, Math.max(0, o.up));
@@ -253,6 +258,8 @@ export function createRelief(canvas, blocks) {
 				go(quad);
 				gl.disable(gl.SCISSOR_TEST);
 			}
+			gl.enable(gl.CULL_FACE);
+			gl.cullFace(gl.FRONT);
 			gl.enable(gl.DEPTH_TEST);
 			gl.depthFunc(gl.LEQUAL);
 			u = use(P.block);
@@ -267,10 +274,17 @@ export function createRelief(canvas, blocks) {
 				gl.uniform1f(u.hot ?? null, o.hot);
 				gl.uniform1f(u.dim ?? null, o.dim);
 				gl.uniform1f(u.ink ?? null, o.ink);
+				// The tallest block near enough to put this one in its shade.
+				const over = seen.find((j) => {
+					const q = poses[j];
+					return Math.hypot(q.x - o.x, q.y - o.y) < parts[j].reach * q.u + p.reach * o.u + q.up * 0.7;
+				});
+				gl.uniform1f(u.top ?? null, poses[over].up);
 				gl.uniform4f(u.face ?? null, p.cx, p.cy, clamp(p.r * 1.62, 2, 9), 0);
 				gl.uniform4f(u.cell ?? null, (i % side) / side, Math.floor(i / side) / side, 1 / side, 1 / side);
 				go(o.up < 0.5 ? p.whole : p.cut);
 			}
+			gl.disable(gl.CULL_FACE);
 			gl.bindVertexArray(null);
 		},
 		/** Where the top of a block shows in the window. */
