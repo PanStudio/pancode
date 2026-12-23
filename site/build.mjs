@@ -1351,9 +1351,9 @@ const hubRow = (row, companion) => {
 		["Publisher and tier", `${escapeHtml(row.publisher)}, <a href="#tiers">${escapeHtml(row.tier)}</a>`],
 		["Licence", escapeHtml(row.licence ?? "")],
 		["Source", hubSource(row)],
-		["SHA-256", `<code>${row.sha256}</code>`],
-		["Permissions", row.envelopeDigest ? `<code>${row.envelopeDigest}</code>` : ""],
-		["MCP servers pinned as", row.mcpDigest ? `<code>${row.mcpDigest}</code>` : ""],
+		["SHA-256", `<code>${escapeHtml(row.sha256)}</code>`],
+		["Permissions", row.envelopeDigest ? `<code>${escapeHtml(row.envelopeDigest)}</code>` : ""],
+		["MCP servers pinned as", row.mcpDigest ? `<code>${escapeHtml(row.mcpDigest)}</code>` : ""],
 	]
 		.filter(([, value]) => value)
 		.map(
@@ -1423,7 +1423,7 @@ const hubSlots = {
 	"hub-source": `From <a href="${repository}/blob/${hubCommit ?? ref}/${hubCatalog.source.path}">${escapeHtml(hubCatalog.source.path)}</a> in PanCode ${escapeHtml(product.version)}, SHA-256 <code class="hub-sha" data-hub-sha256>${hubCatalog.source.sha256}</code>`,
 };
 let hubHtml = await read("hub.html");
-for (const [name, value] of Object.entries(hubSlots)) hubHtml = hubHtml.replaceAll(`<!-- ${name} -->`, value);
+for (const [name, value] of Object.entries(hubSlots)) hubHtml = hubHtml.replaceAll(`<!-- ${name} -->`, () => value);
 await writePage("/hub.html", hubHtml, product.hub.title, product.hub.description, "WebPage", {
 	sources: ["content/hub-catalog.json", "hub.html", "product.json"],
 });
