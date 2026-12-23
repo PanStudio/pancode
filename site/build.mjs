@@ -10,6 +10,7 @@ import { parseArgs } from "node:util";
 import { cardFile, headlines } from "./cards/catalog.mjs";
 import { docsHome } from "./docs-home.mjs";
 import { checkPolicy } from "./policy.mjs";
+import { researchFront } from "./research-page.mjs";
 import { fontFiles, siteType } from "./tokens.mjs";
 import * as markedModule from "./vendor/marked.min.js";
 
@@ -979,6 +980,8 @@ for (const name of [
 	"city.js",
 	"city-path.js",
 	"city-page.js",
+	"research-art.js",
+	"research-home.js",
 	...(analyticsId ? ["analytics.js"] : []),
 ])
 	await cp(join(root, "js", name), join(out, "js", name));
@@ -1439,15 +1442,13 @@ for (const [category, items] of Map.groupBy(researchArticles, (item) => item.cat
 		.join("");
 	researchQuestions += `<section class="research-group"><h2>${escapeHtml(category)}</h2><ul class="links">${rows}</ul></section>\n`;
 }
+let researchHtml = (await read("research.html")).replace("<!-- research-questions -->", researchQuestions);
+for (const [name, value] of Object.entries(researchFront(escapeHtml)))
+	researchHtml = researchHtml.replaceAll(`<!-- ${name} -->`, () => value);
 const researchMeta = pageMeta["/research.html"];
-await writePage(
-	"/research.html",
-	(await read("research.html")).replace("<!-- research-questions -->", researchQuestions),
-	researchMeta.title,
-	researchMeta.description,
-	"WebPage",
-	{ sources: ["research.html", "content/research.json"] },
-);
+await writePage("/research.html", researchHtml, researchMeta.title, researchMeta.description, "WebPage", {
+	sources: ["research.html", "content/research.json"],
+});
 
 // Pages listed in product.json that nothing above wrote: a top-level template with the page's own name.
 const listedPages = [];

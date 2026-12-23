@@ -1,21 +1,17 @@
 <!doctype html>
-<html lang="en"><head><!-- site-head --><link rel="stylesheet" href="/css/research.css"></head><body>
+<html lang="en"><head><!-- site-head --><link rel="stylesheet" href="/css/research.css"></head><body class="research">
 <a class="skip" href="#content">Skip to content</a><!-- site-header -->
-<main id="content" class="page research">
-  <header class="page-intro">
+<main id="content">
+  <header class="cover">
     <h1>Research</h1>
-    <p class="lede">Ask Panos to fix a failing test. Would a different model, a reminder or a reviewer change the patch? PanCode 0.9.14 records which checks ran. To find out what helped, change one thing and try again.</p>
+    <canvas aria-hidden="true"></canvas>
+    <div class="stone"><!-- research-stone --></div>
+    <p class="lead">Ask Panos to fix a failing test. Would a different model, a reminder or a reviewer change the patch? PanCode 0.9.14 records which checks ran. To find out what helped, change one thing and try again.</p>
+    <nav aria-label="Topics"><ul class="topics" role="list"><!-- research-topics --></ul></nav>
   </header>
-  <div id="questions">
+  <div class="page" id="questions">
     <!-- research-questions -->
   </div>
-  <section class="research-group">
-    <h2>Try it on your code</h2>
-    <div class="doc">
-      <p>Start from the same commit and <a href="/tutorials/script-pancode-in-ci.html">run the same check</a> each time. Use <code>pancode evidence inspect &lt;run-id&gt;</code> to compare worker reports with the commands that ran.</p>
-      <p><a href="https://github.com/PanStudio/pancode/issues">Share a case others can repeat</a>, even if nothing changed. Leave out private code and logs. To change how PanCode decides, <a href="https://github.com/PanStudio/pancode/blob/main/CONTRIBUTING.md">contribute a test or patch</a>.</p>
-    </div>
-  </section>
 </main>
-<!-- site-footer --><script src="/js/site.js" defer></script>
+<!-- site-footer --><script src="/js/site.js" defer></script><script type="module" src="/js/research-home.js"></script>
 </body></html>

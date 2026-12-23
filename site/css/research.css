@@ -1,95 +1,143 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+/* Research as a publication: the mark coming apart in front of the title, the stories with their covers, the article header. */
+:root {
+	--topic-drivers: var(--pancode-teal400);
+	--topic-memory: var(--pancode-green400);
+	--topic-scheduling: var(--pancode-azure400);
+	--topic-protection: var(--pancode-ink1);
+	--topic-accounting: var(--pancode-orange400);
+	--stage-top: var(--pancode-graphite3);
+	--stage-foot: var(--pancode-graphite1);
+}
+html[data-theme="light"] {
+	--topic-drivers: var(--pancode-teal700);
+	--topic-memory: var(--pancode-green700);
+	--topic-scheduling: var(--pancode-azure600);
+	--topic-protection: var(--pancode-slate2);
+	--topic-accounting: var(--pancode-orange700);
+	--stage-top: var(--pancode-cream1);
+	--stage-foot: var(--pancode-cream2);
+}
 @layer page {
-	.research-group {
+	.research {
+		padding-top: 0;
+	}
+
+	/* The cover */
+	.cover {
+		position: relative;
 		display: grid;
-		grid-template-columns: 20% minmax(0, 1fr);
-		border-top: var(--rule);
-		padding-bottom: var(--space-5);
+		grid-template: auto auto 1fr auto / minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+		column-gap: var(--space-6);
+		min-height: 100svh;
+		padding: calc(var(--header) + 1.25rem) var(--edge) var(--space-6);
+		overflow: clip;
+		background: linear-gradient(165deg, var(--stage-top), var(--stage-foot) 70%);
 	}
-	.research-group h2 {
-		padding-top: var(--space-3);
-		padding-right: var(--space-4);
+	.cover h1 {
+		grid-area: 1 / 1 / 2 / 4;
+		margin-inline: -0.035em;
+		font-size: 28.3vw;
+		line-height: 0.76;
+		white-space: nowrap;
 	}
-	.research-group .doc {
-		padding-block: var(--space-4) var(--space-7);
+	.cover canvas {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		pointer-events: none;
+		opacity: 0;
 	}
-	.research-group li {
-		display: grid;
-		grid-template-columns: 44% 1fr;
-		align-items: baseline;
-		column-gap: var(--space-5);
-		padding-block: var(--space-3);
+	html.live .cover canvas {
+		opacity: 1;
 	}
-	.research-group li + li {
-		border-top: var(--hair);
-	}
-	.research-group li a {
-		justify-self: start;
-	}
-	.research-group li p {
-		color: var(--ink-soft);
-		font: var(--type-body);
-	}
-	.compare-table {
+	.stone {
+		grid-area: 2 / 2 / 5 / 3;
+		place-self: center;
+		width: min(64%, 44svh);
 		margin-bottom: var(--space-7);
-		border-bottom: 0;
-		table-layout: fixed;
-		font: var(--type-body);
+		aspect-ratio: 1;
 	}
-	.compare-table thead th:first-child {
-		width: 20%;
+	.stone .whole {
+		width: 100%;
+		padding: 6.25%;
 	}
-	.compare-table tr > :last-child {
-		padding-right: 0;
+	html:is(.live, .still) .whole {
+		display: none;
 	}
-	.compare-table caption {
+	.cover .lead {
+		grid-area: 2 / 1;
+		position: relative;
+		padding-top: var(--space-6);
+		color: var(--ink-soft);
+	}
+	.cover :is(nav, .topics) {
+		display: contents;
+	}
+	.topics li {
+		position: relative;
+		align-self: end;
+	}
+	/* Each name stands on the side its part moves to. */
+	.topics .at-drivers {
+		grid-area: 2 / 3;
+		align-self: start;
+		padding-top: var(--space-5);
+	}
+	.topics .at-memory {
+		grid-area: 3 / 1;
+	}
+	.topics .at-protection {
+		grid-area: 3 / 3;
+	}
+	.topics .at-accounting {
+		grid-area: 4 / 1;
+	}
+	.topics .at-scheduling {
+		grid-area: 4 / 3;
+	}
+	.topics a {
+		display: grid;
+		grid-template-columns: 2.5rem 1fr;
+		column-gap: var(--space-3);
+		padding-block: 0.625rem;
+		text-decoration: none;
+	}
+	.topics .part {
+		grid-row: 1 / 3;
+		width: 2.5rem;
+		margin-top: 0.25rem;
+	}
+	.topics b {
+		font: var(--type-section);
+		letter-spacing: var(--tracking-section);
+	}
+	.topics span {
+		color: var(--ink-soft);
 		font: var(--type-small);
 	}
-	.compare .command-line code {
-		white-space: normal;
+	.part path {
+		fill: var(--line-strong);
+		transition: fill var(--motion-fast);
 	}
-	@media (max-width: 70rem) {
-		.research-group li {
-			display: block;
-		}
+	.part-drivers .is {
+		fill: var(--topic-drivers);
 	}
-	@media (max-width: 48rem) {
-		.research-group {
-			display: block;
-		}
-		.compare-table,
-		.compare-table :is(caption, tbody, tr, th, td) {
-			display: block;
-		}
-		.compare-table {
-			border-top: 0;
-		}
-		.compare-table thead {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip-path: inset(50%);
-		}
-		.compare-table tbody tr {
-			border-top: var(--rule);
-			padding-block: var(--space-3) var(--space-5);
-		}
-		.compare-table :is(th, td) {
-			padding: 0;
-			border: 0;
-		}
-		.compare-table tbody th {
-			font: var(--type-title);
-		}
-		.compare-table td::before {
-			display: block;
-			content: attr(data-label);
-			margin-top: var(--space-3);
-			color: var(--muted);
-			font: var(--type-small);
-			font-weight: 600;
-		}
+	.part-memory .is {
+		fill: var(--topic-memory);
+	}
+	.part-scheduling .is {
+		fill: var(--topic-scheduling);
+	}
+	.part-protection .is {
+		fill: var(--topic-protection);
+	}
+	.part-accounting .is {
+		fill: var(--topic-accounting);
+	}
+	.topics a:is(:hover, .on) b {
+		color: var(--accent);
 	}
 }
