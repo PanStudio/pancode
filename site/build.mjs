@@ -442,6 +442,17 @@ const castContentSecurityPolicy = contentSecurityPolicy.replace(
 );
 // Whitespace and comment removal only; strings are copied untouched, and spaces
 // around operators such as + and - stay, so calc() and selectors keep meaning.
+// A first visit follows the system. The inline script does that through data-theme; without JavaScript no theme is set, so
+// every light rule is repeated for a page with no theme on a light system.
+function followSystem(css) {
+	return css.replace(/([^{};]*html\[data-theme="light"\][^{};]*)\{([^{}]*)\}/g, (rule, selectors, body) => {
+		const unset = selectors
+			.split(/,(?![^(]*\))/)
+			.filter((selector) => selector.includes('html[data-theme="light"]'))
+			.map((selector) => selector.trim().replace('html[data-theme="light"]', "html:not([data-theme])"));
+		return `${rule}@media (prefers-color-scheme:light){${unset.join()}{${body}}}`;
+	});
+}
 function minifyCss(css) {
 	let result = "";
 	let text = "";
@@ -467,7 +478,7 @@ function minifyCss(css) {
 		} else text += css[i++];
 	}
 	flush();
-	return `${result.trim()}\n`;
+	return `${followSystem(result.trim())}\n`;
 }
 const titleSuffix = / · PanCode(?: docs)?$/;
 // The paper colour the page shows without JavaScript under each colour-scheme
