@@ -2086,7 +2086,7 @@
 		},
 		{
 			"id": "cast-first-launch",
-			"summary": "a live first launch: guided setup detects the local model server, chat opens, and the first read-only question is answered",
+			"summary": "Guided setup detects and tests a local model server, then opens the first chat",
 			"title": "First launch of PanCode: setup finds a local server and chat opens",
 			"live": true,
 			"settings": ["interface: { mode: fullscreen, home: off }"],
@@ -2137,48 +2137,18 @@
 				},
 				{
 					"marker": "chat"
-				},
-				{
-					"type": "Explain how this repository builds and runs its tests. Identify the main entry points and suggest one verification task. Do not change files yet."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
-				},
-				{
-					"pause": 1
-				},
-				{
-					"marker": "sent"
-				},
-				{
-					"keys": ["C-d"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 15
-				},
-				{
-					"type": "exit"
-				},
-				{
-					"keys": ["Enter"]
 				}
 			],
 			"stopAtEnd": true,
 			"capture": {
 				"label": "First launch",
-				"alt": "PanCode 0.9.14 recording from detection of a local model server to the first question about the project’s test command.",
-				"caption": "Start pancode, accept the detected server and ask Panos how to run the tests."
+				"alt": "PanCode 0.9.14 recording from detection of a local model server to the first Ask Panos prompt.",
+				"caption": "Start pancode and accept the detected server. After a test message, PanCode opens the first chat."
 			},
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"endAt": "sent",
+			"endAt": "chat",
 			"localProxy": true
 		},
 		{

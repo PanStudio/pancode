@@ -835,6 +835,22 @@ function pngSize(path) {
 	return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
 }
 
+function castPrivacyHits(events) {
+	// A redraw can wrap /home/researcher over two rows. Keep the row boundaries
+	// for the path check, and scan again with OSC URLs and titles intact.
+	const ESC = "\u001b";
+	const rowSplit = new RegExp(`(?=${ESC}\\[\\d+;\\d+H)`);
+	const csi = new RegExp(`${ESC}\\[[0-9;?<>=!]*[ -/]*[@-~]`, "g");
+	const rows = events.flatMap(([, , data]) => data.split(rowSplit));
+	return [
+		...scanChunks(rows.map(plain), secrets),
+		...scanChunks(
+			rows.map((row) => row.replace(csi, "")),
+			secrets,
+		),
+	];
+}
+
 // Records one scenario and scans it. timing gets recordMs, also when recording fails.
 async function record(scenario, timing) {
 	const begin = Date.now();
@@ -864,23 +880,8 @@ async function record(scenario, timing) {
 		const cast = finishCast(session, scenario.animation ? undefined : scenario.endAt);
 		const text = transcript(session, scenario);
 		// Stills are rendered from this cast alone, so scanning it covers them too.
-		// Split multi-row Ink redraw frames on CSI cursor positioning so a wrapped /home/researcher ends its row chunk.
-		const ESC = "\u001b";
-		const rowSplitRe = new RegExp(`(?=${ESC}\\[\\d+;\\d+H)`);
-		const csiRe = new RegExp(`${ESC}\\[[0-9;?<>=!]*[ -/]*[@-~]`, "g");
-		const rowSplit = (text) => text.split(rowSplitRe);
-		// Strip CSI codes while preserving OSC sequences so streamed words like "mini"+"mal" stay whole
-		// while OSC URLs/titles and all secrets remain fully scanned.
-		const keepOsc = (text) => text.replace(csiRe, "");
 		const hits = [
-			...scanChunks(
-				cast.events.flatMap(([, , data]) => rowSplit(data).map(plain)),
-				secrets,
-			),
-			...scanChunks(
-				cast.events.flatMap(([, , data]) => rowSplit(data).map(keepOsc)),
-				secrets,
-			),
+			...castPrivacyHits(cast.events),
 			// The cast file holds these events (some dropped by compaction), its header, and the markers.
 			...privacyHits(
 				[cast.text.slice(0, cast.text.indexOf("\n")), ...cast.markers.map((marker) => marker.label)].join("\n"),
@@ -948,18 +949,15 @@ function reuseTake(scenario, dir, outDir, timing) {
 	if (take.version !== pancodeVersion)
 		throw new Error(`${scenario.id}: the take was recorded on ${take.version}, not ${pancodeVersion}.`);
 	const text = readFileSync(join(outDir, `${scenario.id}.cast`), "utf8");
-	const events = text
-		.trimEnd()
-		.split("\n")
-		.slice(1)
-		.map((line) => JSON.parse(line))
-		.filter(([, kind]) => kind === "o");
+	const [header, ...lines] = text.trimEnd().split("\n");
+	const timeline = lines.map((line) => JSON.parse(line));
+	const events = timeline.filter(([, kind]) => kind === "o");
 	const hits = [
-		...scanChunks(
-			events.map(([, , data]) => plain(data)),
+		...castPrivacyHits(events),
+		...privacyHits(
+			[header, ...timeline.filter(([, kind]) => kind !== "o").map((event) => JSON.stringify(event))].join("\n"),
 			secrets,
 		),
-		...privacyHits(text, secrets),
 		...privacyHits(readFileSync(join(outDir, `${scenario.id}.txt`), "utf8"), secrets),
 	];
 	if (hits.length) throw new Error(`${scenario.id}: privacy scan failed: ${[...new Set(hits)].join("; ")}`);
@@ -972,7 +970,7 @@ function reuseTake(scenario, dir, outDir, timing) {
 		]),
 	);
 	const markers = take.markers.map((marker) => (marker.shot ? { ...marker, crop: crops.get(marker.shot) } : marker));
-	const cast = { text, markers, events, duration: events.at(-1)?.[0] ?? 0 };
+	const cast = { text, markers, events, duration: timeline.at(-1)?.[0] ?? 0 };
 	return { scenario, outDir, session: { cols: take.cols, rows: take.rows }, cast, timing };
 }
 
@@ -1099,7 +1097,7 @@ async function render(take) {
 						transcript: `assets/casts/${scenario.id}.txt`,
 						cols: session.cols,
 						rows: session.rows,
-						duration: Math.round(cast.duration * 10) / 10,
+						duration: cast.duration,
 						posterAt: poster.time,
 					}
 				: {}),
