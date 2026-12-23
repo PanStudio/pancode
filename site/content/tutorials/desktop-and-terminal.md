@@ -14,7 +14,7 @@ Use `/tour` for the introduction. Press **Alt+1** through **Alt+5** for Chat, Ag
 
 Start PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`. The installer includes the window on Linux x64 with glibc 2.28 or newer, WSL 2 x64, Macs with Apple silicon and Windows x64.
 
-Press **Ctrl+Shift+B** for the sidebar. Open a project, then use **Alt+I** to split the pane. Keep the conversation in one pane and use **Alt+~** for a shell to check the diff. To restore tabs and sessions at startup, set `window.restoreOnLaunch: true` in your user settings.
+Press **Ctrl+Shift+B** for the sidebar. Open a project, then press **Alt+~** to open a shell beside the conversation. Check the diff with `git diff`. Use **Alt+I** to manage tabs and panes. To restore them at startup, set `window.restoreOnLaunch: true` in your user settings.
 
 ::: capture panterm-home panterm-tabs-panes
 :::

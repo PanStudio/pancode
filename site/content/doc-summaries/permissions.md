@@ -10,13 +10,13 @@ Open `/views` to check what ran. Review the diff before you commit. The `git` to
 
 `default` lets Panos edit workspace files. In a Git work tree PanCode takes a snapshot before the first change of a turn. Use `/rewind` to preview a restore. On Linux and WSL 2, check `pancode doctor --verbose` for a working shell sandbox.
 
-A safety judge reviews what would otherwise ask against your own messages, and you are asked when it has no verdict or the decision is yours.
+Before asking you to approve a command, the safety judge compares it with your request. PanCode asks you if the judge cannot decide or the decision is yours alone.
 
 Use `yolo` for unattended work. It is contained by default, so the sandbox, snapshots, and safety judge work as at `default`, and a call that would have asked you is refused back to PanCode. It needs a one-time acceptance. Set the level in Settings, with `--autonomy`, or with the leader key.
 
 Unconfined yolo is the skip-permissions mode for a container or another disposable environment. Commands run unsandboxed as you, and only the built-in prohibitions, approved project rules and run limits still apply. It takes effect only with `safety.yoloConfinement: unconfined` in your user settings and its own one-time acceptance. See [the containment tutorial](/tutorials/let-it-work-with-containment-and-rewind.html).
 
-When a card reaches you, read the command and working directory before approving. Unanswered cards time out after `safety.unattendedAfterMs` (5 minutes by default) and deny while the turn continues. Terminal shell cards also show an **Effect** line explaining the command in plain words but does not decide whether it runs.
+Check the command and working directory before approving. **Effect** explains what the command does. If you leave the card unanswered for `safety.unattendedAfterMs` (5 minutes by default), PanCode denies the request and continues the turn.
 
 Asking for a plan or saying “do not edit” guides the task; it does not establish a technical read-only boundary. Use the explicit tool restrictions or read-only dispatch options when you need that boundary.
 
@@ -32,7 +32,9 @@ Subscriptions are not metered. Local-native servers and declared free routes are
 
 A sandboxed command writes only to your project, the temp directories, your scratch roots, a private tool cache and the repository's Git data.
 
-In a task worktree, checks can only read the shared Git directory. A check that runs `git fetch` there will fail. It cannot read SSH keys, cloud and code-host logins, registry tokens or project `.env` and key files, and credential variables are removed.
+In a task worktree, checks can only read the shared Git directory. A check that runs `git fetch` there will fail.
+
+The sandbox hides SSH keys, cloud and code-host logins, registry tokens and untracked secrets such as `.env`. It removes credential variables. Never commit a secret: the sandbox can read files already in Git.
 
 A push or a publish needs those credentials, and a cluster scheduler command needs a host daemon the sandbox blocks. Each leaves the sandbox only once the safety judge or you allow it.
 

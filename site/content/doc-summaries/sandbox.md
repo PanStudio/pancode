@@ -18,7 +18,9 @@ Git hooks and configuration stay read-only. A check in a task worktree also has 
 
 ## What the sandbox hides
 
-The command cannot read SSH and GPG keys, the SSH agent, cloud and cluster logins, code-host and registry tokens, password stores, browser profiles, shell histories or other agents' logins. Secret files in the project, such as `.env` and `*.key`, are hidden too. Variables whose names or values look like credentials are removed. List one a build needs in `safety.sandboxPassEnv`.
+The sandbox hides SSH and GPG keys, the SSH agent, cloud and cluster logins, code-host and registry tokens, password stores, browser profiles, shell histories and other agents' logins. It also hides untracked secrets such as `.env` and `*.key`. A clean file tracked by Git stays readable.
+
+PanCode removes variables whose names or values look like credentials. If a build needs one, list it in `safety.sandboxPassEnv` in your user settings.
 
 ## Commands that leave the sandbox
 
@@ -42,4 +44,6 @@ Subscriptions are not metered. Local-native servers and declared free routes are
 
 ## Project configuration and /trust
 
-A repository's own PanCode settings, safety rules, hooks and packages are ignored until you approve their exact contents. A card lists them when you open the project, and `/trust` reopens it. Even approved, project settings can only make PanCode more careful: they cannot raise the autonomy level, loosen the sandbox, raise limits or carry credentials.
+Open `/trust` to review the project's settings, hooks and packages. Approval covers the exact contents you reviewed. Project settings cannot raise autonomy, loosen the sandbox, raise limits or carry credentials.
+
+Unapproved [information-flow rules](/docs/guide/information-flow.html) can still block transfers. Run `pancode config trust safety` to review the policy before approving it.
