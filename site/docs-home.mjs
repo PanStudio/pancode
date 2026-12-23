@@ -65,7 +65,6 @@ export function docsHome({ steps, guides, tutorials, commands, escapeHtml }) {
 						.join("")}</ul>`,
 			)
 			.join("");
-	const minutes = tutorials.map((item) => Number.parseInt(item.time, 10));
 	return {
 		"docs-order": `<ol>${steps
 			.map(
@@ -85,7 +84,6 @@ export function docsHome({ steps, guides, tutorials, commands, escapeHtml }) {
 			.join("\n"),
 		"docs-guides": groups(guides, "group"),
 		"docs-tutorials": groups(tutorials, "category"),
-		"docs-minutes": `${Math.min(...minutes)} to ${Math.max(...minutes)}`,
 		"docs-counts": `${guides.length} guides and ${tutorials.length} tutorials`,
 	};
 }
