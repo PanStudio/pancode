@@ -355,8 +355,8 @@
 			"id": "social-research-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-research.png",
-			"sourceSha256": "923c0d4a3be3e2733e47bea5e8d1acc15d834bcf8ffbe4e534041c55c6327564",
-			"sha256": "fc2d2dd3c37368f6def7b7023dae96c325cacba29954b425538b576388c43e51",
+			"sourceSha256": "8eda0b083eee4a203c7673cd2865c9aa02c29e0755d5a9847b51a455e7938bc1",
+			"sha256": "881abff6093e40d4184e2ff43dcedd21a52ae6a785ec1cb97b386efb8792a9d2",
 			"sources": [
 				"site/cards/link.html",
 				"site/cards/catalog.mjs",
@@ -386,8 +386,8 @@
 			"id": "social-hub-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-hub.png",
-			"sourceSha256": "1a2037be99ea8ae856d9d20e009615ade987919840525d4da6508f2c4f1b95be",
-			"sha256": "dea795f37473fe6121c7e0b89626282114d1283a9d5c3b7aa207f40a45cf7640",
+			"sourceSha256": "d7eafd591a1235688b7ad19e475e4ffb2418cecb896d7bc6e32ca2f28714537e",
+			"sha256": "55a5be67bd5d62609b37ea251eb3a1d2f0974e7b74691e5c90f72bde31caab72",
 			"sources": [
 				"site/cards/link.html",
 				"site/cards/catalog.mjs",
@@ -448,8 +448,8 @@
 			"id": "social-research-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-research-light.png",
-			"sourceSha256": "e2b670732768323235c9f584cea078329db90390fb4739cf7662d4cbc0913cfc",
-			"sha256": "cabd0a64fd2e93acf825d383ca6721989d378e11cff559ecd114313ed8ccf029",
+			"sourceSha256": "caf3de8eaa403e141ea281310d145306bb1ba090f7253f0bfb76153b375d087d",
+			"sha256": "4b27591dde923e66c4c91a394e3059cab4f511468351348afa962cd9adeb10ec",
 			"sources": [
 				"site/cards/link-light.html",
 				"site/cards/catalog.mjs",
@@ -479,8 +479,8 @@
 			"id": "social-hub-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-hub-light.png",
-			"sourceSha256": "2f6be17e85c9a731458510f9c2b8edf84b4c2c6a61bdef79726f1bf9791dc416",
-			"sha256": "95b1ee5fac3b32acb544daa0709768f6c3c953b5ce5b15ae015c1411f2a2a584",
+			"sourceSha256": "1aae9d3a1779efe7fd3bba546dbaf69ee86abdd5b1488b94d641c394319cd0ba",
+			"sha256": "474c9e01f696db0df0eda78fc2bd9782a4fba86522cca7a7772030610bdbe331",
 			"sources": [
 				"site/cards/link-light.html",
 				"site/cards/catalog.mjs",
