@@ -1,0 +1,44 @@
+/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+@layer page {
+	.research-group {
+		display: grid;
+		grid-template-columns: 20% minmax(0, 1fr);
+		gap: var(--space-4);
+		border-top: var(--rule);
+		padding-bottom: var(--space-5);
+	}
+	.research-group h2 {
+		padding-top: var(--space-3);
+	}
+	.research-group .doc {
+		padding-block: var(--space-4) var(--space-7);
+	}
+	.research-group li {
+		display: grid;
+		grid-template-columns: 44% 1fr;
+		align-items: baseline;
+		column-gap: var(--space-5);
+		padding-block: var(--space-3);
+	}
+	.research-group li + li {
+		border-top: var(--hair);
+	}
+	.research-group a {
+		justify-self: start;
+	}
+	.research-group li p {
+		color: var(--ink-soft);
+		font: var(--type-body);
+	}
+	@media (max-width: 70rem) {
+		.research-group li {
+			display: block;
+		}
+	}
+	@media (max-width: 48rem) {
+		.research-group {
+			display: block;
+		}
+	}
+}

@@ -26,8 +26,8 @@
 			"preview": "cast-first-launch"
 		},
 		"/research.html": {
-			"title": "PanCode Open Research: architecture and planned studies",
-			"description": "Explore PanCode's five harness subsystems, build new ideas on the source skeleton, and follow the four studies planned on it.",
+			"title": "PanCode research: open questions about coding agents",
+			"description": "Test how PanCode handles prompt caching, memory, review, approvals and checks. Trace each decision to the code and compare runs on your own project.",
 			"preview": "tui-context"
 		},
 		"/docs.html": {
