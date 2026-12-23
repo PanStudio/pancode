@@ -2,16 +2,16 @@ rows:
   - kind: plugin
     publisher: panmorphic
     name: keepindex
-    version: 1.4.0
+    version: 1.4.1
     description: >-
       Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved
       Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and
       cites; KeepIndex retrieves.
     source:
       repo: https://github.com/panmorphic/keepindex
-      commit: 6d3ccdfc6ccc8ae31f21a563148ce4226fa57082
+      commit: 8a642433a25d4d50dcea1b90fe025006b5b99503
       subdir: pancode
-    sha256: 105883566d8ffc8f4403acede397ed5816dc10cc506a59feac7d38c0d99ebbc6
+    sha256: b9980e22c4ef0b910ba2754d583f8e74a2bb5e245754683193a493e1cb2ddb4b
     license: Apache-2.0
     tier: verified
     category: documents-and-knowledge

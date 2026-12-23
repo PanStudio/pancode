@@ -1,0 +1,17 @@
+rows:
+  - kind: plugin
+    publisher: panmorphic
+    name: panclip
+    version: 2.0.2
+    description: >-
+      A clipboard MCP server for you and your coding agent: save, tag and find snippets across sessions.
+    source:
+      repo: https://github.com/panmorphic/panclip
+      commit: f4f47c840a500c6af4b4c5297205dfcd17a7760b
+      subdir: pancode
+    sha256: bf89266e6c4f5333418a77a361f33db8e5b678b3089f3a9c9f83f622530a9c0d
+    license: Apache-2.0
+    tier: verified
+    category: developer-tools
+    lineage:
+      kind: native

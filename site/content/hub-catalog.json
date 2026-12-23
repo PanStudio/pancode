@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "329d785f4f409665456496fbceee2a156c68e688f04a9c4a7009f62cf4ea39f7",
-		"rows": 48,
+		"sha256": "bc4f07d5ee4bf276ed1741ab773f5c019b7ccff11692b229f825bdcfe89e2f67",
+		"rows": 49,
 		"revoked": 0
 	},
 	"domains": [
@@ -329,6 +329,34 @@
 			"envelopeDigest": "43e2352fda8e0ab5765488814226f1f854492516c3d4f938a5187456ca751009",
 			"sha256": "5a54a13fc0f9791700b3f9475c5bf105343858633f9c21904137edd7b2e8eb53",
 			"install": "pancode hub install extension:local-status"
+		},
+		{
+			"ref": "plugin:panclip",
+			"kind": "plugin",
+			"name": "panclip",
+			"publisher": "panmorphic",
+			"version": "2.0.2",
+			"description": "A clipboard MCP server for you and your coding agent: save, tag and find snippets across sessions.",
+			"domain": "developer-tools",
+			"lineage": {
+				"kind": "native"
+			},
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/panmorphic/panclip",
+				"commit": "f4f47c840a500c6af4b4c5297205dfcd17a7760b",
+				"path": "pancode"
+			},
+			"provides": [
+				{
+					"kind": "mcp",
+					"name": "panclip"
+				}
+			],
+			"mcpDigest": "80ed6b2ae1789bee7b60a87556a5e69e3bcda03f32b6306d8522f0d5515f34ce",
+			"sha256": "bf89266e6c4f5333418a77a361f33db8e5b678b3089f3a9c9f83f622530a9c0d",
+			"install": "pancode hub install plugin:panclip"
 		},
 		{
 			"ref": "skill:pancode-dev",
@@ -1161,7 +1189,7 @@
 			"kind": "plugin",
 			"name": "keepindex",
 			"publisher": "panmorphic",
-			"version": "1.4.0",
+			"version": "1.4.1",
 			"description": "Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves.",
 			"domain": "documents-and-knowledge",
 			"lineage": {
@@ -1171,7 +1199,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/keepindex",
-				"commit": "6d3ccdfc6ccc8ae31f21a563148ce4226fa57082",
+				"commit": "8a642433a25d4d50dcea1b90fe025006b5b99503",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1184,8 +1212,8 @@
 					"name": "keepindex-grounded-search"
 				}
 			],
-			"mcpDigest": "a14221a16be2ad1219fd2503e7f1521227074b7f08c673a8b8ee2a4e4781e707",
-			"sha256": "105883566d8ffc8f4403acede397ed5816dc10cc506a59feac7d38c0d99ebbc6",
+			"mcpDigest": "186f2a219087e235c04b3cba9479298c7def61e3835458d0117c93090f0c6b48",
+			"sha256": "b9980e22c4ef0b910ba2754d583f8e74a2bb5e245754683193a493e1cb2ddb4b",
 			"install": "pancode hub install plugin:keepindex"
 		},
 		{
@@ -1193,8 +1221,8 @@
 			"kind": "plugin",
 			"name": "pantldr",
 			"publisher": "panmorphic",
-			"version": "0.4.0",
-			"description": "Point it at anything. Get back what it means, in the shape you asked for.",
+			"version": "0.5.0",
+			"description": "PanTLDR turns a file, folder, archive or documentation URL into a short brief whose claims link back to their evidence.",
 			"domain": "documents-and-knowledge",
 			"lineage": {
 				"kind": "native"
@@ -1203,7 +1231,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/pantldr",
-				"commit": "4aea86d27e292a3306873f4638d76753d3f13bc0",
+				"commit": "23461fbf605511920863e46730421eda1e19ef8f",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1216,8 +1244,8 @@
 					"name": "pantldr"
 				}
 			],
-			"mcpDigest": "377f99bdb60f79cda519680af348b3f64a833f7d1b71105bc59b945c73c68158",
-			"sha256": "6981d5dbcb3646181e50daf5cac7948256b6f32a8efd75746736e3145b46acae",
+			"mcpDigest": "3626cea656f253cb70f1c639dc921af16b7269d3d6f6194b21bd866f75578408",
+			"sha256": "fbb7222378681c9f416d8ce04095b48e5ee8cd34bac047ed191ae1d047423492",
 			"install": "pancode hub install plugin:pantldr"
 		},
 		{
@@ -1309,7 +1337,7 @@
 			"kind": "plugin",
 			"name": "pancite",
 			"publisher": "panmorphic",
-			"version": "0.5.0",
+			"version": "0.5.1",
 			"description": "PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches.",
 			"domain": "papers-and-writing",
 			"lineage": {
@@ -1319,7 +1347,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/pancite",
-				"commit": "d5178dd9dd585bea3fa7609d980e5d84c8f7b1ea",
+				"commit": "1a86a3149ba17d403b8174b93a02b2d3c338d10f",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1328,8 +1356,8 @@
 					"name": "pancite"
 				}
 			],
-			"mcpDigest": "affae6e86ff7f5fb938ff172c83e00581debebc7d6fb475a25587e47d67dc9e2",
-			"sha256": "a008377087601fb22dfa9f2cfdb00b324d0786c4fbc40cf945df68a313a35069",
+			"mcpDigest": "7ba56f3c9921c235f3c8f950213aba2b6b33402a4f6c159c87d495f1e91ef238",
+			"sha256": "4608b828f1fdb879f3729153bbe44646a23f18c8845090eeba91cc7a35d3f0fc",
 			"install": "pancode hub install plugin:pancite"
 		},
 		{
@@ -1337,7 +1365,7 @@
 			"kind": "plugin",
 			"name": "panwrite",
 			"publisher": "panmorphic",
-			"version": "1.4.0",
+			"version": "1.4.2",
 			"description": "Portable, evidence-grounded academic research and writing workflows.",
 			"domain": "papers-and-writing",
 			"lineage": {
@@ -1347,7 +1375,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panwrite",
-				"commit": "503a5d79ac901c622880ca9df0e5770cdcbb5d22",
+				"commit": "b4cd76d2484e247b2d4c4c475e9c7aa26f241a34",
 				"path": "pancode/plugin"
 			},
 			"paired": "extension:panwrite",
@@ -1585,8 +1613,8 @@
 					"name": "panwrite-write-section"
 				}
 			],
-			"mcpDigest": "ffd3388a51af0c2f1936177f29eb3e51e094be2950420fece32a2e6181c68e7a",
-			"sha256": "508a5ef195ca3c52baa2b39246bd1c571994cae06b4dfd243ff1599d69555457",
+			"mcpDigest": "9c7dbab5244eb191f04e5e87914b08e542a81605889ba906ab4a99bc619393ae",
+			"sha256": "2672d461ea6a33d02b60ecd1d831227a0798eb288c25f3624bbdd25eed11d647",
 			"install": "pancode hub install plugin:panwrite"
 		},
 		{
@@ -1594,7 +1622,7 @@
 			"kind": "extension",
 			"name": "panwrite",
 			"publisher": "panmorphic",
-			"version": "1.4.0",
+			"version": "1.4.2",
 			"description": "The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.",
 			"domain": "papers-and-writing",
 			"lineage": {
@@ -1604,7 +1632,7 @@
 			"licence": "Apache-2.0",
 			"source": {
 				"repository": "https://github.com/panmorphic/panwrite",
-				"commit": "503a5d79ac901c622880ca9df0e5770cdcbb5d22",
+				"commit": "b4cd76d2484e247b2d4c4c475e9c7aa26f241a34",
 				"path": "pancode/extension"
 			},
 			"paired": "plugin:panwrite",
@@ -1615,7 +1643,7 @@
 				}
 			],
 			"envelopeDigest": "5d06c768d38243c5c8405a9150cc431ec023a5862f573dc1ebdb1164452fced2",
-			"sha256": "c370ea903a5b05d066cd7fbc941ac3f362fb616d4b3f61b4712171b48ff7e7be",
+			"sha256": "6c32ee56c330899428ff12b31ef9ecb1b4993bce183feb7859c5d895e77819d4",
 			"install": "pancode hub install extension:panwrite"
 		},
 		{
@@ -1648,8 +1676,8 @@
 			"kind": "plugin",
 			"name": "zulipchat",
 			"publisher": "panmorphic",
-			"version": "0.8.3",
-			"description": "Zulip messaging and search, and hand-off to Zulip agent bots.",
+			"version": "0.9.0",
+			"description": "Read, search and send Zulip messages, and catch up on what is unread.",
 			"domain": "communications",
 			"lineage": {
 				"kind": "native"
@@ -1658,7 +1686,7 @@
 			"licence": "MIT",
 			"source": {
 				"repository": "https://github.com/panmorphic/zulipchat-mcp",
-				"commit": "3e1169ea7e4b318af10d470118513cbfdddea3df",
+				"commit": "b7ebf784592e487a0969a0e9db17ceea3c9f98e7",
 				"path": "pancode"
 			},
 			"provides": [
@@ -1671,8 +1699,8 @@
 					"name": "zulipchat"
 				}
 			],
-			"mcpDigest": "6c5fe523eacac6f7f2637b88017a2a16904d0a2586064d1d1578efe2559ebe8c",
-			"sha256": "63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae",
+			"mcpDigest": "d6cd5d4fef591ba5395adb620b3fd436cf0590738818b6447c5ce951c3e70e8d",
+			"sha256": "5880287f35a1935687e510261a35090de0703b983ea8810e1512682b6d7ca77a",
 			"install": "pancode hub install plugin:zulipchat"
 		}
 	]

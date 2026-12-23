@@ -595,15 +595,15 @@ entries:
     category: documents-and-knowledge
     lineage:
       kind: native
-    version: 1.4.0
+    version: 1.4.1
     source:
       repo: https://github.com/panmorphic/keepindex
-      commit: 6d3ccdfc6ccc8ae31f21a563148ce4226fa57082
+      commit: 8a642433a25d4d50dcea1b90fe025006b5b99503
       subdir: pancode
-    sha256: 105883566d8ffc8f4403acede397ed5816dc10cc506a59feac7d38c0d99ebbc6
+    sha256: b9980e22c4ef0b910ba2754d583f8e74a2bb5e245754683193a493e1cb2ddb4b
     license: Apache-2.0
     tier: verified
-    mcpDigest: a14221a16be2ad1219fd2503e7f1521227074b7f08c673a8b8ee2a4e4781e707
+    mcpDigest: 186f2a219087e235c04b3cba9479298c7def61e3835458d0117c93090f0c6b48
     provides:
       - kind: mcp
         name: keepindex
@@ -729,18 +729,38 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 0.5.0
+    version: 0.5.1
     source:
       repo: https://github.com/panmorphic/pancite
-      commit: d5178dd9dd585bea3fa7609d980e5d84c8f7b1ea
+      commit: 1a86a3149ba17d403b8174b93a02b2d3c338d10f
       subdir: pancode
-    sha256: a008377087601fb22dfa9f2cfdb00b324d0786c4fbc40cf945df68a313a35069
+    sha256: 4608b828f1fdb879f3729153bbe44646a23f18c8845090eeba91cc7a35d3f0fc
     license: Apache-2.0
     tier: verified
-    mcpDigest: affae6e86ff7f5fb938ff172c83e00581debebc7d6fb475a25587e47d67dc9e2
+    mcpDigest: 7ba56f3c9921c235f3c8f950213aba2b6b33402a4f6c159c87d495f1e91ef238
     provides:
       - kind: mcp
         name: pancite
+  - kind: plugin
+    publisher: panmorphic
+    name: panclip
+    description: "A clipboard MCP server for you and your coding agent: save, tag
+      and find snippets across sessions."
+    category: developer-tools
+    lineage:
+      kind: native
+    version: 2.0.2
+    source:
+      repo: https://github.com/panmorphic/panclip
+      commit: f4f47c840a500c6af4b4c5297205dfcd17a7760b
+      subdir: pancode
+    sha256: bf89266e6c4f5333418a77a361f33db8e5b678b3089f3a9c9f83f622530a9c0d
+    license: Apache-2.0
+    tier: verified
+    mcpDigest: 80ed6b2ae1789bee7b60a87556a5e69e3bcda03f32b6306d8522f0d5515f34ce
+    provides:
+      - kind: mcp
+        name: panclip
   - kind: skill
     publisher: pancode
     name: pancode-dev
@@ -788,19 +808,20 @@ entries:
   - kind: plugin
     publisher: panmorphic
     name: pantldr
-    description: Point it at anything. Get back what it means, in the shape you asked for.
+    description: PanTLDR turns a file, folder, archive or documentation URL into a
+      short brief whose claims link back to their evidence.
     category: documents-and-knowledge
     lineage:
       kind: native
-    version: 0.4.0
+    version: 0.5.0
     source:
       repo: https://github.com/panmorphic/pantldr
-      commit: 4aea86d27e292a3306873f4638d76753d3f13bc0
+      commit: 23461fbf605511920863e46730421eda1e19ef8f
       subdir: pancode
-    sha256: 6981d5dbcb3646181e50daf5cac7948256b6f32a8efd75746736e3145b46acae
+    sha256: fbb7222378681c9f416d8ce04095b48e5ee8cd34bac047ed191ae1d047423492
     license: Apache-2.0
     tier: verified
-    mcpDigest: 377f99bdb60f79cda519680af348b3f64a833f7d1b71105bc59b945c73c68158
+    mcpDigest: 3626cea656f253cb70f1c639dc921af16b7269d3d6f6194b21bd866f75578408
     provides:
       - kind: mcp
         name: pantldr
@@ -842,15 +863,15 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.4.0
+    version: 1.4.2
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
+      commit: b4cd76d2484e247b2d4c4c475e9c7aa26f241a34
       subdir: pancode/plugin
-    sha256: 508a5ef195ca3c52baa2b39246bd1c571994cae06b4dfd243ff1599d69555457
+    sha256: 2672d461ea6a33d02b60ecd1d831227a0798eb288c25f3624bbdd25eed11d647
     license: Apache-2.0
     tier: verified
-    mcpDigest: ffd3388a51af0c2f1936177f29eb3e51e094be2950420fece32a2e6181c68e7a
+    mcpDigest: 9c7dbab5244eb191f04e5e87914b08e542a81605889ba906ab4a99bc619393ae
     provides:
       - kind: agent
         name: panwrite-argument-verifier
@@ -1121,12 +1142,12 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.4.0
+    version: 1.4.2
     source:
       repo: https://github.com/panmorphic/panwrite
-      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
+      commit: b4cd76d2484e247b2d4c4c475e9c7aa26f241a34
       subdir: pancode/extension
-    sha256: c370ea903a5b05d066cd7fbc941ac3f362fb616d4b3f61b4712171b48ff7e7be
+    sha256: 6c32ee56c330899428ff12b31ef9ecb1b4993bce183feb7859c5d895e77819d4
     license: Apache-2.0
     tier: verified
     envelopeDigest: 5d06c768d38243c5c8405a9150cc431ec023a5862f573dc1ebdb1164452fced2
@@ -1611,19 +1632,19 @@ entries:
   - kind: plugin
     publisher: panmorphic
     name: zulipchat
-    description: Zulip messaging and search, and hand-off to Zulip agent bots.
+    description: Read, search and send Zulip messages, and catch up on what is unread.
     category: communications
     lineage:
       kind: native
-    version: 0.8.3
+    version: 0.9.0
     source:
       repo: https://github.com/panmorphic/zulipchat-mcp
-      commit: 3e1169ea7e4b318af10d470118513cbfdddea3df
+      commit: b7ebf784592e487a0969a0e9db17ceea3c9f98e7
       subdir: pancode
-    sha256: 63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae
+    sha256: 5880287f35a1935687e510261a35090de0703b983ea8810e1512682b6d7ca77a
     license: MIT
     tier: verified
-    mcpDigest: 6c5fe523eacac6f7f2637b88017a2a16904d0a2586064d1d1578efe2559ebe8c
+    mcpDigest: d6cd5d4fef591ba5395adb620b3fd436cf0590738818b6447c5ce951c3e70e8d
     provides:
       - kind: mcp
         name: zulipchat
