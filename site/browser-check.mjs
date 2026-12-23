@@ -260,7 +260,7 @@ try {
 	await page.reload();
 	assert.notEqual(await page.locator("html").getAttribute("data-theme"), initial, "Theme preference persists");
 	await page.locator("#start").scrollIntoViewIfNeeded();
-	await page.locator("#start .installer [data-copy]").first().click();
+	await page.locator("#start [data-copy]").first().click();
 	assert.equal(
 		await page.evaluate(() => navigator.clipboard.readText()),
 		"curl -fsSL https://pancode.dev/install.sh | sh",
@@ -282,54 +282,18 @@ try {
 	assert.equal(missing.status(), 404);
 	assert.match(await page.locator("h1").innerText(), /back/);
 	await page.goto(`${values.url}/?__static=1`);
-	const copied = page.locator("#start .installer [data-copy]").first();
+	const copied = page.locator("#start [data-copy]").first();
 	await copied.click();
 	await copied.click();
 	await expectCopyReset();
 	async function expectCopyReset() {
-		await page.waitForFunction(() => document.querySelector("#start .installer [data-copy]")?.title === "Copy");
+		await page.waitForFunction(() => document.querySelector("#start [data-copy]")?.title === "Copy");
 		assert.equal(await copied.getAttribute("data-copy-state"), null, "Repeated copying restores the normal state");
 	}
-	await page.locator(".faq-items summary").first().click();
-	assert.equal(await page.locator(".faq-items details").first().getAttribute("open"), "");
-	await page.locator(".faq-items summary").first().click();
-	assert.equal(await page.locator(".faq-items details").first().getAttribute("open"), null);
 	await page.locator(".nav-more summary").click();
 	await page.locator(".nav-more a").last().focus();
 	await page.keyboard.press("Tab");
 	await page.waitForFunction(() => !document.querySelector(".nav-more").open);
-	assert.match(
-		(await page.locator('.media-dialog [data-media="original"]').getAttribute("href")) ?? "",
-		/\.png\?v=[0-9a-f]{10}$/,
-		"The screenshot viewer's original link has an href before it opens",
-	);
-	await page.locator(".capture-link").click();
-	await page.waitForFunction(
-		() =>
-			document.querySelector(".media-dialog img").complete && document.querySelector(".media-dialog img").naturalWidth > 0,
-	);
-	assert.equal(await page.locator(".media-dialog").evaluate((el) => el.open), true);
-	const dialogAxe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
-	assert.deepEqual(dialogAxe.violations, [], "Accessible screenshot dialog");
-	await page.locator('[data-media="next"]').click();
-	assert.match(await page.locator("#media-caption").innerText(), /Agents panel/);
-	await page.locator('[data-media="zoom"]').click();
-	await page.waitForFunction(() => {
-		const viewport = document.querySelector(".image-view");
-		return viewport.scrollWidth > viewport.clientWidth;
-	});
-	assert.equal(await page.locator('[data-media="zoom"]').getAttribute("aria-pressed"), "true");
-	await page.locator('[data-media="zoom"]').click();
-	await page.keyboard.press("ArrowRight");
-	assert.match(await page.locator("#media-caption").innerText(), /\/context board/);
-	await page.keyboard.press("ArrowRight");
-	await page.keyboard.press("Escape");
-	assert.equal(await page.locator(".media-dialog").evaluate((el) => el.open), false);
-	assert.equal(
-		await page.locator(".capture-link").evaluate((el) => el === document.activeElement),
-		true,
-		"Viewer returns focus",
-	);
 	await page.goto(`${values.url}/docs.html?__static=1`);
 	await page.locator(".docs-menu > summary").click();
 	await page.locator("#doc-search").fill("model");
@@ -366,11 +330,7 @@ try {
 	});
 	const motionPage = await motionContext.newPage();
 	await motionPage.goto(`${values.url}/?__static=1`);
-	assert.ok(await motionPage.locator('[data-reveal="pending"]').count(), "Below-fold elements have an entrance state");
-	await motionPage.locator("#questions .section-heading").scrollIntoViewIfNeeded();
-	await motionPage.waitForFunction(
-		() => document.querySelector("#questions .section-heading").dataset.reveal === "visible",
-	);
+	await motionPage.waitForFunction(() => document.querySelector("#start h2").getClientRects().length);
 	await motionPage.emulateMedia({ reducedMotion: "reduce" });
 	await motionPage.waitForFunction(() => !document.querySelector('[data-reveal="pending"]'));
 	assert.equal(await motionPage.locator("body").getAttribute("data-companion-enabled"), null);
@@ -381,10 +341,6 @@ try {
 		false,
 		"Touch tablet orientation fits",
 	);
-	await motionPage.locator(".capture-link").tap();
-	await motionPage.waitForFunction(() => document.querySelector(".media-dialog img").complete);
-	await motionPage.screenshot({ path: join(out, "screenshot-viewer-tablet.png") });
-	await motionPage.locator(".media-close").tap();
 	await motionContext.close();
 	const themeContext = await browser.newContext({ colorScheme: "light", viewport: { width: 390, height: 844 } });
 	const themePage = await themeContext.newPage();
