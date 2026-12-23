@@ -5,9 +5,8 @@
 // the mark with it, research-covers.js sets the covers. The outlines are the numbers of assets/brand/pancode-mark.svg.
 import { clamp, FACETS, mix } from "./docs-scene.js";
 
-const TAU = Math.PI * 2;
 export const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
-export const norm = (a) => a.map((x) => x / (Math.hypot(...a) || 1));
+const norm = (a) => a.map((x) => x / (Math.hypot(...a) || 1));
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
 	dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
@@ -168,7 +167,8 @@ const SH = {
 		a+=(c*.6+.4)*smoothstep(.42,.12,edge)*(.18+.5*sh*max(dot(n,L),0.)); a*=1.-deep; a+=c*hot*.14; o=vec4(mix(a,c,flat1),1.); }`,
 	],
 };
-const mul = (a, b) => {
+// One placement inside another.
+export const chain = (a, b) => {
 	const o = new Float32Array(16);
 	for (let c = 0; c < 4; c++)
 		for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
@@ -182,8 +182,7 @@ export const place = ([x, y, z], yaw = 0, pitch = 0, roll = 0, s = 1) => {
 		Z = [sy * cp, -sp, cy * cp];
 	return new Float32Array([...X.map((v) => v * s), 0, ...Y.map((v) => v * s), 0, ...Z.map((v) => v * s), 0, x, y, z, 1]);
 };
-export const inside = (m, [x, y, z]) => [0, 1, 2].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]);
-export const chain = mul;
+const inside = (m, [x, y, z]) => [0, 1, 2].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]);
 
 const EYE = 150;
 export function createEnamel(canvas, { alpha = true, keep = false, map: MAP = 1024 } = {}) {
@@ -426,7 +425,7 @@ export const outline = (part, m, pixel) =>
 	OUTLINES[part].map((poly) =>
 		poly.map(([x, y]) => pixel(inside(m, [x - PARTS[part].at[0], PARTS[part].at[1] - y, 0]))),
 	);
-export { clamp, mix, TAU };
+export { clamp, mix };
 
 // The mark coming apart: where each part goes, how it turns, and its engraving (centre, lines per unit, scale).
 const POSE = {

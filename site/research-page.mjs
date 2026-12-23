@@ -11,7 +11,7 @@ const PATHS = {
 	protection:
 		"M6.04 10.72A14 14 0 0 1 9.66 6.76L17.45 22.5H46.55L54.34 6.76A14 14 0 0 1 57.96 10.72L33.55 60H30.45ZM19.93 27.5L32 51.87L44.07 27.5Z",
 };
-export const topics = [
+const topics = [
 	{ id: "drivers", name: "Drivers", line: "Model routes and the prompt cache" },
 	{ id: "memory", name: "Memory", line: "What Panos keeps, recalls and summarizes" },
 	{ id: "scheduling", name: "Scheduling", line: "Reviewers, local workers and competing patches" },
@@ -19,7 +19,7 @@ export const topics = [
 	{ id: "accounting", name: "Accounting", line: "Checks, completion and run records" },
 ];
 const svg = (attrs, inner) => `<svg ${attrs} viewBox="4 4 56 56" aria-hidden="true" focusable="false">${inner}</svg>`;
-export const glyph = (id) =>
+const glyph = (id) =>
 	svg(
 		`class="part part-${id}"`,
 		Object.entries(PATHS)
