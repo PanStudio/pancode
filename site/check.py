@@ -349,6 +349,15 @@ for path, page in pages.items():
             errors.append(f'{path}: missing internal target {ref}')
         elif url.fragment and target in pages and unquote(url.fragment) not in pages[target].ids:
             errors.append(f'{path}: missing anchor {ref}')
+# The city page's scripts build the names of their pictures and recordings, and its stylesheet names the stills.
+city_script = (root / 'js/city.js').read_text()
+films = json.loads(re.search(r'FILMS = (\[.*?\])', (root / 'js/city-page.js').read_text())[1])
+city_files = {f'{name}.webp' for name in ['light', *films, *re.findall(r', [TRF], "([a-z-]+)"', city_script)]}
+city_files |= {f'{film}{tall}.{kind}' for film in films for tall in ('', '-t') for kind in ('webm', 'mp4')}
+city_files |= set(re.findall(r'url\(/assets/city/([^)?]+)', (root / 'css/city.css').read_text()))
+for name in sorted(city_files):
+    if not (root / 'assets/city' / name).is_file():
+        errors.append(f'/: the city page names a missing file assets/city/{name}')
 webmanifest = json.loads((root / 'site.webmanifest').read_text())
 for icon in webmanifest.get('icons', []):
     if not (root / icon['src'].lstrip('/')).is_file():
