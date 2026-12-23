@@ -224,7 +224,7 @@ if (process.argv.includes("--check")) {
 				.digest("hex") !== hash
 		)
 			throw new Error(`GUI mark projection drifted: ${name}`);
-	for (const name of fontFiles(design))
+	for (const name of fontFiles(design.type))
 		if (
 			!(await readFile(file(`../client/public/fonts/${name}`))).equals(
 				await readFile(file(`../../../site/assets/fonts/${name}`)),
