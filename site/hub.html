@@ -1,32 +1,46 @@
 <!doctype html>
 <html lang="en"><head><!-- site-head --><link rel="stylesheet" href="/css/hub.css"></head><body>
 <a class="skip" href="#content">Skip to content</a><!-- site-header -->
-<main id="content" class="page hub">
-  <header class="page-intro">
-    <h1>Give Panos new skills with one command</h1>
-    <p class="lede">PanHub is PanCode’s catalog: <!-- hub-count --> packages with skills, agents, MCP servers and extensions. Run the command beside the one you want, or type <code>/hub</code> in a session and install it there. PanCode checks the <span class="nobr">SHA-256</span> of every package before it installs. <a href="#safe">Why it is safe to install</a></p>
-  </header>
-  <div class="hub-catalog" id="catalog">
-    <div class="hub-rail">
-      <div data-hub-filter>
-        <label class="sr-only" for="hub-query">Search packages</label>
-        <input id="hub-query" type="search" placeholder="Search packages" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <p class="hub-status"><span role="status" data-hub-count><!-- hub-count --> of <!-- hub-count --> packages</span> <button type="button" data-hub-clear hidden>Clear</button></p>
-      </div>
-      <details class="hub-more" data-hub-more>
-        <summary>Areas and filters</summary>
-        <nav aria-label="Areas"><ul class="hub-areas"><!-- hub-areas --></ul></nav>
-        <div class="hub-facets" data-hub-facets>
-          <div class="hub-facet" role="group" aria-labelledby="hub-scope"><span id="hub-scope">Install for</span><button type="button" data-hub-scope="" aria-pressed="true">You</button><button type="button" data-hub-scope=" --project" aria-pressed="false">This project</button></div>
-          <!-- hub-facets -->
-        </div>
-      </details>
+<main id="content" class="hub">
+  <canvas id="hub-view" aria-hidden="true"></canvas>
+  <p class="hub-tag" aria-hidden="true" hidden><b></b> <span></span></p>
+  <section class="hub-front">
+    <div class="hub-say">
+      <h1>Give Panos new skills with one command</h1>
+      <p class="lede">PanHub is PanCode’s catalog: <!-- hub-count --> packages with skills, agents, MCP servers and extensions. Run the command beside the one you want, or type <code>/hub</code> in a session and install it there. PanCode checks the <span class="nobr">SHA-256</span> of every package before it installs. <a href="#safe">Why it is safe to install</a></p>
     </div>
-    <div class="hub-list">
+    <div class="hub-stage" aria-hidden="true"><!-- hub-mark --></div>
+  </section>
+  <div class="hub-shop">
+    <div class="hub-bar" data-hub-filter>
+      <label class="sr-only" for="hub-query">Search packages</label>
+      <input id="hub-query" type="search" placeholder="Search packages" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <p class="hub-status"><a href="#catalog" role="status" data-hub-count><!-- hub-count --> of <!-- hub-count --> packages</a> <button type="button" data-hub-clear hidden>Clear</button></p>
+    </div>
+    <div class="hub-store" data-hub-store>
+      <section class="hub-areas" aria-labelledby="areas">
+        <h2 id="areas">Six areas of work</h2>
+        <ul class="hub-tiles"><!-- hub-areas --></ul>
+      </section>
+      <section class="hub-first" aria-labelledby="first">
+        <div class="hub-head"><h2 id="first">Good to have in the first week</h2><p>All four ship with PanCode, work in any repository and start nothing you have not asked for.</p></div>
+        <ul class="hub-bigs"><!-- hub-first --></ul>
+      </section>
+      <section class="hub-jobs" aria-labelledby="jobs">
+        <div class="hub-head"><h2 id="jobs">Packages that work in turn</h2><p>Each one hands over to the next. Install the ones you want.</p></div>
+        <ul class="hub-joblist"><!-- hub-jobs --></ul>
+      </section>
+    </div>
+    <section class="hub-catalog" id="catalog" aria-labelledby="all">
+      <h2 id="all">All packages</h2>
+      <div class="hub-facets" data-hub-facets>
+        <!-- hub-facets -->
+        <div class="hub-facet" role="group" aria-labelledby="hub-scope"><span id="hub-scope">Install for</span><button type="button" class="hub-chip" data-hub-scope="" aria-pressed="true">You</button><button type="button" class="hub-chip" data-hub-scope=" --project" aria-pressed="false">This project</button></div>
+      </div>
       <!-- hub-groups -->
       <p class="hub-none" data-hub-none hidden>Panos can write the skill with you. Type <code>/skill skill-authoring</code> in a session and describe the job.</p>
       <p class="caption"><!-- hub-source --></p>
-    </div>
+    </section>
   </div>
   <section class="section hub-part" aria-labelledby="safe">
     <h2 id="safe">Why it is safe to install</h2>
@@ -73,5 +87,5 @@ pancode hub install skill:my-skill</code></pre>
     </div>
   </section>
 </main>
-<!-- site-footer --><script src="/js/site.js" defer></script><script src="/js/hub.js" defer></script>
+<!-- site-footer --><script src="/js/site.js" defer></script><script type="module" src="/js/hub.js"></script>
 </body></html>

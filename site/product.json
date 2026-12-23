@@ -12,7 +12,69 @@
 	},
 	"hub": {
 		"title": "PanHub: skills, agents, plugins and extensions for PanCode",
-		"description": "Search skills, agents, MCP servers and extensions for PanCode. Read what each package contains and may run, then install it with one command."
+		"description": "Search skills, agents, MCP servers and extensions for PanCode. Read what each package contains and may run, then install it with one command.",
+		"areas": {
+			"developer-tools": "Write the test first, review a change, resolve a merge conflict, debug a web page, ship a commit.",
+			"planning-and-teamwork": "Question a plan, write a PRD or a tech spec, map a codebase, hand a session over.",
+			"science-and-data": "Query tables with DuckDB and Excel, read HDF5 and NetCDF, look up proteins and compounds.",
+			"documents-and-knowledge": "Research a decision, write the report, search your own notes and files.",
+			"papers-and-writing": "Search arXiv, check references, export BibTeX, write the paper.",
+			"communications": "Talk to a session from your phone. Read and send Zulip messages."
+		},
+		"first": [
+			{
+				"ref": "skill:tdd",
+				"title": "Build a fix test-first",
+				"text": "Panos agrees with you where to test, writes one failing test, makes it pass and goes on to the next. It finds your test runner in the project."
+			},
+			{
+				"ref": "skill:code-review",
+				"title": "Review a branch before you merge it",
+				"text": "Panos reads the change against its issue and your project’s written rules. Every finding names a file and a line, and nothing is edited."
+			},
+			{
+				"ref": "skill:map-codebase",
+				"title": "See how a repository fits together",
+				"text": "Panos writes one HTML file with the areas of the code, their symbols and what imports what, and opens each claim to its source."
+			},
+			{
+				"ref": "plugin:data-analytics",
+				"title": "Turn a spreadsheet into charts",
+				"text": "Panos gets nine skills, four analytics agents and local DuckDB and Excel servers for charts, Streamlit dashboards and models."
+			}
+		],
+		"jobs": [
+			{
+				"title": "From a bug to a merged branch",
+				"text": "File what you noticed, fix it, have the change reviewed, open the pull request and clean up after the merge.",
+				"refs": ["skill:file-ticket", "skill:fix-issue", "skill:code-review", "skill:ship", "skill:branch-closeout"]
+			},
+			{
+				"title": "From an idea to a sprint",
+				"text": "Settle the requirements, choose the approach, write the contract and slice it into runs one agent can finish.",
+				"refs": ["skill:prd", "skill:architecture", "skill:tech-spec", "skill:sprint-plan"]
+			},
+			{
+				"title": "Several branches at once",
+				"text": "Set up the worktrees, brief the agents, land their work and resolve what conflicts.",
+				"refs": ["skill:worktree-create", "skill:team-lead", "skill:resolve-merge-conflicts", "skill:branch-closeout"]
+			},
+			{
+				"title": "Stop today and go on tomorrow",
+				"text": "Write down where the session stands, then start the next one from that file.",
+				"refs": ["skill:context-handoff", "skill:context-prime"]
+			},
+			{
+				"title": "A paper with checked references",
+				"text": "Find the papers, verify the citations and write with an outline, a draft and a review.",
+				"refs": ["skill:arxiv-literature", "plugin:pancite", "plugin:literature", "plugin:panwrite", "extension:panwrite"]
+			},
+			{
+				"title": "Data on a cluster",
+				"text": "Find the dataset, load the modules, check parallel I/O and analyse the result.",
+				"refs": ["plugin:science-data", "plugin:hpc", "plugin:data-analytics"]
+			}
+		]
 	},
 	"pages": {
 		"/": {

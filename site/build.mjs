@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { cardFile, headlines } from "./cards/catalog.mjs";
 import { docsHome } from "./docs-home.mjs";
+import { FACETS } from "./js/docs-scene.js";
+import { cells, emblem, inset, OUTLINES, room } from "./js/hub-mark.js";
 import { checkPolicy } from "./policy.mjs";
 import { fontFiles, siteType } from "./tokens.mjs";
 import * as markedModule from "./vendor/marked.min.js";
@@ -973,6 +975,9 @@ for (const name of [
 	"docs.js",
 	"redirect.js",
 	"hub.js",
+	"hub-mark.js",
+	"hub-scene.js",
+	"hub-stage.js",
 	"docs-home.js",
 	"docs-scene.js",
 	"city-live.js",
@@ -1300,7 +1305,19 @@ const hubFacts = async (row) => {
 		if (row.paired) facts.push(`Works with \`${row.paired}\`, which you install separately.`);
 		facts.push(`Its permissions are pinned as \`${row.envelopeDigest.slice(0, 12)}\`.`);
 	}
-	return { plain: !facts.length, text: `${holds}${facts.join(" ") || "Instructions only."}` };
+	const plain = "Instructions only.";
+	return {
+		text: `${holds}${facts.join(" ") || plain}`,
+		may: facts.length ? facts.join(" ") : `${plain} Installing it runs nothing.`,
+		short:
+			row.kind === "extension"
+				? `Runs its own code. Permissions pinned as \`${row.envelopeDigest.slice(0, 12)}\`.`
+				: facts.length
+					? [holds.replace(/\. $/, "."), servers.length || presets?.length ? facts[0] : scripts.length ? facts.at(0) : ""]
+							.filter(Boolean)
+							.join(" ")
+					: holds || plain,
+	};
 };
 const hubFactsByRef = new Map(await Promise.all(hubCatalog.rows.map(async (row) => [row.ref, await hubFacts(row)])));
 const hubCode = (text) => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
@@ -1321,48 +1338,99 @@ const hubOrigin = ({ lineage }) =>
 			`${escapeHtml(lineage.contribution)}${lineage.upstreams?.length ? ` Credits ${hubJoin(lineage.upstreams.map(hubLink))}.` : ""}`,
 		community: () => `${escapeHtml(lineage.publisher)}, ${hubLink(lineage.source)}`,
 	})[lineage.kind]?.() ?? "Written by PanStudio.";
-const hubRow = (row, companion) => {
-	const { plain, text } = hubFactsByRef.get(row.ref);
-	// A description ends with the jobs it leaves to other packages; those sentences move to the details.
-	const [about, limits] = row.description.split(/(?<=\.) (?=Not )(.*)/s);
-	const meta = [
-		...(limits
-			? [
-					[
-						"Not for",
-						escapeHtml(limits).replace(/\buse ([a-z][a-z0-9-]+)/g, (all, name) =>
-							hubRefs.has(`skill:${name}`) ? `use <a href="#skill-${name}">${name}</a>` : all,
-						),
-					],
-				]
-			: []),
-		...(row.kind === "plugin"
-			? hubProvideKinds.map(([kind, , many]) => [
-					`${many[0].toUpperCase()}${many.slice(1)}`,
-					hubNames(row, kind)
-						.map((name) => `<code>${escapeHtml(name)}</code>`)
-						.join(", "),
-				])
-			: []),
-		["Requires", (row.requires ?? []).map(hubRefLink).join(", ")],
-		["Works with", row.paired ? hubRefLink(row.paired) : ""],
-		[hubLineageLabels.get(row.lineage.kind), hubOrigin(row)],
-		["Publisher and tier", `${escapeHtml(row.publisher)}, <a href="#tiers">${escapeHtml(row.tier)}</a>`],
-		["Licence", escapeHtml(row.licence ?? "")],
-		["Source", hubSource(row)],
-		["SHA-256", `<code>${escapeHtml(row.sha256)}</code>`],
-		["Permissions", row.envelopeDigest ? `<code>${escapeHtml(row.envelopeDigest)}</code>` : ""],
-		["MCP servers pinned as", row.mcpDigest ? `<code>${escapeHtml(row.mcpDigest)}</code>` : ""],
-	]
-		.filter(([, value]) => value)
-		.map(
-			([label, value]) =>
-				`<div${label === "Not for" ? " data-hub-limits" : ""}><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`,
-		)
-		.join("");
-	const tag = companion === undefined ? "li" : "div";
+const hubId = (ref) => ref.replace(":", "-");
+const hubByRef = new Map(hubCatalog.rows.map((row) => [row.ref, row]));
+const hubPick = (ref) => {
+	const row = hubByRef.get(ref);
+	if (!row) throw new Error(`product.json hub names a package the catalog does not hold: ${ref}`);
+	return row;
+};
+// The faces. A card holds the drawing, every other place points at it.
+const hubPath = (poly) => `M${poly.map((point) => point.map((n) => +n.toFixed(1)).join(" ")).join("L")}Z`;
+const hubSide = (poly) => {
+	const xs = poly.map((point) => point[0]);
+	const middle = (Math.min(...xs) + Math.max(...xs)) / 2;
+	return middle < 31 ? "l" : middle > 33 ? "r" : "m";
+};
+const hubFaces = new Map(
+	hubCatalog.rows.map((row) => [
+		row.ref,
+		emblem(row.kind, row.name)
+			.map(({ poly, tone }) => `<path class="t${tone} ${hubSide(poly)}" d="${hubPath(poly)}"/>`)
+			.join(""),
+	]),
+);
+if (new Set(hubFaces.values()).size !== hubFaces.size) throw new Error("Two PanHub packages drew the same emblem.");
+const hubFace = (row) =>
+	`<svg class="hub-face area-${row.domain}" viewBox="0 0 64 64" aria-hidden="true"><use href="#face-${hubId(row.ref)}"/></svg>`;
+const hubCommand = (command, spoken) =>
+	`<div class="command-line"><code>${escapeHtml(command)}</code><button type="button" class="copy" hidden data-copy="${escapeHtml(command)}" aria-label="Copy the ${escapeHtml(spoken)}">Copy</button></div>`;
+// A description ends with the jobs it leaves to other packages; those sentences are for the product view.
+const hubSay = (row) => row.description.split(/(?<=\.) (?=Not )(.*)/s);
+const hubMaker = (row) =>
+	row.publisher === "pancode" ? "PanStudio" : row.publisher === "panstudio" ? "PanStudio" : row.publisher;
+const hubMeta = (row) => {
+	const limits = hubSay(row)[1];
+	const list = (kind) => hubNames(row, kind).map((name) => `<li><code>${escapeHtml(name)}</code></li>`);
+	const terms = (rows) =>
+		rows
+			.filter(([, value]) => value)
+			.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`)
+			.join("");
+	const inside =
+		row.kind === "plugin"
+			? hubProvideKinds
+					.map(([kind, one, many]) => [list(kind), one, many])
+					.filter(([items]) => items.length)
+					.map(
+						([items, one, many]) =>
+							`<div><h4>${items.length} ${items.length === 1 ? one : many}</h4><ul class="hub-names">${items.join("")}</ul></div>`,
+					)
+					.join("")
+			: "";
+	return {
+		inside,
+		facts: terms([
+			["May run", hubCode(hubFactsByRef.get(row.ref).may)],
+			["Needs", (row.requires ?? []).map(hubRefLink).join(", ")],
+			["Works with", row.paired ? hubRefLink(row.paired) : ""],
+			[
+				"Not for",
+				limits
+					? escapeHtml(limits.replace(/^Not for /, "").replace(/^./, (c) => c.toUpperCase())).replace(
+							/\buse ([a-z][a-z0-9-]+)/g,
+							(all, name) => (hubRefs.has(`skill:${name}`) ? `use <a href="#skill-${name}">${name}</a>` : all),
+						)
+					: "",
+			],
+		]),
+		origin: terms([
+			["Publisher", `${escapeHtml(row.publisher)}, <a href="#tiers">${escapeHtml(row.tier)}</a>`],
+			[hubLineageLabels.get(row.lineage.kind), hubOrigin(row)],
+			["Licence", escapeHtml(row.licence ?? "")],
+			["Source", hubSource(row)],
+			["SHA-256", `<code>${escapeHtml(row.sha256)}</code>`],
+			["Permissions", row.envelopeDigest ? `<code>${escapeHtml(row.envelopeDigest)}</code>` : ""],
+			["MCP servers pinned as", row.mcpDigest ? `<code>${escapeHtml(row.mcpDigest)}</code>` : ""],
+		]),
+	};
+};
+const hubUse = (row) =>
+	({
+		skill: `Describe the job and Panos loads it, or name it: <code>/skill ${escapeHtml(row.name)}</code> and the job.`,
+		plugin: "Start a new session, or type <code>/reload hub</code> in an open one.",
+		extension: "Start a new session, or type <code>/reload extensions</code> in an open one.",
+	})[row.kind];
+const hubCard = (row, companion) => {
+	const id = hubId(row.ref);
+	const { short } = hubFactsByRef.get(row.ref);
+	const { inside, facts, origin } = hubMeta(row);
+	const about = escapeHtml(hubSay(row)[0]);
 	const holds = ["agent", "mcp"].filter((kind) => hubNames(row, kind).length).join(" ");
-	return `<${tag} class="hub-row" id="${escapeHtml(row.ref.replace(":", "-"))}" data-hub-ref="${escapeHtml(row.ref)}" data-hub-kind="${row.kind}" data-hub-lineage="${row.lineage.kind}" data-hub-holds="${holds}"><details><summary><h3>${escapeHtml(row.name)}</h3> <span class="hub-kind">${companion ? "Optional extension" : hubKinds[row.kind]} ${escapeHtml(row.version)}${plain ? ", instructions only" : ""}</span><span class="hub-text">${escapeHtml(about)}</span>${text === "Instructions only." ? "" : `<span class="hub-facts">${hubCode(text.replace(" Instructions only.", ""))}</span>`}</summary><dl>${meta}</dl></details><div class="command-line"><code>${escapeHtml(row.install)}</code><button type="button" class="copy" hidden data-copy="${escapeHtml(row.install)}" aria-label="Copy the install command for ${escapeHtml(row.ref)}">Copy</button></div></${tag}>`;
+	const area = hubCatalog.domains.find((domain) => domain.id === row.domain).label;
+	const kind = companion ? "Optional extension" : hubKinds[row.kind];
+	return `<article class="hub-card area-${row.domain}" id="${id}" data-hub-ref="${row.ref}" data-hub-kind="${row.kind}" data-hub-lineage="${row.lineage.kind}" data-hub-holds="${holds}"><svg class="hub-face" viewBox="0 0 64 64" aria-hidden="true"><g id="face-${id}">${hubFaces.get(row.ref)}</g></svg><h3><a href="#${id}">${escapeHtml(row.name)}</a></h3><p class="hub-kind">${kind} ${escapeHtml(row.version)}</p><p class="hub-text">${about}</p><p class="hub-facts">${hubCode(short)}</p><p class="hub-maker">${escapeHtml(hubMaker(row))}, ${escapeHtml(row.tier)}</p>${hubCommand(row.install, `install command for ${row.ref}`)}</article>
+<section class="hub-view area-${row.domain}" data-hub-view="${id}" aria-label="${escapeHtml(row.name)}"><div class="hub-view-face">${hubFace(row)}</div><div class="hub-view-text"><p class="hub-kind">${kind} ${escapeHtml(row.version)} in ${escapeHtml(area)}</p><h2>${escapeHtml(row.name)}</h2><p class="hub-view-say">${about}</p><div class="hub-gets"><h3>For you, in every project</h3>${hubCommand(row.install, "command")}<h3>For this project only</h3>${hubCommand(`${row.install} --project`, "command for this project")}<h3>Read the plan first</h3>${hubCommand(`${row.install} --dry-run`, "command that only shows the plan")}</div><p class="hub-use">${hubUse(row)}</p>${inside ? `<h3>What is inside</h3><div class="hub-inside">${inside}</div>` : ""}<dl class="hub-terms">${facts}</dl><h3>Where it comes from</h3><dl class="hub-terms">${origin}</dl></div><a class="hub-close" href="#catalog">Close</a></section>`;
 };
 const hubDomainRows = hubCatalog.domains.map((domain) => [
 	domain,
@@ -1386,19 +1454,65 @@ const hubGroups = hubDomainRows
 			.filter((row) => !pairs.has(row.ref))
 			.map((row) =>
 				pairs.has(row.paired)
-					? `<li class="hub-pair" data-hub-pair>${hubRow(row, false)}${hubRow(byRef.get(row.paired), true)}</li>`
-					: hubRow(row),
+					? `<li class="hub-pair" data-hub-pair>${hubCard(row, false)}${hubCard(byRef.get(row.paired), true)}</li>`
+					: `<li>${hubCard(row)}</li>`,
 			);
-		return `<section class="hub-group" id="domain-${domain.id}" aria-labelledby="hub-domain-${domain.id}" data-hub-group data-hub-domain="${domain.id}"><h2 id="hub-domain-${domain.id}">${escapeHtml(domain.label)}</h2><ul class="hub-rows">${items.join("")}</ul></section>`;
+		return `<section class="hub-group" id="domain-${domain.id}" aria-labelledby="hub-domain-${domain.id}" data-hub-group data-hub-domain="${domain.id}"><h3 class="hub-group-name" id="hub-domain-${domain.id}">${escapeHtml(domain.label)} <span data-hub-group-count>${rows.length}</span></h3><ul class="hub-cards">${items.join("")}</ul></section>`;
 	})
 	.join("\n");
+// The mark cut into one piece per package, as the scene has it, for a browser that does not draw the scene.
+const hubCells = cells(Object.fromEntries(hubDomainRows.map(([domain, rows]) => [domain.id, rows.length])));
+const hubGradients = (name) =>
+	Object.entries(FACETS)
+		.map(
+			([facet, { g, c }]) =>
+				`<linearGradient id="${name}-${facet}" x1="${g[0]}" y1="${g[1]}" x2="${g[2]}" y2="${g[3]}" gradientUnits="userSpaceOnUse"><stop stop-color="${c[0]}"/><stop offset="1" stop-color="${c[1]}"/></linearGradient>`,
+		)
+		.join("");
+const hubPiece = (row, poly, facet) => {
+	const [x, y, r] = room(poly);
+	const size = Math.min(9, r * 1.62) * (64 / 72);
+	return `<path fill="url(#hub-${facet})" d="${hubPath(inset(poly, 0.22)).replace(/(\.\d)\d+/g, "$1")}"/><use class="hub-ink" href="#face-${hubId(row.ref)}" transform="translate(${+(x - size / 2).toFixed(2)} ${+(y - size / 2).toFixed(2)}) scale(${+(size / 64).toFixed(4)})"/>`;
+};
+const hubAreaPieces = hubDomainRows.map(([domain, rows]) => {
+	const { facet, cells: own } = hubCells[domain.id];
+	const xs = own.flat().map((point) => point[0]);
+	const ys = own.flat().map((point) => point[1]);
+	const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+	return {
+		box: box.map((n) => +n.toFixed(2)).join(" "),
+		pieces: rows.map((row, i) => [row, hubPiece(row, own[i], facet)]),
+	};
+});
+const hubMark = `<svg viewBox="4 4 56 56"><defs>${hubGradients("hub")}</defs><g class="hub-whole">${Object.entries(
+	OUTLINES,
+)
+	.map(([facet, poly]) => `<path fill="url(#hub-${facet})" d="${hubPath(poly)}"/>`)
+	.join("")}</g><g class="hub-pieces">${hubAreaPieces
+	.flatMap(({ pieces }) => pieces.map(([row, piece]) => `<a href="#${hubId(row.ref)}" tabindex="-1">${piece}</a>`))
+	.join("")}</g></svg>`;
 const hubSlots = {
 	"hub-count": String(hubCatalog.rows.length),
+	"hub-mark": hubMark,
 	"hub-areas": hubDomainRows
 		.map(
-			([domain, rows]) =>
-				`<li><a href="#domain-${domain.id}">${escapeHtml(domain.label)}</a> <span data-hub-group-count>${rows.length}</span></li>`,
+			([domain, rows], i) =>
+				`<li class="hub-tile area-${domain.id}" data-hub-tile="${domain.id}"><a href="#domain-${domain.id}">${escapeHtml(domain.label)}</a><p>${escapeHtml(product.hub.areas[domain.id])}</p><p class="hub-tile-count">${rows.length} packages</p><div class="hub-tile-stage" aria-hidden="true"><svg viewBox="${hubAreaPieces[i].box}">${hubAreaPieces[i].pieces.map(([, piece]) => piece).join("")}</svg></div></li>`,
 		)
+		.join(""),
+	"hub-first": product.hub.first
+		.map(({ ref, title, text }) => {
+			const row = hubPick(ref);
+			if (row.tier !== "core" || row.kind === "extension")
+				throw new Error(`product.json hub.first: ${ref} does not ship with PanCode or runs its own code.`);
+			return `<li class="hub-big area-${row.domain}"><div class="hub-big-face">${hubFace(row)}</div><div><h3><a href="#${hubId(ref)}">${escapeHtml(title)}</a></h3><p>${hubCode(text)}</p><p class="hub-kind">${escapeHtml(row.name)}, ${hubKinds[row.kind].toLowerCase()}</p>${hubCommand(row.install, `install command for ${ref}`)}</div></li>`;
+		})
+		.join(""),
+	"hub-jobs": product.hub.jobs
+		.map(({ title, text, refs }) => {
+			const rows = refs.map(hubPick);
+			return `<li class="hub-job"><h3>${escapeHtml(title)}</h3><p>${hubCode(text)}</p><ol>${rows.map((row) => `<li><a href="#${hubId(row.ref)}">${hubFace(row)}<span>${escapeHtml(row.name)}</span></a></li>`).join("")}</ol><button type="button" class="copy btn-ghost" hidden data-copy="${escapeHtml(rows.map((row) => row.install).join("\n"))}">Copy ${rows.length} install commands</button></li>`;
+		})
 		.join(""),
 	"hub-facets": [
 		hubFacet(
