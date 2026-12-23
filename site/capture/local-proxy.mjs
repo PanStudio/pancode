@@ -106,6 +106,9 @@ export async function startLocalAiProxy({
 	const smokeDir = resolve(scratch, "_smoke-home");
 	const upstream = catalogOnly ? null : readScratchGatewayConfig(smokeDir, smokeScript);
 	const upstreamUrl = upstream && new URL(upstream.url);
+	if (upstreamUrl && !["127.0.0.1", "[::1]"].includes(upstreamUrl.hostname)) {
+		throw new Error("Capture inference requires a loopback gateway. No request was sent.");
+	}
 	const client = upstreamUrl?.protocol === "https:" ? https : http;
 
 	const realToAlias = [...aliasToReal.entries()].map(([alias, real]) => [real, alias]);
@@ -184,7 +187,7 @@ export async function startLocalAiProxy({
 			const targetPath = `${upstreamUrl.pathname.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
 			const proxyReq = client.request(
 				{
-					hostname: upstreamUrl.hostname,
+					hostname: upstreamUrl.hostname === "[::1]" ? "::1" : upstreamUrl.hostname,
 					port: upstreamUrl.port || (upstreamUrl.protocol === "https:" ? 443 : 80),
 					path: targetPath,
 					method: req.method,

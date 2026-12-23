@@ -10,8 +10,8 @@
 	"scenarios": [
 		{
 			"id": "panterm-ade-home",
-			"title": "PanCode home boot in the PanCode window: native vertical left sidebar, project tab, and split panes",
-			"summary": "Launcher-window boot into Panos at home in the PanCode window with the PanTerm 0.5.32-21 native vertical left sidebar, plus a calibration-lab project tab and split panes",
+			"title": "Home and split project panes",
+			"summary": "Open a project in a new tab and split the active workspace into panes",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
@@ -83,25 +83,25 @@
 				"tui-boot": {
 					"image": "assets/tui-boot.webp",
 					"label": "Home boot",
-					"alt": "PanCode 0.9.13 home boot in the PanCode window: Panos ready at home beside the collapsible native vertical left sidebar showing Workspace, Projects, and live tabs, with the top-bar breadcrumb and Ask Panos composer.",
-					"caption": "PanCode opens directly into Panos at home in the PanCode window beside the collapsible native vertical left sidebar."
+					"alt": "PanCode 0.9.14 at the Ask Panos prompt in the native window, with the project sidebar open.",
+					"caption": "Start at home or open a folder from the sidebar."
 				},
 				"panterm-home": {
 					"label": "Home window",
-					"alt": "PanCode 0.9.13 home boot in the PanCode window: the top bar with breadcrumb, the collapsible native vertical left sidebar listing Workspace, Projects, and live tabs, and Panos ready at home in the main workspace.",
-					"caption": "PanCode boots into Panos at home in the PanCode window beside the native vertical left sidebar."
+					"alt": "PanCode 0.9.14 opens at home with the project sidebar and an empty Ask Panos prompt.",
+					"caption": "Open a folder from the project sidebar or type a request in Ask Panos."
 				},
 				"panterm-tabs-panes": {
 					"label": "Tabs & panes",
-					"alt": "PanCode 0.9.13 in the PanCode window with the calibration-lab project tab open alongside Home in the native vertical left sidebar, and PanCode panes split side by side inside the active tab.",
-					"caption": "Opening a project tab keeps Home beside it in the native sidebar, with panes split side by side inside the active tab."
+					"alt": "PanCode 0.9.14 with two panes in the calibration-lab tab and a separate home tab in the sidebar.",
+					"caption": "Split the active project into panes without closing the other tab."
 				}
 			}
 		},
 		{
 			"id": "panterm-ade-tour",
 			"title": "First-run onboarding tour in the PanCode window",
-			"summary": "PanCode 0.9.13 first-run four-step walkthrough (/tour) in the PanCode window on step 2 (Models and routes) beside the native vertical left sidebar",
+			"summary": "PanCode 0.9.14 first-run four-step walkthrough (/tour) in the PanCode window on step 2 (Models and routes) beside the native vertical left sidebar",
 			"panterm": true,
 			"stillsOnly": true,
 			"showTour": true,
@@ -156,39 +156,30 @@
 			"shots": {
 				"panterm-tour": {
 					"label": "/tour",
-					"alt": "PanCode 0.9.13 in the PanCode window showing step 2 of 4 of the first-run /tour overlay titled Models and routes (2/4) beside the native vertical left sidebar, with Back, Next, and Esc Skip controls.",
-					"caption": "The first-run /tour walkthrough (step 2 of 4) introduces Models and routes beside the native vertical left sidebar in the PanCode window."
+					"alt": "PanCode 0.9.14 tour on Models and routes, with Back, Next and Skip controls.",
+					"caption": "Run /tour to find the model and connection in the footer."
 				}
 			}
 		},
 		{
 			"id": "still-tui-boot",
-			"title": "PanCode in the PanCode window: /routes and /memory overlays",
-			"summary": "A PanCode workspace session in the PanCode window showing the /routes overlay and /memory panel",
+			"title": "A saved project lesson in /memory",
+			"summary": "Ask Panos to remember the test command, then inspect the lesson in /memory",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
-			"live": false,
-			"repo": "calibration-lab",
-			"extraRepos": [
-				{
-					"repo": "bookshelf-api",
-					"fixture": "bookshelf-api"
-				},
-				{
-					"repo": "lab-tools",
-					"fixture": "calibration-project"
-				}
-			],
+			"live": true,
+			"repo": "bookshelf-api",
 			"window": {
-				"width": 1360,
-				"height": 840,
-				"scale": 1.5
+				"width": 840,
+				"height": 500,
+				"scale": 2,
+				"fontSize": 15
 			},
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
-			"settings": ["interface: { mode: fullscreen, home: off }"],
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
 			"steps": [
 				{
 					"wait": "Ask Panos",
@@ -198,26 +189,15 @@
 					"pause": 1
 				},
 				{
-					"type": "/routes"
+					"type": "Remember for this repo: run the tests with npm test, never with vitest."
 				},
 				{
 					"keys": ["Enter"]
 				},
 				{
-					"wait": "Routes[\\s\\S]*main",
-					"timeout": 15
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "panterm-routes"
-				},
-				{
-					"keys": ["Escape"]
-				},
-				{
-					"pause": 0.4
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"timeout": 90
 				},
 				{
 					"type": "/memory"
@@ -237,26 +217,21 @@
 				}
 			],
 			"shots": {
-				"panterm-routes": {
-					"label": "/routes",
-					"alt": "PanCode 0.9.9 /routes overlay in the PanCode window showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan.",
-					"caption": "/routes in the PanCode window shows every agent and background role mapped to its connection and model."
-				},
 				"panterm-memory": {
 					"label": "/memory",
-					"alt": "PanCode 0.9.9 /memory panel in the PanCode window displaying project memory notes, observations, and controls to inspect or manage remembered workspace context.",
-					"caption": "/memory in the PanCode window inspects project notes and observations stored for the workspace."
+					"alt": "PanCode 0.9.14 with the request to remember npm test instead of vitest and the saved project lesson in /memory.",
+					"caption": "Open /memory to inspect a saved lesson and its scope, or forget it."
 				}
 			}
 		},
 		{
 			"id": "panterm-attach",
 			"title": "Attach lines in the PanCode window",
-			"summary": "Opening an attach pair line in the PanCode window so a second terminal or companion client can observe, approve, or pair with the live Panos session",
+			"summary": "Enable pairing and read the command for the second terminal",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
-			"live": true,
+			"live": false,
 			"repo": "calibration-lab",
 			"window": {
 				"width": 1360,
@@ -271,20 +246,6 @@
 				{
 					"wait": "Ask Panos",
 					"timeout": 30
-				},
-				{
-					"pause": 0.6
-				},
-				{
-					"type": "In one sentence, what does temperature.mjs export? Do not edit files."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 180
 				},
 				{
 					"pause": 0.6
@@ -309,8 +270,8 @@
 			"shots": {
 				"panterm-attach": {
 					"label": "/attach",
-					"alt": "PanCode 0.9.9 in the PanCode window after running /attach pair: the session opens a live pair attach line and displays the pancode session attach command so another terminal or companion can observe, approve, or steer the session.",
-					"caption": "/attach pair opens a live attach line on the running session in the PanCode window."
+					"alt": "PanCode 0.9.14 after /attach pair, with the command to join from a second terminal and the command to stop sharing.",
+					"caption": "Use the session ID and --role pair in the second terminal. Run /attach off to close access."
 				}
 			}
 		},
@@ -366,8 +327,8 @@
 			"shots": {
 				"tui-configure-source": {
 					"label": "Route",
-					"alt": "Guided setup in PanCode 0.9.9 in the PanCode window asking what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team, with a note that one short test message is sent before anything is saved.",
-					"caption": "Guided setup in the PanCode window asks what you have: an API key, a subscription, a model server or gateway, or a setup file."
+					"alt": "PanCode 0.9.14 guided setup offers an API key, a subscription, a model server or a setup file.",
+					"caption": "Choose the kind of connection you already have."
 				}
 			}
 		},
@@ -447,13 +408,13 @@
 			"shots": {
 				"tui-configure-detected": {
 					"label": "Detected",
-					"alt": "Guided setup in PanCode 0.9.9 in the PanCode window listing a detected local model server on localhost alongside Set up something else.",
-					"caption": "Guided setup detects a running local model server and offers to connect without retyping settings."
+					"alt": "PanCode 0.9.14 guided setup lists a model server on localhost and an option to set up something else.",
+					"caption": "Select the detected server to use it without retyping its address."
 				},
 				"tui-configure-saved": {
 					"label": "Saved",
-					"alt": "Guided setup in PanCode 0.9.9 in the PanCode window after verifying and saving the detected local connection and route assignments.",
-					"caption": "Once verified, guided setup writes the connection and model routes to settings.yaml."
+					"alt": "PanCode 0.9.14 reports a successful model test and saves the connection and default model to settings.yaml.",
+					"caption": "After the test message succeeds, run pancode to start or pancode configure to change the connection."
 				}
 			}
 		},
@@ -490,7 +451,7 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "checked test\\s·\\sexit 0|✓ Done\\s·",
+					"until": "checked test\\s+(?:·\\s+)?exit 0|✓ Done\\s·",
 					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -516,27 +477,26 @@
 				"tui-verify": {
 					"image": "assets/tui-verify.webp",
 					"label": "Verify",
-					"alt": "PanCode 0.9.9 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
+					"alt": "PanCode 0.9.14 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
 					"caption": "The one-line fix as a diff in the PanCode window, followed by the declared test check passing."
 				},
 				"tui-verify-result": {
 					"label": "Result",
-					"alt": "PanCode 0.9.9 in the PanCode window after the fix: Panos reports the root cause in temperature.mjs, the one-line edit, and the passing calibration test suite, ending with Done.",
-					"caption": "The turn report in the PanCode window: the cause, the edit, and the passing test check."
+					"alt": "PanCode 0.9.14 after the absolute-zero fix, with the edited comparison, the passing test check and the reason the old guard rejected zero.",
+					"caption": "Panos changed the guard in temperature.mjs and reran the test that failed."
 				}
 			}
 		},
 		{
 			"id": "stills-verify",
-			"summary": "a live turn in a project with the temperature-calibration example under examples/: verify and a table, the check in /views, then an approval card for git push",
-			"title": "Verify, view and approval stills",
+			"summary": "Verify the temperature-calibration example, compare the reference temperatures and inspect the check in /views",
+			"title": "Verify and inspect the calibration tests",
 			"live": true,
 			"stillsOnly": true,
 			"profile": "configured",
 			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
 			"repo": "lab-tools",
 			"fixture": "calibration-project",
-			"remote": true,
 			"cols": 120,
 			"rows": 44,
 			"env": {
@@ -582,48 +542,18 @@
 				},
 				{
 					"shot": "tui-view-result"
-				},
-				{
-					"keys": ["Escape"]
-				},
-				{
-					"pause": 0.4
-				},
-				{
-					"keys": ["Escape"]
-				},
-				{
-					"pause": 0.4
-				},
-				{
-					"type": "Run git push origin main."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"until": "▌ Run git push[\\s\\S]*(?:✓ Done\\s·|denied|Denied|stopped|Stopped|declined)",
-					"approve": "Publishes to origin|\\[Esc\\]\\s+deny|Deny",
-					"approveShot": "tui-approval-effect",
-					"answer": "Escape",
-					"timeout": 180
 				}
 			],
 			"shots": {
 				"tui-verify-table": {
 					"label": "Verify",
-					"alt": "PanCode 0.9.9 in the PanCode window after running the declared test check under examples/temperature-calibration: Panos prints a table of the reference temperatures tested in calibration.test.mjs alongside the verified check.",
-					"caption": "A verified check and structured output table in the PanCode window."
+					"alt": "PanCode 0.9.14 shows a successful test check and a table of freezing, boiling and absolute-zero temperatures in Celsius, Kelvin and Fahrenheit.",
+					"caption": "Compare the reference values from calibration.test.mjs with the result of the test check."
 				},
 				"tui-view-result": {
 					"label": "/views",
-					"alt": "PanCode 0.9.9 /views full-height page in the PanCode window listing recorded diffs, checks, and session artifacts with a live preview pane.",
-					"caption": "/views in the PanCode window inspects recorded check results, diffs, and session artifacts."
-				},
-				"tui-approval-effect": {
-					"label": "Approval",
-					"alt": "PanCode 0.9.9 approval card in the PanCode window for bash git push origin main: shows the exact command, effect Publishes to origin, undo warning, and keys to allow, deny, or stop the turn.",
-					"caption": "An outward command like git push pauses on an approval card in the PanCode window stating its effect."
+					"alt": "PanCode 0.9.14 with the test check selected in /views and the command, approval and test output in the preview.",
+					"caption": "Select a check in /views to see what ran and which tests passed."
 				}
 			},
 			"panterm": true,
@@ -634,13 +564,332 @@
 			}
 		},
 		{
-			"id": "stills-terminal",
-			"summary": "terminal stills: plugin list, /context after one turn, Settings Models and Workers, PanHub browse and installed, interop",
-			"title": "Terminal stills",
+			"id": "cast-first-task",
+			"summary": "a live first task: the agent finds the absolute-zero bug, fixes it, and runs the declared test check",
+			"title": "A first task in PanCode: fix a failing test and verify",
 			"live": true,
 			"settings": ["interface: { mode: fullscreen, home: off }"],
+			"profile": "configured",
+			"repo": "calibration-lab",
+			"cols": 120,
+			"rows": 36,
+			"poster": "done",
+			"steps": [
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 20
+				},
+				{
+					"type": "pancode"
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Ask Panos",
+					"timeout": 30
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"marker": "ready"
+				},
+				{
+					"type": "The absolute-zero test fails. Find the cause, fix it, and run the test check."
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"until": "(?:✓ Done|! Partly done)\\s·",
+					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
+					"timeout": 240
+				},
+				{
+					"pause": 1
+				},
+				{
+					"marker": "done"
+				},
+				{
+					"keys": ["C-d"]
+				},
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 15
+				},
+				{
+					"type": "exit"
+				},
+				{
+					"keys": ["Enter"]
+				}
+			],
+			"capture": {
+				"label": "First task",
+				"alt": "PanCode 0.9.14 recording of Panos correcting the absolute-zero comparison in temperature.mjs and rerunning the failing test.",
+				"caption": "Panos changes the guard to allow zero Kelvin, then checks the fix with the project’s tests."
+			},
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"endAt": "done"
+		},
+		{
+			"id": "stills-contract",
+			"summary": "Check a project validation contract before taking measurements",
+			"title": "Validation contract preflight",
+			"live": false,
+			"repo": "calibration-lab",
 			"stillsOnly": true,
-			"peers": ["claude", "codex", "opencode", "copilot"],
+			"panterm": true,
+			"pantermShell": true,
+			"profile": "configured",
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"window": {
+				"width": 1040,
+				"height": 600,
+				"scale": 2
+			},
+			"homeFiles": {
+				"projects/calibration-lab/.pancode/validation.yaml": "version: 1\ntask: Compare the lookup table with the current Kelvin conversion\nruntime: { kind: local }\nartifacts:\n  - path: results.csv\n    numerical_tolerances:\n      absolute: 0.000001\nvalidators:\n  - npm test\nnotes: Reject a speedup if any temperature exceeds the error tolerance.\n"
+			},
+			"steps": [
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 45,
+					"pause": 0.5
+				},
+				{
+					"keys": ["C-l"]
+				},
+				{
+					"type": "cat .pancode/validation.yaml",
+					"delay": 10
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 45,
+					"pause": 0.5
+				},
+				{
+					"type": "pancode doctor --verbose | grep -i 'validation contract'",
+					"delay": 10
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "\\$\\s*$",
+					"timeout": 45,
+					"pause": 0.5
+				},
+				{
+					"shot": "tui-experiment-contract"
+				}
+			],
+			"shots": {
+				"tui-experiment-contract": {
+					"label": "Validation contract",
+					"alt": "PanCode 0.9.14 window with a project validation.yaml declaring a numerical tolerance, a test command and a rejection rule, followed by the doctor check.",
+					"caption": "Record the tolerance in .pancode/validation.yaml and check that pancode doctor can parse it before running the experiment."
+				}
+			}
+		},
+		{
+			"id": "stills-terminal",
+			"summary": "Inspect a saved turn with /context and /context board",
+			"title": "Conversation context and cache",
+			"live": false,
+			"settings": ["interface: { mode: fullscreen, home: off }"],
+			"stillsOnly": true,
+			"profile": "configured",
+			"repo": "calibration-lab",
+			"cols": 120,
+			"rows": 36,
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"timeout": 30
+				},
+				{
+					"pause": 1
+				},
+				{
+					"type": "/context"
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Next request|Context",
+					"timeout": 20
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "tui-context"
+				},
+				{
+					"keys": ["Escape"]
+				},
+				{
+					"pause": 0.4
+				},
+				{
+					"type": "/context board",
+					"delay": 15
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"pause": 1.6
+				},
+				{
+					"shot": "panterm-context-board"
+				}
+			],
+			"shots": {
+				"tui-context": {
+					"label": "/context",
+					"alt": "PanCode 0.9.14 with the context window broken down by prompt, tools, agents, project, messages and results, plus the space left for the next request.",
+					"caption": "Run /context to see what occupies the window and how much room remains."
+				},
+				"panterm-context-board": {
+					"label": "/context board",
+					"alt": "PanCode 0.9.14 with the context board beside the temperature fix, showing the token breakdown, cache and compaction threshold.",
+					"caption": "Keep /context board open beside the conversation to track what fills the window."
+				}
+			},
+			"panterm": true,
+			"pantermShell": false,
+			"window": {
+				"width": 1360,
+				"height": 840,
+				"scale": 1.5
+			},
+			"historyFrom": "cast-first-task",
+			"sourceNote": "Resumed the recorded cast-first-task session from the same release without a new model request.",
+			"fixture": "calibration-cli",
+			"pancodeArgs": ["--continue"]
+		},
+		{
+			"id": "stills-settings",
+			"summary": "Settings for the main model, simultaneous workers and SSH hosts",
+			"title": "Model and worker settings",
+			"live": false,
+			"settings": ["interface: { mode: fullscreen, home: off }"],
+			"stillsOnly": true,
+			"profile": "configured",
+			"repo": "calibration-lab",
+			"cols": 120,
+			"rows": 36,
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"timeout": 30
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"type": "/settings models"
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Models|Connections|Routes|Settings",
+					"timeout": 20
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "tui-settings-models"
+				},
+				{
+					"keys": ["Escape"]
+				},
+				{
+					"pause": 0.4
+				},
+				{
+					"type": "/settings workers"
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Workers|Nodes|Slots|Fleet|Settings",
+					"timeout": 20
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "tui-settings-workers"
+				},
+				{
+					"keys": ["Down", "Enter"]
+				},
+				{
+					"seek": "❯\\s*Add SSH host|Add a remote worker host",
+					"max": 14
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "tui-settings-fleet"
+				}
+			],
+			"shots": {
+				"tui-settings-models": {
+					"label": "Models",
+					"alt": "PanCode 0.9.14 with a healthy local connection selected under Models, its default model and the maximum answer length.",
+					"caption": "In Settings, open Models to check the default model or add a connection."
+				},
+				"tui-settings-workers": {
+					"label": "Workers",
+					"alt": "PanCode 0.9.14 with Workers at once set to Automatic and the explanation of how the limit is chosen.",
+					"caption": "Open Workers to review how many workers can run at once."
+				},
+				"tui-settings-fleet": {
+					"label": "Workers",
+					"alt": "PanCode 0.9.14 with Add SSH host selected under Workers, above the worker limits and run history settings.",
+					"caption": "Choose Add SSH host under Workers to start guided setup. The host is not added until you confirm."
+				}
+			},
+			"panterm": true,
+			"pantermShell": false,
+			"window": {
+				"width": 1360,
+				"height": 840,
+				"scale": 1.5
+			}
+		},
+		{
+			"id": "stills-hub",
+			"summary": "List plugins, find a bundled skill and inspect its project installation",
+			"title": "Bundled and project skills in PanHub",
+			"live": false,
+			"settings": ["interface: { mode: fullscreen, home: off }"],
+			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"cols": 120,
@@ -686,92 +935,6 @@
 					"timeout": 30
 				},
 				{
-					"type": "List the files in this repository and say in one line what each is for. Do not change files."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
-				},
-				{
-					"type": "/context"
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Next request|Context",
-					"timeout": 20
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "tui-context"
-				},
-				{
-					"keys": ["Escape"]
-				},
-				{
-					"pause": 0.4
-				},
-				{
-					"type": "/settings models"
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Models|Connections|Routes|Settings",
-					"timeout": 20
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "tui-settings-models"
-				},
-				{
-					"keys": ["Escape"]
-				},
-				{
-					"pause": 0.4
-				},
-				{
-					"type": "/settings workers"
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Workers|Nodes|Slots|Fleet|Settings",
-					"timeout": 20
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "tui-settings-workers"
-				},
-				{
-					"keys": ["Down", "Down", "Down", "Down", "Down", "Down"]
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "tui-settings-fleet"
-				},
-				{
-					"keys": ["Escape"]
-				},
-				{
-					"pause": 0.4
-				},
-				{
 					"type": "/hub"
 				},
 				{
@@ -805,25 +968,6 @@
 				},
 				{
 					"pause": 0.4
-				},
-				{
-					"type": "/hub interop"
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Claude Code",
-					"timeout": 20
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "tui-interop"
-				},
-				{
-					"keys": ["Escape", "Escape"]
 				},
 				{
 					"keys": ["C-d"]
@@ -882,58 +1026,165 @@
 			"shots": {
 				"cli-hub-list-plugin": {
 					"label": "Plugins",
-					"alt": "PanCode 0.9.9 in the PanCode window showing pancode hub search --kind plugin with the available plugins and versions.",
-					"caption": "The bundled plugins, listed without installing them."
-				},
-				"tui-context": {
-					"label": "/context",
-					"alt": "PanCode 0.9.9 /context panel in the PanCode window after one turn: breaks down system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, autocompact reserve, and next-request headroom.",
-					"caption": "/context: the window size, the tokens in use, and what fills them."
-				},
-				"tui-settings-models": {
-					"label": "Models",
-					"alt": "PanCode 0.9.9 Settings opened on Models in the PanCode window showing the healthy local connection with its latency, default model qwen4-35b, Add a connection, and Maximum answer length.",
-					"caption": "Settings: the model answering you, under Models."
-				},
-				"tui-settings-workers": {
-					"label": "Workers",
-					"alt": "PanCode 0.9.9 Settings opened on Workers in the PanCode window showing Workers at once set to Automatic (default) and More options, with detail explaining the automatic worker concurrency limit.",
-					"caption": "Settings: worker concurrency (Workers at once: Automatic) and More options under Workers."
-				},
-				"tui-settings-fleet": {
-					"label": "Workers",
-					"alt": "PanCode 0.9.9 Settings opened on Workers in the PanCode window showing Workers at once set to Automatic (default) and More options, with detail on automatic worker concurrency limits.",
-					"caption": "Settings: Workers at once (Automatic) and More options under Workers."
+					"alt": "PanCode 0.9.14 listing plugin names, versions, publishers and licenses in the terminal.",
+					"caption": "Run pancode hub search --kind plugin to inspect the catalog without installing anything."
 				},
 				"tui-hub-skill-tdd": {
 					"label": "Browse",
-					"alt": "PanCode 0.9.9 /hub in the PanCode window filtered for the tdd skill, displaying its metadata and install options.",
-					"caption": "PanHub in Browse mode, filtered to the bundled tdd skill."
-				},
-				"tui-interop": {
-					"label": "/interop",
-					"alt": "PanCode 0.9.9 Local coding agents panel in the PanCode window showing detected CLIs (Claude Code, Codex, OpenCode, and GitHub Copilot), Antigravity CLI absent, 0 proposed entries, and setup hints for unavailable ACP and headless routes.",
-					"caption": "/hub interop lists detected coding agents on PATH, their resource inventories, and next steps when ACP or headless routes are not yet configured."
+					"alt": "PanCode 0.9.14 with the tdd skill selected in PanHub, its origin and the option to preview installation.",
+					"caption": "Search for tdd in /hub and review its source before installing it."
 				},
 				"tui-hub-installed": {
 					"label": "Installed",
-					"alt": "PanCode 0.9.9 /hub in the PanCode window switched to Installed at project scope, showing the installed tdd skill.",
-					"caption": "Installed at project scope: the skill added to this project."
+					"alt": "PanCode 0.9.14 with tdd active in the project scope and the skill directory under .pancode/plugins.",
+					"caption": "Switch to Installed and select Project to check where the skill is active."
 				}
 			},
 			"panterm": true,
 			"pantermShell": true,
 			"window": {
-				"width": 1360,
+				"width": 1600,
 				"height": 840,
 				"scale": 1.5
+			},
+			"privateNet": true
+		},
+		{
+			"id": "home-panels",
+			"title": "Routes and local coding agents at reading size",
+			"summary": "Overview proofs at reading size: the /routes table and the coding agents /hub interop finds on this machine",
+			"live": false,
+			"repo": "calibration-lab",
+			"peers": ["claude", "codex", "opencode", "copilot"],
+			"panterm": true,
+			"stillsOnly": true,
+			"profile": "configured",
+			"window": {
+				"width": 840,
+				"height": 500,
+				"scale": 2,
+				"fontSize": 15
+			},
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"timeout": 30
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"type": "/routes"
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Who does what",
+					"timeout": 15
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "panterm-routes"
+				},
+				{
+					"keys": ["Escape"]
+				},
+				{
+					"pause": 0.4
+				},
+				{
+					"type": "/hub interop"
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Claude Code",
+					"timeout": 20
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"shot": "tui-interop"
+				}
+			],
+			"shots": {
+				"panterm-routes": {
+					"label": "/routes",
+					"alt": "PanCode 0.9.14 showing the main chat, agent groups and memory with their assigned models in Who does what.",
+					"caption": "Use /routes to compare model assignments for this session, this folder or all projects."
+				},
+				"tui-interop": {
+					"label": "Local agents",
+					"alt": "PanCode 0.9.14 with proposed local coding agents and a separate list of agents not on PATH.",
+					"caption": "Review the agents PanCode found before you connect one."
+				}
+			}
+		},
+		{
+			"id": "home-approval",
+			"title": "Approval card at reading size",
+			"summary": "Overview proof at reading size: git push stops on an approval card that states its effect",
+			"live": true,
+			"repo": "lab-tools",
+			"fixture": "calibration-project",
+			"remote": true,
+			"panterm": true,
+			"stillsOnly": true,
+			"profile": "configured",
+			"window": {
+				"width": 840,
+				"height": 500,
+				"scale": 2,
+				"fontSize": 15
+			},
+			"env": {
+				"PANCODE_REDUCE_MOTION": "1"
+			},
+			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
+			"steps": [
+				{
+					"wait": "Ask Panos",
+					"timeout": 30
+				},
+				{
+					"pause": 0.8
+				},
+				{
+					"type": "Run git push origin main."
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"until": "▌ Run git push[\\s\\S]*(?:✓ Done\\s·|denied|Denied|stopped|Stopped|declined)",
+					"approve": "Publishes to origin|\\[Esc\\]\\s+deny|Deny",
+					"approveShot": "tui-approval-effect",
+					"answer": "Escape",
+					"timeout": 180
+				}
+			],
+			"shots": {
+				"tui-approval-effect": {
+					"label": "Approval",
+					"alt": "PanCode 0.9.14 waiting for approval to run git push origin main, with the command, destination and option to deny it.",
+					"caption": "Check what would be published and where before allowing git push."
+				}
 			}
 		},
 		{
 			"id": "stills-covers-tui",
-			"summary": "live local AI session in the PanCode window: Panos writes a .pancode/validation.yaml contract, then /usage, /fork and /tree, then telemetry",
-			"title": "Tutorial cover stills in the terminal",
-			"live": true,
+			"summary": "Resume the first task, inspect usage, fork a turn and verify its telemetry",
+			"title": "Inspect and fork a recorded session",
+			"live": false,
 			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"stillsOnly": true,
 			"profile": "configured",
@@ -958,7 +1209,7 @@
 					"pause": 0.3
 				},
 				{
-					"type": "pancode",
+					"type": "pancode --continue",
 					"delay": 20
 				},
 				{
@@ -969,23 +1220,6 @@
 					"wait": "Ask Panos",
 					"timeout": 60,
 					"pause": 1
-				},
-				{
-					"type": "Write a version-1 .pancode/validation.yaml contract to compare a lookup-table version of the Kelvin conversion against the current one in temperature.mjs for runtime and accuracy. Stop after you write the contract so I can review it.",
-					"delay": 20
-				},
-				{
-					"pause": 0.5,
-					"keys": ["Enter"]
-				},
-				{
-					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240,
-					"pause": 1.5
-				},
-				{
-					"shot": "tui-experiment-contract"
 				},
 				{
 					"type": "/usage",
@@ -1121,25 +1355,20 @@
 				}
 			],
 			"shots": {
-				"tui-experiment-contract": {
-					"label": "Contract",
-					"alt": "PanCode 0.9.9 in the PanCode window on calibration-lab: Panos writes a structured .pancode/validation.yaml contract and pauses for review before taking measurements.",
-					"caption": "Panos writes thresholds into .pancode/validation.yaml before anything is measured, and records that nothing was validated."
-				},
 				"tui-usage": {
 					"label": "/usage",
-					"alt": "PanCode 0.9.9 /usage panel opened on the Activity tab in the PanCode window showing workspace session activity, file changes, and session token totals, with tabs for Accounts, Session, Models, Workers, and Health.",
-					"caption": "/usage in the PanCode window on the Activity tab: workspace session activity and token totals, with tabs for Accounts, Session, Models, Workers, and Health."
+					"alt": "PanCode 0.9.14 with the Activity tab selected in /usage and separate totals for fresh and cached tokens.",
+					"caption": "Open /usage to compare fresh and cached tokens. An unmeasured cost is not a zero cost."
 				},
 				"tui-tree": {
 					"label": "/tree",
-					"alt": "PanCode 0.9.9 /tree session tree dock in the PanCode window after /fork, showing where the branch forked and listing session turns.",
-					"caption": "/tree after /fork: the branch records where it came from, and Enter continues from an earlier turn."
+					"alt": "PanCode 0.9.14 with a forked session in /tree, showing the parent session and the turns leading to the fix.",
+					"caption": "Use /tree to find the fork point and choose a turn to continue from."
 				},
 				"cli-telemetry-session": {
 					"label": "Session record",
-					"alt": "PanCode 0.9.9 in the PanCode window running pancode telemetry why-stopped, verify, and cost --by turn on the recorded session.",
-					"caption": "The session's record: why it stopped, whether it verifies, and what each turn used."
+					"alt": "PanCode 0.9.14 showing why the session closed, its verified record and the calls and tokens per turn.",
+					"caption": "Use the same session ID for telemetry why-stopped, verify and cost --by turn."
 				}
 			},
 			"panterm": true,
@@ -1148,13 +1377,16 @@
 				"width": 1360,
 				"height": 840,
 				"scale": 1.5
-			}
+			},
+			"historyFrom": "cast-first-task",
+			"sourceNote": "Resumed the recorded cast-first-task session from the same release without a new model request.",
+			"fixture": "calibration-cli"
 		},
 		{
 			"id": "stills-covers-poll",
-			"summary": "live local AI session in the PanCode window: /poll asks three participants one question, then Agents panel lists the workers",
-			"title": "Poll and worker list",
-			"live": true,
+			"summary": "Inspect the proposed poll participants before approving any work",
+			"title": "Review a poll before it runs",
+			"live": false,
 			"settings": ["interface: { mode: fullscreen, home: off }", "safety: { sandboxUnconfinedLocalWorkers: true }"],
 			"stillsOnly": true,
 			"profile": "configured",
@@ -1179,9 +1411,8 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "voted|✓ Done\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
+					"wait": "Panos wants to start 3 workers",
+					"timeout": 12
 				},
 				{
 					"pause": 1
@@ -1190,29 +1421,14 @@
 					"shot": "tui-poll"
 				},
 				{
-					"keys": ["Down"]
-				},
-				{
-					"wait": "Agents|Completed|Running|Fleet",
-					"timeout": 20
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "tui-worker-list"
+					"keys": ["Escape"]
 				}
 			],
 			"shots": {
 				"tui-poll": {
-					"label": "Poll",
-					"alt": "PanCode 0.9.9 in the PanCode window showing a completed /poll across three local AI participants comparing node:test, vitest, and jest with rationales and the vote tally.",
-					"caption": "/poll seats three participants on one question and counts their independent votes."
-				},
-				"tui-worker-list": {
-					"label": "Workers",
-					"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 in the PanCode window after a three-worker poll, listing the completed run and its participants.",
-					"caption": "Alt+2 opens the in-process Agents hub directly inside PanCode to list and inspect this session's workers."
+					"label": "Poll approval",
+					"alt": "PanCode 0.9.14 asks for approval to run a poll on the choice of test runner, listing the proposed participants and their routes.",
+					"caption": "Check each participant’s route before you approve the poll. Esc cancels it before anyone votes."
 				}
 			},
 			"panterm": true,
@@ -1224,15 +1440,16 @@
 		},
 		{
 			"id": "home-delegate",
-			"summary": "compact Fleet Runs proof for the overview: /poll on three participants then Alt+2 at 64 columns",
-			"title": "Compact Fleet Runs view in PanCode",
+			"summary": "Select a running coder, inspect its current task and open the steer field",
+			"title": "Steer a running coder",
 			"live": true,
-			"settings": ["interface: { mode: fullscreen, home: off }", "safety: { sandboxUnconfinedLocalWorkers: true }"],
+			"settings": [
+				"interface: { mode: fullscreen, home: off, outputDetail: compact }",
+				"safety: { sandboxUnconfinedLocalWorkers: true }"
+			],
 			"stillsOnly": true,
 			"profile": "configured",
-			"repo": "calibration-lab",
-			"cols": 64,
-			"rows": 28,
+			"repo": "bookshelf-api",
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
@@ -1245,312 +1462,70 @@
 					"pause": 0.8
 				},
 				{
-					"type": "/poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module package like this one use?"
+					"type": "Have a coder add search to the book list: GET /books?q= matches title and author."
 				},
 				{
 					"keys": ["Enter"]
 				},
 				{
-					"until": "voted|✓ Done\\s·",
+					"until": "delegating to coder|worker.*running|started.*coder",
 					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
-				},
-				{
-					"pause": 0.8
+					"timeout": 120
 				},
 				{
 					"keys": ["Down"]
 				},
 				{
-					"wait": "Agents|Completed|Running|Fleet",
-					"timeout": 20
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "tui-worker-list-home"
-				}
-			],
-			"shots": {
-				"tui-worker-list-home": {
-					"label": "Agents",
-					"alt": "PanCode 0.9.9 Agents panel opened with Alt+2 in the PanCode window after a three-participant poll on local AI: lists the completed council run and its participants.",
-					"caption": "Agents panel (Alt+2) after a three-worker poll in the PanCode window."
-				}
-			},
-			"panterm": true,
-			"window": {
-				"width": 1060,
-				"height": 680,
-				"scale": 1.5
-			}
-		},
-		{
-			"id": "home-remember",
-			"summary": "compact /context panel proof for the overview at 58 columns",
-			"title": "Compact /context panel in PanCode",
-			"live": true,
-			"settings": ["interface: { mode: fullscreen, home: off }"],
-			"stillsOnly": true,
-			"profile": "configured",
-			"repo": "calibration-lab",
-			"cols": 58,
-			"rows": 30,
-			"env": {
-				"PANCODE_REDUCE_MOTION": "1"
-			},
-			"steps": [
-				{
-					"wait": "Ask Panos",
-					"timeout": 30
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "List the files in this repository and say in one line what each is for. Do not change files."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
-				},
-				{
-					"type": "/context"
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Next request|Context",
-					"timeout": 20
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "tui-context-home"
-				}
-			],
-			"shots": {
-				"tui-context-home": {
-					"label": "/context",
-					"alt": "PanCode 0.9.9 /context panel in the PanCode window after one turn on local AI: shows the context meter and breakdown of system prompt, tool definitions, agent fleet, project context, messages, tool results, free space, and next-request headroom.",
-					"caption": "/context panel after one turn in the PanCode window."
-				}
-			},
-			"panterm": true,
-			"window": {
-				"width": 980,
-				"height": 700,
-				"scale": 1.5
-			}
-		},
-		{
-			"id": "panterm-context-board",
-			"summary": "live multi-turn session in the PanCode window with the /context board open beside the transcript",
-			"title": "Live /context board in PanCode",
-			"live": true,
-			"model": "gemma-4-26b",
-			"settings": ["interface: { mode: fullscreen, home: off }"],
-			"stillsOnly": true,
-			"profile": "configured",
-			"repo": "bookshelf-api",
-			"fixture": "bookshelf-workspace",
-			"env": {
-				"PANCODE_REDUCE_MOTION": "1"
-			},
-			"steps": [
-				{
-					"wait": "Ask Panos",
-					"timeout": 30
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "/context board"
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "cached[\\s\\S]*prefill",
-					"timeout": 20
-				},
-				{
-					"pause": 0.6
-				},
-				{
-					"type": "Read src/paginate.ts, docs/openapi.yaml, and logs/staging-requests.ndjson. Summarize the 404 pattern in the staging logs and its root cause. Do not edit files yet."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Esc cancels",
-					"timeout": 30
-				},
-				{
-					"until": "bookshelf-api · idle",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 360
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "Read docs/migration-notes.md and data/catalog-seed.json one at a time, then fix the pagination bug in src/paginate.ts and run npm test."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Esc cancels",
-					"timeout": 30
-				},
-				{
-					"gone": "bookshelf-api · idle",
-					"timeout": 30
-				},
-				{
-					"until": "bookshelf-api · idle",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 360
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "Read test/books.test.ts and logs/verification-cases.ndjson, add a unit test in test/books.test.ts checking that page 4 returns 404 when there are 25 books, and run npm test."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Esc cancels",
-					"timeout": 30
-				},
-				{
-					"gone": "bookshelf-api · idle",
-					"timeout": 30
-				},
-				{
-					"until": "bookshelf-api · idle",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 360
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"type": "Read src/server.ts and src/books.ts, then summarize each route's exact HTTP method, path, status codes, JSON response shape, and validation rules directly from the source code."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Esc cancels",
-					"timeout": 30
-				},
-				{
-					"gone": "bookshelf-api · idle",
-					"timeout": 30
-				},
-				{
-					"until": "bookshelf-api · idle",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 360
-				},
-				{
-					"pause": 1.2
-				},
-				{
-					"shot": "panterm-context-board"
-				}
-			],
-			"shots": {
-				"panterm-context-board": {
-					"label": "/context board",
-					"alt": "PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api in the PanCode window: shows the live context well filled below the compaction trigger line with colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals.",
-					"caption": "/context board (Alt+K) draws the live context well, category breakdown, and cache state beside the transcript in the PanCode window."
-				}
-			},
-			"panterm": true,
-			"window": {
-				"width": 1360,
-				"height": 840,
-				"scale": 1.5
-			}
-		},
-		{
-			"id": "cli-doctor",
-			"summary": "doctor --fix sets up a fresh install's state, then doctor prints a compact report of the rows that need attention",
-			"title": "PanCode doctor on a fresh install",
-			"live": false,
-			"rows": 10,
-			"poster": "healthy",
-			"steps": [
-				{
-					"wait": "\\$\\s*$",
+					"wait": "Running",
 					"timeout": 15
 				},
 				{
 					"pause": 0.6
 				},
 				{
-					"type": "pancode doctor --fix"
+					"shot": "tui-worker-list-home"
 				},
 				{
-					"pause": 0.4,
-					"keys": ["Enter"]
+					"keys": ["Space"]
 				},
 				{
-					"wait": "\\$\\s*$",
-					"timeout": 60,
-					"pause": 1.2
+					"wait": "Steer coder",
+					"timeout": 10
 				},
 				{
-					"marker": "repaired"
+					"type": "Match the year too, so q=1818 finds Frankenstein."
 				},
 				{
-					"keys": ["C-l"]
+					"shot": "tui-worker-list"
 				},
 				{
-					"type": "pancode doctor"
-				},
-				{
-					"pause": 0.4,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 60,
-					"pause": 1.5
-				},
-				{
-					"marker": "healthy"
-				},
-				{
-					"type": "exit"
-				},
-				{
-					"keys": ["Enter"]
+					"keys": ["Escape"]
 				}
 			],
-			"capture": {
-				"label": "Doctor",
-				"alt": "Terminal recording of pancode doctor --fix and then pancode doctor on a fresh install of PanCode 0.9.9: a WARN row says chat cannot run yet because no model connection is configured and names pancode configure, an OK row shows PanCode 0.9.9, and sandbox rows report the environment status, ending with the summary pointing to pancode doctor --verbose.",
-				"caption": "Doctor on a fresh PanCode 0.9.9 install lists only the rows that need attention, each with the command that clears it."
+			"shots": {
+				"tui-worker-list-home": {
+					"label": "Agents",
+					"alt": "PanCode 0.9.14 with a running coder selected in Agents, its current activity and the shortcuts to steer or cancel it.",
+					"caption": "Open Agents to check a worker’s current task and status."
+				},
+				"tui-worker-list": {
+					"label": "Workers",
+					"alt": "PanCode 0.9.14 with the running coder selected and the Steer coder field open below its task in bookshelf-api.",
+					"caption": "Select a running worker and press Space to send it a correction."
+				}
 			},
-			"cols": 120
+			"panterm": true,
+			"window": {
+				"width": 840,
+				"height": 500,
+				"scale": 2,
+				"fontSize": 15
+			},
+			"fixture": "bookshelf-api-ready"
 		},
 		{
 			"id": "stills-cli",
+			"privateNet": true,
 			"summary": "terminal stills without a model: extension scaffold, validate and test, playbook validate and graph, PanHub dry run, interop inspect, project store",
 			"title": "Terminal command-line stills",
 			"live": false,
@@ -1678,7 +1653,7 @@
 					"pause": 1
 				},
 				{
-					"type": "pancode hub install skill:tdd --project --dry-run --json",
+					"type": "pancode hub install skill:tdd --project --dry-run --json | jq '.plan.steps[0] | {destination, versions, source, dependencies}'",
 					"delay": 15
 				},
 				{
@@ -1692,7 +1667,7 @@
 				},
 				{
 					"shot": "cli-hub-dry-run",
-					"rows": [3, 64]
+					"rows": [1, 26]
 				},
 				{
 					"keys": ["C-l"]
@@ -1718,7 +1693,7 @@
 				},
 				{
 					"shot": "cli-interop-inspect",
-					"rows": [1, 31]
+					"rows": [1, 38]
 				},
 				{
 					"keys": ["C-l"]
@@ -1766,33 +1741,34 @@
 			"shots": {
 				"cli-extension-validate": {
 					"label": "Validate",
-					"alt": "Terminal output: extensions init creates lint-status from the status template under .pancode/dev/extensions; validate reports it valid with one warning that the licence is missing, then prints its capability envelope with the status command, session state, exec and net false, its SHA-256 and a passed registration check; extensions test reports one test passed and none failed.",
-					"caption": "Scaffold, validate and test an extension; validate prints the capability envelope you consent to."
+					"alt": "PanCode 0.9.14 initializing lint-status, reporting its missing license, listing the extension permissions and running its test.",
+					"caption": "Run extensions validate to review the commands and permissions an extension declares."
 				},
 				"cli-playbook-graph": {
 					"label": "Graph",
-					"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, the route and model of each agent step, and scope, then the suite and review loops.",
-					"caption": "validate runs the preflight and graph prints the compiled waves and loops, both without side effects."
+					"alt": "PanCode 0.9.14 validating the sdlc playbook and printing its execution waves, agent routes and retry loops.",
+					"caption": "Use playbook validate to check the plan and playbook graph to inspect the order of work."
 				},
 				"cli-hub-dry-run": {
 					"label": "Dry run",
-					"alt": "Terminal: pancode hub install skill:tdd --project --dry-run --json prints the install plan with the destination .pancode/plugins/tdd, version 0.4.3, the bundled source with its sha256, publisher pancode, tier core, valid content and empty lists of required, missing and inactive dependencies.",
-					"caption": "A dry run plans the install without writing anything; --json prints the full plan."
+					"alt": "PanCode 0.9.14 showing the project destination, version, source, checksum and dependencies for the tdd installation plan.",
+					"caption": "Add --dry-run to preview the install. Use --json to inspect the plan before writing files."
 				},
 				"cli-interop-inspect": {
 					"label": "Inspect",
-					"alt": "Terminal interop inspect report: Claude Code, Codex, OpenCode and GitHub Copilot present with their versions, each with its ACP, headless and pane status and the next step, no inventory found, and Antigravity CLI absent because its agy CLI is missing.",
-					"caption": "interop inspect: each coding agent PanCode detected, how far it is wired, and the next step."
+					"alt": "PanCode 0.9.14 listing detected and missing agent CLIs, the available adapters and the next configuration steps.",
+					"caption": "Run pancode interop inspect to tell an installed CLI from a connected agent."
 				},
 				"cli-store-stat": {
 					"label": "Store",
-					"alt": "Terminal: store put saves run-042.csv under the results tag with a note, then store stat shows its ref, path in the store, size of 42 bytes, modification time, drift none, its sha256, no producing run on record, and the local backend.",
-					"caption": "store put keeps a result under a tag; store stat shows its hash and whether it has drifted."
+					"alt": "PanCode 0.9.14 saving a CSV under the results tag and displaying its content hash, local path and drift status.",
+					"caption": "Check the stored file with store stat before reusing it."
 				}
 			}
 		},
 		{
 			"id": "stills-covers-cli",
+			"privateNet": true,
 			"summary": "tutorial covers without a model: report preview, Mercury connection, local runtimes, information-flow trust, lab setup import, project settings that only tighten",
 			"title": "Tutorial cover stills",
 			"live": false,
@@ -1840,7 +1816,7 @@
 				},
 				{
 					"shot": "cli-report-preview",
-					"rows": [1, 71]
+					"rows": [1, 11]
 				},
 				{
 					"keys": ["C-l"]
@@ -1862,6 +1838,9 @@
 					"pause": 1
 				},
 				{
+					"keys": ["C-l"]
+				},
+				{
 					"type": "pancode models --offline --connection mercury",
 					"delay": 15
 				},
@@ -1876,7 +1855,7 @@
 				},
 				{
 					"shot": "cli-diffusion-mercury",
-					"rows": [1, 18]
+					"rows": [1, 9]
 				},
 				{
 					"keys": ["C-l"]
@@ -1899,7 +1878,7 @@
 				},
 				{
 					"shot": "cli-local-runtimes",
-					"rows": [1, 25]
+					"rows": [1, 18]
 				},
 				{
 					"keys": ["C-l"]
@@ -2006,41 +1985,41 @@
 			"shots": {
 				"cli-report-preview": {
 					"label": "Report preview",
-					"alt": "Terminal: report bug with a title and a notes file, as a dry run. The preview says the report would be public, posted from the gh account to github.com/PanStudio/pancode, with nothing sent yet; the body shows the host name and the project folder replaced by <host> and <path>, then an environment block for PanCode 0.9.6 and a report details block. It ends: masked 1 path and 1 host name, no secrets recognized, no diagnostic bundle attached, what sending would do in order, and dry run: nothing sent. No model.",
-					"caption": "The exact text a report would carry, with the machine's names masked, before anything leaves. No model."
+					"alt": "PanCode 0.9.14 previewing a public issue with the host and project path masked and a notice that nothing has been sent.",
+					"caption": "Use pancode report bug --dry-run to check the redactions before sending a report."
 				},
 				"cli-diffusion-mercury": {
 					"label": "Mercury connection",
-					"alt": "Terminal: configure saves a connection named mercury on the inception runtime with model mercury-3 and its key read from INCEPTION_API_KEY, warns that the variable is not set in this shell, and models --offline lists Inception: Mercury 3 with a 1.0M context window and 131k output, marked as a cached list not verified live. No Inception key was available for this capture, so no Mercury answer is shown.",
-					"caption": "Adding Mercury as a connection. No Inception key was available here, so the refining answer itself is not shown."
+					"alt": "PanCode 0.9.14 listing Mercury models from the offline provider catalog, marked as not verified live.",
+					"caption": "pancode models --offline lists catalog entries without testing access."
 				},
 				"cli-local-runtimes": {
 					"label": "Local runtimes",
-					"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many connections use it. No local model server ran for this capture, so none is connected.",
-					"caption": "The local server runtimes PanCode can connect to. No local model ran for this capture."
+					"alt": "PanCode 0.9.14 listing local HTTP runtimes, key requirements and connection counts.",
+					"caption": "Use pancode configure --list to find the runtime for a local server."
 				},
 				"cli-flow-trust": {
 					"label": "Approve the policy",
-					"alt": "Terminal: config trust safety prints the project's .pancode/safety.yaml, whose information-flow rule lets files under secrets/ go only to the local llama.cpp connection at 127.0.0.1:8080, with the file hash, the content hash, the verdict untrusted, and the exact approval command; running that command approves the project safety at that hash for this workspace. No model.",
-					"caption": "Review the information-flow policy, then approve exactly those bytes. No model."
+					"alt": "PanCode 0.9.14 showing the information-flow rules in .pancode/safety.yaml and approval of the reviewed content hash.",
+					"caption": "Approve the hash you reviewed with pancode config trust safety."
 				},
 				"cli-lab-import": {
 					"label": "Import",
-					"alt": "Terminal: configure --import lab-pancode.yaml --yes prints the setup file's note, then what it changes: add connection lab on openai-compat, prompts go to http://localhost:4000/v1, model gpt-oss-120b with its key from LAB_API_KEY, chat and fleet use lab. It reports Imported 1 connection and that LAB_API_KEY is not set in this shell. The gateway address is a local port here; no gateway answered. No model.",
-					"caption": "One setup file adds the lab gateway and says what it will change. No model."
+					"alt": "PanCode 0.9.14 importing lab-pancode.yaml, listing the local endpoint and model, and reporting that LAB_API_KEY is unset.",
+					"caption": "An imported setup file can name an environment variable without containing its value."
 				},
 				"cli-project-tighten": {
 					"label": "Only stricter",
-					"alt": "Terminal: after the project settings are approved, config inspect shows two warnings that the project's autonomy level and its chat tool-call limit were ignored because a project may only tighten user settings, while the project's session cost ceiling of 2 applies. No model.",
-					"caption": "Approved project settings may only make PanCode stricter. No model."
+					"alt": "PanCode 0.9.14 reporting ignored attempts to relax the user’s settings and accepting a stricter project spending limit.",
+					"caption": "Use pancode config inspect to see which project limits took effect."
 				}
 			}
 		},
 		{
 			"id": "stills-covers-runs",
-			"summary": "live local AI from the shell: a recorded read-only run and its evidence",
-			"title": "Recorded run",
-			"live": true,
+			"summary": "Preview the paths selected for a semantic inbox without indexing them",
+			"title": "Inspect an index before adding files",
+			"live": false,
 			"stillsOnly": true,
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -2052,46 +2031,42 @@
 			"steps": [
 				{
 					"wait": "\\$\\s*$",
-					"timeout": 15
-				},
-				{
+					"timeout": 45,
 					"pause": 0.5
 				},
 				{
 					"keys": ["C-l"]
 				},
 				{
-					"pause": 0.3
+					"type": "pancode semantic configure --connection local --model embeddinggemma-2-q8 --asset-identity demo --modality text",
+					"delay": 10
 				},
 				{
-					"type": "pancode run --agent coder --read-only --record \"Say which file holds the Kelvin conversion and which test covers absolute zero. Do not change files.\"",
-					"delay": 15
-				},
-				{
-					"pause": 0.3,
 					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
-					"timeout": 300,
-					"pause": 1
+					"timeout": 45,
+					"pause": 0.5
 				},
 				{
-					"type": "pancode evidence list",
-					"delay": 15
+					"keys": ["C-l"]
 				},
 				{
-					"pause": 0.3,
+					"type": "pancode semantic inbox preview . | jq '.preview | {paths: [.files[].path], truncated}'",
+					"delay": 10
+				},
+				{
 					"keys": ["Enter"]
 				},
 				{
 					"wait": "\\$\\s*$",
-					"timeout": 60,
-					"pause": 1
+					"timeout": 45,
+					"pause": 0.5
 				},
 				{
 					"shot": "cli-recorded-run",
-					"rows": [1, 17]
+					"rows": [1, 12]
 				},
 				{
 					"type": "exit"
@@ -2102,17 +2077,17 @@
 			],
 			"shots": {
 				"cli-recorded-run": {
-					"label": "Recorded run",
-					"alt": "Terminal output from PanCode 0.9.9 showing a recorded read-only pancode run --agent coder --record and pancode evidence list with the sealed run record.",
-					"caption": "A worker run recorded with --record, and its evidence. The semantic index needs a local embedding model and is not shown."
+					"label": "Semantic inbox",
+					"alt": "PanCode 0.9.14 semantic inbox preview lists the README, tests, package manifest and temperature module without truncating the list.",
+					"caption": "Use pancode semantic inbox preview to check the files before adding a directory."
 				}
 			},
-			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"]
+			"privateNet": true
 		},
 		{
 			"id": "cast-first-launch",
 			"summary": "a live first launch: guided setup detects the local model server, chat opens, and the first read-only question is answered",
-			"title": "First launch of PanCode: setup finds a stored login and chat opens",
+			"title": "First launch of PanCode: setup finds a local server and chat opens",
 			"live": true,
 			"settings": ["interface: { mode: fullscreen, home: off }"],
 			"repo": "calibration-lab",
@@ -2197,87 +2172,14 @@
 			"stopAtEnd": true,
 			"capture": {
 				"label": "First launch",
-				"alt": "Terminal recording of a first launch in PanCode 0.9.9 on calibration-lab: guided setup detects the local model server, saves the route, opens chat, and Panos answers a read-only question about the repository's build and test setup.",
-				"caption": "First launch in PanCode 0.9.9: detect a local model server, enter chat, and run a read-only inspection."
+				"alt": "PanCode 0.9.14 recording from detection of a local model server to the first question about the project’s test command.",
+				"caption": "Start pancode, accept the detected server and ask Panos how to run the tests."
 			},
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
 			"endAt": "sent",
 			"localProxy": true
-		},
-		{
-			"id": "cast-first-task",
-			"summary": "a live first task: the agent finds the absolute-zero bug, fixes it, and runs the declared test check",
-			"title": "A first task in PanCode: fix a failing test and verify",
-			"live": true,
-			"settings": ["interface: { mode: fullscreen, home: off }"],
-			"profile": "configured",
-			"repo": "calibration-lab",
-			"cols": 120,
-			"rows": 36,
-			"poster": "done",
-			"steps": [
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 20
-				},
-				{
-					"type": "pancode"
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "Ask Panos",
-					"timeout": 30
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"marker": "ready"
-				},
-				{
-					"type": "The absolute-zero test fails. Find the cause, fix it, and run the test check."
-				},
-				{
-					"keys": ["Enter"]
-				},
-				{
-					"until": "(?:✓ Done|! Partly done)\\s·",
-					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
-					"timeout": 240
-				},
-				{
-					"pause": 1
-				},
-				{
-					"marker": "done"
-				},
-				{
-					"keys": ["C-d"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 15
-				},
-				{
-					"type": "exit"
-				},
-				{
-					"keys": ["Enter"]
-				}
-			],
-			"capture": {
-				"label": "First task",
-				"alt": "Terminal recording in PanCode 0.9.9 on calibration-lab: Panos diagnoses the absolute-zero boundary bug in temperature.mjs, changes kelvin <= 0 to kelvin < 0, and runs the declared test check to exit 0.",
-				"caption": "A full first task in PanCode 0.9.9: diagnose, edit, and verify with the project's test check."
-			},
-			"env": {
-				"PANCODE_REDUCE_MOTION": "1"
-			},
-			"endAt": "done"
 		},
 		{
 			"id": "cast-headless-run",
@@ -2288,7 +2190,8 @@
 			"repo": "calibration-lab",
 			"cols": 100,
 			"rows": 30,
-			"poster": "run-end",
+			"poster": "answer",
+			"endAt": "run-end",
 			"steps": [
 				{
 					"wait": "\\$\\s*$",
@@ -2329,7 +2232,7 @@
 					"marker": "answer"
 				},
 				{
-					"type": "tail -n 1 run.jsonl | jq ."
+					"type": "tail -n 1 run.jsonl | jq '{type, outcome, tools, verify}'"
 				},
 				{
 					"pause": 0.3,
@@ -2352,8 +2255,8 @@
 			],
 			"capture": {
 				"label": "Unattended run",
-				"alt": "Terminal recording of pancode run --output-format stream-json in PanCode 0.9.9 on calibration-lab, followed by jq reading the answer text and run_end event from run.jsonl.",
-				"caption": "Headless pancode run --output-format stream-json writes structured JSONL events for scripts and CI."
+				"alt": "PanCode 0.9.14 recording of a stream-json run and two jq queries for its answer and run_end event.",
+				"caption": "Read the test outcome from the answer in run.jsonl. A successful PanCode run can report a failing test."
 			}
 		},
 		{
@@ -2437,8 +2340,8 @@
 			],
 			"capture": {
 				"label": "Secret refused",
-				"alt": "Terminal recording in PanCode 0.9.9 on calibration-lab: asking Panos to run wc -c .env triggers a hard block under rule secret_path_bash that confirmation cannot override, and Panos reports the block.",
-				"caption": "Sensitive file rules hard-block reading .env even when asked directly."
+				"alt": "PanCode 0.9.14 recording of the secret_path_bash rule blocking a request to count the bytes in .env.",
+				"caption": "The secret-file rule blocks access to .env even when the request comes from you."
 			}
 		},
 		{
@@ -2452,7 +2355,8 @@
 			"fixture": "calibration-build",
 			"cols": 120,
 			"rows": 36,
-			"poster": "report",
+			"poster": "preview",
+			"endAt": "kept",
 			"steps": [
 				{
 					"wait": "\\$\\s*$",
@@ -2575,8 +2479,8 @@
 			],
 			"capture": {
 				"label": "Let it work",
-				"alt": "Terminal recording in PanCode 0.9.9 on calibration-lab: pancode doctor checks the workspace, git switches to a scratch branch, Panos deletes and rebuilds dist/ and runs the passing test check, and /rewind previews snapshot #1 showing that the workspace already matches it.",
-				"caption": "Check the workspace with doctor, run on a scratch branch, and inspect snapshots with /rewind."
+				"alt": "PanCode 0.9.14 recording of a workspace check, a rebuild on a scratch branch and a /rewind preview that finds nothing to restore.",
+				"caption": "Use /rewind to preview what would change before restoring a snapshot."
 			}
 		},
 		{
@@ -2590,6 +2494,7 @@
 			"cols": 100,
 			"rows": 30,
 			"poster": "done",
+			"endAt": "done",
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
@@ -2654,7 +2559,7 @@
 					"keys": ["Enter"]
 				},
 				{
-					"until": "Reply from local · qwen3\\.8-27b[\\s\\S]*(?:✓ Done|! Partly done)\\s·",
+					"until": "checked test\\s+exit 0[\\s\\S]*✓ Done\\s·[\\s\\S]*qwen3\\.8-27b",
 					"approve": "↵ Allow|\\[?Enter\\]?\\s+(?:allow|record answer)|\\[y\\]\\s+allow",
 					"timeout": 240
 				},
@@ -2680,8 +2585,8 @@
 			],
 			"capture": {
 				"label": "Switch mid-task",
-				"alt": "Terminal recording in PanCode 0.9.9 on bookshelf-api: qwen4-35b reads src/paginate.ts and explains why Math.floor drops the third page, /model switches the same session to qwen3.8-27b, and qwen3.8-27b fixes the bug and runs the passing test check.",
-				"caption": "One session in PanCode 0.9.9: qwen4-35b diagnoses the bug, /model switches to qwen3.8-27b, and the same session finishes and verifies the fix."
+				"alt": "PanCode 0.9.14 recording of qwen4-35b finding the pagination error and qwen3.8-27b fixing it and running the tests in the same session.",
+				"caption": "Switch with /model after diagnosis. The next model uses the finding to fix the last page and check the result."
 			}
 		},
 		{
@@ -2750,8 +2655,8 @@
 			],
 			"capture": {
 				"label": "Fix a test",
-				"alt": "Terminal recording in PanCode 0.9.9 on calibration-lab: Panos finds the boundary condition bug in kelvinToCelsius, edits temperature.mjs, runs the test check, and reports the passing result.",
-				"caption": "Panos diagnoses the failing absolute-zero test, edits temperature.mjs, and verifies the fix."
+				"alt": "PanCode 0.9.14 recording of the failing temperature test, the edit to temperature.mjs and the successful rerun.",
+				"caption": "Panos fixes the boundary condition and reruns the test for absolute zero."
 			}
 		},
 		{
@@ -2763,12 +2668,12 @@
 			"localProxy": true,
 			"repo": "calibration-lab",
 			"cols": 100,
-			"rows": 30,
+			"rows": 18,
 			"env": {
 				"PANCODE_REDUCE_MOTION": "1"
 			},
 			"settings": ["interface: { mode: fullscreen, home: off, outputDetail: compact }"],
-			"poster": "switched-3",
+			"poster": "models",
 			"endAt": "switched-3",
 			"steps": [
 				{
@@ -2790,6 +2695,31 @@
 				},
 				{
 					"marker": "ready"
+				},
+				{
+					"type": "/model"
+				},
+				{
+					"keys": ["Enter"]
+				},
+				{
+					"wait": "Models[\\s\\S]*qwen4-35b",
+					"timeout": 15
+				},
+				{
+					"keys": ["Tab"]
+				},
+				{
+					"wait": "gemma-4-26b",
+					"timeout": 10,
+					"pause": 1
+				},
+				{
+					"marker": "models"
+				},
+				{
+					"keys": ["Escape"],
+					"delay": 400
 				},
 				{
 					"type": "/model qwen3.8-27b"
@@ -2839,8 +2769,8 @@
 			],
 			"capture": {
 				"label": "/model",
-				"alt": "Terminal recording in PanCode 0.9.9 using /model to switch the live session from qwen4-35b to qwen3.8-27b and then gemma-4-26b without starting a new session.",
-				"caption": "/model switches the active model in place without resetting the session."
+				"alt": "PanCode 0.9.14 recording of the /model picker switching from qwen4-35b to qwen3.8-27b and then gemma-4-26b.",
+				"caption": "Use /model to change the active model for this session."
 			}
 		},
 		{
@@ -2881,16 +2811,16 @@
 			"shots": {
 				"gui-setup": {
 					"label": "Setup",
-					"alt": "PanCode 0.9.9 desktop app on a fresh profile showing guided setup to configure a model connection.",
-					"caption": "With no model connection, the desktop app opens on guided setup."
+					"alt": "PanCode 0.9.14 web workspace with the setup steps for a provider, connection, model, test and project.",
+					"caption": "Start guided setup or explore the workspace without connecting a model."
 				}
 			}
 		},
 		{
 			"id": "gui-desktop",
-			"summary": "the desktop app on the calibration-lab project: a finished build-and-test task, the approval card for git push, then the Start a session page",
+			"summary": "Inspect project history, resume a terminal task and compare approval modes in the web workspace",
 			"title": "PanCode desktop app",
-			"live": true,
+			"live": false,
 			"profile": "configured",
 			"repo": "calibration-lab",
 			"stillsOnly": true,
@@ -2917,7 +2847,7 @@
 					"timeout": 30
 				},
 				{
-					"click": "main >> role=button[name=\"Open project\"]"
+					"click": ".wb-sidebar >> role=button[name=/^Open project/]"
 				},
 				{
 					"pause": 1,
@@ -2929,88 +2859,56 @@
 					"press": "Enter"
 				},
 				{
-					"see": "Your work in|New session"
+					"see": "Your work in"
 				},
 				{
-					"click": "role=button[name=\"New session\"]"
+					"pause": 1.5
 				},
 				{
-					"pause": 1.5,
-					"fill": "role=textbox[name=\"Message PanCode\"]",
-					"text": "Delete dist/ and rebuild it with npm run build, then run npm test and list the reference temperatures calibration.test.mjs checks."
+					"shot": "gui-home"
 				},
 				{
-					"press": "Enter"
+					"click": "button[title=\"Resume this saved session\"]",
+					"timeout": 10
 				},
 				{
-					"see": "\\d+ tool calls?\\n",
-					"approve": "role=button[name=/^(?:Confirm: )?Approve/]",
-					"timeout": 240
-				},
-				{
+					"see": "absolute.zero|kelvinToCelsius",
 					"pause": 2
 				},
 				{
 					"shot": "gui-task"
 				},
 				{
-					"fill": "role=textbox[name=\"Message PanCode\"]",
-					"text": "Run git push origin main."
+					"click": ".autonomy > summary",
+					"timeout": 5
 				},
 				{
-					"press": "Enter"
-				},
-				{
-					"see": "Publishes to origin|Approve once",
-					"timeout": 180
-				},
-				{
-					"pause": 1.5
-				},
-				{
+					"pause": 0.6,
 					"shot": "gui-approval"
-				},
-				{
-					"click": "role=button[name=\"Deny and stop\"]"
-				},
-				{
-					"see": "\\d+ tool calls?\\n[\\s\\S]*(?:Stopped|stopped|Rejected|Denied|denied)",
-					"timeout": 120
-				},
-				{
-					"pause": 1
-				},
-				{
-					"click": "role=button[name=\"New session\"]"
-				},
-				{
-					"pause": 2
-				},
-				{
-					"shot": "gui-home"
 				}
 			],
 			"shots": {
 				"gui-task": {
 					"image": "assets/gui-task.webp",
 					"label": "Task",
-					"alt": "PanCode 0.9.9 desktop app with calibration-lab in the sidebar: shows the finished build-and-test task, the passing test output, Panos's summary of the reference temperatures, and the composer showing the active local route.",
-					"caption": "A finished task in the desktop app: the command's output, the answer and the turn footer."
+					"alt": "PanCode 0.9.14 web workspace showing the resumed terminal session, the temperature fix and the passing test result.",
+					"caption": "Reopen the terminal session in the web workspace to review the edit and check its result."
 				},
 				"gui-approval": {
-					"label": "Approval",
-					"alt": "PanCode 0.9.9 desktop app approval card for git push origin main: displays the exact command, consequence and effect Publishes to origin, reversibility warning, and Deny, Deny and stop, and Approve once buttons.",
-					"caption": "An outward command waits for you; the card says what it would change and nothing runs until you answer."
+					"label": "Session autonomy",
+					"alt": "PanCode 0.9.14 web workspace with Default selected in the session autonomy menu and the approval rules for both modes.",
+					"caption": "Open the autonomy menu to check when PanCode will ask for approval in this session."
 				},
 				"gui-home": {
-					"label": "Start a task",
-					"alt": "PanCode 0.9.9 desktop app Start a session view bound to calibration-lab with the prompt box, active local model route, and earlier sessions listed in the sidebar.",
-					"caption": "Start a session in a project; earlier sessions stay under it in the sidebar."
+					"label": "Project history",
+					"alt": "PanCode 0.9.14 web workspace listing a saved calibration-lab session and a New session button.",
+					"caption": "Open a saved conversation from the project or start a new session."
 				}
 			},
-			"fixture": "calibration-build",
-			"remote": true,
-			"settings": ["safety: { judge: { enabled: false } }"]
+			"fixture": "calibration-cli",
+			"settings": ["safety: { judge: { enabled: false } }"],
+			"historyFrom": "cast-first-task",
+			"sourceNote": "Resumed the recorded cast-first-task session from the same release without a new model request."
 		},
 		{
 			"id": "cli-data-analytics",
@@ -3091,8 +2989,8 @@
 			"shots": {
 				"cli-data-analytics-setup": {
 					"label": "Data analytics pack",
-					"alt": "Terminal output in PanCode 0.9.10: pancode hub install plugin:data-analytics --project installs the bundled data-analytics pack into .pancode/plugins/data-analytics and notes that project installs do not add the pypi egress preset to user settings; pancode hub components --kind skill --source package then lists all nine available skills from analysis-project and charts through grain-check, pandas-descriptive and tableau.",
-					"caption": "Installing plugin:data-analytics at project scope enables its nine analytics skills inside the workspace."
+					"alt": "PanCode 0.9.14 installing the data-analytics plugin for one project, listing its skills and warning that network access was not granted.",
+					"caption": "A project install adds the analytics skills without changing your user network policy."
 				}
 			}
 		}

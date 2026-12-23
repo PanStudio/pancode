@@ -20,8 +20,9 @@
 // candidate), which doctor reports as an npm global install. --build-note says
 // where a build that is not a release came from.
 // A configured scenario uses the loopback proxy and the local models in
-// scenarios.json. Supply --smoke-home-script and --model-map for the gateway.
+// scenarios.json. Supply --smoke-home-script and --model-map for a loopback gateway.
 // No provider login is copied into the recording.
+// For a historyFrom scenario, record its named prerequisite in the same scratch directory first.
 // privateNet isolates the sandbox to its own loopback. peers lists host agent
 // CLIs bound read-only into ~/.local/bin for interop screens.
 // A stillsOnly scenario publishes only its stills.
@@ -45,7 +46,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, hostname, userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -295,14 +296,15 @@ const runShell = (script, options = {}) => execFileSync("sh", ["-c", script], { 
 
 const needsLocalAi = (scenario) =>
 	scenario.profile === "configured" || Boolean(scenario.live) || Boolean(scenario.localProxy);
-const localProxy = scenarios.some(needsLocalAi)
-	? await startLocalAiProxy({
-			scratch,
-			catalogOnly: !scenarios.some((scenario) => scenario.live),
-			smokeScript: values["smoke-home-script"] ?? process.env.PANCODE_CAPTURE_SMOKE_HOME,
-			modelMapPath: values["model-map"] ?? process.env.PANCODE_CAPTURE_MODEL_MAP,
-		})
-	: null;
+const localProxy =
+	!values.rerender && scenarios.some(needsLocalAi)
+		? await startLocalAiProxy({
+				scratch,
+				catalogOnly: !scenarios.some((scenario) => scenario.live),
+				smokeScript: values["smoke-home-script"] ?? process.env.PANCODE_CAPTURE_SMOKE_HOME,
+				modelMapPath: values["model-map"] ?? process.env.PANCODE_CAPTURE_MODEL_MAP,
+			})
+		: null;
 const needsPanterm = scenarios.some((scenario) => Boolean(scenario.panterm));
 const pantermBin = needsPanterm
 	? resolvePantermBinary(scratch, values["panterm-dir"] ?? values.panterm ?? process.env.PANCODE_PANTERM_DIR)
@@ -349,6 +351,17 @@ function prepareHome(dir, scenario) {
 		writeFileSync(join(home, ".local/state/pancode/welcome/tour-seen"), "");
 	}
 	if (scenario.repo) seedRepo(join(home, "projects", scenario.repo), scenario.fixture ?? scenario.repo, scenario);
+	if (scenario.historyFrom) {
+		// Resume a real turn in a new profile without copying its settings or credentials.
+		const prior = join(scratch, scenario.historyFrom);
+		const take = join(prior, "take.json");
+		if (!existsSync(take) || JSON.parse(readFileSync(take, "utf8")).version !== pancodeVersion)
+			throw new Error(`Record ${scenario.historyFrom} with ${pancodeVersion} in this scratch directory first.`);
+		for (const part of ["sessions", "telemetry/sessions"]) {
+			const path = join(".local/state/pancode", part);
+			cpSync(join(prior, "home/researcher", path), join(home, path), { recursive: true });
+		}
+	}
 	for (const extra of scenario.extraRepos ?? []) {
 		seedRepo(join(home, "projects", extra.repo), extra.fixture ?? extra.repo, extra);
 	}
