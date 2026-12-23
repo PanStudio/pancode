@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Where the blocks of the relief stand: together as the mark at the top of the page, then area by area on the tiles below it.
 // The pointer raises what is under it, a search raises what it finds. hub-scene.js draws; hub.js says what was found.
-import { smooth } from "./docs-scene.js";
+import { clamp, mix, smooth } from "./docs-scene.js";
 import { cells, emblem } from "./hub-mark.js";
-import { clamp, createRelief, mix } from "./hub-scene.js";
+import { createRelief } from "./hub-scene.js";
 
 const root = document.documentElement;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -135,7 +135,7 @@ export function stage(rows, go) {
 		s.hot += ((hover === i || (found && hit) || warm === rows[i].area ? 1 : 0) - s.hot) * k;
 		const rise = still ? 1 : spring((age - 0.25 - s.far * 0.02) / 1.5);
 		const u = mix(a.u, b.u, e);
-		const o = {
+		return {
 			// Down first, then across, so nothing passes over the words beside the mark.
 			x: mix(a.x, b.x, smooth(0.45, 1, e)),
 			y: mix(a.y, b.y, smooth(0, 0.8, e)) - scrollY,
@@ -143,10 +143,8 @@ export function stage(rows, go) {
 			up: s.lift * rise + Math.sin(Math.PI * e) * 110 * size,
 			hot: s.hot,
 			dim: s.dim,
-			ink: out((age - 0.5 - s.far * 0.02) / 0.8) * smooth(3.4, 5, p.r * u * 0.3) * (1 - s.dim * 0.7),
+			ink: (still ? 1 : out((age - 0.5 - s.far * 0.02) / 0.8)) * smooth(3.4, 5, p.r * u * 0.3) * (1 - s.dim * 0.7),
 		};
-		if (still) o.ink = smooth(3.4, 5, p.r * u * 0.3) * (1 - s.dim * 0.7);
-		return o;
 	};
 	const under = () => {
 		if (!pointer) return -1;
@@ -173,16 +171,16 @@ export function stage(rows, go) {
 		tag.style.transform = `translate(${(t.x + (left ? -1 : 1) * S.parts[hover].r * poses[hover].u).toFixed(1)}px,${t.y.toFixed(1)}px)`;
 	};
 	const frame = (now) => {
+		if (resting && born !== null) {
+			running = false;
+			return;
+		}
 		// A frame can carry a time from before the call that asked for it.
 		const dt = Math.min(0.25, Math.max(0, now - before) / 1000);
 		pace += (Math.min(200, now - before) - pace) * 0.12;
 		before = now;
 		// Where frames come slowly the blocks still answer, and stand still in between.
-		let busy = calm.matches || resting ? false : now - awake < (pace > 45 ? 1500 : 9000) || now - (born ?? now) < 3200;
-		if (resting && root.classList.contains("hub-drawn")) {
-			running = false;
-			return;
-		}
+		let busy = !calm.matches && (now - awake < (pace > 45 ? 1500 : 9000) || now - born < 3200);
 		for (const j of [0, 1]) {
 			push[j] *= Math.exp(-dt * 1.4);
 			lean[j] += (push[j] - lean[j]) * (1 - Math.exp(-dt * 5));

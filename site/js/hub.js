@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // PanHub's shop: search and filters over the cards, the view of one package at its own address, and what the scene hears of both.
-import { emblem } from "./hub-mark.js";
+import { drawing } from "./hub-mark.js";
 import { stage } from "./hub-stage.js";
 
 const find = (selector, from = document) => from.querySelector(selector);
@@ -220,9 +220,7 @@ own.addEventListener("input", () => {
 			.toLowerCase()
 			.replace(/[^a-z0-9]+/g, "-")
 			.replace(/^-|-$/g, "") || "my-skill";
-	find(".hub-own-face svg").innerHTML = emblem("skill", name)
-		.map(({ d, tone, side }) => `<path class="t${tone} ${side}" d="${d}"/>`)
-		.join("");
+	find(".hub-own-face svg").innerHTML = drawing("skill", name);
 	commands.textContent = `pancode hub package ./${name}\npancode hub register ./${name}\npancode hub install skill:${name}`;
 	commands.closest(".command-line").querySelector(".copy").dataset.copy = commands.textContent;
 });

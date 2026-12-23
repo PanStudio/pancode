@@ -322,7 +322,7 @@ html[data-theme="light"] {
 	.hub-tile:is(:nth-child(5), :nth-child(6)) {
 		grid-column: span 6;
 	}
-	:is(.hub-tile:nth-child(2), .hub-tile:nth-child(5), .hub-tile:nth-child(6)) .hub-tile-text {
+	.hub-tile:is(:nth-child(2), :nth-child(5), :nth-child(6)) .hub-tile-text {
 		grid-template-rows: auto auto 1fr;
 		align-content: stretch;
 	}
@@ -552,10 +552,12 @@ html[data-theme="light"] {
 	.hub-card > :not(.hub-face, h3, .hub-kind) {
 		grid-column: 1 / 3;
 	}
+	:is(.hub-kind, .hub-maker, .hub-text, .hub-facts) {
+		font: var(--type-small);
+	}
 	.hub-kind,
 	.hub-maker {
 		color: var(--muted);
-		font: var(--type-small);
 	}
 	.hub-text {
 		display: -webkit-box;
@@ -564,10 +566,6 @@ html[data-theme="light"] {
 		overflow: hidden;
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 3;
-	}
-	.hub-text,
-	.hub-facts {
-		font: var(--type-small);
 	}
 	.hub-facts {
 		margin-top: var(--space-3);

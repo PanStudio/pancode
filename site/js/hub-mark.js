@@ -235,3 +235,8 @@ export function emblem(kind, name) {
 		return [piece(body, "r"), piece(body.map(([x, y]) => [64 - x, y]).reverse(), "l")];
 	});
 }
+/** The same emblem as the paths of an SVG with 64 units to a side. */
+export const drawing = (kind, name) =>
+	emblem(kind, name)
+		.map(({ d, tone, side }) => `<path class="t${tone} ${side}" d="${d}"/>`)
+		.join("");
