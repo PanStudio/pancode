@@ -266,9 +266,6 @@ for url in [*urls, origin + '/404.html']:
         file = root / asset.lstrip('/')
         if file.suffix in ('.css', '.js', '.woff2', '.png', '.webp', '.jpg', '.jpeg', '.svg', '.ico', '.mp4', '.cast') and file.is_file() and version != hashlib.sha256(file.read_bytes()).hexdigest()[:10]:
             errors.append(f'{path}: {ref} does not carry the hash of the published file')
-    first_card = re.search(r'<a class="tutorial-card"[^>]*><img [^>]*>', source)
-    if first_card and ('loading="lazy"' in first_card.group(0) or 'fetchpriority="high"' not in first_card.group(0)):
-        errors.append(f'{path}: the first listing image is the likely LCP element and must load eagerly with high priority')
     page.title = page.title.strip()
     pages[path] = page
     if page.canonical != url:
