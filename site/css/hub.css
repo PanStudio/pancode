@@ -300,12 +300,15 @@ html[data-theme="light"] {
 		font: var(--type-small);
 	}
 	.hub-tile-stage {
+		position: relative;
 		min-height: 0;
 		padding: var(--pad);
 	}
 	.hub-tile-stage svg {
-		width: 100%;
-		height: 100%;
+		position: absolute;
+		inset: var(--pad);
+		width: calc(100% - 2 * var(--pad));
+		height: calc(100% - 2 * var(--pad));
 	}
 	.hub-tile:nth-child(1) {
 		grid-row: span 2;
@@ -831,6 +834,12 @@ html[data-theme="light"] {
 		margin-bottom: 0;
 	}
 
+	@media (max-width: 1240px) {
+		.hub-job li a {
+			padding-inline: 0;
+			font-size: 0.8125rem;
+		}
+	}
 	@media (max-width: 1100px) {
 		.hub-tiles {
 			grid-template-rows: none;
@@ -882,6 +891,9 @@ html[data-theme="light"] {
 		.hub-bar {
 			gap: var(--space-3);
 		}
+		.hub-bar input {
+			font-size: min(1.625rem, 6.6vw);
+		}
 		.hub-status {
 			gap: var(--space-3);
 			font: var(--type-small);
@@ -902,7 +914,7 @@ html[data-theme="light"] {
 			padding: var(--space-3);
 		}
 		.hub-tile h3 {
-			font-size: 1.375rem;
+			font-size: min(1.375rem, 5.35vw);
 		}
 		.hub-tile-text p:not(.hub-tile-count) {
 			display: none;
@@ -974,7 +986,7 @@ html[data-theme="light"] {
 			min-height: 2.75rem;
 		}
 		.hub-cards {
-			gap: 0;
+			gap: 0 var(--space-6);
 		}
 		.hub-pair {
 			grid-column: auto;
@@ -1078,8 +1090,17 @@ html[data-theme="light"] {
 		.hub-own-face .hub-face {
 			width: 11rem;
 		}
+		.hub-own .command-line {
+			flex-direction: column;
+		}
+		.hub-own .command-line button {
+			align-self: end;
+			min-height: 2.75rem;
+		}
 		.hub-own .command-line code {
-			font-size: 0.8125rem;
+			font-size: min(0.8125rem, 3.7vw);
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
 		}
 	}
 }
