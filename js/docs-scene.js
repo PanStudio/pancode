@@ -3,6 +3,8 @@
 // The mark as fifteen pieces of glass on threads: one in the middle and seven mirrored pairs. Seen from the eye they close into
 // the exact mark. No library. createScene(canvas, labels) draws whatever poses it is given; docs-home.js decides the poses, and the build draws the same pieces
 // flat for a browser without WebGL. By day the glass colours the light that passes through it; at night it gives the light.
+import { context, programs } from "./gl.js?v=a58351db83";
+
 const sub = (a, b) => a.map((x, i) => x - b[i]),
 	mul = (a, k) => a.map((x) => x * k),
 	dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -175,6 +177,15 @@ const SH = {
 		if(face) a+=c*flat1; o=vec4(a*(1.-ink),1.); }`,
 	],
 };
+// A thread as two triangles: which end of it, and which side.
+const STRIP = [
+	[0, -1],
+	[0, 1],
+	[1, 1],
+	[0, -1],
+	[1, 1],
+	[1, -1],
+];
 const mat = (a, b) => {
 	const o = new Float32Array(16);
 	for (let c = 0; c < 4; c++)
@@ -182,28 +193,10 @@ const mat = (a, b) => {
 	return o;
 };
 
-export function createScene(canvas, labels) {
-	const gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "low-power" });
+export async function createScene(canvas, labels) {
+	const gl = await context(canvas, { antialias: true, alpha: false, powerPreference: "low-power" });
 	if (!gl) return null;
-	const P = {};
-	for (const [n, src] of Object.entries(SH)) {
-		const p = gl.createProgram();
-		src.forEach((s, i) => {
-			const o = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
-			gl.shaderSource(o, HEAD + s);
-			gl.compileShader(o);
-			if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(`${n}: ${gl.getShaderInfoLog(o)}`);
-			gl.attachShader(p, o);
-		});
-		gl.linkProgram(p);
-		if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-		const u = {};
-		for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
-			const a = gl.getActiveUniform(p, i).name;
-			u[a] = gl.getUniformLocation(p, a);
-		}
-		P[n] = { p, u };
-	}
+	const P = await programs(gl, SH, HEAD);
 	const mesh = (prog, spec, data) => {
 		const v = gl.createVertexArray(),
 			b = gl.createBuffer(),
@@ -449,20 +442,12 @@ export function createScene(canvas, labels) {
 				gl.uniform2f(u.at, mv[0] - LIGHT[0] * t, mv[2] - LIGHT[2] * t);
 				go(s.pool);
 			}
-			const lines = set.flatMap(({ s, o, on }) =>
-				s.hang.flatMap((h) => {
-					const a = on(h),
-						b = [a[0], 26, a[2]];
-					return [
-						[0, -1],
-						[0, 1],
-						[1, 1],
-						[0, -1],
-						[1, 1],
-						[1, -1],
-					].flatMap((e) => [...a, ...b, ...e, o.home ?? 0, text.thread]);
-				}),
-			);
+			const lines = [];
+			for (const { s, o, on } of set)
+				for (const h of s.hang) {
+					const [X, Y, Z] = on(h);
+					for (const [end, side] of STRIP) lines.push(X, Y, Z, X, 26, Z, end, side, o.home ?? 0, text.thread);
+				}
 			gl.bindVertexArray(threads.v);
 			gl.bindBuffer(gl.ARRAY_BUFFER, threads.b);
 			gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lines), gl.DYNAMIC_DRAW);

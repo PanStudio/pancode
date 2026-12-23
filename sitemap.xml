@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://pancode.dev/</loc><lastmod>2026-12-22T19:27:44-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/privacy.html</loc><lastmod>2026-12-22T19:14:33-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/</loc><lastmod>2026-12-23T10:50:46-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/privacy.html</loc><lastmod>2026-12-23T10:50:46-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/docs/install.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/docs/install.html</loc><lastmod>2026-12-23T09:28:40-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/show-me-around.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/commands-and-modes.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/configuration-and-connections.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
@@ -16,7 +16,7 @@
   <url><loc>https://pancode.dev/docs/guide/fleet-dispatch.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/interop.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/built-in-agents.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/docs/guide/hpc-clusters.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/docs/guide/hpc-clusters.html</loc><lastmod>2026-12-23T09:28:40-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/panes-and-files.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/gui.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/analytics.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
@@ -26,7 +26,7 @@
   <url><loc>https://pancode.dev/docs/guide/panhub.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/plugins.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/harness-extensions.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/docs/guide/sdk.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/docs/guide/sdk.html</loc><lastmod>2026-12-23T09:28:40-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/doctor.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/troubleshooting.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/configuration-reference.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
@@ -51,7 +51,7 @@
   <url><loc>https://pancode.dev/tutorials/share-a-folder-with-a-teammate-or-a-second-terminal.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
   <url><loc>https://pancode.dev/tutorials/set-up-a-lab-from-one-setup-file.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
   <url><loc>https://pancode.dev/tutorials/information-flow-rules.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/tutorials/report-a-problem-without-leaking-your-machine.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/tutorials/report-a-problem-without-leaking-your-machine.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
   <url><loc>https://pancode.dev/tutorials/diffusion-models.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
   <url><loc>https://pancode.dev/tutorials/temperature-calibration.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
   <url><loc>https://pancode.dev/tutorials/pre-register-a-benchmark.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
@@ -63,19 +63,19 @@
   <url><loc>https://pancode.dev/tutorials/semantic-context-and-recordings.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
   <url><loc>https://pancode.dev/tutorials/keep-results-in-the-project-store.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
   <url><loc>https://pancode.dev/tutorials/spreadsheet-to-chart-and-report.html</loc><lastmod>2026-12-22T19:40:01-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/accounting.html</loc><lastmod>2026-12-22T19:25:12-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/scheduling.html</loc><lastmod>2026-12-22T19:25:12-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/proactive-memory.html</loc><lastmod>2026-12-22T19:12:19-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/protection.html</loc><lastmod>2026-12-22T19:12:19-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/sealed-run-records.html</loc><lastmod>2026-12-22T19:12:19-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/drivers.html</loc><lastmod>2026-12-22T19:12:19-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/fleets-and-local-models.html</loc><lastmod>2026-12-22T19:12:19-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/memory.html</loc><lastmod>2026-12-22T19:12:19-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/scientific-and-hpc-workflows.html</loc><lastmod>2026-12-22T19:12:19-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/context-and-retrieval.html</loc><lastmod>2026-12-22T19:12:19-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research/system-one-decisions.html</loc><lastmod>2026-12-22T19:25:12-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/hub.html</loc><lastmod>2026-12-22T20:37:57-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/research.html</loc><lastmod>2026-12-22T20:22:06-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/compare.html</loc><lastmod>2026-12-22T20:37:57-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/thanks.html</loc><lastmod>2026-12-22T19:14:33-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/accounting.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/scheduling.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/proactive-memory.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/protection.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/sealed-run-records.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/drivers.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/fleets-and-local-models.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/memory.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/scientific-and-hpc-workflows.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/context-and-retrieval.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research/system-one-decisions.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/hub.html</loc><lastmod>2026-12-23T10:50:46-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/research.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/compare.html</loc><lastmod>2026-12-23T10:50:46-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/thanks.html</loc><lastmod>2026-12-23T10:50:46-06:00</lastmod></url>
 </urlset>

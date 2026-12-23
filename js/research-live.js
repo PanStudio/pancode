@@ -9,10 +9,12 @@ const root = document.documentElement,
 if (matchMedia("(hover: hover)").matches) {
 	const canvas = document.createElement("canvas");
 	canvas.ariaHidden = "true";
-	let art,
+	let ready,
+		art,
 		drawCover,
 		box,
 		queued = false,
+		still = false,
 		last = 0,
 		inside = false,
 		opened = 0;
@@ -24,11 +26,16 @@ if (matchMedia("(hover: hover)").matches) {
 	};
 	const draw = (now) => {
 		queued = false;
-		const dt = Math.min(0.05, (now - last) / 1000 || 0.016),
+		const dt = still ? 0.016 : Math.min(0.05, (now - last) / 1000 || 0.016),
 			ease = Math.min(1, dt * 6);
 		last = now;
-		for (const i of [0, 1]) at[i] += ((inside ? to[i] : 0) - at[i]) * ease;
-		opened += ((inside ? 1 : 0) - opened) * ease * 0.7;
+		let gap = (inside ? 1 : 0) - opened;
+		opened += gap * ease * 0.7;
+		for (const i of [0, 1]) {
+			const left = (inside ? to[i] : 0) - at[i];
+			at[i] += left * ease;
+			gap = Math.max(Math.abs(gap), Math.abs(left));
+		}
 		drawCover(art, box.dataset.cover, {
 			width: canvas.clientWidth,
 			height: canvas.clientHeight,
@@ -38,6 +45,9 @@ if (matchMedia("(hover: hover)").matches) {
 		});
 		canvas.classList.add("on");
 		const rest = Math.abs(opened) + Math.abs(at[0]) + Math.abs(at[1]);
+		// Under a pointer that rests the cover is finished and stays as it is.
+		still = inside && gap <= 0.001;
+		if (still) return;
 		if (inside || rest > 0.01) wake();
 		else {
 			canvas.classList.remove("on");
@@ -47,11 +57,11 @@ if (matchMedia("(hover: hover)").matches) {
 	};
 	const enter = async (next) => {
 		if (calm.matches) return;
-		if (!drawCover) {
-			const [a, c] = await Promise.all([import("./research-art.js?v=d3c4dc5aae"), import("./research-covers.js?v=3a9d4c4d0a")]);
-			art ??= a.createEnamel(canvas, { alpha: false });
+		ready ??= Promise.all([import("./research-art.js?v=1469ed2655"), import("./research-covers.js?v=ce517d6d6f")]).then(async ([a, c]) => {
+			art = await a.createEnamel(canvas, { alpha: false });
 			({ drawCover } = c);
-		}
+		});
+		await ready;
 		if (!art || !next.matches(":hover, :has(+ .words :hover)")) return;
 		inside = true;
 		if (box !== next) {
@@ -63,16 +73,19 @@ if (matchMedia("(hover: hover)").matches) {
 		}
 		wake();
 	};
+	new MutationObserver(() => box && wake()).observe(root, { attributeFilter: ["data-theme"] });
 	for (const item of document.querySelectorAll(".story, .story-head")) {
 		const next = item.querySelector("[data-cover]");
 		item.addEventListener("pointerenter", () => enter(next));
 		item.addEventListener("pointerleave", () => {
 			inside = false;
+			if (box) wake();
 		});
 		item.addEventListener("pointermove", (e) => {
 			const r = next.getBoundingClientRect();
 			to[0] = Math.max(-1.2, Math.min(1.2, ((e.clientX - r.left) / r.width) * 2 - 1));
 			to[1] = Math.max(-1.2, Math.min(1.2, ((e.clientY - r.top) / r.height) * 2 - 1));
+			if (box) wake();
 		});
 	}
 }

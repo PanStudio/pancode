@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Where the blocks of the relief stand: together as the mark at the top of the page, then area by area on the tiles below it.
 // The pointer raises what is under it, a search raises what it finds. hub-scene.js draws; hub.js says what was found.
-import { clamp, mix, smooth } from "./docs-scene.js?v=5f028ff788";
-import { cells, emblem } from "./hub-mark.js?v=f9c453b0b1";
-import { createRelief } from "./hub-scene.js?v=314de4a3ad";
+import { clamp, mix, smooth } from "./docs-scene.js?v=2e4087dd98";
+import { cells, emblem } from "./hub-mark.js?v=1d407beb26";
+import { createRelief } from "./hub-scene.js?v=ebd58813d5";
 
 const root = document.documentElement;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -14,7 +14,7 @@ const out = (t) => 1 - (1 - clamp(t)) ** 3;
 const spring = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.exp(-6 * t) * Math.cos(9 * t));
 
 /** rows: [{ ref, kind, name, area }] in the catalog's order. go(ref, box) opens a package from where its block stands. Returns null without WebGL. */
-export function stage(rows, go) {
+export async function stage(rows, go) {
 	const canvas = document.querySelector("#hub-view");
 	const home = document.querySelector(".hub-stage");
 	const tag = document.querySelector(".hub-tag");
@@ -38,7 +38,7 @@ export function stage(rows, go) {
 			},
 		};
 	});
-	const S = createRelief(canvas, blocks);
+	const S = await createRelief(canvas, blocks);
 	if (!S) return null;
 	const boxes = Object.fromEntries(
 		Object.entries(cut).map(([id, { cells: own }]) => {
@@ -218,8 +218,10 @@ export function stage(rows, go) {
 			}
 		} else {
 			busy = false;
-			hover = -1;
-			name();
+			if (hover >= 0) {
+				hover = -1;
+				name();
+			}
 		}
 		if (busy) requestAnimationFrame(frame);
 		else running = false;

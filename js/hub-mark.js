@@ -3,7 +3,7 @@
 // The two drawings PanHub makes from the mark. cells() cuts the mark into one piece per package, area by area, for the scene
 // and for a browser without WebGL. emblem() draws a package's face: its kind is the outline, its name is where the mark's
 // channel cuts that outline. Both hold for any number of packages.
-import { FACETS, PIECES } from "./docs-scene.js?v=5f028ff788";
+import { FACETS, PIECES } from "./docs-scene.js?v=2e4087dd98";
 
 const SLOPE = 24.41 / 49.28; // The mark's own edge, across for each unit down.
 const area = (poly) =>

@@ -3,23 +3,23 @@
   "corpus": "public-guides",
   "corpusPolicy": "site/public-docs.json",
   "source": {
-    "version": "0.9.14",
-    "ref": "d9e2c5d292ec93bf5a7dc132b3c021d1b02b1ba3",
-    "commit": "d9e2c5d292ec93bf5a7dc132b3c021d1b02b1ba3",
+    "version": "0.9.15",
+    "ref": "2264cf8d30cfbc491d3acf1781bd09144c6db949",
+    "commit": "2264cf8d30cfbc491d3acf1781bd09144c6db949",
     "mode": "repository"
   },
   "files": [
     {
       "path": "README.md",
       "source": "README.md",
-      "sha256": "65ae5ef666beadfcd55040de7efd3f2ed54cd033d0b3a5d357f80aa64586c3a2",
-      "sourceSha256": "913a3918ffec011000a719a7ce8a62a173a3c953811d69eaa6c884d9c164db59"
+      "sha256": "0cf5281f7664c46a5255744fc79be84735352f3a3336ff8eb8b94a23206ec0c3",
+      "sourceSha256": "96944839afbccf59445150fa418ea48e209f2026fd234b26ff5eba142127618a"
     },
     {
       "path": "guide/hpc-clusters.md",
       "source": "docs/guide/hpc-clusters.md",
-      "sha256": "2a0dc3a19f60eff7c3219000df5d80820bfb41e37a52b950cbf7d902cef3a384",
-      "sourceSha256": "76210f9809b4a81236b6e8d03b968d6c56c9cfdce6c5f80e936d73aa89cca13e"
+      "sha256": "ac394646e5c3602a0c7002f65ec2737d3fb1bafac6043533147d520f2e8fa2a5",
+      "sourceSha256": "b795f645ba97afea5184a4a7285c650aedc498cdbc3e3ad0ae3855837873c2c5"
     },
     {
       "path": "guide/configuration-and-connections.md",
@@ -43,7 +43,7 @@
       "path": "guide/tool-usage.md",
       "source": "docs/guide/tool-usage.md",
       "sha256": "a73502c17759e9bf723647d9a7f767883da27eb83c5d7f51fd21475a55dfd92d",
-      "sourceSha256": "90d7ca91a6e569567a39901a4eda85e72be151ed8186f7e7c9dbdf7779b2deea"
+      "sourceSha256": "2411e998953199b8cd45402dcbf129cc6b0c05dd8d62758a3b5d52ac1e81468f"
     },
     {
       "path": "guide/sandbox-and-safety.md",
@@ -67,7 +67,7 @@
       "path": "guide/panes-and-files.md",
       "source": "docs/guide/panes-and-files.md",
       "sha256": "a1f457b47eab9206690e844f565a1989ce0bfe93a6475bd5199941d7c4912923",
-      "sourceSha256": "a23764a4dd88c27f90441f8b7ba09c6a53cca6e5d0e9fee1349faea30bce0fa7"
+      "sourceSha256": "928324a0bf8a867e527ae4f94e2407571982cc3be83dc879279ffd49de41370f"
     },
     {
       "path": "guide/gui.md",
@@ -91,7 +91,7 @@
       "path": "guide/panhub.md",
       "source": "docs/guide/panhub.md",
       "sha256": "9f2873f0c5d98c08719b7d514e2d40b9c8dfa98bc0529d7b9c7e71227a8618b1",
-      "sourceSha256": "aba5413bcb72935c2f922a8e82bd47fd1d17fbde9577baea1928612220bdd9dc"
+      "sourceSha256": "dedc1e741a8d01c5695565bc365dc67a997e420f2c1b5702fb3e382d1f1fd2af"
     },
     {
       "path": "guide/fleet-dispatch.md",
@@ -114,14 +114,14 @@
     {
       "path": "guide/sdk.md",
       "source": "docs/guide/sdk.md",
-      "sha256": "3d2883d3e7e0d640d5f74388c92a4db2cb87f02c8e4dbf0eebd6aaf743771207",
-      "sourceSha256": "8b5efc6c5aae617b007e71d0a87a8cb1251fcfc56d3fe183819b05fd082c1154"
+      "sha256": "2ab7cc620e5b10963119fb38974827dacb7e274875ff5c6ee670150d41aed920",
+      "sourceSha256": "84bfcfdee5644f84d403cd7e451d08ca733466b26a130466680543717c2c2365"
     },
     {
       "path": "guide/interop.md",
       "source": "docs/guide/interop.md",
       "sha256": "0480f03834277a001e9455b62cb5ae900b8fa1a52f6cbf27a5dd52079ee927f0",
-      "sourceSha256": "db7bfbb1155b04a833285e16813bfec0d3afaaae2516c7a96af49e8d3db85a26"
+      "sourceSha256": "a7c000416299395813bd6dbb6e1e667a1158d67a51f640e7f2822727324916d6"
     },
     {
       "path": "guide/doctor.md",
@@ -133,7 +133,7 @@
       "path": "guide/troubleshooting.md",
       "source": "docs/guide/troubleshooting.md",
       "sha256": "4280281a13f493ee17e698cb78b2e162cbb4912ae81a42447384e4e1bf719fa7",
-      "sourceSha256": "6738a2de26b1fb294da955652089e17baa84e1b7ae5ea44a1a816422718b7631"
+      "sourceSha256": "c8939b2b31080f70aa5f05faf0c7b70ffee8d03ce100e6dbda5ba9ca929a71e9"
     },
     {
       "path": "guide/quality-policy.md",
@@ -163,7 +163,7 @@
       "path": "guide/environment-variables.md",
       "source": "docs/guide/environment-variables.md",
       "sha256": "59636a25889fad3f0dc4ec77e1fa56d5f784166bb8f0f8a774eb9bb6370f6d2a",
-      "sourceSha256": "912018f8a6e9d92ecd7a129f4eee517771fafc5d29cb3d25f83f2b1c3118b6b2"
+      "sourceSha256": "dcca8da21ac4d0436cbe91ddd8f1c3afa3da00e527d400f10a64464ab64a47b1"
     },
     {
       "path": "guide/system-one.md",
@@ -181,7 +181,7 @@
       "path": "guide/glossary.md",
       "source": "docs/guide/glossary.md",
       "sha256": "1918f24cf15fc210de065fc20520f056c7cef9c0a16545f647a852b83bb0d89b",
-      "sourceSha256": "8ef38e15396c6e994e2f430bd46d32632e8d50d9ca8d0fdc0f96bb6ae317e8c8"
+      "sourceSha256": "254943fd326933cdf7b7896ed19265fa5c4272b79877e649a83e1510220965b9"
     },
     {
       "path": "guide/semantic-context.md",

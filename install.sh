@@ -35,11 +35,13 @@ set -eu
 # before its trap runs (#436).
 trap '' PIPE
 
-NPM_PACKAGE="@panstudio/pancode"
+NPM_PACKAGE="@panmorphic/pancode"
+# The npm name up to 0.9.14. Bundles still carry it inside, because the installers of 0.9.14 and older refuse any other.
+OLD_NPM_PACKAGE="@panstudio/pancode"
 # Mirrors the floor of package.json engines.node, for the advice printed where no bundle fits.
 # engines.node also excludes Node 26.0.0 to 26.15.0 (V8 JSON.parse memory corruption, CVE-2026-143945).
 NODE_MIN="24.7.0"
-RELEASE_BASE="https://github.com/PanStudio/pancode/releases/download"
+RELEASE_BASE="https://github.com/panmorphic/pancode/releases/download"
 CHANNEL_BASE="https://pancode.dev/channel"
 LAUNCHER_MARK="# pancode-installer launcher"
 MANIFEST_KIND="pancode-installer"
@@ -478,15 +480,17 @@ check_existing_launcher() {
 				fi
 				;;
 		esac
-		case "$link_target" in
-			*lib/node_modules/"$NPM_PACKAGE"/*)
-				warn "replacing $launcher, a link into an npm install of PanCode ($link_target)"
-				npm_prefix="${checkout_entry%/lib/node_modules/"$NPM_PACKAGE"/*}"
-				npm_prefix="$(cd "$npm_prefix" 2>/dev/null && pwd -P || printf '%s' "$npm_prefix")"
-				warn "that npm copy stays on disk; remove it with the npm that installed it: npm uninstall -g --prefix \"$npm_prefix\" $NPM_PACKAGE"
-				return 0
-				;;
-		esac
+		for npm_package in "$NPM_PACKAGE" "$OLD_NPM_PACKAGE"; do
+			case "$link_target" in
+				*lib/node_modules/"$npm_package"/*)
+					warn "replacing $launcher, a link into an npm install of PanCode ($link_target)"
+					npm_prefix="${checkout_entry%/lib/node_modules/"$npm_package"/*}"
+					npm_prefix="$(cd "$npm_prefix" 2>/dev/null && pwd -P || printf '%s' "$npm_prefix")"
+					warn "that npm copy stays on disk; remove it with the npm that installed it: npm uninstall -g --prefix \"$npm_prefix\" $npm_package"
+					return 0
+					;;
+			esac
+		done
 		[ "$force" = 1 ] || fail "refusing to replace $launcher; it points to $link_target (a source-checkout launcher, perhaps). Rerun with --force to replace it, or choose another --bin-dir."
 		warn "replacing pancode symlink that points outside this install: $launcher -> $link_target"
 		return 0
@@ -2143,7 +2147,7 @@ main() {
 				[ -f "$kept/lib/node_modules/pancode/scripts/native-install.cjs" ] || continue
 			# Its Node must run and its package must be the one this archive holds, name and version.
 			kept_version="$(tar -xzOf "$bundle_file" ./lib/node_modules/pancode/package.json </dev/null 2>/dev/null |
-				"$kept/bin/node" -e 'const a=JSON.parse(require("fs").readFileSync(0,"utf8")),p=require(process.argv[1]);if(p.name!==process.argv[2]||a.name!==p.name||a.version!==p.version)process.exit(1);process.stdout.write(p.version)' "$kept/lib/node_modules/pancode/package.json" "$NPM_PACKAGE" 2>/dev/null)" || continue
+				"$kept/bin/node" -e 'const a=JSON.parse(require("fs").readFileSync(0,"utf8")),p=require(process.argv[1]);if(a.name!==p.name||a.version!==p.version)process.exit(1);process.stdout.write(p.version)' "$kept/lib/node_modules/pancode/package.json" 2>/dev/null)" || continue
 			# The bundle's helper runs the check activation runs; a copy that fails it is left as it is.
 			"$kept/bin/node" "$kept/lib/node_modules/pancode/scripts/native-install.cjs" probe "$kept" </dev/null >/dev/null 2>&1 || continue
 			final_prefix="$kept"
@@ -2175,7 +2179,7 @@ main() {
 		pkg_dir="$staging/lib/node_modules/pancode"
 		[ -x "$node_bin" ] && [ -f "$pkg_dir/package.json" ] || fail "$bundle_file is not a PanCode bundle for Linux or macOS"
 		check_node_runs
-		installed_version="$("$node_bin" -e 'const p=require(process.argv[1]);if(p.name!==process.argv[2])process.exit(1);process.stdout.write(p.version)' "$pkg_dir/package.json" "$NPM_PACKAGE" 2>/dev/null)" ||
+		installed_version="$("$node_bin" -e 'const p=require(process.argv[1]);if(!process.argv.slice(2).includes(p.name))process.exit(1);process.stdout.write(p.version)' "$pkg_dir/package.json" "$NPM_PACKAGE" "$OLD_NPM_PACKAGE" 2>/dev/null)" ||
 			fail "$bundle_file does not hold the $NPM_PACKAGE package"
 		final_prefix="$install_root/versions/$installed_version"
 		if [ -e "$final_prefix" ]; then final_prefix="$final_prefix-$(date -u +%Y%m%d%H%M%S)-$$"; fi

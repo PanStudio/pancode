@@ -3,7 +3,8 @@
 // The mark as engraved enamel: four facets and the sign between them, each a stack of thin plates. createEnamel(canvas) draws any
 // set of plates with one light, their shadows on each other and, tinted by the enamel, on the page behind. research-home.js opens
 // the mark with it, research-covers.js sets the covers. The outlines are the numbers of assets/brand/pancode-mark.svg.
-import { clamp, FACETS, mix } from "./docs-scene.js?v=5f028ff788";
+import { clamp, FACETS, mix } from "./docs-scene.js?v=2e4087dd98";
+import { context, programs } from "./gl.js?v=a58351db83";
 
 export const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 const norm = (a) => a.map((x) => x / (Math.hypot(...a) || 1));
@@ -185,8 +186,8 @@ export const place = ([x, y, z], yaw = 0, pitch = 0, roll = 0, s = 1) => {
 const inside = (m, [x, y, z]) => [0, 1, 2].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12]);
 
 const EYE = 150;
-export function createEnamel(canvas, { alpha = true, keep = false, map: MAP = 1024 } = {}) {
-	const gl = canvas.getContext("webgl2", {
+export async function createEnamel(canvas, { alpha = true, keep = false, map: MAP = 1024 } = {}) {
+	const gl = await context(canvas, {
 		antialias: true,
 		alpha,
 		premultipliedAlpha: true,
@@ -194,25 +195,7 @@ export function createEnamel(canvas, { alpha = true, keep = false, map: MAP = 10
 		powerPreference: "low-power",
 	});
 	if (!gl) return null;
-	const P = {};
-	for (const [name, src] of Object.entries(SH)) {
-		const p = gl.createProgram();
-		src.forEach((s, i) => {
-			const o = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
-			gl.shaderSource(o, HEAD + s);
-			gl.compileShader(o);
-			if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(`${name}: ${gl.getShaderInfoLog(o)}`);
-			gl.attachShader(p, o);
-		});
-		gl.linkProgram(p);
-		if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-		const u = {};
-		for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
-			const a = gl.getActiveUniform(p, i).name;
-			u[a] = gl.getUniformLocation(p, a);
-		}
-		P[name] = { p, u };
-	}
+	const P = await programs(gl, SH, HEAD);
 	const mesh = (data, spec) => {
 		const v = gl.createVertexArray();
 		gl.bindVertexArray(v);

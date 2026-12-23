@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The cover of every article: plates of the mark set around its question. render-covers.mjs takes the still pictures from here, and
 // the front page draws the same cover live under the pointer. A frame is 64 units high and as wide as it is asked to be.
-import { chain, hex, mix, PARTS, place, TOPICS } from "./research-art.js?v=d3c4dc5aae";
+import { chain, hex, mix, PARTS, place, TOPICS } from "./research-art.js?v=1469ed2655";
 
 const P = Object.fromEntries(
 	Object.entries({

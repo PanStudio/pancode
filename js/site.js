@@ -23,6 +23,10 @@
 	announcement.setAttribute("role", "status");
 	document.body.append(announcement);
 
+	const nameToggles = (theme) => {
+		for (const button of document.querySelectorAll("[data-theme-toggle]"))
+			button.setAttribute("aria-label", theme === "light" ? "Switch to dark theme" : "Switch to light theme");
+	};
 	function applyTheme(theme, persist = true) {
 		root.dataset.theme = theme;
 		try {
@@ -32,11 +36,10 @@
 		}
 		const paper = getComputedStyle(root).getPropertyValue("--paper").trim();
 		for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
-		for (const button of document.querySelectorAll("[data-theme-toggle]")) {
-			button.setAttribute("aria-label", theme === "light" ? "Switch to dark theme" : "Switch to light theme");
-		}
+		nameToggles(theme);
 	}
-	applyTheme(root.dataset.theme || "dark", false);
+	// theme.js has set the theme by now; asking for a colour here would style the page before it is ready to be shown.
+	nameToggles(root.dataset.theme);
 	for (const button of document.querySelectorAll("[data-theme-toggle]")) {
 		button.addEventListener("click", () => applyTheme(root.dataset.theme === "light" ? "dark" : "light"));
 	}
@@ -82,7 +85,6 @@
 		block.append(button);
 	}
 	const copyTimers = new WeakMap();
-	const feedback = parseFloat(getComputedStyle(root).getPropertyValue("--motion-feedback")) || 1800;
 	for (const button of document.querySelectorAll("[data-copy]")) {
 		button.hidden = false;
 		button.addEventListener("click", async () => {
@@ -91,6 +93,7 @@
 			const label = (text) => {
 				button.textContent = text;
 			};
+			const feedback = parseFloat(getComputedStyle(root).getPropertyValue("--motion-feedback")) || 1800;
 			clearTimeout(copyTimers.get(button));
 			try {
 				await navigator.clipboard.writeText(button.dataset.copy || "");

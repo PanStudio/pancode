@@ -4,13 +4,13 @@
 
 PanCode is a harness for development work. Panos, its orchestrator agent, plans a task, runs it on the models you connect and hands parts of it to workers, including the coding agents you already have. It routes across providers, sandboxes commands, checks finished work against what ran and keeps memory, in the terminal, in scripts and CI, in ACP editors or on the desktop. PanHub packs cover HPC and scientific software.
 
-PanCode is a product of PanStudio. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the PanCode License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from PanStudio.
+PanCode is a product of Panmorphic. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the PanCode License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from Panmorphic.
 
 - Install on macOS, Linux, or WSL 2: `curl -fsSL https://pancode.dev/install.sh | sh`
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
-- Install with npm (Node.js 24.7 or newer): `npm install -g @panstudio/pancode`
+- Install with npm (Node.js 24.7 or newer): `npm install -g @panmorphic/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.14. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.15. Source: https://github.com/panmorphic/pancode. License: PanCode License 1.0.
 
 ## Start
 
@@ -114,6 +114,6 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - [Overview](https://pancode.dev/): capabilities, models, installation, and common questions
 - [Is PanCode right for your project? Compare coding workflows](https://pancode.dev/compare.html): Compare the commands you use for model choice, patch review and CI with PanCode 0.9.14. Try the same bug in both setups and check the final diff.
 - [PanCode acknowledgments: research on task memory](https://pancode.dev/thanks.html): Read the paper that shaped task memory in PanCode and check the requirements and past attempts available to Panos with /memory.
-- [Source repository](https://github.com/PanStudio/pancode): code, issues, and the full upstream guides
-- [npm package](https://www.npmjs.com/package/@panstudio/pancode)
-- [License](https://github.com/PanStudio/pancode/blob/main/LICENSE): PanCode License 1.0
+- [Source repository](https://github.com/panmorphic/pancode): code, issues, and the full upstream guides
+- [npm package](https://www.npmjs.com/package/@panmorphic/pancode)
+- [License](https://github.com/panmorphic/pancode/blob/main/LICENSE): PanCode License 1.0

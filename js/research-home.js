@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The mark in front of the title: it closes, comes apart into its five parts, and goes further apart as the page moves on.
 // Every part is a topic; the links beside the picture do the same work without it.
-import { clamp, createEnamel, hex, openMark, outline, TOPICS } from "./research-art.js?v=d3c4dc5aae";
+import { clamp, createEnamel, hex, openMark, outline, TOPICS } from "./research-art.js?v=1469ed2655";
 
 const $ = (s) => document.querySelector(s),
 	root = document.documentElement,
@@ -11,8 +11,8 @@ const $ = (s) => document.querySelector(s),
 	canvas = $(".front canvas"),
 	links = Object.fromEntries(TOPICS.map((t) => [t, $(`.front a[data-topic="${t}"]`)]));
 
-function start() {
-	const art = createEnamel(canvas);
+async function start() {
+	const art = await createEnamel(canvas);
 	if (!art) return;
 	let W,
 		H,
