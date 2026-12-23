@@ -84,9 +84,13 @@ const articles = collections.flatMap((collection) =>
 function readingOrder(items, group, key, featured) {
 	const groups = [...new Set(items.map((item) => item[group]))];
 	const catalog = groups.flatMap((name) => items.filter((item) => item[group] === name));
-	const order = new Set([...featured, ...catalog.map((item) => item[key])]);
-	return [...order].map((id) => items.find((item) => item[key] === id));
+	const byId = new Map(catalog.map((item) => [item[key], item]));
+	return [...new Set([...featured, ...byId.keys()])].map((id) => {
+		if (!byId.has(id)) throw new Error(`content/steps.json names an unpublished article: ${id}`);
+		return byId.get(id);
+	});
 }
+const tutorialSteps = new Map(steps.flatMap((step) => step.tutorials.map((slug) => [slug, step])));
 const guideOrder = readingOrder(
 	index,
 	"group",
@@ -97,15 +101,15 @@ const tutorialOrder = readingOrder(
 	articles.filter((item) => item.collection.id === "tutorials" && !item.draft),
 	"category",
 	"slug",
-	steps.flatMap((step) => step.tutorials),
+	tutorialSteps.keys(),
 );
 const related = new Map();
-for (const item of [...tutorialOrder, ...articles.filter((item) => item.collection.id === "research")]) {
-	const step = item.collection.id === "tutorials" && steps.find((step) => step.tutorials.includes(item.slug));
-	if (step) item.guides = [...new Set([...step.guides, ...item.guides])];
-	for (const path of item.guides ?? []) {
+for (const item of [...tutorialOrder, ...articles.filter((item) => !tutorialOrder.includes(item))]) {
+	const step = item.collection.id === "tutorials" && tutorialSteps.get(item.slug);
+	const guides = new Set([...(step?.guides ?? []), ...(item.guides ?? [])]);
+	for (const path of guides) {
 		if (!index.some((doc) => doc.path === path)) throw new Error(`Article ${item.slug} names an unknown guide: ${path}`);
-		related.set(path, [...(related.get(path) ?? []), item]);
+		if (!item.draft) related.set(path, [...(related.get(path) ?? []), item]);
 	}
 }
 for (const [id, item] of Object.entries(captures)) {
@@ -696,9 +700,15 @@ function directives(markdown, render) {
 	flush();
 	return html;
 }
+// A walkthrough can ship before its recording is refreshed. Never illustrate a command with an older release.
+function currentCaptures(args) {
+	return args.split(/\s+/).filter((id) => {
+		if (!captures[id]) throw new Error(`Unknown capture: ${id}`);
+		return captures[id].version === product.version;
+	});
+}
 function captureFigure(id, { frame = false } = {}) {
 	const item = captures[id];
-	if (!item) throw new Error(`Unknown capture: ${id}`);
 	const image = `<a class="capture-frame" href="/${item.original}"><img src="/${item.image}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" loading="lazy" decoding="async"></a>`;
 	const source = `<span class="tag">${escapeHtml(item.interface)} · v${escapeHtml(item.version)}</span>`;
 	if (frame)
@@ -747,7 +757,8 @@ function directive(name, args, inner, render) {
 		case "note":
 			return `<aside class="guide-note"><p class="eyebrow">${escapeHtml(args || "Note")}</p>${render(inner)}</aside>`;
 		case "capture": {
-			const ids = args.split(/\s+/).filter(Boolean);
+			const ids = currentCaptures(args);
+			if (!ids.length) return "";
 			if (ids.length === 1) return captureFigure(ids[0]);
 			const caption = inner.trim()
 				? `<figcaption class="caption">${render(inner).replace(/<\/?p>/g, "")}</figcaption>`
@@ -1176,7 +1187,7 @@ for (const item of articles) {
 	const folder = item.folder;
 	const markdown = await read(`${folder}/${item.source}`);
 	const content = renderMarkdown(markdown, `site/${folder}/${item.source}`, true);
-	const guides = guideOrder.filter((guide) => item.guides?.includes(guide.path));
+	const guides = guideOrder.filter((guide) => related.get(guide.path)?.includes(item));
 	const guideLinks = guides.map((guide) => `<li><a href="${docUrl(guide.path)}">${escapeHtml(guide.title)}</a></li>`);
 	const references = guideLinks.length
 		? `<h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul>${guideLinks.join("")}</ul></nav>`
@@ -1188,7 +1199,12 @@ for (const item of articles) {
 			"Works in",
 			(item.interfaces ?? (item.collection.id === "research" ? ["Terminal"] : ["Terminal", "Web"])).join(", "),
 		],
-		["Basis", item.basis ?? "Documented workflow"],
+		[
+			"Basis",
+			item.basis === "Recorded session" && !content.includes("guide-capture")
+				? "Documented workflow"
+				: (item.basis ?? "Documented workflow"),
+		],
 	]
 		.map(([label, value]) => `<div><dt class="eyebrow">${label}</dt><dd>${escapeHtml(value)}</dd></div>`)
 		.join("")
@@ -1199,7 +1215,7 @@ for (const item of articles) {
 			? `<img class="cover" src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" loading="lazy">`
 			: "";
 	const position = tutorialOrder.indexOf(item);
-	const step = position >= 0 && steps.find((step) => step.tutorials.includes(item.slug));
+	const step = position >= 0 && tutorialSteps.get(item.slug);
 	const prev = tutorialOrder[position - 1];
 	const next = tutorialOrder[position + 1];
 	const pathStrip =
@@ -1235,7 +1251,7 @@ for (const item of articles) {
 	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(item.url, html, pageTitle(item.title), item.description, "Article", {
 		sources: articleSources(item, markdown),
-		preview: item.cover,
+		...(item.cover && captures[item.cover].version === product.version ? { preview: item.cover } : {}),
 	});
 }
 
@@ -1553,26 +1569,24 @@ function plainDirectives(markdown) {
 		const labelled = (label) => `**${args || label}**${body ? `\n\n${body}` : ""}`;
 		const block = {
 			needs: () => `## ${args || "Before you start"}\n\n${body}`,
-			prompt: () => `**${args || "Ask PanCode"}**\n\n${body.replace(/^/gm, "> ")}`,
+			steps: () => (args ? `## ${args}\n\n${body}` : body),
+			prompt: () => `**${args || "Ask Panos"}**\n\n${body.replace(/^/gm, "> ")}`,
 			result: () => labelled("What you should see"),
 			limits: () => labelled("Boundaries"),
 			note: () => labelled("Note"),
 			next: () => labelled("Next steps"),
 			capture: () =>
 				[
-					...args
-						.split(/\s+/)
-						.filter(Boolean)
-						.map((id) =>
-							[
-								`![${captures[id].alt}](/${captures[id].image})\n\n*${captures[id].caption}*`,
-								...(captures[id].cast
-									? [
-											`[Recording (asciicast)](/${captures[id].cast}), ${castLength(captures[id].duration)}. Transcript:\n\n\`\`\`text\n${captures[id].transcriptText}\n\`\`\``,
-										]
-									: []),
-							].join("\n\n"),
-						),
+					...currentCaptures(args).map((id) =>
+						[
+							`![${captures[id].alt}](/${captures[id].image})\n\n*${captures[id].caption}*`,
+							...(captures[id].cast
+								? [
+										`[Recording (asciicast)](/${captures[id].cast}), ${castLength(captures[id].duration)}. Transcript:\n\n\`\`\`text\n${captures[id].transcriptText}\n\`\`\``,
+									]
+								: []),
+						].join("\n\n"),
+					),
 					...(body ? [body] : []),
 				].join("\n\n"),
 			diagram: () => {
