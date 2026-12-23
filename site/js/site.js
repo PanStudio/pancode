@@ -414,6 +414,8 @@
 			field.value = "";
 			show(false);
 		};
+		// The full hint does not fit beside the menu on a phone; the label still says what is searched.
+		if (matchMedia("(max-width: 640px)").matches) field.placeholder = "Search";
 		find.hidden = false;
 		field.addEventListener("focus", () => load().catch(() => {}), { once: true });
 		field.addEventListener("input", search);
