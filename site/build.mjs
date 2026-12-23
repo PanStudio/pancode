@@ -7,6 +7,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { cardFile, headlines } from "./cards/catalog.mjs";
 import { docsHome } from "./docs-home.mjs";
 import { checkPolicy } from "./policy.mjs";
 import { fontFiles, siteType } from "./tokens.mjs";
@@ -136,8 +137,21 @@ for (const item of articles)
 	if (item.cover && !social.images[item.cover])
 		throw new Error(`Article ${item.slug} has no social preview; run python3 site/image-variants.py --social.`);
 if (!social.images[social.default]) throw new Error("The default social preview is missing.");
-// product.json "pages" maps a top-level URL to its title, description and optional share card (a capture id
-// with a preview in social-images.json); an entry overrides what the build would otherwise write. A listed
+// Link unfurlers read static HTML without a visitor's theme setting. Publish both exports and name
+// the site's default in the metadata. Keep article captures separate from the illustrated cards.
+const pageCards = Object.fromEntries(
+	Object.entries(headlines).map(([name, title]) => [
+		name,
+		{
+			path: `assets/${cardFile(name, brand.defaultTheme)}`,
+			width: 1200,
+			height: 630,
+			alt: `PanCode: ${title.replaceAll("\n", " ")}`,
+		},
+	]),
+);
+// product.json "pages" maps a top-level URL to its title, description and optional share card (a scene
+// or a capture in social-images.json); an entry overrides what the build would otherwise write. A listed
 // page that no other part of this build writes is built from the template of the same name, so a new page is
 // a template plus an entry here.
 const pageMeta = product.pages ?? {};
@@ -147,7 +161,7 @@ for (const [path, meta] of Object.entries(pageMeta)) {
 		if (!["title", "description", "preview"].includes(key))
 			throw new Error(`product.json pages ${path}: unknown key ${key}.`);
 	if (!meta.title || !meta.description) throw new Error(`product.json pages ${path}: needs a title and a description.`);
-	if (meta.preview && !social.images[meta.preview])
+	if (meta.preview && !pageCards[meta.preview] && !social.images[meta.preview])
 		throw new Error(`product.json pages ${path}: preview ${meta.preview} has no social image.`);
 }
 // Sitemap lastmod and article dateModified come from the last commit that
@@ -272,10 +286,10 @@ const authorList = (names) =>
 	names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 const thanksList = (path) => {
 	if (!thanks) throw new Error(`${path} shows the thanks list, but content/thanks.json does not exist.`);
-	return `<ol class="thanks-list">${thanks
+	return `<ol class="links">${thanks
 		.map(
 			(paper) =>
-				`<li><a href="${paper.url}"><cite>${escapeHtml(paper.title)}</cite></a><span class="thanks-meta">${escapeHtml(authorList(paper.authors))} · ${paper.year} · arXiv:${paper.arxiv_id}</span></li>`,
+				`<li><a href="${paper.url}"><cite>${escapeHtml(paper.title)}</cite></a><p>${escapeHtml(authorList(paper.authors))} · ${paper.year} · arXiv:${paper.arxiv_id}</p></li>`,
 		)
 		.join("")}</ol>`;
 };
@@ -474,15 +488,16 @@ function head(
 	title,
 	description,
 	type = "WebPage",
-	{ lastmod = null, published = null, preview = social.default, cast = false } = {},
+	{ lastmod = null, published = null, preview, cast = false } = {},
 ) {
 	const url = `${product.origin}${path}`;
 	const article = articles.find((item) => item.url === path);
-	const image = social.images[preview];
+	// A cover from a previous release must not stand in for the current product.
+	if (!preview || (captures[preview] && captures[preview].version !== product.version))
+		preview = article ? (article.collection.id === "research" ? "research" : "docs") : "landing";
+	const image = pageCards[preview] ?? social.images[preview];
 	const imageUrl = `${product.origin}/${image.path}`;
-	// The shared preview card is named for the product; article covers keep their own description.
-	// Every share image is a real capture, so its alt is that capture's short caption.
-	const imageAlt = captures[preview].caption;
+	const imageAlt = image.alt ?? captures[preview].caption;
 	const graph = {
 		"@context": "https://schema.org",
 		"@graph": [
@@ -898,10 +913,7 @@ for (const path of [
 	await cp(join(root, path), join(out, path));
 for (const name of [
 	"temperature-calibration.zip",
-	"social-card.png",
-	"social-card-light.png",
-	"social-square.png",
-	"social-square-light.png",
+	...[...Object.keys(pageCards), "square"].flatMap((id) => [cardFile(id, "dark"), cardFile(id, "light")]),
 ])
 	await cp(join(root, "assets", name), join(out, "assets", name));
 await mkdir(join(out, "assets/social"), { recursive: true });
@@ -982,7 +994,7 @@ await writePage(
 	(await read("privacy.html")).replace(
 		"<!-- analytics-choice -->",
 		analyticsId
-			? '<p>Your current choice: <strong data-consent-state>not made yet</strong>.</p><div class="actions"><button class="btn btn-small" type="button" data-consent-choice="granted">Accept analytics cookies</button><button class="btn-small consent-decline" type="button" data-consent-choice="denied">Decline</button></div><p>Decline withdraws an earlier Accept: the site sets analytics storage back to denied and deletes the Google Analytics cookies on pancode.dev. Clearing this site\'s data in your browser also resets the choice, and the banner asks again.</p>'
+			? '<p role="status">Your current choice: <strong data-consent-state>not made yet</strong>.</p><div class="actions"><button class="btn" type="button" data-consent-choice="granted">Accept analytics cookies</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div><p>Decline withdraws an earlier Accept: the site sets analytics storage back to denied and deletes the Google Analytics cookies on pancode.dev. Clearing this site\'s data in your browser also resets the choice, and the banner asks again.</p>'
 			: "<p>Analytics is switched off in this build of the site: no page loads the Google tag, so nothing is measured and there is no choice to make.</p>",
 	),
 	"Privacy · PanCode",
@@ -1062,6 +1074,7 @@ for (const item of index) {
 	let html = template;
 	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(docUrl(item.path), html, pageTitle(item.title), docDescription(item, markdown), "TechArticle", {
+		preview: "docs",
 		sources: [`content/docs/${item.path}`, item.summary ? `content/doc-summaries/${item.summary}` : `../${item.source}`],
 	});
 }
@@ -1206,7 +1219,7 @@ for (const item of articles) {
 	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(item.url, html, pageTitle(item.title), item.description, "Article", {
 		sources: articleSources(item, markdown),
-		...(item.cover ? { preview: item.cover } : {}),
+		preview: item.cover,
 	});
 }
 
@@ -1478,14 +1491,31 @@ for (const [path, meta] of Object.entries(pageMeta)) {
 	listedPages.push({ path, ...meta });
 }
 if (values.specimen) {
+	const roles = Object.keys(brand.themes.light);
+	const swatches = roles.map((role) => {
+		const hex = (theme) => brand.palette[brand.themes[theme][role]];
+		return `<code class="sw-${role}">--${role}<span class="spec-light">${hex("light")}</span><span class="spec-dark">${hex("dark")}</span></code>`;
+	});
+	const tokens = (set, name) =>
+		Object.entries(set)
+			.map(([key, value]) => `<dt>--${name}-${key}</dt><dd class="${name}-${key}">${escapeHtml(value)}</dd>`)
+			.join("");
+	const specimen = (await read("specimen.html"))
+		.replace("<!-- swatches -->", swatches.join(""))
+		.replace("<!-- spacing -->", tokens(brand.space, "space"))
+		.replace("<!-- motion -->", tokens(brand.motion, "motion"));
 	await writePage(
 		"/specimen.html",
-		await read("specimen.html"),
-		"Design language · PanCode",
-		"Every PanCode site component in the real CSS: colour, type, space, the stone, the channel and the ramp.",
+		specimen,
+		"PanCode design reference: type, colour and controls",
+		"Look up PanCode type and spacing tokens, compare the light and dark marks and try the controls used in the guides.",
 		"WebPage",
 	);
-	await writeFile(join(out, "css/specimen.css"), minifyCss(await read("css/specimen.css")));
+	const samples = [
+		...roles.map((role) => `.sw-${role} { --swatch: var(--${role}); }`),
+		...Object.keys(brand.space).map((key) => `.space-${key} { --step: var(--space-${key}); }`),
+	];
+	await writeFile(join(out, "css/specimen.css"), minifyCss(`${await read("css/specimen.css")}\n${samples.join("\n")}`));
 }
 // A top-level template that is neither a page nor one of the build's own templates was forgotten. The
 // specimen is built only with --specimen.
