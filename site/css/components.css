@@ -301,6 +301,10 @@
 	}
 
 	@media (max-width: 640px) {
+		/* Copy has the first line to itself where a block carries no name. */
+		.code-block > pre:first-child {
+			padding-top: 2.5rem;
+		}
 		:is(.command-line, .installer-command) {
 			width: 100%;
 		}
