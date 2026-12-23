@@ -2,16 +2,17 @@
   {
     "slug": "first-session",
     "title": "Your first session with PanCode",
-    "description": "Open a repository in your terminal. Ask PanCode how its tests run, then follow one failing test from a first prompt to a checked fix.",
+    "description": "Ask Panos how your project runs its tests. Fix one failure, then check the diff and the test result before you commit.",
     "category": "First coding tasks",
     "time": "5 min",
     "author": "Anthony Kougkas",
     "source": "first-session.md",
     "cover": "cast-first-launch",
     "basis": "Recorded session",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
       "README.md",
+      "guide/show-me-around.md",
       "guide/commands-and-modes.md"
     ],
     "featured": true
@@ -19,14 +20,14 @@
   {
     "slug": "choose-model-for-your-project",
     "title": "Connect a model for your project",
-    "description": "Bring a subscription, cloud API or local model server. Choose where the conversation goes and where a worker sends its own requests.",
+    "description": "Connect a subscription, API key or model server. Use /routes to choose which models receive your conversation and your workers’ tasks.",
     "category": "First coding tasks",
     "time": "6 min",
     "author": "Anthony Kougkas",
     "source": "choose-model-for-your-project.md",
     "cover": "tui-configure-saved",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
       "guide/configuration-and-connections.md"
     ],
@@ -42,28 +43,30 @@
     "author": "Anthony Kougkas",
     "cover": "cli-local-runtimes",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/configuration-and-connections.md"
+      "guide/configuration-and-connections.md",
+      "guide/doctor.md"
     ],
     "featured": true
   },
   {
     "slug": "desktop-and-terminal",
     "title": "The PanCode window, any terminal, or the web",
-    "description": "Open PanCode in its own window, in any terminal, or on the web. See the shared model routes and the controls that belong to each surface.",
+    "description": "Start Panos in a checkout, split the PanCode window and open the same session in a browser with /web.",
     "category": "First coding tasks",
     "time": "4 min",
     "author": "Anthony Kougkas",
     "source": "desktop-and-terminal.md",
     "cover": "gui-task",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
-      "guide/gui.md",
-      "README.md"
+      "README.md",
+      "guide/panes-and-files.md",
+      "guide/gui.md"
     ],
     "featured": true
   },
@@ -77,64 +80,67 @@
     "source": "panels-files-and-the-board.md",
     "cover": "tui-worker-list",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/panes-and-files.md"
+      "guide/panes-and-files.md",
+      "guide/glossary.md"
     ]
   },
   {
     "slug": "check-a-change-against-your-repository",
     "title": "Check a change against your repository",
-    "description": "Tie a change to your repository's own checks. Run them and find out whether a passing result still applies to the patch in front of you.",
+    "description": "Ask Panos to run the test your project declares. Find out when an edit invalidates the result and which check to run again.",
     "category": "Everyday software engineering",
     "time": "5 min",
     "author": "Anthony Kougkas",
     "source": "check-a-change-against-your-repository.md",
     "cover": "tui-verify-result",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
-      "guide/quality-policy.md",
-      "guide/tool-usage.md"
+      "guide/tool-usage.md",
+      "guide/quality-policy.md"
     ],
     "featured": true
   },
   {
     "slug": "let-it-work-with-containment-and-rewind",
     "title": "Let PanCode work with containment and rewind",
-    "description": "Check your machine's sandbox, give PanCode a bounded change and use /rewind to preview and restore a workspace snapshot.",
+    "description": "Check the shell sandbox, make a small change to a tracked file and preview the restore with /rewind.",
     "category": "Everyday software engineering",
     "time": "7 min",
     "author": "Anthony Kougkas",
     "source": "let-it-work-with-containment-and-rewind.md",
     "cover": "cast-let-it-work",
     "basis": "Recorded session",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
-      "guide/tool-usage.md"
+      "guide/tool-usage.md",
+      "guide/sandbox-and-safety.md"
     ],
     "featured": true
   },
   {
     "slug": "switch-models-with-route-sets",
-    "title": "Switch models mid-task with route sets",
-    "description": "Save model route tables under named sets in settings.yaml. Switch chat, side roles and workers between subscriptions, local servers or a mix.",
+    "title": "Switch model setups during a session",
+    "description": "Save two setups in settings.yaml. Switch between them with /routes and check which jobs still have their own model.",
     "category": "Everyday software engineering",
     "time": "6 min",
     "author": "Anthony Kougkas",
     "source": "switch-models-with-route-sets.md",
     "cover": "tui-settings-models",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
       "guide/configuration-and-connections.md",
-      "guide/fleet-dispatch.md"
+      "guide/fleet-dispatch.md",
+      "guide/configuration-reference.md"
     ]
   },
   {
@@ -147,56 +153,66 @@
     "source": "keep-long-coding-tasks-on-track.md",
     "cover": "tui-context",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
-      "guide/context-continuity.md"
+      "guide/context-continuity.md",
+      "guide/proactive-memory.md"
     ]
   },
   {
     "slug": "script-pancode-in-ci",
     "title": "Script PanCode in CI",
-    "description": "Write a CI step that reads a JSON answer and fails when the project check fails. Preview the job before allowing it to call a model.",
+    "description": "Preview a job without calling a model. Require the project tests to pass, read the JSON result and retry without starting a second run.",
     "category": "Everyday software engineering",
     "time": "8 min",
     "author": "Anthony Kougkas",
     "source": "script-pancode-in-ci.md",
     "cover": "cast-headless-run",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
+      "guide/commands-and-modes.md",
       "guide/exit-codes-and-output.md",
-      "guide/commands-and-modes.md"
+      "guide/environment-variables.md"
     ],
-    "featured": true
+    "featured": true,
+    "interfaces": [
+      "Terminal"
+    ]
   },
   {
     "slug": "run-it-unattended-within-limits",
     "title": "Run headless tasks within time and cost limits",
-    "description": "Give a headless task a timeout and a priced spending ceiling (pair with --require-priced for unpriced routes), then read its stop reason.",
+    "description": "Give pancode run a deadline and a budget, refuse routes with unknown prices and find out why the job stopped.",
     "category": "Everyday software engineering",
     "time": "6 min",
     "author": "Anthony Kougkas",
     "source": "run-it-unattended-within-limits.md",
     "cover": "cast-headless-run",
     "basis": "Recorded session",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
       "guide/commands-and-modes.md",
-      "guide/tool-usage.md"
+      "guide/tool-usage.md",
+      "guide/exit-codes-and-output.md"
+    ],
+    "interfaces": [
+      "Terminal"
     ]
   },
   {
     "slug": "see-what-a-session-cost-and-what-a-run-did",
     "title": "Inspect session cost and sealed run records",
-    "description": "Find the cost and stop reason for one run, verify its local record and preview an archive before you decide what to share.",
+    "description": "Compare spending by model, trace a worker’s attempts and check the contents of a local archive before sharing it.",
     "category": "Everyday software engineering",
     "time": "4 min",
     "author": "Anthony Kougkas",
     "source": "see-what-a-session-cost-and-what-a-run-did.md",
     "cover": "tui-usage",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
+      "guide/exit-codes-and-output.md",
       "guide/doctor.md"
     ]
   },
@@ -210,7 +226,7 @@
     "source": "add-skills-and-plugins-deliberately.md",
     "cover": "tui-hub-installed",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
       "guide/panhub.md",
       "guide/plugins.md"
@@ -226,10 +242,14 @@
     "source": "write-an-extension-with-declared-capabilities.md",
     "cover": "cli-extension-validate",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
+      "guide/plugins.md",
       "guide/harness-extensions.md",
-      "guide/plugins.md"
+      "guide/sdk.md"
+    ],
+    "interfaces": [
+      "Terminal"
     ]
   },
   {
@@ -242,13 +262,14 @@
     "source": "share-a-folder-with-a-teammate-or-a-second-terminal.md",
     "cover": "cli-project-tighten",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
       "guide/configuration-and-connections.md",
-      "guide/panes-and-files.md"
+      "guide/panes-and-files.md",
+      "guide/configuration-reference.md"
     ]
   },
   {
@@ -261,13 +282,13 @@
     "source": "set-up-a-lab-from-one-setup-file.md",
     "cover": "cli-lab-import",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/configuration-and-connections.md",
-      "guide/hpc-clusters.md"
+      "guide/hpc-clusters.md",
+      "guide/configuration-and-connections.md"
     ]
   },
   {
@@ -280,7 +301,7 @@
     "source": "information-flow-rules.md",
     "cover": "cli-flow-trust",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "status": "Advanced, opt-in",
     "interfaces": [
       "Terminal"
@@ -292,39 +313,40 @@
   {
     "slug": "report-a-problem-without-leaking-your-machine",
     "title": "Draft a redacted bug report",
-    "description": "Draft redacted bug reports on your machine. Review one draft or a batch and any diagnostic bundle before choosing how to send them.",
+    "description": "Use /report to write a draft on your machine. Check which details PanCode removed before posting a public issue.",
     "category": "Everyday software engineering",
     "time": "5 min",
     "author": "Anthony Kougkas",
     "source": "report-a-problem-without-leaking-your-machine.md",
     "cover": "cli-report-preview",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/troubleshooting.md",
-      "guide/exit-codes-and-output.md"
+      "guide/exit-codes-and-output.md",
+      "guide/troubleshooting.md"
     ]
   },
   {
     "slug": "diffusion-models",
     "title": "Use diffusion models in the terminal",
-    "description": "Watch a Mercury diffusion model revise its answer in terminal chat. Use the same connection for workers that receive an ordinary text stream.",
+    "description": "Connect a diffusion model and watch it revise an answer in terminal chat. Assign the same connection to a worker through /routes.",
     "category": "Everyday software engineering",
     "time": "3 min",
     "author": "Anthony Kougkas",
     "source": "diffusion-models.md",
     "cover": "cli-diffusion-mercury",
     "basis": "Documented workflow, without a live Mercury run",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "status": "Terminal display only",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/configuration-and-connections.md"
+      "guide/configuration-and-connections.md",
+      "guide/system-one.md"
     ]
   },
   {
@@ -337,7 +359,7 @@
     "source": "temperature-calibration.md",
     "cover": "tui-view-result",
     "basis": "Recorded session",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
       "guide/quality-policy.md"
     ]
@@ -345,55 +367,61 @@
   {
     "slug": "pre-register-a-benchmark",
     "title": "Pre-register a benchmark before measuring",
-    "description": "Set tolerances, environment pins and verdict rules in .pancode/validation.yaml before measuring, then turn them into checks.",
+    "description": "Commit tolerances, inputs and the test environment in .pancode/validation.yaml. Turn the thresholds into checks before the first run.",
     "category": "Everyday software engineering",
     "time": "5 min",
     "source": "pre-register-a-benchmark.md",
     "author": "Anthony Kougkas",
     "cover": "tui-experiment-contract",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/quality-policy.md"
+      "guide/quality-policy.md",
+      "guide/arena-and-climb.md"
     ]
   },
   {
     "slug": "coordinate-your-coding-agents",
     "title": "Delegate to the coding agents you already use",
-    "description": "Give an installed coding agent one part of a task. Run it over ACP or headless dispatch, inspect the sealed run record and review its diff.",
+    "description": "Ask an installed coding agent to find a missing parser test. Check whether it can run read-only and inspect its work from PanCode.",
     "category": "The whole system",
     "time": "6 min",
     "author": "Anthony Kougkas",
     "source": "coordinate-your-coding-agents.md",
     "cover": "tui-interop",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
-      "guide/interop.md",
-      "guide/fleet-dispatch.md"
+      "guide/arena-and-climb.md",
+      "guide/fleet-dispatch.md",
+      "guide/interop.md"
     ],
-    "featured": true
+    "featured": true,
+    "interfaces": [
+      "Terminal"
+    ]
   },
   {
     "slug": "ask-several-agents-at-once",
-    "title": "Poll and convene multi-agent councils",
-    "description": "Poll several agents for independent votes, or let a council discuss one question and ask a judge to combine the answers.",
+    "title": "Ask several agents with a poll or council",
+    "description": "Use /poll for separate votes, or ask a council to compare answers and check which evidence the judge used.",
     "category": "The whole system",
     "time": "5 min",
     "author": "Anthony Kougkas",
     "source": "ask-several-agents-at-once.md",
     "cover": "tui-poll",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/fleet-dispatch.md",
-      "guide/commands-and-modes.md"
+      "guide/commands-and-modes.md",
+      "guide/built-in-agents.md",
+      "guide/fleet-dispatch.md"
     ]
   },
   {
@@ -406,10 +434,13 @@
     "source": "run-a-playbook-and-land-it.md",
     "cover": "cli-playbook-graph",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
-      "guide/fleet-dispatch.md",
-      "guide/built-in-agents.md"
+      "guide/built-in-agents.md",
+      "guide/fleet-dispatch.md"
+    ],
+    "interfaces": [
+      "Terminal"
     ]
   },
   {
@@ -422,22 +453,25 @@
     "source": "run-workers-on-another-machine.md",
     "cover": "tui-settings-fleet",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "guides": [
-      "guide/fleet-dispatch.md",
-      "guide/hpc-clusters.md"
+      "guide/hpc-clusters.md",
+      "guide/fleet-dispatch.md"
+    ],
+    "interfaces": [
+      "Terminal"
     ]
   },
   {
     "slug": "run-work-overnight-on-a-remote-host",
     "title": "Run overnight work on a remote host",
-    "description": "Start a background worker on an SSH host and close your laptop. Recover its encrypted spool after a restart and land its branch in the morning.",
+    "description": "Start a detached worker over SSH. Reconnect before its result expires, review the diff and bring the branch back to your laptop.",
     "category": "The whole system",
     "time": "6 min",
     "author": "Anthony Kougkas",
     "source": "run-work-overnight-on-a-remote-host.md",
-    "basis": "Recorded session",
-    "versionScope": "0.9.13",
+    "basis": "Documented workflow",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
@@ -455,7 +489,7 @@
     "source": "semantic-context-and-recordings.md",
     "cover": "cli-recorded-run",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "status": "Beta, off by default",
     "interfaces": [
       "Terminal"
@@ -466,7 +500,7 @@
   },
   {
     "slug": "keep-results-in-the-project-store",
-    "title": "Keep artifacts outside Git in PanStore",
+    "title": "Keep project artifacts in PanStore",
     "description": "Save a result outside Git with a name your scripts and workers can use. Check whether the file has changed and grant a worker one output tag.",
     "category": "The whole system",
     "time": "5 min",
@@ -474,34 +508,34 @@
     "source": "keep-results-in-the-project-store.md",
     "cover": "cli-store-stat",
     "basis": "Documented workflow",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
-      "guide/panstore.md",
       "guide/tool-usage.md",
+      "guide/panstore.md",
       "guide/fleet-dispatch.md"
     ]
   },
   {
     "slug": "spreadsheet-to-chart-and-report",
     "title": "From a spreadsheet to a chart and a short report",
-    "description": "Turn an Excel workbook into a reconciled chart and a short plain-English report using the data tool and the data-analytics pack.",
+    "description": "Compare fulfilled orders with regional targets. Check the totals against the workbook before saving the chart and report.",
     "category": "Knowledge work",
     "time": "6 min",
     "author": "Anthony Kougkas",
     "source": "spreadsheet-to-chart-and-report.md",
     "cover": "cli-data-analytics-setup",
     "basis": "Recorded session",
-    "versionScope": "0.9.13",
+    "versionScope": "0.9.14",
     "interfaces": [
       "Terminal"
     ],
     "guides": [
+      "guide/tool-usage.md",
       "guide/analytics.md",
-      "guide/panhub.md",
-      "guide/tool-usage.md"
+      "guide/panhub.md"
     ]
   }
 ]

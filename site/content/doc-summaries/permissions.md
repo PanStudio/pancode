@@ -30,7 +30,9 @@ Subscriptions are not metered. Local-native servers and declared free routes are
 
 ## What the sandbox hides
 
-A sandboxed command writes only to your project, the temp directories, your scratch roots, a private tool cache and the repository's Git data. In a task worktree, checks can only read the shared Git directory. A check that runs `git fetch` there will fail. It cannot read SSH keys, cloud and code-host logins, registry tokens or project `.env` and key files, and credential variables are removed.
+A sandboxed command writes only to your project, the temp directories, your scratch roots, a private tool cache and the repository's Git data.
+
+In a task worktree, checks can only read the shared Git directory. A check that runs `git fetch` there will fail. It cannot read SSH keys, cloud and code-host logins, registry tokens or project `.env` and key files, and credential variables are removed.
 
 A push or a publish needs those credentials, and a cluster scheduler command needs a host daemon the sandbox blocks. Each leaves the sandbox only once the safety judge or you allow it.
 

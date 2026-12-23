@@ -4,7 +4,7 @@ Use the built-in `data` tool on CSV, TSV, `.xlsx` or Parquet without loading the
 
 Sums, means and standard deviations use exact decimal arithmetic, including Parquet `DECIMAL` columns. Missing-value sentinels (such as `NA`, `N/A`, `null`, `None`, `-` and `.xlsx` error cells) are counted apart from empty cells.
 
-Ambiguous day/month date columns are flagged in profiles and refused by `where` or `min`/`max` until `date_format` is given. Set the date format before filtering a column that could mean either day/month or month/day.
+If a profile flags dates that could start with either the day or the month, set `date_format` before you use `where`, `min` or `max`.
 
 ## Start a project with the data-analytics pack
 

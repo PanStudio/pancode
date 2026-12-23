@@ -19,6 +19,9 @@ pancode run --max-cost-usd 2 --timeout 30m \
 
 Headless runs deny metered pay-per-token calls by default because `safety.meteredCalls` defaults to `ask` and no interactive operator is present. Set `safety.meteredCalls: allow` in user `settings.yaml` (project settings are ignored) when unattended runs should use a metered API route.
 
+::: capture cast-headless-run
+:::
+
 ### Prevent workspace edits
 
 ```sh

@@ -3,7 +3,8 @@
 - A project folder each of you can open: a shared filesystem for live edits, or separate clones if you only want to share committed settings.
 :::
 
-## Start a second session or join the first
+::: steps Share a checkout without sharing credentials
+### Start a second session or join the first
 
 Run `pancode` in the folder from a second terminal or a new tab while the first is still open. The second launch starts its own session and never joins the first one's.
 
@@ -16,7 +17,7 @@ Use `:brief` for status. With the right access, `:ask` asks a side question and 
 
 Separate sessions in one folder see the same files. Split the work by path and check `git diff` before committing. In the same trusted workspace, agents can also share findings and messages, but only the session that started a worker controls it.
 
-## Keep your state yours
+### Keep your state yours
 
 Each person's sessions, transcripts and approvals live in their own PanCode home, never in the project. `pancode paths` shows where:
 
@@ -36,7 +37,7 @@ WARN state dir mode         /home/you/.local/state/pancode is 755: group or othe
 
 `pancode doctor --fix` closes it and reports `tightened to 700`.
 
-## Set a lower project spending limit
+### Set a lower project spending limit
 
 `.pancode/settings.yaml` holds settings for everyone who opens the folder. Here a project lowers the session spending ceiling and tries to loosen two other controls:
 
@@ -67,6 +68,10 @@ Some operator controls are user-layer only and never read from project files at 
 
 ::: result What the approval covers
 The approval is yours, for this folder and these bytes. It is stored in your config directory, so a teammate approves the same file separately. If the file changes, PanCode ignores it again until each of you reviews the new bytes.
+:::
+
+::: capture cli-project-tighten
+:::
 :::
 
 ## Keep overrides local

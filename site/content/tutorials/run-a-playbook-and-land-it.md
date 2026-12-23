@@ -39,6 +39,9 @@ pancode playbook graph sdlc --var task="Add empty-input handling to the parser"
 
 `validate` checks the agents, routes, budget and permitted paths without starting workers. `graph` prints the steps and loops. A failed preflight exits 2 before dispatch.
 
+::: capture cli-playbook-graph
+:::
+
 ### Run it
 
 ```sh

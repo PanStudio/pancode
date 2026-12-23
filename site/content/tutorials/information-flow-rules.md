@@ -40,6 +40,9 @@ pancode config trust safety
 
 This prints the policy files, their digest, and the exact approval command. It changes nothing.
 
+::: capture cli-flow-trust
+:::
+
 ### Approve those exact bytes
 
 ```sh

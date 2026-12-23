@@ -4,7 +4,8 @@
 - The example archive below, extracted into a project you can open.
 :::
 
-## Open the example
+::: steps Test the converter at absolute zero
+### Open the example
 
 Download the [runnable temperature-calibration example](/assets/temperature-calibration.zip). It includes the actual implementation, seven tests, and a private package manifest. It uses only the built-in Node.js test runner and has no dependencies.
 
@@ -16,7 +17,7 @@ pancode
 
 Select a model that can call tools. To use the web app instead, run `pancode gui --open`.
 
-## Check the numerical boundaries
+### Check the numerical boundaries
 
 These reference temperatures cover ordinary values and the physical lower boundary:
 
@@ -28,7 +29,7 @@ These reference temperatures cover ordinary values and the physical lower bounda
 
 Open `calibration.test.mjs`. At absolute zero, floating-point arithmetic can put the Fahrenheit result just to one side of the decimal value. The assertion compares the absolute difference with `1e-10`. A rounding tolerance is appropriate here, but the converter must still reject a temperature below zero kelvin.
 
-## Run a declared check
+### Run a declared check
 
 The example’s private `package.json` declares its test command. With the archive extracted into the folder above, ask PanCode:
 
@@ -43,6 +44,7 @@ To run the same tests yourself from the repository root:
 ```sh
 node --test examples/temperature-calibration/calibration.test.mjs
 ```
+:::
 
 ## Inspect the recorded result
 

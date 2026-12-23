@@ -34,6 +34,9 @@ Pick an existing sign-in, an API key or a model server. Choose a model that can 
 
 If you already have a connection, open `/routes` and check **Main chat**. That model will receive your request and the file contents Panos reads. If it does not answer, run `pancode doctor` in a shell.
 
+::: capture cast-first-launch
+:::
+
 ## 4. Ask a focused question
 
 ::: prompt Ask Panos
@@ -44,7 +47,7 @@ Compare the answer with your project. For example, in a JavaScript project, chec
 
 ## 5. Fix one failing test
 
-Substitute the name of a failing test from your own project:
+For example, a temperature converter rejects zero kelvin even though it should reject only negative values. Replace the test name in this request with one that fails in your checkout:
 
 ::: prompt Ask Panos
 The absolute-zero test fails. Find the cause, make the smallest fix and run the test check through verify. Show me the diff and the result.
@@ -53,6 +56,6 @@ The absolute-zero test fails. Find the cause, make the smallest fix and run the 
 ::: capture cast-first-task
 :::
 
-In the temperature converter, `kelvin <= 0` rejected absolute zero. Changing it to `kelvin < 0` lets zero through and still rejects negative values.
+For the converter, check that the condition changed from `kelvin <= 0` to `kelvin < 0`. You can also [run the boundary tests](/tutorials/temperature-calibration.html) in a separate example project.
 
 Open `/views` and check which command ran, its exit status and the diff. If the last edit came after the test, ask Panos to run it again. Return to this session with `pancode --continue` or pick it from `/resume`.

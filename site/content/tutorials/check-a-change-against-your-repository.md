@@ -62,6 +62,9 @@ If a worker edits a covered file after the pass, rerun the check before you acce
 
 Required checks run through `verify` without argument or working-directory overrides. Declare subproject checks with the correct working directory in the supported catalog or a root script. The [quality-policy guide](/docs/guide/quality-policy.html) explains check identity and freshness.
 
+::: capture tui-verify-result
+:::
+
 ## Read the result where you work
 
 On the web, the Session column's **Artifacts** card lists outputs and session records, **Changes** lists the files a turn changed, and **Evidence** appears once a run has a record. In the terminal, `/views` opens artifacts and run records.

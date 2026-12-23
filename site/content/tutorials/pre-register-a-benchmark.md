@@ -4,7 +4,8 @@
 - An environment you can pin: compiler, flags, package versions, and node class.
 :::
 
-## Draft a pre-registration contract
+::: steps Agree on what counts as a pass
+### Draft a pre-registration contract
 
 ::: prompt Example
 Write a version-1 .pancode/validation.yaml contract to compare the new solver against the current one on data/mesh-256.h5 for step time and accuracy. Pin tolerances, environment details and input checksums, then stop so I can review it.
@@ -12,7 +13,7 @@ Write a version-1 .pancode/validation.yaml contract to compare the new solver ag
 
 The contract goes in `.pancode/validation.yaml`, or `VALIDATION.md` at the repository root. A YAML contract that parses raises the repository's rigor to high, so a claim that the work is done must carry validation evidence or state a limitation. `VALIDATION.md` is read as advice and does not raise rigor.
 
-## Review the contract
+### Review the contract
 
 Before committing `.pancode/validation.yaml`, check each field:
 
@@ -25,13 +26,19 @@ Before committing `.pancode/validation.yaml`, check each field:
 
 Commit it before measuring anything, so the history shows it came first. In a headless run nobody can answer questions, so ask Panos to record unstated details as explicit assumptions. Read those assumptions closely.
 
-## Turn the thresholds into checks
+::: capture tui-experiment-contract
+:::
+
+### Turn the thresholds into checks
 
 The contract does not execute commands. Declare matching checks in `.pancode/verifiers.yaml`. For example, give an `accuracy` check of kind `numeric-compare` the tolerance you registered. Commit both files before the first run.
+:::
 
 ## Measure one change
 
 Capture a baseline in the pinned environment. Change one variable per run and record job IDs and node lists if you use a scheduler. Compare results with the committed thresholds. Report the outcome as confirmed, refuted or inconclusive and record any deviations.
+
+If the benchmark prints a metric you want to improve, use `/climb` with a correctness check. Review the winning change before accepting it.
 
 ::: limits
 - Watch for a threshold or tolerance edited after results appeared; `git log` on `.pancode/validation.yaml` shows when thresholds changed.

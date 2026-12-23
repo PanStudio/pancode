@@ -4,7 +4,8 @@
 - PanCode in the terminal, if you want to watch the answer refine.
 :::
 
-## Add a diffusion connection
+::: steps Try a diffusion model in chat and on a worker
+### Add a diffusion connection
 
 Run guided setup:
 
@@ -24,15 +25,19 @@ pancode configure --id mercury --runtime inception --model mercury-3 --api-key-e
 
 The runtime lists `mercury-3`, its default, `mercury-2.5`, `mercury-2`, and `mercury-edit-2`. Setup checks the model you name against the provider's model list and refuses one that is not on it unless you pass `--force`. `mercury-decide` answers typed decisions for System One (`routes.decide`) only and cannot be a chat model.
 
-## Try a short request
+::: capture cli-diffusion-mercury
+:::
+
+### Try a short request
 
 Start `pancode`, select the connection in `/model` and ask Panos to explain one function. In the terminal, each update from the model carries the whole answer so far. PanCode replaces the visible text on every frame instead of appending to it, and dims the part that is still changing. There is no progress gauge.
 
 Tool calls, permission cards, `/views`, and run records work as they do with any chat model. Headless runs, workers, the web app, and editors connected over ACP receive an ordinary stream of text.
 
-## Assign the connection to a worker
+### Assign the connection to a worker
 
 Open `/routes` and choose a worker job instead of **Main chat**. You can keep your current chat model while the worker uses the new connection. Check the result in `/views`.
+:::
 
 ::: limits
 - Mercury runs without a thinking level. For `mercury-2.5`, `mercury-2` and `mercury-edit-2`, PanCode pins the provider's fastest reasoning setting, because their default spends the output budget on hidden reasoning and can return an empty answer. `mercury-3` needs no pin.

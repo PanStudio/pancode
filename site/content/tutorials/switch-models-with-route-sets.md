@@ -5,6 +5,9 @@ Open `/routes` to see **Who does what**. PanCode calls a named set of model assi
 - Your user `settings.yaml`. `pancode paths --json` prints where it lives on this machine.
 :::
 
+::: capture tui-settings-models
+:::
+
 ## Match jobs to route keys
 
 Use `routes` for individual assignments, `routeSets` for named tables and `routes.use` for the active set. A target can be `connection[/model][:thinking]`, `main`, `off` or a list of alternatives.

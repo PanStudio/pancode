@@ -55,6 +55,9 @@ safety:
 ```
 :::
 
+::: capture cast-let-it-work
+:::
+
 ## What still reaches you
 
 Some decisions never go to the judge: `ask_user` questions, PanCode's own settings, a plan-scale dispatch, and a model edit of project settings. On an approval card, `Alt+C` copies the command with secrets redacted, and session-lasting approvals open a review confirmation before allowing.

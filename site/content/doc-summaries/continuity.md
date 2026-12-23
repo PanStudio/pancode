@@ -10,7 +10,9 @@ Use `/resume` to reopen a terminal conversation. Give it a recognizable name wit
 
 ## Keep long work focused
 
-Open `/context` to see how much space is left for the conversation and whether a handoff is pending. By default, PanCode summarizes older messages in the background at `context.compaction.maxTokens` and keeps newer turns. It can also compact once if the provider rejects an oversized request.
+Open `/context` to see how much space is left for the conversation and whether a handoff is pending.
+
+PanCode drops old tool output first, then summarizes older messages if needed. `context.compaction.maxTokens` sets a ceiling. On a known window, `context.compaction.threshold` can trigger compaction earlier.
 
 Branch navigation, `/rewind`, a route change, or manual compaction discards a summary still in progress. You can also request a focused summary at any time:
 

@@ -17,6 +17,9 @@
 
 By default, PanCode refreshes a hosted provider's prompt cache while a turn waits on its own tools, such as an attached worker, so the cache does not expire mid-turn. Each refresh is itself a request to the provider. Set `chat.cacheKeepalive: false` to turn it off.
 
+::: capture tui-usage
+:::
+
 ### Break down cost by model
 
 ```sh

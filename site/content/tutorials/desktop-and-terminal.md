@@ -1,4 +1,5 @@
-## Open a project in your terminal
+::: steps Work on the same project in two places
+### Open a project in your terminal
 
 Start in a checkout. The `pancode` command stays in the terminal where you run it:
 
@@ -9,7 +10,7 @@ pancode
 
 Use `/tour` for the introduction. Press **Alt+1** through **Alt+5** for Chat, Agents, Tasks, Board and Views. While Panos works, **Enter** queues another message for the next pause. **Alt+S** interrupts to send it now.
 
-## Work in two panes
+### Work in two panes
 
 Start PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`. The installer includes the window on Linux x64 with glibc 2.28 or newer, WSL 2 x64, Macs with Apple silicon and Windows x64.
 
@@ -18,9 +19,9 @@ Press **Ctrl+Shift+B** for the sidebar. Open a project, then use **Alt+I** to sp
 ::: capture panterm-home panterm-tabs-panes
 :::
 
-On Windows (including WSL using the Windows PanCode window), while the notification-area tray icon is active and a tab's session is still running, closing the window hides it to the tray instead of ending your session; choosing Quit PanCode from the tray ends the sessions. On Linux and macOS, closing the window ends its sessions.
+On Windows, including WSL with the Windows app, closing the window hides a running session if the tray icon is active. Choose **Quit PanCode** from the tray to end the sessions. On Linux and macOS, closing the window ends them.
 
-## Open the same session on the web
+### Open the same session on the web
 
 Type `/web` in the conversation. If PanCode cannot open a browser, it prints the address. To start from the workspace list instead, run:
 
@@ -33,7 +34,8 @@ Open the workspace and choose a task. In the **Session** column, expand **Change
 ::: capture gui-task
 :::
 
-Connection banners distinguish **Reconnecting** from **Not connected** while keeping the conversation and results you already loaded visible. **Reconnecting** means the event stream dropped and the app is retrying automatically. **Not connected** means authentication was rejected and retrying stopped; run `pancode gui` again or paste a fresh launch link.
+If you see **Reconnecting**, wait for the app to retry. **Not connected** means sign-in failed. Run `pancode gui` again or paste a fresh launch link.
+:::
 
 ## Review a request
 

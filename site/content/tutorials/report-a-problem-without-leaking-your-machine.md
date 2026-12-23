@@ -4,7 +4,8 @@
 - To send for real: the GitHub CLI `gh`, signed in. Without it you can still open or write the report.
 :::
 
-## Draft a report
+::: steps Review one report before sending it
+### Draft a report
 
 In a session, `/report bug footer flickers on resize` uses the summary as the title and adds what PanCode observed in the current session. `/report feature` and `/report question` work the same way. From a shell, `--title` and `--body-file` supply the text, and `--last` adds the newest session in this folder:
 
@@ -14,7 +15,7 @@ pancode report bug --title "footer flickers on resize" --body-file notes.txt --l
 
 Without `--body-file`, a terminal opens `$EDITOR` on a template. `--session <id>` names another session. Include the steps to reproduce the problem in `notes.txt`.
 
-## Read what would be posted
+### Read what would be posted
 
 The preview opens with where the report would go, then the body exactly as it would be sent:
 
@@ -40,7 +41,10 @@ The review then searches the text again for this machine's names, and refuses to
 
 In the session, `e` edits the text in `$EDITOR` and masks the edit again, `m` masks or unmasks one value, Enter moves to the next step and Esc closes the review and keeps a draft.
 
-## Send, open or save the draft
+::: capture cli-report-preview
+:::
+
+### Send, open or save the draft
 
 What happens at the end depends on what the machine has:
 
@@ -50,6 +54,7 @@ What happens at the end depends on what the machine has:
 - **Preview.** `--dry-run` stops after the preview, with no network call.
 
 The shell prompt can also save a draft for `pancode report send <id>` later. When the search finds an open report of the same problem, you choose to add your details to it, file a new issue that links it, or cancel. With `--yes`, `--on-duplicate stop` is the default: the draft is saved and the command exits 3.
+:::
 
 ## Draft and send several reports in one batch
 

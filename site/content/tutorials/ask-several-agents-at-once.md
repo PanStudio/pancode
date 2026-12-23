@@ -6,7 +6,8 @@ Use `/poll` to ask two to five agents for a vote without showing them each other
 - An interactive session: at the default autonomy level, a poll or a council waits for your approval.
 :::
 
-## Ask a quick question with /poll
+::: steps Collect independent answers
+### Ask a quick question with /poll
 
 `/poll` takes the number of participants, then the question. `--options` limits each vote to one of the listed answers, and `--rationale` asks for a short reason with each vote:
 
@@ -14,17 +15,21 @@ Use `/poll` to ask two to five agents for a vote without showing them each other
 /poll --options node:test|vitest|jest --rationale --models anthropic-max/claude-haiku-5-5,openai-codex/gpt-6-luna 3 Which test runner should a small dependency-free ES module package like this one use?
 ```
 
-Replace the example routes with IDs from `pancode connections`. Without `--models`, every participant runs on your chat model. `--models` takes a comma-separated list of `connection` or `connection/model` routes and seats participants on them in turn, so here p1 and p3 ran on Claude Haiku 5.5 and p2 on GPT-6 Luna. Each participant answers alone: no one sees another's answer.
+Replace the routes with IDs from `pancode connections`. PanCode assigns them in turn: the first and third participants use the first route, the second uses the other. Omit `--models` to use your chat model for all three.
 
-## Approve the plan
+### Approve the plan
 
 At `default`, the approval card lists the participants, their models and the cost limit. Check the routes before you start. Each participant makes a separate model request.
 
 Enter allows it, and Esc denies it without starting anyone. At `yolo` the plan runs without this stop. Participants run as the `scout` agent, and every member of a poll or council gets only read-only tools: `read`, `grep`, `find`, `ls`, `git`, `code_nav` and `context`.
 
-## Read the vote
+### Read the vote
 
 A `majority` means an answer has more than half the votes. A `plurality` leads without a majority. A `tie` leaves more than one answer in first place. Open `/views` to compare the reasons behind the votes.
+
+::: capture tui-poll
+:::
+:::
 
 ## Declare a council roster
 

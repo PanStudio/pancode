@@ -40,6 +40,9 @@ Check `pancode config trust plugins` if the package is listed but does not load.
 ```
 :::
 
+::: capture tui-hub-installed
+:::
+
 ## Choose project or user scope
 
 ::: compare

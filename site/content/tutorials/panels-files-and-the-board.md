@@ -33,6 +33,9 @@ Agents, Tasks, the Board, Views, Settings and the interview all read one set of 
 
 Ask Panos for work that dispatches a worker, then press Down on the empty composer. Select the run and press Enter for its detail: the phase, the running call and the tail of its output. Press Enter or Right again to follow its live stream across the whole panel, including retries and fleet steps.
 
+::: capture tui-worker-list
+:::
+
 ### Steer or cancel it
 
 The panel's footer shows the actions the selected run offers. Press `Space` to open a steer field right under the run and reply without leaving the panel, `m` to prefill `@<runId>` in the composer, `r` to mark listed failures as read, and `x` twice to cancel a live worker. Left goes back to the list.

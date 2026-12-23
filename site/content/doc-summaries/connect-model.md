@@ -1,6 +1,6 @@
 ## Add a connection
 
-Run `pancode configure`. Choose a detected connection or add an API key, subscription, model server, gateway or team setup file. In the local desktop alpha, choose **Guided setup**.
+Run `pancode configure`. Choose a detected connection or add an API key, subscription, model server, gateway or team setup file. In the web app, choose **Guided setup**.
 
 1. Provide what the row asks for: paste a key, sign in to a subscription in the browser, or enter a server's address.
 2. For a model server or gateway, PanCode checks reachability and reads the model list.

@@ -104,7 +104,7 @@ Pick a subscription, API key or server. Ordinary chat connections are tested, te
 
 After importing settings, use `pancode connections --probe --connection <id>` to check that the endpoint answers. Substitute your connection's ID.
 
-Use `/config` to add another connection during a session. The [local desktop alpha](/docs/guide/gui.html) shares these settings and can run setup too.
+Use `/config` to add another connection during a session. The [web app](/docs/guide/gui.html) shares these settings and can run setup too.
 
 ## Update, roll back and remove
 

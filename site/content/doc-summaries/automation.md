@@ -42,7 +42,9 @@ For safe retries of a main run, combine `--idempotency-key <key>` with `--output
 
 ## Read structured output
 
-`--output-format json` writes one JSON document on stdout: a `run_end` result with the answer in `result.text`, the `exitCode`, the `outcome`, the `causes` that ended the run, and usage. On a main run, `answerDelivery` tells you whether the answer arrived whole (`delivered`), was cut short (`truncated`) or never arrived (`none`). Check `completion` separately. `-o <path>` also saves the final answer to a file when the run exits 0.
+`--output-format json` writes one JSON document on stdout: a `run_end` result with the answer in `result.text`, the `exitCode`, the `outcome`, the `causes` that ended the run, and usage.
+
+On a main run, `answerDelivery` tells you whether the answer arrived whole (`delivered`), was cut short (`truncated`) or never arrived (`none`). Check `completion` separately. `-o <path>` also saves the final answer to a file when the run exits 0.
 
 `--output-format stream-json` writes one JSON event per line: the session, the model's text and each tool call, then the same `run_end` result as the last line. Dispatch on each frame's `type` and ignore kinds you do not know, because new ones are added.
 

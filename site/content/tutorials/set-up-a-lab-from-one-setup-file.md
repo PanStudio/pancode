@@ -6,7 +6,8 @@ The setup file can name a credential source. It cannot contain a key or grant pe
 - An `https` address or a shared path where you can publish the file.
 :::
 
-## Write the setup file
+::: steps Prepare and test the team settings
+### Write the setup file
 
 ```yaml title=lab-pancode.yaml
 notes: "Lab gateway. Ask #research-computing for a key; export it as LAB_API_KEY."
@@ -23,11 +24,11 @@ fleet: { connection: lab, model: gpt-oss-120b }
 
 `connections` lists the model endpoints. `chat` and `fleet` choose which connection the main session and its workers use. `notes` is shown to the member before they confirm, so use it to say how to get a key.
 
-## Know what the file may carry
+### Know what the file may carry
 
 Use only `connections`, `chat`, `fleet` and `notes`. For authentication, name an environment variable in `apiKeyEnvVar` or an OAuth profile. A literal `auth.apiKey`, custom headers or safety settings cause PanCode to reject the entire file without changing anything.
 
-## Try it on your own account first
+### Try it on your own account first
 
 ```sh
 pancode configure --import lab-pancode.yaml
@@ -45,9 +46,13 @@ pancode connections --probe --connection lab
 
 The `chat` row of `doctor` should end in `endpoint reachable`, and the probe's `health` column should not read `down`.
 
-## Publish it
+::: capture cli-lab-import
+:::
+
+### Publish it
 
 Put the file at an `https` address or a path members can read. Keep the file under 64 KiB. PanCode requires HTTPS for the download and every redirect.
+:::
 
 ## What a member sees
 

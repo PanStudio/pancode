@@ -49,6 +49,9 @@ To check an existing host without installing anything, run `pancode fleet hosts 
 
 In `/settings workers`, choose **Add SSH host** or **Find my machines**. From a shell, `pancode fleet hosts discover` lists candidates. Discovery grants no SSH access. Removing a registration with `pancode fleet hosts remove build-box` leaves the remote files in place.
 
+::: capture tui-settings-fleet
+:::
+
 ## Prepare the project
 
 | Arrangement | What PanCode verifies | Work it admits |

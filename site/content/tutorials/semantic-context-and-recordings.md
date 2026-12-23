@@ -77,6 +77,9 @@ In a session, the dispatch tool accepts `record: true` for a call or a single ta
 
 A capture error or a partial run is labeled incomplete. The sealed run record, not the recording, decides whether the worker succeeded.
 
+::: capture cli-recorded-run
+:::
+
 Capture needs no extra program. For playback, `pancode programs install asciinema` installs a checksum-pinned asciinema. `pancode fleet hosts programs install <host> asciinema` previews the same user-level install on a worker host, and `--yes` performs it without sudo. asciinema is GPL-3.0-or-later, and its license and exact source ship with the pinned install.
 
 Review the recording for sensitive information before sharing it. A `.cast` holds timed terminal output, not a screen video.

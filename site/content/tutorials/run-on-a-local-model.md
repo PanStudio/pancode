@@ -2,7 +2,8 @@
 Start a model server such as Ollama, LM Studio, llama.cpp, vLLM or SGLang. Load a model that supports tool calls and open a shell in a repository you know.
 :::
 
-## Connect the server
+::: steps Test the local connection
+### Connect the server
 
 ```sh
 cd /path/to/your/project
@@ -13,7 +14,10 @@ Choose **Guided setup**. A server already running on a default local port is lis
 
 Setup may pick the model for you: a detected server comes with the first model it lists. Use `/model` afterwards to choose one that supports tool calling. Setup checks that the server is reachable, reads its model list, and sends one short test request before saving. It does not test tool calling, so the first real test comes next.
 
-## Check the context window
+::: capture cli-local-runtimes
+:::
+
+### Check the context window
 
 ```sh
 pancode connections --json
@@ -22,7 +26,7 @@ pancode doctor
 
 In `connections --json`, `contextWindowProvenance` says where the window figure came from, such as a value the server reported or one you configured. If neither you nor the server supplied a limit, the window may be unknown. If a figure looks wrong, set `connections[].capabilities.contextWindow`, or `ollama.numCtx` for Ollama, which is sent with every request.
 
-## Ask something you can check
+### Ask something you can check
 
 Start `pancode` in the project and check the model with `/model`.
 
@@ -32,7 +36,7 @@ Read the build configuration and name the command that runs the tests. Run it an
 
 ::: result What you should see
 Open `/views` and look for the command and its exit status. If Panos only printed a command, run `pancode connections --probe --tools --connection <id>` from the shell before trying another model.
-
+:::
 :::
 
 ## Keep the work on your machine

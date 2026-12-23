@@ -99,6 +99,9 @@ jq '.usage.total' result.json           # tokens and cost
 `causes` is empty on success. On a failure or a stop it lists every reason as a code, usually with a message. `-o answer.md` also writes the answer to a file when the run exits 0.
 :::
 
+::: capture cast-headless-run
+:::
+
 ## Retry a job without starting it twice
 
 Give the main run a unique `--idempotency-key <key>` with `--output-format json`. Retry the same request with the same key while PanCode still has its record. A different request with that key exits 2. To check progress without starting anything, use:

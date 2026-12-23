@@ -38,7 +38,7 @@ The same setup is available in the terminal interface: `/settings workers`, then
 ::: steps
 ### Open PanCode in the project folder
 
-Run bare `pancode` in the project folder. Keeping the terminal open (or running inside `tmux` or `screen`) lets PanCode reconnect automatically on wake. If your local PanCode process restarts overnight, startup recovery reconnects to the host while the remote spool remains within its 8-hour window.
+Run `pancode` in the project folder. Leave the terminal open or use `tmux` or `screen` so PanCode can reconnect when the laptop wakes.
 
 ### Start a background worker
 
@@ -60,7 +60,7 @@ Wait for the worker to start before closing the lid. The job runs until it finis
 ::: steps
 ### Rejoin the session
 
-Open the laptop and return to the PanCode terminal, or reattach the tmux or screen session. The conversation is where you left it. PanCode reconnects to the host by itself. A worker still running continues where it was, and one that already finished is replayed from what it left on the host.
+Return to the PanCode terminal or reattach your session. If the local process stopped, start PanCode again. It reconnects to the worker or collects the saved output if the job has finished and the host still has it.
 
 ### Ask Panos what happened
 
