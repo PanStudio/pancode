@@ -1965,29 +1965,41 @@ for (const file of outputFiles.filter((name) => name.endsWith(".css")))
 			(_, quote, url) => `url(${quote}${versioned(url, `/${file}`)}${quote})`,
 		),
 	);
-// The scene is a module another script imports, so its name is stamped there before that script is hashed.
-await hashAssets(/docs-scene\.js$/);
-const entryScript = join(out, "js/docs-home.js");
-await writeFile(
-	entryScript,
-	(await readFile(entryScript, "utf8")).replace("./docs-scene.js", versioned("./docs-scene.js", "/js/")),
-);
 await hashAssets(/\.(?:css|js)$/);
-// A module names the modules it imports, so their hashes are part of its own bytes.
-for (const file of outputFiles.filter((name) => /^js\/[a-z-]+\.js$/.test(name))) {
-	const text = await readFile(join(out, file), "utf8");
+// A module names the modules it imports, so those are stamped first and their hashes are part of its own bytes. The result is every
+// module that has to be there before it runs.
+const needs = {};
+async function stampModule(name) {
+	if (needs[name]) return needs[name];
+	needs[name] = new Set();
+	const file = join(out, "js", name);
+	const text = await readFile(file, "utf8");
+	for (const [, how, next] of text.matchAll(/(\sfrom |\bimport\()"\.\/([a-z-]+\.js)"/g)) {
+		const later = await stampModule(next);
+		if (how === " from ") for (const module of [next, ...later]) needs[name].add(module);
+	}
 	const linked = text.replace(
 		/((?:\sfrom |\bimport\()")(\.\/[a-z-]+\.js)"/g,
-		(_, from, url) => `${from}${versioned(url, `/${file}`)}"`,
+		(_, from, url) => `${from}${versioned(url, "/js/")}"`,
 	);
-	if (linked === text) continue;
-	await writeFile(join(out, file), linked);
-	await hashAssets(new RegExp(`^${file}$`));
+	if (linked !== text) {
+		await writeFile(file, linked);
+		await hashAssets(new RegExp(`^js/${name}$`));
+	}
+	return needs[name];
 }
+for (const file of outputFiles.filter((name) => /^js\/[a-z-]+\.js$/.test(name))) await stampModule(file.slice(3));
 for (const file of outputFiles.filter((name) => name.endsWith(".html")))
 	await writeFile(
 		join(out, file),
 		(await readFile(join(out, file), "utf8"))
+			// All modules of a page are asked for at once, not each after the one that imports it.
+			.replace(
+				/<script type="module" src="\/js\/([a-z-]+\.js)">/g,
+				(script, name) =>
+					[...needs[name]].map((module) => `<link rel="modulepreload" href="/js/${module}" fetchpriority="low">`).join("") +
+					script,
+			)
 			.replace(
 				/(\s(?:href|src|poster|data-src|data-light-src|data-cast|data-player-src|data-player-css|data-cast-css)=")(\/[^"?#]*)"/g,
 				(_, attr, url) => `${attr}${versioned(url)}"`,
