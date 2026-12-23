@@ -6,196 +6,196 @@
 			"path": "assets/social/cast-first-launch.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "2665112c219c42ebdda21975090bd6c836d06fccea320e0500c12d8d5b6584d0"
+			"sha256": "3b19652162b27f0b33667be275c062e2f049f0ab579df4bd9a56f26c5673ba36"
 		},
 		"cast-headless-run": {
 			"source": "assets/guides/cast-headless-run.png",
 			"path": "assets/social/cast-headless-run.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "32f344bd3fc19948f47be7241613bb540f3b5494f610c499a5a070c56b2017da"
+			"sha256": "2e414353ae3649ed3e4064c77dac31cb8caba5ee1aaa45069738465ae1c6ab9d"
 		},
 		"cast-let-it-work": {
 			"source": "assets/guides/cast-let-it-work.png",
 			"path": "assets/social/cast-let-it-work.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "0339a1a9788297d3868efcaad562d6b59aa1871404e0468f07909dc530b1364b"
+			"sha256": "d151a3e71ee5fdbc9ff1a4b19c2871196f29e46adfbd749f75a4af41e2c8f697"
 		},
 		"cli-data-analytics-setup": {
 			"source": "assets/guides/cli-data-analytics-setup.png",
 			"path": "assets/social/cli-data-analytics-setup.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "0c3050bb1bbbf5942a6e1140edccf2eb71ef85fc85ee20eed424a44631aa888c"
+			"sha256": "16e8e26e693748617b3c0c64bbd85faf32f6075666cf22090073b429bb7426ba"
 		},
 		"cli-diffusion-mercury": {
 			"source": "assets/guides/cli-diffusion-mercury.png",
 			"path": "assets/social/cli-diffusion-mercury.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "0e856e0502bca38d569c268b4a6b9025f14746daf02bcc9ab44aa0ece2e8902c"
+			"sha256": "31f2eacf8f1471b2c1206dfe1f4a79c5a3b2398c591f127a5791221d27675d52"
 		},
 		"cli-extension-validate": {
 			"source": "assets/guides/cli-extension-validate.png",
 			"path": "assets/social/cli-extension-validate.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "0e053ba376e75de48c34c32eff5edc1f0ea79cd3a812248e925f6fff267527df"
+			"sha256": "065c19117db3b5f13c910923d77f7e6fa8bc29acaad4fdd312e2545626afd333"
 		},
 		"cli-flow-trust": {
 			"source": "assets/guides/cli-flow-trust.png",
 			"path": "assets/social/cli-flow-trust.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "6de558c7c22a49d765a1a795517d09c55a2e75ff246afc2c8393e65f331e20a2"
+			"sha256": "28e763683c2cb664db953cdc54e550683bfd26fdbc424b5efac583f1b20b9cc6"
 		},
 		"cli-lab-import": {
 			"source": "assets/guides/cli-lab-import.png",
 			"path": "assets/social/cli-lab-import.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "d391ca88f5d62e233b079d0b7ce39f1b8e3b8432716fd54a6b87106cc40918c9"
+			"sha256": "de9ccc07a78759ec38624a69e73c340d9927ba2eda3deb2771150bd4f7649f39"
 		},
 		"cli-local-runtimes": {
 			"source": "assets/guides/cli-local-runtimes.png",
 			"path": "assets/social/cli-local-runtimes.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "22d80c3cf8d52ad74aae1aa570f9e0cbf5900a0ce99d939fc311b6829b1c2dce"
+			"sha256": "f147f7aac3122a5e780e8bbc04daeef4212d6d938361ad7e95200fac8bb42caa"
 		},
 		"cli-playbook-graph": {
 			"source": "assets/guides/cli-playbook-graph.png",
 			"path": "assets/social/cli-playbook-graph.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "53babe355eeae3082f486ea69db1897c57c34ae44e833a0d75ff210f46d0f11a"
+			"sha256": "a7775d7faf3cc74f4175ff4d4822ee641ee750a408dac25a0e6cabe78f4d82dd"
 		},
 		"cli-project-tighten": {
 			"source": "assets/guides/cli-project-tighten.png",
 			"path": "assets/social/cli-project-tighten.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "fb6d38217a54deb0e6fce58a2d5e886ef265a16e973d6cd3d5726fd7d917cfb9"
+			"sha256": "9a846d2e7676e316d41c8869c489d9520d240144eb19520512b42e2701dd1421"
 		},
 		"cli-recorded-run": {
 			"source": "assets/guides/cli-recorded-run.png",
 			"path": "assets/social/cli-recorded-run.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "fb57ecd4ea9c2ebdcf9dd8639ca400d999b6a88508b7a59fe7c3c35d2a4acc5c"
+			"sha256": "40093c840aaeb2c5dd8020c6000bd47a953ac1e91a9e74e261ffe59a55cc6479"
 		},
 		"cli-report-preview": {
 			"source": "assets/guides/cli-report-preview.png",
 			"path": "assets/social/cli-report-preview.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "5eb1ddeb1c882c2c8116b9c7490bbe8de6ed3261c570bc6d7b2ffb04ac9fc311"
+			"sha256": "96ee7f0cdeabc487bb42a028e97bbeafd4839e16f2d426c40138d42ddd6e7ef4"
 		},
 		"cli-store-stat": {
 			"source": "assets/guides/cli-store-stat.png",
 			"path": "assets/social/cli-store-stat.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "282cf70e366db14f7f2af01ccab0bbfab875cb79bdc5f516071337207e2d3b42"
+			"sha256": "3ab393b20c022055eb6640c87e07781d06518305b03408ad1aa19945ec48e5a0"
 		},
 		"gui-task": {
 			"source": "assets/gui-task.png",
 			"path": "assets/social/gui-task.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "ce070bbd631a8b5e354379272d1674140b160210f77d46365aedb5769f273b83"
+			"sha256": "4464ff14d9e9c4058dcb4d8658dde33a54eb388a15a39f6b6dca03fce99cd78f"
 		},
 		"tui-configure-saved": {
 			"source": "assets/guides/tui-configure-saved.png",
 			"path": "assets/social/tui-configure-saved.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "921ac44ce497781a30977c2fcd119d53a37f9e0a91fe46f881833a9c435b2df8"
+			"sha256": "7320f2880511ef4a480c6be1afd8d0f283857f6f44c2f747968c83981435ac9c"
 		},
 		"tui-configure-source": {
 			"source": "assets/guides/tui-configure-source.png",
 			"path": "assets/social/tui-configure-source.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "db4ab3125dc1bf9b458b3578b5b690485edeaf0a9a3b62956056cb6dfd2e5154"
+			"sha256": "28fd720ded246829ec8ca071330636eb828eca5be05646e0f78093846d2b47d5"
 		},
 		"tui-context": {
 			"source": "assets/guides/tui-context.png",
 			"path": "assets/social/tui-context.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "f0e473fe1b61bdd6295d09f65ba92434adee67f40088386f716c29f69e11f1a3"
+			"sha256": "d2a7e1b6ecec5ae05ad9d799b91bdaa8e4468240931e05c5c8e328dec4a14373"
 		},
 		"tui-experiment-contract": {
 			"source": "assets/guides/tui-experiment-contract.png",
 			"path": "assets/social/tui-experiment-contract.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "5c57e8aed5df13e5688ab0ee8e4b9867f7e723af8f0e4c8c98c676ffc3c3d6ca"
+			"sha256": "727feffa5854d6d88dc2cd3391acbd556fcf787c3c4a8ee5af90cfb67660b9ee"
 		},
 		"tui-hub-installed": {
 			"source": "assets/guides/tui-hub-installed.png",
 			"path": "assets/social/tui-hub-installed.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "1d4e2a2ef399dc6304f0d1318469f1ad677d6d0eb35ef736412cb1053d7ff78b"
+			"sha256": "8c0aa4e12b2cbede8dbcdf0a38173d007b225533d54b07458d3aeb712632ea9e"
 		},
 		"tui-interop": {
 			"source": "assets/guides/tui-interop.png",
 			"path": "assets/social/tui-interop.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "4d7f420b4e3359fde53c0dd1e8d38e0cd9cd0a183d119bf76ac12db108af29b8"
+			"sha256": "4ce07c90a26b424bd156ce8bbe9d27d8e559f18f51d179437ab095f7485afad6"
 		},
 		"tui-poll": {
 			"source": "assets/guides/tui-poll.png",
 			"path": "assets/social/tui-poll.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "75aaf7aaf7dde2d5ddc84f689264cf5c86e17d156b760f83298388c0e5315c38"
+			"sha256": "3bbe7445ba9344fdd6742a157676cd523b319653e2f4c1f3f4b5a5b3613c9683"
 		},
 		"tui-settings-fleet": {
 			"source": "assets/guides/tui-settings-fleet.png",
 			"path": "assets/social/tui-settings-fleet.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "a29fcf7fcb0f5d63bf9af3ddd0fa27fbb2cc5b8f6e7385e8f21e6c508c456588"
+			"sha256": "6ab04ccef16ad58764f8beb5dfa9f7e9b67a82f60bb33c7e80e46ba62d01c6ed"
 		},
 		"tui-settings-models": {
 			"source": "assets/guides/tui-settings-models.png",
 			"path": "assets/social/tui-settings-models.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "88d3989dd1eca01c176d53a819d548f281e0d5413f0c8c05df8d8404c880064d"
+			"sha256": "2df311867a80d8338f0ff8262693ec7847a3090304e5123a4c8b0df36ea3d74d"
 		},
 		"tui-usage": {
 			"source": "assets/guides/tui-usage.png",
 			"path": "assets/social/tui-usage.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "982fd07d4592a77695885b58abcec1c54e2ef4561efa681ed473883e563b1660"
+			"sha256": "e0cdca45dbe12680fb6641f9811f0d79f1ce846aeee2bef09d3edc35731c8d07"
 		},
 		"tui-verify-result": {
 			"source": "assets/guides/tui-verify-result.png",
 			"path": "assets/social/tui-verify-result.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "a8e335abe90a12d3f4ba64865c4b1d22184df6e7747f36fb7a98e9622e6fa4ea"
+			"sha256": "8ffbc7ca360d3dabbc78dff72c96c716b4ae059fb92de2f7d8893e17935878b4"
 		},
 		"tui-view-result": {
 			"source": "assets/guides/tui-view-result.png",
 			"path": "assets/social/tui-view-result.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "eb956dd0533126ef8118b8d15575d7b0a2a75a24a64460af6e0ca344bb20149a"
+			"sha256": "0f62c5c4e9d1b6e75a62ff1163c009c2bea31006868093c68094cb081170ff80"
 		},
 		"tui-worker-list": {
 			"source": "assets/guides/tui-worker-list.png",
 			"path": "assets/social/tui-worker-list.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "0ab79cc8dd8a254991e95b262be17ed7cfea339b60add2f6e49dabd71fb280dd"
+			"sha256": "c4a44ff07874f7b83f189583ecc5d0d128867188da75fd2b10c729bb9f94e5f1"
 		}
 	}
 }

@@ -2,50 +2,50 @@
   "assets/tui-verify.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "789f50472db08e41864a6e3e5a552b0d36a9d9c936125411521a85548349cf83",
+    "sha256": "f28c0b60309c38b2943dfd4d4e401a39c5a593b819825869dee3cf56f1cc1652",
     "variants": [
       {
         "path": "assets/responsive/tui-verify-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "134612dc5bd82d2091658ef0d8c241ccb26fdf1772b53b2011b6f1b820cc6466"
+        "sha256": "6345144ea70260f5ddd6a64ed7ee07e5dcf6aa8ed74b31e8775a1c530ed86cc9"
       },
       {
         "path": "assets/responsive/tui-verify-960.webp",
         "width": 960,
         "height": 593,
-        "sha256": "5438cdef611332526738071bde61e88d4809b448895be6ad17809061a4510f4c"
+        "sha256": "53322a75dd4f9c8f89943cfdea9d3c5a56c81fa0b60a8b4d1ee9e8f434dc07af"
       },
       {
         "path": "assets/responsive/tui-verify-1280.webp",
         "width": 1280,
         "height": 791,
-        "sha256": "5d48429c2e64eda537e9cb51f0f7af769dd4c51cfc0c67fd9bd16bfa7fb6ca06"
+        "sha256": "bc35e9d99523b7e9b1a3583323fff4bc80793204b57cd00a1259b5c9b4508267"
       }
     ]
   },
   "assets/tui-boot.webp": {
     "width": 2040,
     "height": 1260,
-    "sha256": "37355af32ef3d2e6a26996a49a5f8c60743c2a943c32757b57e416671b575434",
+    "sha256": "b3e6e5f5f9dfed6037f967cec456c18c66d080f11c3d1f82dd2ea49e8e0d1f6a",
     "variants": [
       {
         "path": "assets/responsive/tui-boot-640.webp",
         "width": 640,
         "height": 395,
-        "sha256": "2e9d79e34e3b44b22cc2853c6169c2cb2581bf618fb4bd16fad106a0dfb6f06e"
+        "sha256": "d354115cd4ba50eb4b504a0cfd6a80fbe023787d963dba5a22bd829b740a6ab5"
       },
       {
         "path": "assets/responsive/tui-boot-960.webp",
         "width": 960,
         "height": 593,
-        "sha256": "429530343a70b375b481aadede49390ad0ad42a44919a441ada9ba2e989a48b4"
+        "sha256": "19138b0a632cecf44744aed60dab1df48ff8542b5ab7e01256347beea6026f39"
       },
       {
         "path": "assets/responsive/tui-boot-1280.webp",
         "width": 1280,
         "height": 791,
-        "sha256": "c2525f2f9b0e62e7646fca58bfb71520a787316a45d776aeb94c8f106f56ae3b"
+        "sha256": "797408b1fb1d9de4bcc6423ef0e952b6ca6d285d9c0f1b173b9eda020bd4002e"
       }
     ]
   },
@@ -965,25 +965,25 @@
   "assets/gui-task.webp": {
     "width": 2880,
     "height": 1920,
-    "sha256": "dc56613f5ca1a95ea565308fb57764ce7fb957cc61e3c94edd335093c33a6bf7",
+    "sha256": "231f368b79500f39ffe57474190f6512ccb342ba03a708eb1518f39424cc662d",
     "variants": [
       {
         "path": "assets/responsive/gui-task-640.webp",
         "width": 640,
         "height": 427,
-        "sha256": "6ec5b44254c29197521561ce1a8a1d56e36186237e5709c3a4a39fc597f52435"
+        "sha256": "2e1391d774d4e1479f0e51f8873e9cd6ec91a023e3f2b9723fd2fc7b77c2afb0"
       },
       {
         "path": "assets/responsive/gui-task-960.webp",
         "width": 960,
         "height": 640,
-        "sha256": "0ec3ddd65a224f87cda54417600757d6c17c9cfd06ae93b0dc381f243deb21d2"
+        "sha256": "894581000bc5d559f6ee4b39b12f154f0b14c102dfff04dd83eb8e322d0a3108"
       },
       {
         "path": "assets/responsive/gui-task-1280.webp",
         "width": 1280,
         "height": 853,
-        "sha256": "6cfbad1878f6e03d45b5f027335ce7b16c6dee39035533a7e342f493c37934ff"
+        "sha256": "4a3fa8f73e38c077de7616337e3eb0dd26dc28271ef50b39510a413c20462ee4"
       }
     ]
   },

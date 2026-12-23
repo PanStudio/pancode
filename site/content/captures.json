@@ -8,12 +8,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Home boot",
-			"alt": "PanCode 0.9.13 home boot in the PanCode window: Panos ready at home beside the collapsible native vertical left sidebar showing Workspace, Projects, and live tabs, with the top-bar breadcrumb and Ask Panos composer.",
-			"caption": "PanCode opens directly into Panos at home in the PanCode window beside the collapsible native vertical left sidebar.",
+			"alt": "PanCode 0.9.14 at the Ask Panos prompt in the native window, with the project sidebar open.",
+			"caption": "Start at home or open a folder from the sidebar.",
 			"interface": "PanCode window",
-			"version": "0.9.13",
-			"capturedAt": "2026-12-20",
-			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
+			"version": "0.9.14",
+			"capturedAt": "2026-12-23",
+			"source": "PanCode 0.9.14 (commit bcdf23d) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
 		},
 		"tui-verify": {
 			"image": "assets/tui-verify.webp",
@@ -21,12 +21,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Verify",
-			"alt": "PanCode 0.9.9 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
+			"alt": "PanCode 0.9.14 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.",
 			"caption": "The one-line fix as a diff in the PanCode window, followed by the declared test check passing.",
 			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"tui-verify\" step."
+			"version": "0.9.14",
+			"capturedAt": "2026-12-23",
+			"source": "PanCode 0.9.14 (commit bcdf23d) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-verify) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B via the capture gateway (connection local, runtime litellm). Window capture at the \"tui-verify\" step."
 		},
 		"tui-verify-result": {
 			"image": "assets/guides/tui-verify-result.webp",
@@ -164,12 +164,12 @@
 			"width": 2880,
 			"height": 1920,
 			"label": "Task",
-			"alt": "PanCode 0.9.9 desktop app with calibration-lab in the sidebar: shows the finished build-and-test task, the passing test output, Panos's summary of the reference temperatures, and the composer showing the active local route.",
-			"caption": "A finished task in the desktop app: the command's output, the answer and the turn footer.",
+			"alt": "PanCode 0.9.14 web workspace showing the resumed terminal session, the temperature fix and the passing test result.",
+			"caption": "Reopen the terminal session in the web workspace to review the edit and check its result.",
 			"interface": "Desktop (alpha)",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, recorded by site/capture/run.mjs (scenario gui-desktop): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. Settings: safety: { judge: { enabled: false } }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Screen at the \"gui-task\" step."
+			"version": "0.9.14",
+			"capturedAt": "2026-12-23",
+			"source": "PanCode 0.9.14 (commit bcdf23d) installed on PATH, recorded by site/capture/run.mjs (scenario gui-desktop): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. Settings: safety: { judge: { enabled: false } }. Resumed the recorded cast-first-task session from the same release, without a new model request. Screen at the \"gui-task\" step."
 		},
 		"gui-home": {
 			"image": "assets/guides/gui-home.webp",
