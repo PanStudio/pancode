@@ -174,8 +174,8 @@ jobs:
         if: always() && hashFiles('result.json') != ''
         run: |
           jq -r '"outcome: \(.outcome)", "causes: \([.causes[].code] | join(", "))"' result.json
-          jq -r '.answerDelivery' result.json     # whether the full answer arrived
-jq -r '.result.text' result.json >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.answerDelivery' result.json
+          jq -r '.result.text' result.json >> "$GITHUB_STEP_SUMMARY"
 ```
 
 `--api-key-env` names the environment variable, not the key. In a headless job, PanCode denies metered calls by default. Only enable `safety.meteredCalls` in the runner's user settings if it may spend on this API. Project settings cannot grant that permission.
