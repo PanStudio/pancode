@@ -218,8 +218,10 @@ export async function stage(rows, go) {
 			}
 		} else {
 			busy = false;
-			hover = -1;
-			name();
+			if (hover >= 0) {
+				hover = -1;
+				name();
+			}
 		}
 		if (busy) requestAnimationFrame(frame);
 		else running = false;
