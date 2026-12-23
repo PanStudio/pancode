@@ -16,8 +16,8 @@
 	},
 	"pages": {
 		"/compare.html": {
-			"title": "PanCode with your coding agents: what the workspace adds",
-			"description": "Stand on Claude Code, Codex, Antigravity and your models. See what PanCode adds: its own window, scoped routes, declared checks, sandbox and goal threads.",
+			"title": "Is PanCode right for your project? Compare coding workflows",
+			"description": "Compare the commands you use for model choice, patch review and CI with PanCode 0.9.14. Try the same bug in both setups and check the final diff.",
 			"preview": "tui-interop"
 		},
 		"/learn.html": {
