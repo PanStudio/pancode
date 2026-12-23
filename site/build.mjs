@@ -284,10 +284,10 @@ const authorList = (names) =>
 	names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 const thanksList = (path) => {
 	if (!thanks) throw new Error(`${path} shows the thanks list, but content/thanks.json does not exist.`);
-	return `<ol class="thanks-list">${thanks
+	return `<ol class="links">${thanks
 		.map(
 			(paper) =>
-				`<li><a href="${paper.url}"><cite>${escapeHtml(paper.title)}</cite></a><span class="thanks-meta">${escapeHtml(authorList(paper.authors))} · ${paper.year} · arXiv:${paper.arxiv_id}</span></li>`,
+				`<li><a href="${paper.url}"><cite>${escapeHtml(paper.title)}</cite></a><p>${escapeHtml(authorList(paper.authors))} · ${paper.year} · arXiv:${paper.arxiv_id}</p></li>`,
 		)
 		.join("")}</ol>`;
 };
@@ -993,7 +993,7 @@ await writePage(
 	(await read("privacy.html")).replace(
 		"<!-- analytics-choice -->",
 		analyticsId
-			? '<p>Your current choice: <strong data-consent-state>not made yet</strong>.</p><div class="actions"><button class="btn btn-small" type="button" data-consent-choice="granted">Accept analytics cookies</button><button class="btn-small consent-decline" type="button" data-consent-choice="denied">Decline</button></div><p>Decline withdraws an earlier Accept: the site sets analytics storage back to denied and deletes the Google Analytics cookies on pancode.dev. Clearing this site\'s data in your browser also resets the choice, and the banner asks again.</p>'
+			? '<p role="status">Your current choice: <strong data-consent-state>not made yet</strong>.</p><div class="actions"><button class="btn" type="button" data-consent-choice="granted">Accept analytics cookies</button><button class="btn-ghost" type="button" data-consent-choice="denied">Decline</button></div><p>Decline withdraws an earlier Accept: the site sets analytics storage back to denied and deletes the Google Analytics cookies on pancode.dev. Clearing this site\'s data in your browser also resets the choice, and the banner asks again.</p>'
 			: "<p>Analytics is switched off in this build of the site: no page loads the Google tag, so nothing is measured and there is no choice to make.</p>",
 	),
 	"Privacy · PanCode",

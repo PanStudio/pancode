@@ -5,16 +5,12 @@
   <header class="page-intro">
     <h1>PanCode design reference</h1>
     <nav class="actions" aria-label="Reference">
-      <a class="text-link" href="#type">Type</a>
-      <a class="text-link" href="#colour">Colour</a>
-      <a class="text-link" href="#space">Spacing</a>
-      <a class="text-link" href="#motion">Motion</a>
-      <a class="text-link" href="#components">Controls</a>
-      <a class="text-link" href="#reading">Guide text</a>
+      <a href="#type">Type</a><a href="#colour">Colour</a><a href="#space">Spacing</a>
+      <a href="#motion">Motion</a><a href="#components">Controls</a><a href="#reading">Guide text</a>
     </nav>
   </header>
 
-  <section id="type">
+  <section class="section" id="type">
     <h2>Type</h2>
     <dl class="spec-type">
       <dt><code>--type-display</code>Big Shoulders</dt><dd class="spec-display">Ask Panos</dd>
@@ -28,7 +24,7 @@
     </dl>
   </section>
 
-  <section id="colour">
+  <section class="section" id="colour">
     <h2>Colour</h2>
     <div class="spec-marks">
       <figure><img src="/assets/brand/pancode-mark-light.svg" width="128" height="128" alt="PanCode mark for light backgrounds"><figcaption>pancode-mark-light.svg</figcaption></figure>
@@ -37,38 +33,46 @@
     <div class="spec-colours"><!-- swatches --></div>
   </section>
 
-  <section id="space">
+  <section class="section" id="space">
     <h2>Spacing</h2>
     <dl class="spec-values spec-space"><!-- spacing --></dl>
   </section>
 
-  <section id="motion">
+  <section class="section" id="motion">
     <h2>Motion</h2>
     <dl class="spec-values"><!-- motion --></dl>
   </section>
 
-  <section id="components">
+  <section class="section" id="components">
     <h2>Controls</h2>
     <div class="actions">
       <a class="btn" href="/#start">Install PanCode</a>
       <a class="btn-ghost" href="/docs.html">Read the docs</a>
-      <a class="text-link" href="/tutorials/first-session.html">Your first session</a>
+      <a href="/tutorials/first-session.html">Your first session</a>
     </div>
-    <!-- command: pancode configure -->
-    <div class="faq-items">
-      <details><summary>How do I change models?</summary><p>Use <code>/model</code> to switch models in the current session.</p></details>
-      <details><summary>What does Panos remember?</summary><p>Run <code>/memory</code> to check the facts and earlier attempts PanCode kept for this task.</p></details>
+    <div class="doc" data-tabs="Configuration">
+      <div class="tab-panel" data-tab="Add a connection"><p class="tab-label">Add a connection</p><!-- command: pancode configure --></div>
+      <div class="tab-panel" data-tab="Change settings"><p class="tab-label">Change settings</p><!-- command: pancode configure --settings --></div>
     </div>
   </section>
 
-  <section id="reading">
+  <section class="section" id="reading">
     <h2>Guide text</h2>
     <div class="doc">
       <h3>Turn off background memory calls</h3>
       <p>Set <code>routes.memory</code> to <code>off</code> in <code>settings.yaml</code> to keep the rules that work without a model.</p>
-      <pre tabindex="0"><code>routes:
+      <pre data-label="settings.yaml"><code>routes:
   memory: off</code></pre>
       <p>To turn off <a href="/docs/guide/proactive-memory.html">task memory</a> altogether, open <code>/settings</code> and choose <strong>Context and memory</strong>, then <strong>Proactive memory</strong>.</p>
+      <details><summary>What does Panos remember?</summary><p>Run <code>/memory</code> to check the facts and earlier attempts PanCode kept for this task.</p></details>
+      <table>
+        <caption>Model commands</caption>
+        <thead><tr><th scope="col">Command</th><th scope="col">Action</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>/model</code></th><td>Switch models in the current session.</td></tr>
+          <tr><th scope="row"><code>/routes</code></th><td>Choose which model handles each role.</td></tr>
+        </tbody>
+      </table>
     </div>
   </section>
 </main>
