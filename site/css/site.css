@@ -316,6 +316,26 @@ html[data-theme="light"] {
 	.mark {
 		width: 2.125rem;
 	}
+	.mark-left,
+	.mark-top {
+		fill: var(--pancode-green400);
+	}
+	.mark-right {
+		fill: var(--pancode-teal400);
+	}
+	.mark-point {
+		fill: var(--pancode-orange400);
+	}
+	html[data-theme="light"] .mark-left,
+	html[data-theme="light"] .mark-top {
+		fill: var(--pancode-green700);
+	}
+	html[data-theme="light"] .mark-right {
+		fill: var(--pancode-teal700);
+	}
+	html[data-theme="light"] .mark-point {
+		fill: var(--pancode-orange700);
+	}
 	.wordmark {
 		width: 6.75rem;
 	}

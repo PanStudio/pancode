@@ -40,12 +40,12 @@ export async function checkPolicy() {
 				errors.push(`css/${file}: color declaration must use a semantic token: ${match[1].trim()}`);
 		}
 	}
-	// Inlined drawings take every colour from art.css through their classes. The check reads the
+	// Inlined drawings take every colour from site.css through their classes. The check reads the
 	// file as it is inlined, comments included: a browser can end a comment where a pattern does not.
 	for (const file of (await readdir(join(root, "art")).catch(() => [])).filter((name) => name.endsWith(".svg"))) {
 		const svg = await readFile(join(root, "art", file), "utf8");
 		if (/\bstyle\s*=|<style\b/i.test(svg))
-			errors.push(`art/${file}: inline styles are forbidden; style it in css/art.css`);
+			errors.push(`art/${file}: inline styles are forbidden; style it in css/site.css`);
 		if (/<script\b|\bon[a-z]+\s*=/i.test(svg)) errors.push(`art/${file}: scripts are forbidden in art`);
 		if (
 			/\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i.test(svg) ||
@@ -53,7 +53,7 @@ export async function checkPolicy() {
 				svg,
 			)
 		)
-			errors.push(`art/${file}: literal colours are forbidden; use a class and a token in css/art.css`);
+			errors.push(`art/${file}: literal colours are forbidden; use a class and a token in css/site.css`);
 	}
 	// Every top-level page template, partials.html included, so a new page gets the same checks the day it
 	// lands. No top-level .html file is excluded.
