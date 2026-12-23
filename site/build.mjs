@@ -1540,14 +1540,31 @@ for (const [path, meta] of Object.entries(pageMeta)) {
 	listedPages.push({ path, ...meta });
 }
 if (values.specimen) {
+	const roles = Object.keys(brand.themes.light);
+	const swatches = roles.map((role) => {
+		const hex = (theme) => brand.palette[brand.themes[theme][role]];
+		return `<code class="sw-${role}">--${role}<span class="spec-light">${hex("light")}</span><span class="spec-dark">${hex("dark")}</span></code>`;
+	});
+	const tokens = (set, name) =>
+		Object.entries(set)
+			.map(([key, value]) => `<dt>--${name}-${key}</dt><dd class="${name}-${key}">${escapeHtml(value)}</dd>`)
+			.join("");
+	const specimen = (await read("specimen.html"))
+		.replace("<!-- swatches -->", swatches.join(""))
+		.replace("<!-- spacing -->", tokens(brand.space, "space"))
+		.replace("<!-- motion -->", tokens(brand.motion, "motion"));
 	await writePage(
 		"/specimen.html",
-		await read("specimen.html"),
-		"Design language · PanCode",
-		"Every PanCode site component in the real CSS: colour, type, space, the stone, the channel and the ramp.",
+		specimen,
+		"PanCode design reference: type, colour and controls",
+		"Look up PanCode type and spacing tokens, compare the light and dark marks and try the controls used in the guides.",
 		"WebPage",
 	);
-	await writeFile(join(out, "css/specimen.css"), minifyCss(await read("css/specimen.css")));
+	const samples = [
+		...roles.map((role) => `.sw-${role} { --swatch: var(--${role}); }`),
+		...Object.keys(brand.space).map((key) => `.space-${key} { --step: var(--space-${key}); }`),
+	];
+	await writeFile(join(out, "css/specimen.css"), minifyCss(`${await read("css/specimen.css")}\n${samples.join("\n")}`));
 }
 // A top-level template that is neither a page nor one of the build's own templates was forgotten. The
 // specimen is built only with --specimen.
