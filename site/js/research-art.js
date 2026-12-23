@@ -142,8 +142,8 @@ const SH = {
 	],
 	wall: [
 		"layout(location=0) in vec3 p; uniform mat4 vp; uniform float z; out vec3 w; void main(){ w=vec3(p.xy*900.,z); gl_Position=vp*vec4(w,1.); }",
-		`${FRAME} uniform vec4 ground; uniform vec3 ground2; uniform float shade, soft; uniform vec2 res; ${ENGRAVE} in vec3 w; out vec4 o;
-		void main(){ vec4 q4=thrown(w,soft); float s=q4.a; vec3 hue=q4.rgb/max(s,1e-3); if(ground.a<.5){ float k=s*shade; o=vec4(night>.5 ? hue*s*.085 : hue*hue*.62*k,k); return; }
+		`${FRAME} uniform vec4 ground; uniform vec3 ground2; uniform float shade, soft, foot; uniform vec2 res; ${ENGRAVE} in vec3 w; out vec4 o;
+		void main(){ vec4 q4=thrown(w,soft); float s=q4.a; vec3 hue=q4.rgb/max(s,1e-3); if(ground.a<.5){ float k=s*shade*smoothstep(0.,foot,gl_FragCoord.y); o=vec4(night>.5 ? hue*k*.11 : hue*hue*.62*k,k); return; }
 		vec2 uv=vec2(w.x,-w.y)*tune.w+32.; vec2 q=phase(uv); float e=.02; vec2 g=vec2(phase(uv+vec2(e,0.)).x-q.x,phase(uv+vec2(0.,e)).x-q.x); g=(fract(g+.5)-.5)/e; float len=length(g), px=length(fwidth(uv))*len*.7, vis=smoothstep(.55,.2,px); vec2 dir=g/max(len,1e-4);
 		vec3 N=normalize(vec3(-vec2(dir.x,-dir.y)*cos(q.x*6.2831853)*.5*vis,1.)), V=normalize(eye-w), H=normalize(L+V), T=vec3(-dir.y,-dir.x,0.); float th=dot(T,H), sheen=pow(max(0.,1.-th*th),90.);
 		vec2 v=gl_FragCoord.xy/res; vec3 c=mix(ground.rgb,ground2,smoothstep(.1,1.1,v.y*.65+v.x*.45)); float d=dot(N,L)-L.z;
@@ -159,7 +159,7 @@ const SH = {
 		float edge=inside(g); vis*=smoothstep(.0,.55,edge-.35); mat3 R=mat3(m); vec3 S=R*vec3(slope.x,-slope.y,0.), T=normalize(R*vec3(-dir.y,-dir.x,0.)), B=normalize(n-S*.62*vis);
 		float th=dot(T,H), fan=pow(max(0.,1.-th*th),46.), wide=pow(max(0.,1.-th*th),7.), bl=max(dot(B,L),0.), gl=pow(max(dot(B,H),0.),38.);
 		vec3 r=reflect(-V,n); float fr=.04+.96*pow(1.-max(dot(n,V),0.),5.), sky=smoothstep(-.2,.9,r.y+r.x*-.25), bar=smoothstep(.20,.03,abs(fract(r.x*.8+r.y*.55+.18)-.5));
-		vec3 glass=pow(c,vec3(1.32-.42*up*vis)), a=glass*((night>.5?.40:.50)+(night>.5?.62:.60)*mix(1.,sh,.92)*bl);
+		vec3 glass=pow(c,vec3(1.32-.42*up*vis)), a=glass*((night>.5?.46:.70)+(night>.5?.60:.46)*mix(1.,sh,.92)*bl);
 		a+=(c*.75+.25)*(fan*.34+wide*.10)*mix(.25,1.,sh)*(night>.5?1.:.85); a+=gl*.28*sh*vis*(c*.4+.6); a+=(sky*.5+bar*.35)*fr*vec3(.95,.98,1.)+bar*.035*sh;
 		a+=(c*.6+.4)*smoothstep(.42,.12,edge)*(.18+.5*sh*max(dot(n,L),0.)); a*=1.-deep; a+=c*hot*.14; o=vec4(mix(a,c,flat1),1.); }`,
 	],
@@ -255,7 +255,7 @@ export function createEnamel(canvas, { alpha = true, keep = false } = {}) {
 			canvas.height = Math.round(h * dpr);
 		},
 		// lens: { u: pixels per grid unit at z = 0, x, y: where the middle of the mark lands }. light: where the light stands.
-		// wall: { z, shade, soft } for shadows alone on the page behind, plus { ground, ground2, cut, tune } for an engraved ground.
+		// wall: { z, shade, soft, foot } for shadows alone on the page behind, gone by the last `foot` pixels, plus { ground, ground2, cut, tune } for an engraved ground.
 		// plates: { part, m, t, flat, hot, deep, cut, tune, c }. Returns a function from world points to pixels.
 		draw({ lens, light, wall: back, plates, night, reach = 64, aim = [0, 0, 0] }) {
 			const f = lens.u * EYE,
@@ -341,6 +341,7 @@ export function createEnamel(canvas, { alpha = true, keep = false } = {}) {
 			gl.uniform1f(u.z, back.z);
 			gl.uniform1f(u.shade, back.shade);
 			gl.uniform1f(u.soft, back.soft);
+			gl.uniform1f(u.foot, ((back.foot ?? 0) * canvas.height) / H + 1e-3);
 			gl.uniform4f(u.ground, ...(back.ground ?? [0, 0, 0]), back.ground ? 1 : 0);
 			gl.uniform3f(u.ground2, ...(back.ground2 ?? [0, 0, 0]));
 			gl.uniform1i(u.cut, back.cut ?? 1);
@@ -384,3 +385,54 @@ export const outline = (part, m, pixel) =>
 		poly.map(([x, y]) => pixel(inside(m, [x - PARTS[part].at[0], PARTS[part].at[1] - y, 0]))),
 	);
 export { clamp, mix, TAU };
+
+// The mark coming apart: where each part goes, how it turns, and its engraving (centre, lines per unit, scale).
+const POSE = {
+	memory: { by: [-15, -5, 8], turn: [0.2, 0.05, 0.05], tune: [4, 64, 1.15, 1] },
+	drivers: { by: [1, 15, 4], turn: [0.05, -0.2, -0.03], tune: [32, 44, 3.4, 1] },
+	protection: { by: [0, 1, -12], turn: [0, 0, 0], tune: [32, 32, 1.35, 1] },
+	accounting: { by: [1, -5, 27], turn: [0.12, 0.02, 0.05], tune: [32, 52, 1.7, 1] },
+	scheduling: { by: [15, -5, 8], turn: [-0.14, 0.05, -0.05], tune: [32, 32, 1.05, 1] },
+};
+const PLATES = 7,
+	spring = (t) => (t <= 0 ? 0 : 1 - Math.exp(-4.6 * t) * (Math.cos(4.4 * t) + 0.75 * Math.sin(4.4 * t)));
+// t: seconds since the whole mark stood there. past: how far the page has moved on, 0 to 1. at: the pointer, -1 to 1 each way.
+// hot: how much each part is pointed at. sign: the metal of the sign; closed, it takes the colour of the paper and is the gap again.
+export function openMark({ t = 60, past = 0, at = { x: 0, y: 0 }, hot = {}, sway = 0, sign, paper }) {
+	const open = spring(t - 0.35),
+		flat = 1 - clamp((t - 0.15) / 0.7),
+		body = place(
+			[0, 0, 0],
+			(-0.44 + at.x * 0.2 - past * 0.3 + Math.sin(t * 0.42) * 0.045 * sway) * open,
+			(0.27 + at.y * 0.12 + past * 0.3 + Math.sin(t * 0.31 + 1) * 0.03 * sway) * open,
+			0.05 * open,
+		),
+		plates = [],
+		fronts = [];
+	TOPICS.forEach((part, k) => {
+		const { by, turn, tune } = POSE[part],
+			h = hot[part] ?? 0,
+			o = spring(t - 0.35 - k * 0.06),
+			wide = o * (1 + h * 0.12),
+			[ax, ay] = PARTS[part].at,
+			gap = mix(0.86, 2 + h * 2.1 + past * 3.6 + Math.sin(t * 0.6 + k * 1.3) * 0.16 * sway, clamp(o, 0, 1.2)),
+			seat = chain(
+				body,
+				place(
+					[
+						ax - 32 + by[0] * wide * (1 - past * 0.25),
+						32 - ay + by[1] * wide * (1 + past * 0.35),
+						by[2] * o * (1 + past * 0.5) + h * 9 * o,
+					],
+					turn[0] * o + h * 0.2,
+					turn[1] * o - h * 0.12,
+					turn[2] * o,
+				),
+			),
+			c = part === "protection" ? sign.map((x) => x.map((v, i) => mix(v, paper[i], flat))) : undefined;
+		for (let i = 0; i < PLATES; i++)
+			plates.push({ part, m: chain(seat, place([0, 0, -i * gap])), t: 0.8, tune, flat, hot: h, c });
+		fronts.push({ part, m: chain(seat, place([0, 0, 0])) });
+	});
+	return { plates, fronts, open };
+}

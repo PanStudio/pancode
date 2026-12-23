@@ -2,24 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The mark in front of the title: it arrives whole, comes apart into its five parts, and goes further apart as the page moves on.
 // Every part is a topic; the links beside the picture do the same work without it.
-import { chain, clamp, createEnamel, hex, mix, outline, PARTS, place, TOPICS } from "./research-art.js";
+import { clamp, createEnamel, hex, openMark, outline, TOPICS } from "./research-art.js";
 
 const $ = (s) => document.querySelector(s),
 	root = document.documentElement,
 	calm = matchMedia("(prefers-reduced-motion: reduce)"),
-	stage = $(".cover"),
-	canvas = $(".cover canvas"),
-	links = Object.fromEntries(TOPICS.map((t) => [t, $(`.cover a[data-topic="${t}"]`)]));
-
-// Where each part goes when the mark opens, how it turns, and the engraving: centre, lines per unit.
-const POSE = {
-	memory: { by: [-15, -5, 8], turn: [0.2, 0.05, 0.05], tune: [4, 64, 1.15, 1] },
-	drivers: { by: [1, 15, 4], turn: [0.05, -0.2, -0.03], tune: [32, 44, 3.4, 1] },
-	protection: { by: [0, 1, -12], turn: [0, 0, 0], tune: [32, 32, 1.35, 1] },
-	accounting: { by: [1, -5, 27], turn: [0.12, 0.02, 0.05], tune: [32, 52, 1.7, 1] },
-	scheduling: { by: [15, -5, 8], turn: [-0.14, 0.05, -0.05], tune: [32, 32, 1.05, 1] },
-};
-const PLATES = 7;
+	stage = $(".front"),
+	canvas = $(".front canvas"),
+	links = Object.fromEntries(TOPICS.map((t) => [t, $(`.front a[data-topic="${t}"]`)]));
 
 function start() {
 	const art = createEnamel(canvas);
@@ -39,7 +29,7 @@ function start() {
 		at = { x: 0, y: 0 },
 		to = { x: 0, y: 0 };
 	let over = null,
-		shapes = [];
+		fronts = [];
 	const layout = () => {
 		const box = stage.getBoundingClientRect(),
 			spot = $(".stone").getBoundingClientRect();
@@ -57,59 +47,31 @@ function start() {
 		sign = night ? [ink("ink1"), ink("ink3")] : [ink("slate4"), ink("slate2")];
 		wake();
 	};
-	const spring = (t) => (t <= 0 ? 0 : 1 - Math.exp(-4.6 * t) * (Math.cos(4.4 * t) + 0.75 * Math.sin(4.4 * t)));
 	const draw = (now) => {
 		frame = 0;
 		const dt = Math.min(0.05, (now - last) / 1000 || 0.016),
 			still = calm.matches,
 			t = still ? 60 : (now - born) / 1000,
-			past = still ? 0 : clamp(scrollY / (H * 0.85)),
-			flat = 1 - clamp((t - 0.15) / 0.7);
+			past = still ? 0 : clamp(scrollY / (H * 0.85));
 		last = now;
 		at.x += (to.x - at.x) * Math.min(1, dt * 5);
 		at.y += (to.y - at.y) * Math.min(1, dt * 5);
-		const sway = still ? 0 : Math.min(1, Math.max(0, t - 2) / 3),
-			open = spring(t - 0.35),
-			body = place(
-				[0, 0, 0],
-				(-0.44 + at.x * 0.2 - past * 0.42 + Math.sin(t * 0.42) * 0.045 * sway) * open,
-				(0.27 + at.y * 0.12 + past * 0.2 + Math.sin(t * 0.31 + 1) * 0.03 * sway) * open,
-				0.05 * open,
-			),
-			plates = [];
-		shapes = [];
 		let busy = !still;
-		TOPICS.forEach((part, k) => {
-			const p = POSE[part],
-				goal = over === part ? 1 : 0;
-			hot[part] += (goal - hot[part]) * (still ? 1 : Math.min(1, dt * 7));
-			busy ||= Math.abs(goal - hot[part]) > 0.01;
-			const h = hot[part],
-				o = spring(t - 0.35 - k * 0.06),
-				far = o * (1 + past * 0.9),
-				[ax, ay] = PARTS[part].at,
-				gap = mix(0.86, 2 + h * 2.1 + past * 3.4 + Math.sin(t * 0.6 + k * 1.3) * 0.16 * sway, clamp(o, 0, 1.2)),
-				seat = chain(
-					body,
-					place(
-						[ax - 32 + p.by[0] * far * (1 + h * 0.12), 32 - ay + p.by[1] * far * (1 + h * 0.12), p.by[2] * far + h * 9 * o],
-						p.turn[0] * o + h * 0.2,
-						p.turn[1] * o - h * 0.12,
-						p.turn[2] * o,
-					),
-				);
-			const c = part === "protection" ? sign.map((x) => x.map((v, i) => mix(v, paper[i], flat))) : undefined;
-			for (let i = 0; i < PLATES; i++)
-				plates.push({ part, m: chain(seat, place([0, 0, -i * gap])), t: 0.8, tune: p.tune, flat, hot: h, c });
-			shapes.push({ part, m: plates.at(-PLATES).m, z: plates.at(-PLATES).m[14] });
-		});
+		for (const part of TOPICS) {
+			const gap = (over === part ? 1 : 0) - hot[part];
+			hot[part] += gap * (still ? 1 : Math.min(1, dt * 7));
+			busy ||= Math.abs(gap) > 0.01;
+		}
+		const mark = openMark({ t, past, at, hot, sign, paper, sway: still ? 0 : clamp((t - 2) / 3) });
+		fronts = mark.fronts;
+		// The parts rise a little faster than the page, so none meets the foot of the picture.
 		pixel = art.draw({
-			lens,
+			lens: { ...lens, y: lens.y - past * H * 0.2 },
 			light: [-0.55 + at.x * 0.7, 0.85 - at.y * 0.5, 0.95],
-			wall: { z: -34, shade: (night ? 0.8 : 0.4) * clamp(open, 0, 1), soft: 0.03 },
-			plates,
+			wall: { z: -34, shade: (night ? 0.8 : 0.4) * clamp(mark.open), soft: 0.03, foot: H * 0.16 },
+			plates: mark.plates,
 			night,
-			reach: 84 + past * 50,
+			reach: 84 + past * 40,
 		});
 		if (busy && seen) wake();
 	};
@@ -123,7 +85,9 @@ function start() {
 				const b = poly[(i + 1) % poly.length];
 				return a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0] ? !on : on;
 			}, false);
-		return [...shapes].sort((a, b) => b.z - a.z).find((s) => outline(s.part, s.m, pixel).some(inPoly))?.part ?? null;
+		return (
+			[...fronts].sort((a, b) => b.m[14] - a.m[14]).find((s) => outline(s.part, s.m, pixel).some(inPoly))?.part ?? null
+		);
 	};
 	const point = (part) => {
 		if (part === over) return;
