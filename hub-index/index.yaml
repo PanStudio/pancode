@@ -22,9 +22,9 @@ entries:
       - architecture for this feature
       - decide the engineering approach
       - compare architecture options
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/planning/architecture
-    sha256: 6471e5058e874567665e7739b0e08b0762ffb8ccca5372c345f9b6195ac9eec9
+    sha256: 095b19ad0f73aeb592764b8de0da709182d1e80042fa5c17e61b74b5d728d233
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -53,9 +53,9 @@ entries:
       - find recent research papers
       - build a literature survey
       - bibtex for this arxiv paper
-    version: 0.6.7
+    version: 0.6.8
     sourceUrl: packs/skills/research/arxiv-literature
-    sha256: af96bdaa8fa68fd2203f31b17ec6089dade6ccb4faf8233ecf8ee87c67b797ef
+    sha256: df9f8b3e86485ba1b1e6797207cddd90061023cfcd3f8a99c5d30784f4b005d9
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -81,9 +81,9 @@ entries:
       - find calls with this argument shape
       - find code inside a function
       - grep returns too much noise
-    version: 0.4.2
+    version: 0.4.3
     sourceUrl: packs/skills/coding/ast-grep
-    sha256: 431e149e157ac987637332d7bebd39fe7d5abd371083790b7f13a51b66f27f48
+    sha256: 12d3ee531ce70c6bb5b44040dc2f565eb591c859bea0ef475168e2f099cde86f
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -109,9 +109,9 @@ entries:
       - build the backlog
       - decompose this plan into tickets
       - create GitHub issues from this architecture
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/planning/backlog
-    sha256: 15e57828051f8c4de16f6c55573a59c056df80a30aecf86d27d361186617a7d1
+    sha256: 4aed5bf6035eb1694f75d2ff0ee235707c9cf52a76ae2e2674dbd2cbb3cec5a3
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -137,9 +137,9 @@ entries:
       - remove merged worktree
       - closeout branch
       - branch-closeout
-    version: 0.2.1
+    version: 0.2.2
     sourceUrl: packs/skills/git/branch-closeout
-    sha256: ffa0a06f87dffb1a8d9353fbe0feca13af4fd42e10ea29b9660c7d72f85e3c2a
+    sha256: d34587ffa48f551d72544e9455eb70f547693d45b036b492c60f0d927a70f8e1
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -167,9 +167,9 @@ entries:
       - code review since main
       - review this PR
       - check this diff against the issue
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/skills/git/code-review
-    sha256: 1dae25f7fe7760627e13a7f9076567d03ba87ad047a870a2558b6c701f8d45a4
+    sha256: 7942a5fbbc381aeaaba7b4c27ab880fae0b264f931c413a125b353539b4000ee
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -195,9 +195,9 @@ entries:
       - handoff to another agent
       - context is about to be lost
       - write a continuation brief
-    version: 0.6.0
+    version: 0.6.1
     sourceUrl: packs/skills/context/context-handoff
-    sha256: b13ef529cedfda4a352fb83f73e31107f8cd60d597248a62106a844a31a13992
+    sha256: 0145d1e468ec1105e6154bc1c015a32f3f14e02ec29864227164d147d86fb3d8
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -222,9 +222,9 @@ entries:
       - where were we
       - get up to speed
       - resume repository work after a break
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/context/context-prime
-    sha256: 250e25037ea89a0609fb86ffbc1c20e46f5783132a587dcace03f2c5e37d9eb8
+    sha256: 54c8fd0bfaf5c6f436664c65aaae16d5ca2f6726a65548df85ef3b047118afd3
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -243,12 +243,12 @@ entries:
       notebook."
     category: science-and-data
     lineage: *a1
-    version: 0.2.3
+    version: 0.2.4
     sourceUrl: packs/plugins/data-analytics
-    sha256: 3e83d20fec509f88e2a1282184bf75457d7c2c9af192646ee488d8e9cbaf2366
+    sha256: cf29c78cdca54e9a67d9e413321a60a9e1fbbe91c5db579e42aad6e301e44178
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: dabf7858e8e1e448e6d00256273ea780d45589b09cf4ab383808e1b2ba2cf591
+    mcpDigest: 7f10734fa77d980a874dd815de6919b44d220e6c77e14ed18c3eaa340eb6e485
     provides:
       - kind: agent
         name: dashboard-builder
@@ -345,9 +345,9 @@ entries:
       - evaluate these sources and tradeoffs
       - test alternative explanations for
       - find the switching value for this decision
-    version: 0.1.2
+    version: 0.1.3
     sourceUrl: packs/skills/research/deep-research
-    sha256: 8692ebf80001000a75c1e38cdf9f30ed4df431eb997d8bcaffcd26ea0e0b533d
+    sha256: 0caf30fcd6ae32aa3f47da9d9d7d26b809cf84928c806b98bdd3b62f95afb739
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -370,9 +370,9 @@ entries:
       - get multiple expert perspectives
       - weigh the architecture options
       - what would experts say
-    version: 0.7.0
+    version: 0.7.1
     sourceUrl: packs/skills/workflow/design-council
-    sha256: d43ede957e07ef057fe286d7913797e4e4bc520d523f970c4ae92fe8484ddc7d
+    sha256: 6388af1dc9d9182f6c65516879eb6ae19578295d12f15bc0e60a4abdf3939681
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -392,9 +392,9 @@ entries:
       - add an extension hook
       - create an extension workspace
       - debug extension reload
-    version: 0.1.15
+    version: 0.1.16
     sourceUrl: packs/skills/meta/extension-authoring
-    sha256: 98a77eb55d6e16e35fa99a6523b9e330dda01963e094878ab3f28dbffc18d532
+    sha256: 6c3d7b274877fd2fa4588152eaf274ff1e6473f7fd9a26f5dbc85b4c4feeaa6e
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -423,9 +423,9 @@ entries:
       - log this bug
       - ticket this behavior
       - create a tracker issue
-    version: 0.4.1
+    version: 0.4.2
     sourceUrl: packs/skills/git/file-ticket
-    sha256: 6ad4ea80586d871483ada95d1b2ddfdefbcab740f6fc5871b4e7658b29240aba
+    sha256: 2b24fb68b1ff5efb7db78b12282d68fe878035be4b59f789a073c14914b25a32
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -452,9 +452,9 @@ entries:
       - install a skill
       - add an agent skill
       - search the skills marketplace
-    version: 0.4.3
+    version: 0.4.4
     sourceUrl: packs/skills/meta/find-skills
-    sha256: fb1ecd49438a60976e90c9d8f4c95b0c5cadb77d64f6e6eb778c052c69c2d16d
+    sha256: 401aaa17daf06d6addc4f08d0ed974ed3259ae6a0b5b191c4b608a87babf7ce4
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -481,9 +481,9 @@ entries:
       - resolve the bug in issue
       - implement this tracker issue
       - fix a GitHub issue end to end
-    version: 0.5.1
+    version: 0.5.2
     sourceUrl: packs/skills/git/fix-issue
-    sha256: 51e73c736e655a8e3bc44ebb74d8cac84eb508c71ce4d7f6b8cbbbc8ee192fed
+    sha256: 6a8d12409bc1a2fa62b6bab4525fe2d25d056140f9b511cde3226efae18cd49e
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -514,9 +514,9 @@ entries:
       - audit what leaves the machine
       - check signing keys and trust roots
       - check plaintext HTTP and stored secrets
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/skills/coding/harden
-    sha256: 28e3bcfaac8b02ba3c684521a1c21252fe9d45fe1c080934340d986c1ec38ddc
+    sha256: bdd32c4feaaf991493b3474ac148625c04bea9ee4d99d4958d6f25f5b1a807ac
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -541,9 +541,9 @@ entries:
       - herdr operation not permitted
       - open a herdr pane
       - drive an agent in another herdr pane
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/skills/meta/herdr-contained
-    sha256: f21dd1feaeed8e559e2fa29c7518f0f4868e21a8c4cbb293ac1ff7ede1525f50
+    sha256: c307fb50c6eebcb349fd85809f048cbe770d09baf0407f7ad8a2065d97eb4567
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -558,12 +558,12 @@ entries:
       the fallback."
     category: science-and-data
     lineage: *a1
-    version: 0.5.2
+    version: 0.5.3
     sourceUrl: packs/plugins/hpc
-    sha256: 350694a3f82357bc6a9907cc2b233794ecebcbf3978abb5eea0f3036452a9a36
+    sha256: 1de1376acaacddd311afc7b6aa85f288d2c4b719376e6ddc6ad313d56141dba9
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 57eee073ad45286965e24fdfc4de694bbf0659307ad302e922a122eba768ceed
+    mcpDigest: d31b61c070c4c12d434eedf3af70bdbea115a0025c18fd54750ee2bdebefe497
     provides:
       - kind: mcp
         name: hpc
@@ -586,7 +586,7 @@ entries:
           Darshan counters. Not for serial file reading; not for choosing the
           science stored in the file.
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: keepindex
     description: "Private, read-only search over your own KeepIndex: indexed folders
       and Obsidian vaults, documents, saved Collections, and, when asked,
@@ -595,15 +595,15 @@ entries:
     category: documents-and-knowledge
     lineage:
       kind: native
-    version: 1.4.0
+    version: 1.4.1
     source:
-      repo: https://github.com/PanStudio/keepindex
-      commit: 6d3ccdfc6ccc8ae31f21a563148ce4226fa57082
+      repo: https://github.com/panmorphic/keepindex
+      commit: 8a642433a25d4d50dcea1b90fe025006b5b99503
       subdir: pancode
-    sha256: 105883566d8ffc8f4403acede397ed5816dc10cc506a59feac7d38c0d99ebbc6
+    sha256: b9980e22c4ef0b910ba2754d583f8e74a2bb5e245754683193a493e1cb2ddb4b
     license: Apache-2.0
     tier: verified
-    mcpDigest: a14221a16be2ad1219fd2503e7f1521227074b7f08c673a8b8ee2a4e4781e707
+    mcpDigest: 186f2a219087e235c04b3cba9479298c7def61e3835458d0117c93090f0c6b48
     provides:
       - kind: mcp
         name: keepindex
@@ -623,9 +623,9 @@ entries:
       unreachable."
     category: science-and-data
     lineage: *a1
-    version: 0.1.3
+    version: 0.1.4
     sourceUrl: packs/plugins/life-science
-    sha256: 26982fcb53d3d24305b1483bc1d8da1eb0e278b2dcc769ec7dbd2f053619ae24
+    sha256: f4c4794d528e747b9f05c810d6954ebd83dc7e4ca2f0e58ffbebf733630527b3
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -657,9 +657,9 @@ entries:
       arxiv-literature. Needs network for every lookup."
     category: papers-and-writing
     lineage: *a1
-    version: 0.3.6
+    version: 0.3.7
     sourceUrl: packs/plugins/literature
-    sha256: f8bdbdd0dc8c0218722ffa7097d26ba0767efe92986d2da3c21ef169e26b4341
+    sha256: 6340f340b2aae7db6460af6acea2fa3b76d32e152122061115b8e389be169ff1
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
@@ -711,16 +711,16 @@ entries:
       - visualize repo
       - codebase overview
       - architecture diagram
-    version: 0.2.3
+    version: 0.2.4
     sourceUrl: packs/skills/planning/map-codebase
-    sha256: 0223b1c32b523cfa08ca5c55474d6ba60b86c0438bb3cdd4b1730d4a8f027548
+    sha256: 05bd409b7a3e74f65deb87924fd991621d328081d8e510e3c8692c7f4ef446ad
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
         name: map-codebase
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: pancite
     description: PanCite connects research assistants to free scholarly metadata and
       optional academic APIs. Discover papers, resolve identifiers, check
@@ -729,18 +729,38 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 0.5.0
+    version: 0.5.1
     source:
-      repo: https://github.com/PanStudio/pancite
-      commit: d5178dd9dd585bea3fa7609d980e5d84c8f7b1ea
+      repo: https://github.com/panmorphic/pancite
+      commit: 1a86a3149ba17d403b8174b93a02b2d3c338d10f
       subdir: pancode
-    sha256: a008377087601fb22dfa9f2cfdb00b324d0786c4fbc40cf945df68a313a35069
+    sha256: 4608b828f1fdb879f3729153bbe44646a23f18c8845090eeba91cc7a35d3f0fc
     license: Apache-2.0
     tier: verified
-    mcpDigest: affae6e86ff7f5fb938ff172c83e00581debebc7d6fb475a25587e47d67dc9e2
+    mcpDigest: 7ba56f3c9921c235f3c8f950213aba2b6b33402a4f6c159c87d495f1e91ef238
     provides:
       - kind: mcp
         name: pancite
+  - kind: plugin
+    publisher: panmorphic
+    name: panclip
+    description: "A clipboard MCP server for you and your coding agent: save, tag
+      and find snippets across sessions."
+    category: developer-tools
+    lineage:
+      kind: native
+    version: 2.0.2
+    source:
+      repo: https://github.com/panmorphic/panclip
+      commit: f4f47c840a500c6af4b4c5297205dfcd17a7760b
+      subdir: pancode
+    sha256: bf89266e6c4f5333418a77a361f33db8e5b678b3089f3a9c9f83f622530a9c0d
+    license: Apache-2.0
+    tier: verified
+    mcpDigest: 80ed6b2ae1789bee7b60a87556a5e69e3bcda03f32b6306d8522f0d5515f34ce
+    provides:
+      - kind: mcp
+        name: panclip
   - kind: skill
     publisher: pancode
     name: pancode-dev
@@ -755,9 +775,9 @@ entries:
       - change the PanCode turn loop
       - update a PanHub pack
       - work a PanCode lane brief
-    version: 0.8.4
+    version: 0.8.5
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: 854f2e3a0a237d044fb3e69a086d59b0c4e85d4e5ae6a9c35636288721f2781d
+    sha256: 73723bcff102d6d59223ddbd9eee01d679df3d5983ab50d046d5032c30a5f983
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -777,30 +797,31 @@ entries:
       - smoke the candidate build
       - check the live smoke route
       - choose a focused PanCode test
-    version: 0.6.4
+    version: 0.6.5
     sourceUrl: packs/skills/meta/pancode-test
-    sha256: 5554028865004dde218878ce8ae295bc20b4bf0d18543d2ee1049d1118eea8c5
+    sha256: 5edfc6dfbaae6d27f7cdf7204dbc9c8a42a4ce2e818982fec73c6c0b12bfe6e7
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
         name: pancode-test
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: pantldr
-    description: Point it at anything. Get back what it means, in the shape you asked for.
+    description: PanTLDR turns a file, folder, archive or documentation URL into a
+      short brief whose claims link back to their evidence.
     category: documents-and-knowledge
     lineage:
       kind: native
-    version: 0.4.0
+    version: 0.5.0
     source:
-      repo: https://github.com/PanStudio/pantldr
-      commit: 4aea86d27e292a3306873f4638d76753d3f13bc0
+      repo: https://github.com/panmorphic/pantldr
+      commit: 23461fbf605511920863e46730421eda1e19ef8f
       subdir: pancode
-    sha256: 6981d5dbcb3646181e50daf5cac7948256b6f32a8efd75746736e3145b46acae
+    sha256: fbb7222378681c9f416d8ce04095b48e5ee8cd34bac047ed191ae1d047423492
     license: Apache-2.0
     tier: verified
-    mcpDigest: 377f99bdb60f79cda519680af348b3f64a833f7d1b71105bc59b945c73c68158
+    mcpDigest: 3626cea656f253cb70f1c639dc921af16b7269d3d6f6194b21bd866f75578408
     provides:
       - kind: mcp
         name: pantldr
@@ -827,30 +848,30 @@ entries:
       - voice line to this session
       - phone approvals
       - push notifications for approvals
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/skills/workflow/panvoice
-    sha256: de57a603fe64f5776e0908cdb0c50ec41d507b462f2be06acd9488955526fd10
+    sha256: f06c912b36dfbe2869a8aa278323c4fb0c22ce7bb0a7b3af9274e8f2c27e5486
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
         name: panvoice
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: panwrite
     description: Portable, evidence-grounded academic research and writing workflows.
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.4.0
+    version: 1.4.2
     source:
-      repo: https://github.com/PanStudio/panwrite
-      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
+      repo: https://github.com/panmorphic/panwrite
+      commit: b4cd76d2484e247b2d4c4c475e9c7aa26f241a34
       subdir: pancode/plugin
-    sha256: 508a5ef195ca3c52baa2b39246bd1c571994cae06b4dfd243ff1599d69555457
+    sha256: 2672d461ea6a33d02b60ecd1d831227a0798eb288c25f3624bbdd25eed11d647
     license: Apache-2.0
     tier: verified
-    mcpDigest: ffd3388a51af0c2f1936177f29eb3e51e094be2950420fece32a2e6181c68e7a
+    mcpDigest: 9c7dbab5244eb191f04e5e87914b08e542a81605889ba906ab4a99bc619393ae
     provides:
       - kind: agent
         name: panwrite-argument-verifier
@@ -1114,19 +1135,19 @@ entries:
           It activates when an agent needs to write one section, execute an
           outline in dependency waves, make a small targeted prose or…
   - kind: extension
-    publisher: panstudio
+    publisher: panmorphic
     name: panwrite
     description: The PanWrite writing desk for PanCode; paper state, gates and the
       write guard run in code.
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.4.0
+    version: 1.4.2
     source:
-      repo: https://github.com/PanStudio/panwrite
-      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
+      repo: https://github.com/panmorphic/panwrite
+      commit: b4cd76d2484e247b2d4c4c475e9c7aa26f241a34
       subdir: pancode/extension
-    sha256: c370ea903a5b05d066cd7fbc941ac3f362fb616d4b3f61b4712171b48ff7e7be
+    sha256: 6c32ee56c330899428ff12b31ef9ecb1b4993bce183feb7859c5d895e77819d4
     license: Apache-2.0
     tier: verified
     envelopeDigest: 5d06c768d38243c5c8405a9150cc431ec023a5862f573dc1ebdb1164452fced2
@@ -1156,9 +1177,9 @@ entries:
       - stress-test this design
       - poke holes in this idea
       - clarify this plan one question at a time
-    version: 0.6.0
+    version: 0.6.1
     sourceUrl: packs/skills/workflow/plan-interview
-    sha256: b12196f78f02815729b6ae08982542520aeadcc32ff2ed9af1a33bac3c1fbf2a
+    sha256: 69b6aa72f36472957f9fc5af3db536898b166c44ad99aa046abbfdc83baa596e
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1187,9 +1208,9 @@ entries:
       - define a falsifiable product hypothesis
       - structure this product brain dump
       - create milestone prompts
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/planning/prd
-    sha256: 4e89d1a6c03ef9fa4d01ac591d694c75d05101d15a349c204ccc5089f09d78fe
+    sha256: 3165d9d2a688489d204650bc36be7166b572b854fd801e183994f37050cead65
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1216,9 +1237,9 @@ entries:
       - prototype this state model
       - sanity-check this logic
       - what should this UI look like
-    version: 0.4.7
+    version: 0.4.8
     sourceUrl: packs/skills/coding/prototype
-    sha256: 34d96387ecbc652112bad209a37986c4c650f449c7b724618c97593eae446b84
+    sha256: 510da2c8fe72252c59b055df05ebc1931f1af677bab258bedf48e3d085868939
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1247,9 +1268,9 @@ entries:
       - structure these slides and figure titles
       - rewrite and tighten this draft
       - turn this analysis into a visual report
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/skills/research/report-writing
-    sha256: 1b7f516b51d9e8870176e402bcf8a5c0fb919c28255aae82ad8ddda762abd494
+    sha256: 97dac6b63110587117e3acae1066f49f80cf481c067855659b1a2af76ca1354a
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1275,9 +1296,9 @@ entries:
       - finish the merge
       - finish the rebase
       - resolve conflict markers
-    version: 0.5.1
+    version: 0.5.2
     sourceUrl: packs/skills/git/resolve-merge-conflicts
-    sha256: 3be3895528084ad9c26606d27cef52c040b000a4a44e153d87476f3c24977e83
+    sha256: 9aeaf80954e04e0bfd37ad4ea0da96c40b002d968ff77e50f827028764201696
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1293,12 +1314,12 @@ entries:
       analysis beyond it."
     category: science-and-data
     lineage: *a1
-    version: 0.5.2
+    version: 0.5.3
     sourceUrl: packs/plugins/science-data
-    sha256: bbab67c9d73d784e923f4a6097038c13313c5ab1bac3d5d1af6835a64c382c89
+    sha256: a40675ef3d914444ad1397c471be81a3168a15f4ea2bd431c9a1aad63c96e54c
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 7c0326f16f656ed95960e75dfd6771420b67d367b6ac16ac88995b836ac8ff74
+    mcpDigest: ae23c3351f650aa279f004509dfa0ddc1977ba8f962046365f4d3021e4fce4f1
     provides:
       - kind: mcp
         name: catalog
@@ -1324,9 +1345,9 @@ entries:
       - commit and open the PR
       - push and open a pull request
       - get this up for review
-    version: 0.6.2
+    version: 0.6.3
     sourceUrl: packs/skills/git/ship
-    sha256: 646298643b0ac466786a5bba16c87a29bcd630919e18b5dbde4fdb56093ddd98
+    sha256: 1fe4a2c1075e3c3340c860900e341b43c45336a08bc1ad831f9b272ad84c10e7
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1354,9 +1375,9 @@ entries:
       - prune a skill body
       - make this workflow a skill
       - package what we just did
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/meta/skill-authoring
-    sha256: 286d817ee38c5e08640bdebbe19a70a3789306bc723fcd143cd3e616e09cd3ad
+    sha256: a57aa55fbb323f8744ed7661b53da50218c51873658d7cbd4f5f29b336dbb782
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1386,9 +1407,9 @@ entries:
       - quiz me on this code
       - onboard me to this repository
       - help me master this codebase
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/skills/context/socratic-tutor
-    sha256: d567fcdbe9ab0688bec22645254e36d0721adfcdd949929d6ef394260813ca2e
+    sha256: 159f6660d4d9a283bffbbda0b34ec4099f3198db13f3047626418c06ea1f8b38
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1414,9 +1435,9 @@ entries:
       - make this plan executable
       - turn this milestone into a sprint
       - write dependency-ordered vertical slices
-    version: 0.5.0
+    version: 0.5.1
     sourceUrl: packs/skills/workflow/sprint-plan
-    sha256: 64fd9fb68d119e5f6ba8787dc92bb6ce85dc32310621c4016b3960878d2346c4
+    sha256: bf359d24c69c6dfef4eb15f255245b5c440c40e30d6e066868d51b0804bf081c
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1442,9 +1463,9 @@ entries:
       - red green
       - build this test-first
       - reproduce the bug with a test
-    version: 0.5.2
+    version: 0.5.3
     sourceUrl: packs/skills/coding/tdd
-    sha256: 48a1fff5a867f63815b84d00b23790031c24a6901e345a2a819129da1bdf2e57
+    sha256: f369ba9bea1c2f72461339136b0e2e11d03d2dac6172609ebd64ff7b3472814a
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1466,9 +1487,9 @@ entries:
       - lead a multi-lane effort
       - coordinate peer sessions in worktrees
       - orchestrate implement and review lanes
-    version: 0.1.2
+    version: 0.1.3
     sourceUrl: packs/skills/workflow/team-lead
-    sha256: 89b563621f4d91f73e798d10136150481209ae344e7d61936c47f03fecb49570
+    sha256: 6c90805c95da380edf800b57df44b51af923d885141c766c55367f6cd521492d
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1494,9 +1515,9 @@ entries:
       - code-shaped contracts
       - implementation-ready technical specification
       - specify execution flows
-    version: 0.4.0
+    version: 0.4.1
     sourceUrl: packs/skills/planning/tech-spec
-    sha256: a3dac5d8b9753a7e8bc7fe4bd58f7111d16bc515eee95db1818a69fb6e22772e
+    sha256: ef9654546004603d3f02b514b7072c9f68ae54128b7d205f3b8fa289b26b7e22
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1512,9 +1533,9 @@ entries:
       steps without changing features, exact types or speed."
     category: developer-tools
     lineage: *a1
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/plugins/ts-simplify
-    sha256: 1406d9739d3aff00b396a735c7d0390c719642b96965a1d6925b789639cbb11e
+    sha256: 32a936631eef7b39db6cc5071d42d0896f3f340f850b4134d2b7e08a814a3853
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1546,9 +1567,9 @@ entries:
       - parse don't validate
       - illegal states unrepresentable
       - functional core imperative shell
-    version: 0.5.2
+    version: 0.5.3
     sourceUrl: packs/skills/coding/ts-standards
-    sha256: 865efb5b86e9b28820fe7dc9846c2b4019bcf431046cd0429577e1808461e6e7
+    sha256: b96033e66069543815ab57b8d1be905ad16307c1cbdccd39740d50aae337b2de
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1573,9 +1594,9 @@ entries:
       - check the page in a browser
       - playwright step file
       - screenshot the web app
-    version: 0.2.0
+    version: 0.2.1
     sourceUrl: packs/skills/coding/web-debug
-    sha256: 94192400a90914bc942ec135a2f5571d9bd1595b09695964495a049e2e8e19a4
+    sha256: ed9427e757442690c4a1d5cb44a46a58e122c0e39babda0cb67c6b84504445a9
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1600,30 +1621,30 @@ entries:
       - set up worktrees for these branches
       - spin up parallel branches
       - prepare parallel worktrees
-    version: 0.7.2
+    version: 0.7.3
     sourceUrl: packs/skills/git/worktree-create
-    sha256: 78f958b20f5b950a3ebd6a101360cf61c8b359ceeef70f3d2c1be14dcbfaacb7
+    sha256: 534d89d33c698f4a5aa92dff326374f838399407a9b2c85746cc46ebae0ec913
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
         name: worktree-create
   - kind: plugin
-    publisher: panstudio
+    publisher: panmorphic
     name: zulipchat
-    description: Zulip messaging and search, and hand-off to Zulip agent bots.
+    description: Read, search and send Zulip messages, and catch up on what is unread.
     category: communications
     lineage:
       kind: native
-    version: 0.8.3
+    version: 0.9.0
     source:
-      repo: https://github.com/PanStudio/zulipchat-mcp
-      commit: 3e1169ea7e4b318af10d470118513cbfdddea3df
+      repo: https://github.com/panmorphic/zulipchat-mcp
+      commit: b7ebf784592e487a0969a0e9db17ceea3c9f98e7
       subdir: pancode
-    sha256: 63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae
+    sha256: 5880287f35a1935687e510261a35090de0703b983ea8810e1512682b6d7ca77a
     license: MIT
     tier: verified
-    mcpDigest: 6c5fe523eacac6f7f2637b88017a2a16904d0a2586064d1d1578efe2559ebe8c
+    mcpDigest: d6cd5d4fef591ba5395adb620b3fd436cf0590738818b6447c5ce951c3e70e8d
     provides:
       - kind: mcp
         name: zulipchat
