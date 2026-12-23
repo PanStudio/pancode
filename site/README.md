@@ -37,7 +37,7 @@ The identity is a cool graphite dark and a cream light with a brand green, an az
 
 Export the selected artwork, tokens, fonts, and licenses for another PanCode project with `node site/export-brand.mjs --out <scratch>/pancode-brand-kit`. The kit contains no site layout code.
 
-The live theme default is controlled by `defaultTheme` in `design-system.json`. Use `dark` (current), `light`, or `system`. Saved visitor preferences still take priority. Regenerate tokens and deploy a committed build after changing it; the initial HTML metadata and no-JavaScript CSS use the same setting.
+The live theme default is controlled by `defaultTheme` in `design-system.json`. Use `system` (current), `light`, or `dark`. Saved visitor preferences still take priority. Regenerate tokens and deploy a committed build after changing it; the initial HTML metadata uses the same setting. Without JavaScript, `system` stays dark.
 
 After an explicitly authorized token change:
 

@@ -148,15 +148,6 @@ ${theme("dark")}
 html[data-theme="light"] {
 ${theme("light")}
 }
-${
-	defaultTheme === "system"
-		? `@media (prefers-color-scheme: light) {
-	html:not([data-theme]) {
-${theme("light")}
-	}
-}`
-		: ""
-}
 `;
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

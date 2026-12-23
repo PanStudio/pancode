@@ -1,7 +1,7 @@
 {
 	"schema": 2,
 	"identity": "PanCode",
-	"defaultTheme": "dark",
+	"defaultTheme": "system",
 	"palette": {
 		"black": "#000000",
 		"graphite1": "#0e1113",
