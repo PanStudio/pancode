@@ -52,6 +52,7 @@ const mime = {
 	".cast": "application/x-asciicast",
 	".webp": "image/webp",
 	".mp4": "video/mp4",
+	".webm": "video/webm",
 	".png": "image/png",
 	".svg": "image/svg+xml",
 	".woff2": "font/woff2",
@@ -194,7 +195,7 @@ function changed() {
 if (!serving) {
 	watch(site, { recursive: true }, (_event, name) => {
 		if (!name || /^(?:\.preview|public|content\/docs|content\/index\.json)/.test(name)) return;
-		if (/\.(?:html|css|js|mjs|json|md|py|webp|png|mp4)$/.test(name)) changed();
+		if (/\.(?:html|css|js|mjs|json|md|py|webp|png|mp4|webm)$/.test(name)) changed();
 	});
 	watch(join(site, "../docs/guide"), { recursive: true }, changed);
 	for (const name of ["README.md", "package.json"]) watch(join(site, "..", name), changed);

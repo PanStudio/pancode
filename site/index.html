@@ -1,259 +1,93 @@
 <!doctype html>
 <html lang="en">
-<head><!-- site-head --><link rel="stylesheet" href="/css/landing.css"><script src="/js/hero.js" defer></script></head>
-<body class="landing">
-<a class="skip" href="#content">Skip to content</a>
+<head><!-- site-head --><link rel="stylesheet" href="/css/city.css"><script src="/js/city-live.js"></script></head>
+<body>
+<a class="skip" href="#start">Skip to install</a>
 <!-- site-header -->
-<main id="content">
-  <section class="landing-hero" id="top" aria-labelledby="hero-title" data-hero>
-    <div class="hero-stage" aria-hidden="true">
-      <canvas class="hero-light"></canvas>
-      <div class="hero-stone"><!-- art:hero-stone --></div>
-    </div>
-    <div class="hero-copy page">
-      <div class="hero-words">
-        <p class="hero-release"><a class="release" href="<!-- version-source -->">v<!-- version --><!-- version-badge --> <span aria-hidden="true">·</span> Source-available</a></p>
-        <h1 id="hero-title">Every model.<br>Every agent.<br><em>One workspace.</em></h1>
-        <p class="hero-lede">PanCode opens in its own window with your projects, threads and models in one place. Delegate to any agent and verify every change against your tests.</p>
+<main class="city" id="city">
+  <div class="stage">
+    <canvas id="view" aria-hidden="true"></canvas>
+    <section class="stop hero" id="content" data-stop="hero">
+      <h1 data-paint>Tell Panos what you need <span>and keep the team when the</span> <span>models&nbsp;change</span></h1>
+      <div class="say">
+        <p>PanCode is a harness for coding agents, in your terminal or in its own window. Panos, its lead agent, plans the work and gives each part to a coder, a tester or a reviewer, on the models you choose. You can change the model in the middle of a task and keep the session, the checks and the memory.</p>
         <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
-        <p class="installer-note">No root, no account. Bundles Node.js, plus the PanCode window on Linux x64 (glibc 2.28+), macOS and WSL x64; Windows uses PowerShell below.</p>
-        <p class="hero-links"><a class="text-link" href="#start">All install options</a><a class="text-link" href="/compare.html">Compare</a></p>
       </div>
-    </div>
-    <figure class="hero-reel page">
-      <div class="hero-frame">
-        <img class="hero-shot" src="/assets/tui-boot.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1080px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b." data-caption="PanCode opens in its own window, with Panos ready beside your projects, threads and folders.">
-        <img class="hero-shot" src="/assets/guides/tui-interop.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1080px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 Local coding agents panel (/hub interop) in the PanCode window showing detected CLIs (Claude Code, Codex, OpenCode, and GitHub Copilot), Antigravity CLI absent, resource inventories, and setup hints for unavailable ACP and headless routes." data-caption="PanCode finds the coding agents already on your machine, inspects their resources, and shows how to connect each one." hidden>
-        <img class="hero-shot" src="/assets/guides/tui-verify-result.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1080px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 in the PanCode window after the fix: Panos reports the root cause in temperature.mjs, the one-line edit, and the passing calibration test suite, ending with Done." data-caption="Panos makes the change, runs your test and only then calls the task done." hidden>
-      </div>
-      <figcaption class="hero-reel-caption">
-        <div class="hero-steps" role="group" aria-label="PanCode highlights" hidden><button type="button" data-step="0" aria-pressed="true"><span class="hero-step-bar"></span>Panos at home</button><button type="button" data-step="1" aria-pressed="false"><span class="hero-step-bar"></span>Your agents</button><button type="button" data-step="2" aria-pressed="false"><span class="hero-step-bar"></span>A checked fix</button></div>
-        <p class="hero-caption">PanCode opens in its own window, with Panos ready beside your projects, threads and folders.</p>
-      </figcaption>
-    </figure>
-  </section>
-
-  <div class="page pillars" id="what">
-    <nav class="pillar-index" aria-label="What PanCode does">
-      <ol>
-        <li data-pillar="route"><a href="#route"><span class="pillar-index-num">01</span> Routes</a></li>
-        <li data-pillar="delegate"><a href="#delegate"><span class="pillar-index-num">02</span> Agents</a></li>
-        <li data-pillar="verify"><a href="#verify"><span class="pillar-index-num">03</span> Checks</a></li>
-        <li data-pillar="contain"><a href="#contain"><span class="pillar-index-num">04</span> Safety</a></li>
-        <li data-pillar="remember"><a href="#remember"><span class="pillar-index-num">05</span> Memory</a></li>
-      </ol>
-    </nav>
-
-    <section class="section split" id="route" data-pillar="route" aria-labelledby="models-title">
-      <div class="section-heading">
-        <p class="eyebrow"><span class="chapter">01</span> Routes</p>
-        <h2 id="models-title">One route table.<br><em>Every role. Any model.</em></h2>
-        <p>Connect Claude, OpenAI, Gemini, Copilot plans, API keys or local servers with <code>pancode configure</code>. Scoped <code>routes</code> and named <code>routeSets</code> assign <code>main</code>, side roles and workers. Preview route sets (<code>u</code> in <code>/routes</code>), switch mid-task with <code>/model</code>, and let smart worker routing order targets by live load, quota and cost.</p>
-        <!-- command: pancode routes plan --apply -->
-      </div>
-      <figure class="artifact">
-        <div class="artifact-bar"><span class="artifact-title">/routes</span></div>
-        <div class="artifact-body"><a href="/assets/guides/panterm-routes.png"><img src="/assets/guides/panterm-routes.webp" sizes="(max-width: 1023px) calc(100vw - 40px), 700px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 /routes overlay in the PanCode window showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan."></a></div>
-        <figcaption>Assign models and fallbacks per role in the PanCode window.</figcaption>
-      </figure>
     </section>
-
-    <section class="section tint" id="delegate" data-pillar="delegate" aria-labelledby="agents-title">
-      <div class="section-heading">
-        <p class="eyebrow"><span class="chapter">02</span> Agents</p>
-        <h2 id="agents-title">Keep your agents.<br><em>Run them together.</em></h2>
-        <p>PanCode stands on the shoulders of Claude Code, Codex, Antigravity, OpenCode, Copilot CLI and the labs pushing coding models forward. Bring the coding agents already on your machine beside PanCode's built-in workers, follow every run in <code>Alt+2</code> Agents and steer inline without leaving your thread.</p>
-      </div>
-      <ol class="points">
-        <li><h3>Built-in workers</h3><p>Dispatch <code>coder</code>, <code>debugger</code>, <code>reviewer</code> and <code>tester</code> in background runs with their own tool budgets and workspace worker sharing.</p><code class="cmd">/run coder &lt;task&gt;</code></li>
-        <li><h3>External coding agents</h3><p>Delegate bounded jobs to Claude Code, Codex, OpenCode, Copilot CLI and Antigravity over ACP, keeping each agent's strengths with sealed run records.</p><code class="cmd">/run acp:opencode Review the parser change.</code></li>
-        <li><h3>Live supervision</h3><p>Watch active runs in <code>Alt+2</code> Agents or worker tabs, send immediate queued messages during busy turns, steer with <code>Space</code>, and coordinate local or remote sessions via agent mail.</p><code class="cmd">/fleet</code></li>
-      </ol>
+    <section class="stop" data-stop="ask">
+      <h2 data-paint>Ask for it the way you would ask a colleague</h2>
+      <div class="txt"><p>Panos turns it into a plan and tells you who does what. Ask to see the plan first, and nothing starts until you say yes.</p></div>
+      <div class="pic" role="img" aria-label="Panos shows its plan before it starts: a coder fixes src/paginate.ts, a tester adds tests, a reviewer checks the diff. It asks “Carry out this plan?” and offers to proceed, skip the reviewer or revise."></div>
     </section>
-
-    <section class="section" id="verify" data-pillar="verify" aria-labelledby="checks-title">
-      <div class="section-heading">
-        <p class="eyebrow"><span class="chapter">03</span> Checks</p>
-        <h2 id="checks-title">Know which checks ran.<br><em>And how they ended.</em></h2>
-        <p>Declare test, build, lint and numeric checks in <code>.pancode/quality.yaml</code> and <code>.pancode/verifiers.yaml</code>. A check counts as passed only when it runs and exits zero, and a later edit voids its pass. Review file edits as structured diffs across terminal, CLI exports, ACP and web, and inspect datasets, charts and experiments on the <code>Alt+4</code> Board panel and every artifact in <code>/views</code>.</p>
-      </div>
-      <figure class="artifact">
-        <div class="artifact-bar"><span class="artifact-title">PanCode · Verified fix</span></div>
-        <div class="artifact-body"><a href="/assets/tui-verify.png"><img src="/assets/tui-verify.webp" sizes="(max-width: 599px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), 1248px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0."></a></div>
-        <figcaption>The diff, the declared test check exiting zero, and the turn completion in one view.</figcaption>
-      </figure>
+    <section class="stop" data-stop="steer">
+      <h2 data-paint>Open a worker and steer it</h2>
+      <div class="txt"><p>In the PanCode window each worker opens in a tab of its own, with its diff and command output live. If it goes the wrong way, send it a message or stop it.</p></div>
+      <div class="pic" role="img" aria-label="PanCode’s Agents panel with a running coder and a message being typed to it: “Match the year too, so q=1818 finds Frankenstein.”"></div>
     </section>
-
-    <section class="section split flip tint" id="contain" data-pillar="contain" aria-labelledby="sandbox-title">
-      <div class="section-heading">
-        <p class="eyebrow"><span class="chapter">04</span> Safety</p>
-        <h2 id="sandbox-title">Set the limits.<br><em>Then let it work.</em></h2>
-        <p>Eligible shell commands run in an OS sandbox with credentials hidden and Unix sockets blocked by default. Protected paths like <code>.env</code> are hard-blocked, project settings only tighten user rules, <code>safety.meteredCalls</code> guards first-use pay-per-token calls with spend breakdowns in <code>/usage</code>, a tool-free safety judge reviews outward calls, and <code>/rewind</code> restores snapshots.</p>
-      </div>
-      <figure class="artifact">
-        <div class="artifact-bar"><span class="artifact-title">PanCode · Approval card</span></div>
-        <div class="artifact-body"><a href="/assets/guides/tui-approval-effect.png"><img src="/assets/guides/tui-approval-effect.webp" sizes="(max-width: 1023px) calc(100vw - 40px), 700px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 approval card in the PanCode window for bash git push origin main: shows the exact command, effect Publishes to origin, undo warning, and keys to allow, deny, or stop the turn."></a></div>
-        <figcaption>An outward command pauses on an approval card that states its effect before anything runs.</figcaption>
-      </figure>
+    <section class="stop" data-stop="switch">
+      <h2 data-paint>Switch models in the middle of a task</h2>
+      <div class="txt"><p>Type <code>/model</code> and pick one. Your next message goes to it, in the same conversation.</p></div>
+      <div class="pic" role="img" aria-label="A PanCode session in which one model has explained a bug and /model has opened the list of models to switch to."></div>
     </section>
-
-    <section class="section split" id="remember" data-pillar="remember" aria-labelledby="memory-title">
-      <div class="section-heading">
-        <p class="eyebrow"><span class="chapter">05</span> Memory</p>
-        <h2 id="memory-title">Close the window.<br><em>Pick up the goal tomorrow.</em></h2>
-        <p>Goal threads keep related sessions together across forks, restarts and <code>/cwd</code> moves so you can pick them up from history in <code>/resume</code>. Background compaction runs asynchronously while keeping exact file hashes, <code>/context board</code> draws cache hits live, and <code>/memory</code> with opt-in Home map and idle Look back keeps approved lessons you can inspect or undo.</p>
-      </div>
-      <figure class="artifact">
-        <div class="artifact-bar"><span class="artifact-title">pancode</span></div>
-        <div class="artifact-body term-body">
-          <dl class="t-commands">
-            <div><dt>pancode --continue</dt><dd>reopen the last session here</dd></div>
-            <div><dt>/resume</dt><dd>pick up a goal thread or session</dd></div>
-            <div><dt>/context board</dt><dd>watch live context and cache hits (Alt+K)</dd></div>
-            <div><dt>/memory</dt><dd>review lessons, or run pancode memory consolidate</dd></div>
-          </dl>
-        </div>
-      </figure>
+    <section class="stop" data-stop="routes">
+      <h2 data-paint>Give each kind of work its own model</h2>
+      <div class="txt"><p>Let a small model search the code and a large one write the change. A local model gets the same tools and the same checks as a hosted one. You set this once, in <code>/routes</code>.</p></div>
+      <div class="pic" role="img" aria-label="PanCode’s /routes table, titled Who does what: main chat, quick helpers, builders, deep thinkers and memory, each with the model it uses."></div>
     </section>
+    <section class="stop dusk" data-stop="checks">
+      <h2 data-paint>Done counts when the check has run</h2>
+      <div class="txt"><p>Your test command is the check. The check passes only when that command exits 0, and it has to run again if the code changes afterwards.</p><p>The reviewer reads the change and cannot edit it. By default, Panos can’t push unless you say so.</p></div>
+      <div class="pic" role="img" aria-label="A PanCode session after a fix to src/paginate.ts: the test check ended with exit 0, all 7 tests passed, and the turn is marked Done."></div>
+    </section>
+    <section class="stop dusk" data-stop="arena">
+      <h2 data-paint>Find out which model is best on your own code</h2>
+      <div class="txt"><p><code>/arena</code> gives two to four models the same task, each in its own copy of your repo. You read the changes and vote before you see the names. The one you pick is on a branch, ready to merge.</p></div>
+      <div class="pic" role="img" aria-label="A finished arena in PanCode: coder A won the vote, and the list now names the local model behind A, B and C."></div>
+    </section>
+    <section class="stop dusk plan" data-stop="mark">
+      <h2>What it works with</h2>
+      <svg class="still-mark" viewBox="4 4 56 56" aria-hidden="true"><image href="/assets/brand/pancode-mark.svg" width="64" height="64"/></svg>
+      <div class="blocks">
+        <button type="button" class="b top" data-go="ssh"><strong>Machines</strong><span>Linux, macOS and Windows, in the PanCode window, any terminal, tmux or a CI job</span></button>
+        <button type="button" class="b left" data-go="steer"><strong>Agents</strong><span>PanCode’s own coder, tester, reviewer and debugger, and the Claude Code, Codex, OpenCode or Copilot CLI on your machine</span></button>
+        <button type="button" class="b right" data-go="routes"><strong>Models</strong><span>Claude, GPT, Gemini, Mistral, DeepSeek, OpenRouter, Ollama, LM Studio, llama.cpp, vLLM</span></button>
+        <button type="button" class="b point" data-go="ask"><strong>Panos</strong><span>runs on any of these models</span></button>
+      </div>
+      <div class="txt"><p>Models connect with an API key, a ChatGPT, Claude or Copilot plan, or the address of your own server.</p></div>
+    </section>
+    <section class="stop dusk" data-stop="memory">
+      <h2 data-paint>Say “remember” and it is kept</h2>
+      <div class="txt"><p>“Remember, we run the tests with npm test.” It applies to this repo, or to all of them if you say “everywhere”, and <code>/forget</code> takes it back.</p><p>PanCode also notes what failed and why, and reminds Panos when it matters again.</p><p class="small">PanHub, PanCode’s catalog, has skills to add: <code>pancode hub install skill:code-review</code></p></div>
+      <div class="pic" role="img" aria-label="PanCode’s /memory panel after “Remember for this repo: run the tests with npm test, never with vitest”: one saved lesson for this repo."></div>
+    </section>
+    <section class="stop dusk" data-stop="ssh">
+      <h2 data-paint>Run the job on the machine with the GPUs</h2>
+      <div class="txt"><p>Set the machine up once with <code>pancode fleet hosts setup</code>, which copies your repo there at the last commit. Panos runs the job over SSH and brings the edits back as a branch.</p><p>PanCode also installs on a cluster without root.</p></div>
+    </section>
+    <section class="stop dusk" data-stop="climb">
+      <h2 data-paint>Let it work on one number while you sleep</h2>
+      <div class="txt"><p><code>/climb</code> tries a change, measures it, and keeps it only if the number really improved in repeated runs. You say how many rounds, and it goes on while the session is open. The result is a branch.</p></div>
+      <div class="pic" role="img" aria-label="A finished /climb in PanCode: 3 rounds played, only round 2 kept, its gain over the start, and the git merge command for its branch."></div>
+    </section>
+    <section class="stop dusk" data-stop="resume">
+      <h2 data-paint>Reopen yesterday’s session with one command</h2>
+      <div class="txt"><p><code>pancode --continue</code> opens the last one in this folder. <code>/resume</code> lists the older ones.</p></div>
+      <div class="pic" role="img" aria-label="PanCode after /resume: a list of saved sessions for the bookshelf-api project, with keys to filter and resume."></div>
+    </section>
+    <div class="tour" id="tour" hidden><button type="button" id="next">Next</button><button type="button" id="up">Back</button></div>
   </div>
-
-  <section class="section page split flip tint" id="project" aria-labelledby="project-title">
-    <div class="section-heading">
-      <p class="eyebrow">Your project &amp; PanHub</p>
-      <h2 id="project-title">Your rules travel.<br><em>Add packs from PanHub.</em></h2>
-      <p>Rules, checks, skills, agents and safety policy live in <code>.pancode/</code> beside your code. Every model you route follows them. Add curated skills, plugins and extensions from <a href="/hub.html">PanHub</a> in one line, including <code>skill:tdd</code>, <code>skill:code-review</code>, <code>plugin:data-analytics</code> and <code>skill:panvoice</code>.</p>
-      <!-- command: pancode hub install skill:tdd --project -->
-      <a class="text-link" href="mailto:partners@pancode.dev?subject=PanStudio%20custom%20build">Customize with PanStudio <span aria-hidden="true">→</span></a>
+  <section class="end" id="start" aria-labelledby="end-h">
+    <h2 id="end-h">Install PanCode</h2>
+    <div class="ways">
+      <div><h3>Linux, and Macs with Apple silicon</h3><!-- command: curl -fsSL https://pancode.dev/install.sh | sh --></div>
+      <div><h3>Windows, in PowerShell</h3><!-- command: irm https://pancode.dev/install.ps1 | iex --></div>
     </div>
-    <figure class="artifact">
-      <div class="artifact-bar"><span class="artifact-title">your-repo/</span></div>
-      <pre class="tree" tabindex="0"><span class="dir">.pancode/</span>
-├── settings.yaml       <span class="c">shared project settings and routes</span>
-├── settings.local.yaml <span class="c">your overrides, untracked</span>
-├── quality.yaml        <span class="c">which checks each path needs</span>
-├── verifiers.yaml      <span class="c">your declared checks</span>
-├── safety.yaml         <span class="c">command and path policy</span>
-├── <span class="dir">rules/</span>              <span class="c">rules scoped to paths</span>
-├── <span class="dir">skills/</span>             <span class="c">skills any model can use</span>
-├── <span class="dir">agents/</span>             <span class="c">your own workers</span>
-└── mcp.yaml            <span class="c">MCP servers</span></pre>
-    </figure>
-  </section>
-
-  <section class="section page" id="screens" aria-labelledby="screens-title">
-    <div class="section-heading center">
-      <p class="eyebrow">In your workspace</p>
-      <h2 id="screens-title">One workspace.<br><em>Every panel you need.</em></h2>
-      <p>Use the collapsible sidebar, split panes, four-step <code>/tour</code>, <code>Ctrl+click</code> chat links, live queued messages and <code>Alt+2</code> Agents without leaving PanCode. Open any screen full size.</p>
+    <div class="notes">
+      <p>Installing needs no root and no account. Node.js and the PanCode window are included on Linux x64, Macs with Apple silicon and Windows x64. On other systems, install it with npm and use it in the terminal. Then run <code>pancode</code> in a project: it shows the API keys, logins and local model servers it found, and you pick one.</p>
+      <p>PanCode is source-available. It is free for individuals, for noncommercial research and teaching, and for organizations with fewer than 100 people and under $1M in yearly revenue. It sends no usage data.</p>
     </div>
-    <ul class="screens">
-      <li><figure><a href="/assets/guides/panterm-tabs-panes.png"><img src="/assets/guides/panterm-tabs-panes.webp" sizes="(max-width: 599px) 84vw, (max-width: 1100px) 46vw, 608px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 in the PanCode window after opening a project tab from the HOME rail: the top tab strip holds the Home tab alongside the new project tab, with panes split side by side inside the active tab."></a><figcaption class="screens-label">Tabs &amp; split panes</figcaption></figure></li>
-      <li><figure><a href="/assets/guides/panterm-tour.png"><img src="/assets/guides/panterm-tour.webp" sizes="(max-width: 599px) 84vw, (max-width: 1100px) 46vw, 608px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 in the PanCode window showing step 2 of the first-run /tour overlay titled The side rail (2/6), anchored beside the expanded HOME, THREADS, and FOLDERS rail with Back, Next, and Esc Skip controls."></a><figcaption class="screens-label">First-run /tour</figcaption></figure></li>
-      <li><figure><a class="capture-link" href="/assets/guides/cast-route-switch.png"><img src="/assets/guides/cast-route-switch.webp" sizes="(max-width: 599px) 84vw, (max-width: 1100px) 46vw, 608px" width="1910" height="1312" loading="lazy" decoding="async" alt="Terminal recording in PanCode 0.9.9 on bookshelf-api: qwen4-35b reads src/paginate.ts and explains why Math.floor drops the third page, /model switches the same session to qwen3.8-27b, and qwen3.8-27b fixes the bug and runs the passing test check."></a><figcaption class="screens-label">Switch mid-task</figcaption></figure></li>
-      <li><figure><a href="/assets/guides/tui-worker-list-home.png"><img src="/assets/guides/tui-worker-list-home.webp" sizes="(max-width: 599px) 84vw, (max-width: 1100px) 46vw, 608px" width="1590" height="1020" loading="lazy" decoding="async" alt="PanCode 0.9.9 Agents panel opened with Alt+2 in the PanCode window after a three-participant poll on local AI: lists the completed council run and its participants."></a><figcaption class="screens-label">Agents · Alt+2</figcaption></figure></li>
-      <li><figure><a href="/assets/guides/panterm-context-board.png"><img src="/assets/guides/panterm-context-board.webp" sizes="(max-width: 599px) 84vw, (max-width: 1100px) 46vw, 608px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 /context board open beside a multi-turn session on bookshelf-api in the PanCode window: shows the live context well filled below the compaction trigger line with colored blocks across system, tools, agents, skills, project, messages, and tool results, solid cached and hatched prefill cells, the category legend, and session cache totals."></a><figcaption class="screens-label">/context board · Alt+K</figcaption></figure></li>
-      <li><figure><a href="/assets/guides/tui-interop.png"><img src="/assets/guides/tui-interop.webp" sizes="(max-width: 599px) 84vw, (max-width: 1100px) 46vw, 608px" width="2040" height="1260" loading="lazy" decoding="async" alt="PanCode 0.9.9 Local coding agents panel in the PanCode window showing detected CLIs (Claude Code, Codex, OpenCode, and GitHub Copilot), Antigravity CLI absent, 0 proposed entries, and setup hints for unavailable ACP and headless routes."></a><figcaption class="screens-label">Local coding agents</figcaption></figure></li>
-    </ul>
-  </section>
-
-  <section class="section page split tint" id="connect" aria-labelledby="connect-title">
-    <div class="section-heading">
-      <p class="eyebrow">Fleet, attach &amp; PanVoice</p>
-      <h2 id="connect-title">Work across machines.<br><em>Stay reachable from your phone.</em></h2>
-      <p>Send workers to SSH hosts with <code>pancode fleet hosts setup</code>, recover results from an encrypted spool if a link drops, and coordinate sessions with cross-host agent mail. Open <code>/attach observe</code>, <code>approve</code> or <code>pair</code> from another terminal, or install <code>skill:panvoice</code> for calls over Tailscale and <code>Ctrl+Space</code> dictation.</p>
-    </div>
-    <figure class="artifact">
-      <div class="artifact-bar"><span class="artifact-title">fleet · attach · voice</span></div>
-      <div class="artifact-body term-body">
-        <dl class="t-commands">
-          <div><dt>pancode fleet hosts setup</dt><dd>install matching build and check an SSH host</dd></div>
-          <div><dt>/attach pair</dt><dd>open a session line for steering, replies and paging</dd></div>
-          <div><dt>pancode session attach</dt><dd>watch, ask :ask, brief :brief or approve from a shell</dd></div>
-          <div><dt>skill:panvoice</dt><dd>call Panos and answer approvals over Tailscale</dd></div>
-        </dl>
-      </div>
-    </figure>
-  </section>
-
-  <section class="section page" id="anywhere" aria-labelledby="anywhere-title">
-    <div class="section-heading"><p class="eyebrow">Four surfaces</p><h2 id="anywhere-title">One window at home.<br><em>Same engine everywhere.</em></h2><p>Open PanCode from your app menu for its own windowed workspace, or bring the exact same routes, rules and checks to any terminal, CI job, ACP editor or browser.</p></div>
-    <ol class="points">
-      <li><h3>The PanCode window or any terminal</h3><p>Open PanCode from your app menu for its collapsible sidebar (<code>Ctrl+Shift+B</code>), tabs, split panes and <code>window.restoreOnLaunch</code>, or run bare <code>pancode</code> in <code>herdr</code>, <code>tmux</code>, <code>zellij</code>, SSH and editor terminals.</p><code class="cmd">pancode</code></li>
-      <li><h3>Scripts and CI</h3><p>Run one task headless with a route set, spending ceiling and required check.</p><code class="cmd">pancode run <span class="nobr">--verify "npm test"</span> <span class="nobr">--fail-on-verify</span> "&lt;task&gt;"</code></li>
-      <li><h3>ACP editors and web</h3><p>Serve PanCode to any ACP editor, run <code>/web</code> to open the current session in your browser (or print its address where no browser can open), or run <code class="nobr">pancode gui --open</code> for the web workspace.</p><code class="cmd">pancode acp</code></li>
-    </ol>
-  </section>
-
-  <section class="section page faq" id="questions" aria-labelledby="faq-title">
-    <div class="section-heading"><h2 id="faq-title">Questions</h2></div>
-    <div class="faq-items">
-      <details><summary>What do I need?</summary><p>Linux, macOS, WSL 2 or plain Windows, and a tool-calling model. The installer bundles Node.js and the PanCode window on Linux x64 (glibc 2.28+), WSL x64, macOS (arm64 and x64) and Windows x64; npm installs need Node.js 24.7.0 to &lt;26, or 26.15.1+. Copilot, ChatGPT, Claude plans and local servers all work.</p></details>
-      <details><summary>What does the PanCode window add?</summary><p>PanCode ships its own window on Linux x64 (glibc 2.28+), WSL x64, macOS (arm64 and x64) and Windows x64, with a Linux Wayland integrated title bar, split panes, <code>window.restoreOnLaunch</code>, and <code>herdr</code>, <code>tmux</code> and <code>zellij</code> mux leads in plain terminals.</p><p>It opens into Panos at home beside a collapsible vertical left sidebar (<code>Ctrl+Shift+B</code>) with Projects, conditional Islands and live tabs, a top-bar breadcrumb and waiting badge, selectable themes, contrast and fonts, <code>Ctrl+click</code> chat links, next-prompt suggestions (<code>Tab</code>, <code>Alt+A</code>) and a four-step <code>/tour</code>.</p></details>
-      <details><summary>Can I keep my current agent?</summary><p>Yes. PanCode is a coordinator built to work alongside the models and coding agents you already rely on, not replace them. Connect Claude Code, Codex, OpenCode, Copilot CLI and Antigravity CLI as workers, route Claude, OpenAI, Gemini or local models, and inspect what imports with <code>pancode interop adopt claude-code --dry-run</code>.</p></details>
-      <details><summary>What runs outside the sandbox?</summary><p>External agents such as Claude Code run with their own permissions, and they need not follow PanCode's project policy. PanCode's own workers on an SSH host use that host's sandbox. Native Windows and WSL1 have no sandbox, and the macOS profile is unverified. Checks you declare with <code>--verify</code> run with your permissions.</p></details>
-      <details><summary>Can I steer a session from my phone?</summary><p>Open an attach line with <code>/attach observe</code>, <code>/attach approve</code> or <code>/attach pair</code>, then connect from another terminal or install <code>skill:panvoice</code> for calls over Tailscale. Voice approvals cover only non-destructive classes; destructive actions always wait for a tap or terminal confirmation.</p></details>
-      <details><summary>Does PanCode send anything home?</summary><p>No usage analytics, and no account. PanCode asks pancode.dev for the newest release number.</p></details>
-      <details><summary>Where do my prompts go?</summary><p>To the models and agents you choose, on your own credentials and billing. PanCode masks the credentials it recognizes in shell and script output, runs on local AI when you want privacy, and lets you pick any model from any provider.</p><p>A hosted provider sees what you send it, and a free hosted model often exists to keep it, so PanCode marks every connection as <em>Yours</em>, <em>Hosted, nothing kept</em> or <em>Hosted</em>. Background memory stays on your session's connection or one that is <em>Yours</em> or <em>Hosted, nothing kept</em> until you route it elsewhere.</p></details>
-      <details><summary>Is there a web interface?</summary><p>Yes. Run <code>/web</code> inside a session to open that session in your browser (or print its address where no browser can open), or run <code class="nobr">pancode gui --open</code> for the web workspace, with <code>--listen &lt;ip&gt;</code> for a private network and a machine switcher for SSH hosts. Everything on this page works in the terminal.</p></details>
-      <details><summary>How does it update?</summary><p>An installer install updates itself at most once a day and switches over at your next start or on <code>/restart</code> (which keeps a home session). A plain-terminal pre-boot Home list also relaunches on focus. User-writable npm, pnpm, bun or Volta installs on Linux or macOS update after you quit. Set <code>interface.autoUpdate: false</code> for <code>pancode upgrade</code> only.</p></details>
-      <details><summary>How is PanCode licensed?</summary><p>PanCode is source-available under the <a href="https://github.com/PanStudio/pancode#license">PanCode License 1.0</a>. It is free for individuals, for organizations with fewer than 100 people and under $1M in revenue, and for noncommercial research and teaching; larger organizations may evaluate it for 32 consecutive days before asking about a <a href="mailto:license@pancode.dev">commercial license</a>.</p></details>
-      <details><summary>Where do I get help?</summary><p>Open a <a href="https://github.com/PanStudio/pancode/issues">GitHub issue</a>, or run <code>/report</code> in a session to draft redacted single or multi-ticket reports and batch-send only what you approve.</p></details>
-    </div>
-  </section>
-
-  <section class="section page compact" id="partner" aria-labelledby="partner-title">
-    <div class="section-heading">
-      <p class="eyebrow">Work with PanStudio</p>
-      <h2 id="partner-title">Tailor the harness.<br><em>Build with us.</em></h2>
-    </div>
-    <ul class="cards partner-cards">
-      <li class="card partner-card">
-        <p class="eyebrow"><span class="chapter">01</span> Consulting</p>
-        <h3>Customize with PanStudio</h3>
-        <p>Work with PanStudio on consulting and custom builds for your stack, models, clusters or domain workflows. Write to partners@pancode.dev.</p>
-        <a class="btn-ghost" href="mailto:partners@pancode.dev?subject=PanStudio%20custom%20build">Customize with PanStudio <span aria-hidden="true">→</span></a>
-      </li>
-      <li class="card partner-card">
-        <p class="eyebrow"><span class="chapter">02</span> Research</p>
-        <h3>Research partnership</h3>
-        <p>Partner with PanStudio if your lab, vendor team or research group is building experiments, evaluations or new capabilities on PanCode. Write to partners@pancode.dev.</p>
-        <a class="btn-ghost" href="mailto:partners@pancode.dev?subject=PanCode%20research%20partnership">Start a research partnership <span aria-hidden="true">→</span></a>
-      </li>
-    </ul>
-  </section>
-
-  <section class="section page start-section finale" id="start" aria-labelledby="start-title">
-    <div class="section-heading"><p class="eyebrow">Install · v<!-- version --><!-- version-badge --></p><h2 id="start-title">Every model. Every agent.<br><em>One workspace.</em></h2><p>Paste this in a terminal to install PanCode. Open it from your app menu for the PanCode window, or run <code>pancode</code> in any terminal.</p></div>
-    <div class="install-grid">
-      <div class="installer" id="install" data-tabs="Install method">
-        <div class="installer-method" id="install-unix" data-tab="Linux &amp; macOS"><p class="tab-label">Linux and macOS</p><!-- command: curl -fsSL https://pancode.dev/install.sh | sh --><p class="installer-note">Bundles Node.js, plus the PanCode window on native Linux x64 (glibc 2.28+) and macOS (arm64 and x64). No root, no account.</p></div>
-        <div class="installer-method" id="install-windows" data-tab="Windows" data-tab-platform="windows"><div class="installer-choice"><p class="tab-label">Windows (PowerShell)</p><!-- command: irm https://pancode.dev/install.ps1 | iex --><p class="installer-note">Offers Linux on WSL 2 (recommended, with OS sandbox and native workers when <code>bwrap</code> is available) or Plain Windows (pass <code>-PlainWindows</code>; no OS sandbox, native workers off by default). Bundles Node.js and the PanCode window on Windows x64.</p></div><div class="installer-choice"><p class="tab-label">Inside an existing WSL 2 shell</p><!-- command: curl -fsSL https://pancode.dev/install.sh | sh --><p class="installer-note">Uses your distribution's Linux tools, sandboxes commands when bubblewrap (<code>bwrap</code>) is installed and usable, and runs the native PanCode window on WSL x64.</p></div></div>
-        <div class="installer-method" id="install-npm" data-tab="npm or bun"><p class="tab-label">npm or bun</p><!-- command: npm install -g @panstudio/pancode --><!-- command: bun add -g @panstudio/pancode --><p class="installer-note">Needs Node.js 24.7.0 to &lt;26, or 26.15.1+ on <code>PATH</code>. Runs in your own terminal.</p></div>
-      </div>
-      <figure class="tui" aria-label="The screen PanCode opens with">
-        <div class="tui-screen tui-hello">
-          <pre class="tui-wordmark" aria-hidden="true">   ████  ██ ██ ██  █
-   ██ ██ █████ ███ █
-   ████  ██ ██ ██ ██
-   ██    ██ ██ ██  █
-   ██     ███  ██  █
-
- ████  ███  ████  █████
-██    ██ ██ ██ ██ ██
-██    ██ ██ ██ ██ ████
-██    ██ ██ ██ ██ ██
- ████  ███  ████  █████</pre>
-          <div><p class="t-row"><span class="tui-tile">∀</span>PanCode <!-- version --> · Agentic development environment</p><p class="t-row t-dim">Try: "Show me around PanCode"</p></div>
-        </div>
-        <div class="tui-ready">✓ ready</div>
-        <div class="tui-composer"><span class="tui-input">Ask Panos…</span> <span>? keys · / commands</span></div>
-        <div class="tui-status"><span><span class="tui-tile">∀</span>autonomy default · bookshelf-api · main</span><span>low · <span class="t-model">claude-haiku-5.5</span></span></div>
-      </figure>
-    </div>
-    <p class="actions install-links"><a class="text-link" href="/docs/guide/configuration-and-connections.html">Connect a model</a><a class="text-link" href="/tutorials/first-session.html">Run a first task</a><a class="text-link" href="/docs/guide/hpc-clusters.html#verified-downloads">Verify the download</a></p>
   </section>
 </main>
-<!-- site-footer -->
-<script src="/js/site.js" defer></script>
+<!-- site-footer --><script src="/js/site.js" defer></script><script type="module" src="/js/city-page.js"></script>
 </body>
 </html>

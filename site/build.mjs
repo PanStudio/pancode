@@ -489,17 +489,6 @@ const plainText = (html) =>
 		.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[name])
 		.replace(/\s+/g, " ")
 		.trim();
-// The overview's question list is a real FAQ; its structured data is read from the same HTML.
-const faq = [
-	...(
-		expandSlots(await read("index.html"), "/").match(/<div class="faq-items">([\s\S]*?)<\/div>\s*<\/section>/)?.[1] ?? ""
-	).matchAll(/<details><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g),
-].map(([, question, answer]) => ({
-	"@type": "Question",
-	name: plainText(question),
-	acceptedAnswer: { "@type": "Answer", text: plainText(answer) },
-}));
-if (faq.length < 3) throw new Error("The overview FAQ was not found; structured FAQ data would be empty.");
 function head(
 	path,
 	title,
@@ -617,7 +606,6 @@ function head(
 				caption: captures[id].alt,
 			})),
 		});
-		graph["@graph"].push({ "@type": "FAQPage", "@id": `${url}#questions`, mainEntity: faq });
 	}
 	return `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${cast ? castContentSecurityPolicy : contentSecurityPolicy}"><meta name="referrer" content="strict-origin-when-cross-origin">
@@ -961,6 +949,7 @@ for (const asset of JSON.parse(await read("animation-assets.json"))) {
 		await cp(join(root, path), join(out, path));
 	}
 }
+await cp(join(root, "assets/city"), join(out, "assets/city"), { recursive: true });
 await mkdir(join(out, "css"));
 // One render-blocking stylesheet: the generated tokens, the shared language, the blocks pages share. The layer
 // order declared at the top of site.css decides precedence, not this file order.
@@ -968,10 +957,7 @@ await writeFile(
 	join(out, "css/site.css"),
 	minifyCss(`${await read("css/brand.css")}\n${await read("css/site.css")}\n${await read("css/components.css")}`),
 );
-await writeFile(
-	join(out, "css/landing.css"),
-	minifyCss(`${await read("css/landing-blocks.css")}\n${await read("css/landing.css")}`),
-);
+await writeFile(join(out, "css/city.css"), minifyCss(await read("css/city.css")));
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
 await writeFile(join(out, "css/article.css"), minifyCss(await read("css/article.css")));
 await writeFile(join(out, "css/docs-home.css"), minifyCss(await read("css/docs-home.css")));
@@ -982,10 +968,12 @@ for (const name of [
 	"docs.js",
 	"redirect.js",
 	"hub.js",
-	"landing.js",
-	"hero.js",
 	"docs-home.js",
 	"docs-scene.js",
+	"city-live.js",
+	"city.js",
+	"city-path.js",
+	"city-page.js",
 	...(analyticsId ? ["analytics.js"] : []),
 ])
 	await cp(join(root, "js", name), join(out, "js", name));
@@ -1817,7 +1805,7 @@ const versioned = (url, base = "/") => {
 	const hash = assetHashes.get(new URL(url, `${product.origin}${base}`).pathname);
 	return hash ? `${url}?v=${hash}` : url;
 };
-await hashAssets(/\.(?:woff2|png|webp|jpe?g|svg|ico|mp4|cast)$/);
+await hashAssets(/\.(?:woff2|png|webp|jpe?g|svg|ico|mp4|webm|cast)$/);
 for (const file of outputFiles.filter((name) => name.endsWith(".css")))
 	await writeFile(
 		join(out, file),
@@ -1834,6 +1822,17 @@ await writeFile(
 	(await readFile(entryScript, "utf8")).replace("./docs-scene.js", versioned("./docs-scene.js", "/js/")),
 );
 await hashAssets(/\.(?:css|js)$/);
+// A module names the modules it imports, so their hashes are part of its own bytes.
+for (const file of outputFiles.filter((name) => /^js\/[a-z-]+\.js$/.test(name))) {
+	const text = await readFile(join(out, file), "utf8");
+	const linked = text.replace(
+		/(\sfrom ")(\.\/[a-z-]+\.js)"/g,
+		(_, from, url) => `${from}${versioned(url, `/${file}`)}"`,
+	);
+	if (linked === text) continue;
+	await writeFile(join(out, file), linked);
+	await hashAssets(new RegExp(`^${file}$`));
+}
 for (const file of outputFiles.filter((name) => name.endsWith(".html")))
 	await writeFile(
 		join(out, file),
