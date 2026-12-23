@@ -89,10 +89,13 @@ function planes() {
 	line(32, 51.87, 19.93, 27.5, 32, 35);
 	return new Float32Array(out);
 }
+const OUTLINES = [0, 1, 2, 3].map(outline);
+// `from[b]` is the first vertex of block b. Every triangle turns the same way seen from outside.
 function blocksMesh() {
-	const v = [];
+	const v = [],
+		from = [0];
 	for (let b = 0; b < 4; b++) {
-		const o = outline(b),
+		const o = OUTLINES[b],
 			n = o.length,
 			H = HEIGHTS[b];
 		const len = o.map((p, i) => Math.hypot(o[(i + 1) % n][0] - p[0], o[(i + 1) % n][1] - p[1]));
@@ -132,11 +135,14 @@ function blocksMesh() {
 				B = [q[0], 0, q[1], n1[0], 0, n1[1], b, s1, 0];
 			const C = [q[0], H, q[1], n1[0], 0, n1[1], b, s1, 1],
 				E = [p[0], H, p[1], n0[0], 0, n0[1], b, s0, 1];
-			v.push(...A, ...B, ...C, ...A, ...C, ...E);
-			v.push(mx, H, mz, 0, 1, 0, b, 0, 2, p[0], H, p[1], 0, 1, 0, b, 0, 2, q[0], H, q[1], 0, 1, 0, b, 0, 2);
+			const [M, P, Q] = [[mx, mz], p, q].map(([x, z]) => [x, H, z, 0, 1, 0, b, 0, 2]);
+			if (face[i][0] * (p[1] - q[1]) + face[i][1] * (q[0] - p[0]) > 0)
+				v.push(...A, ...B, ...C, ...A, ...C, ...E, ...M, ...P, ...Q);
+			else v.push(...A, ...C, ...B, ...A, ...E, ...C, ...M, ...Q, ...P);
 		}
+		from.push(v.length / 9);
 	}
-	return new Float32Array(v);
+	return { data: new Float32Array(v), from };
 }
 
 // A screen set into a wall: bottom left corner, direction along the wall, outward normal, size, picture.
@@ -248,7 +254,7 @@ float sunlit(vec3 p,int own){if(uSunCol.x<.004)return 0.;vec2 o=p.xz,d=uSun.xz;f
  return vis;}
 float ripple(vec2 p){float w=noise(p*.55+vec2(uT*.22,uT*.13));float c=1.-abs(noise(p*1.5+w*1.4+uT*.12)*2.-1.),e=1.-abs(noise(p*2.3-w*1.7-uT*.09+7.)*2.-1.);return pow(c,5.)*.7+pow(e,6.)*.6;}
 vec3 bounce(vec2 uv){ // uv in the first layer of the atlas, in texels
- vec3 s=vec3(0);for(int k=0;k<5;k++){vec3 c=texture(uLight,(uv+vec2(0,256*k))/vec2(768,1280)).rgb;c*=c*GAIN[k];s+=c*(k==0?vec3(uSky):uSunCol*uBounce[max(k-1,0)]);}return s;}
+ vec3 s=vec3(0);for(int k=0;k<5;k++){vec3 w=k==0?vec3(uSky):uSunCol*uBounce[max(k-1,0)];if(w.x<=0.)continue;vec3 c=textureLod(uLight,(uv+vec2(0,256*k))/vec2(768,1280),0.).rgb;c*=c*GAIN[k];s+=c*w;}return s;}
 vec3 sky(vec3 d){float t=pow(max(d.y,0.),.55);vec3 c=mix(uHor,uZen,t);float a=max(dot(normalize(vec3(d.x,0,d.z)),normalize(vec3(uSun.x,0,uSun.z))),0.);
  return c+uGlow*pow(a,4.)*exp(-max(d.y,0.)*5.);}
 const vec3 LAMP=vec3(1.,.47,.12);
@@ -315,8 +321,8 @@ const FS_WATER =
 void main(){if(uFlat>=1.){o=vec4(srgb(uZen),1);return;}vec3 d=vP-uEye;float L=length(d);d/=L;float far=1./(1.+L*L/2600.);
  vec2 p=vP.xz;float t=uT;vec2 e=vec2(.06,0);
  float fw=max(length(dFdx(p)),length(dFdy(p)));vec3 oc=vec3(1.15,.42,.12)*smoothstep(vec3(.75),vec3(.12),fw*vec3(.5,1.4,3.3));
- #define W(Q) (noise((Q)*.5+vec2(t*.22,t*.13))*oc.x+noise((Q)*1.4-vec2(t*.31,-t*.18))*oc.y+noise((Q)*3.3+vec2(-t*.4,t*.5))*oc.z)
- float w=W(p);vec2 g=vec2(W(p+e.xy)-w,W(p+e.yx)-w)/e.x;
+ #define W(Q) ((oc.x>0.?noise((Q)*.5+vec2(t*.22,t*.13))*oc.x:0.)+(oc.y>0.?noise((Q)*1.4-vec2(t*.31,-t*.18))*oc.y:0.)+(oc.z>0.?noise((Q)*3.3+vec2(-t*.4,t*.5))*oc.z:0.))
+ vec2 g=vec2(0);if(oc.x>0.){float w=W(p);g=vec2(W(p+e.xy)-w,W(p+e.yx)-w)/e.x;}
  vec3 n=normalize(vec3(-g.x*.030,1,-g.y*.030));
  vec2 uv=gl_FragCoord.xy/uRes;vec2 off=vec2(g.x*.012,g.y*.034)*clamp(16./L,.16,1.);
  vec4 r=texture(uRefl,clamp(uv+off*(1.-uFlat),.001,.999));
@@ -324,7 +330,7 @@ void main(){if(uFlat>=1.){o=vec4(srgb(uZen),1);return;}vec3 d=vP-uEye;float L=le
  float F=.05+.95*pow(1.-max(dot(-d,n),0.),4.2);
  vec2 fp=p+d.xz/max(-d.y,.12)*.5;vec2 gm=vec2(512.)+clamp((fp+48.)/96.,.004,.996)*256.;gm.y-=512.;
  float edge=smoothstep(40.,48.,max(abs(fp.x),abs(fp.y)));
- vec3 irr=mix(bounce(gm),vec3(.92,.92,.90)*uSky,edge);float s=sunlit(vec3(p.x,0,p.y),-1);
+ vec3 irr=vec3(.92,.92,.90)*uSky;if(edge<1.)irr=mix(bounce(gm),irr,edge);float s=sunlit(vec3(p.x,0,p.y),-1);
  float ca=0.;if(s>0.){ca=1.-abs(noise(p*1.7+g*.3+t*.12)*2.-1.);ca=pow(ca,4.)*far*.8;}irr+=uSunCol*max(uSun.y,0.)*s*(.8+.7*ca);
  vec3 body=vec3(.50,.53,.48)*irr*vec3(.60,.96,.93);
  vec3 day=mix(body,refl,F);
@@ -495,7 +501,8 @@ export async function createCity(canvas, base = "./") {
 		});
 		return { vao, n: data.length / (stride / 4) };
 	};
-	const blocks = buffer(blocksMesh(), [3, 3, 3]);
+	const { data, from } = blocksMesh(),
+		blocks = buffer(data, [3, 3, 3]);
 	const quad = buffer(new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), [2]);
 	const plane = buffer(new Float32Array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]), [2]);
 	// The point facet, nose first along +x, one unit long.
@@ -793,16 +800,50 @@ export async function createCity(canvas, base = "./") {
 			}
 			return !out.some((k) => k === pts.length);
 		};
+		// Nearest first, and each screen before its wall, so what they hide costs nothing.
+		const away = OUTLINES.map((o) => Math.min(...o.map(([x, z]) => Math.hypot(x - eye[0], z - eye[2])))),
+			order = [0, 1, 2, 3].sort((a, b) => away[a] - away[b]);
 		const faces = screens.filter((s) => s.n[0] * (eye[0] - s.o[0]) + s.n[2] * (eye[2] - s.o[2]) > 0);
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, light);
 		gl.activeTexture(gl.TEXTURE1);
+		const hang = (s, mirror) => {
+			const u = use("screen", mirror < 0 ? 1 : 0),
+				x = s.u.map((c) => c * s.w),
+				a = s.o;
+			if (
+				!inView(
+					[a, [a[0] + x[0], a[1], a[2] + x[2]], [a[0], a[1] + s.h, a[2]], [a[0] + x[0], a[1] + s.h, a[2] + x[2]]],
+					mirror,
+				)
+			)
+				return;
+			gl.uniform1f(u.uMirror, mirror);
+			gl.uniform1f(u.uSoft, mirror < 0 ? 26 : 1);
+			gl.bindTexture(gl.TEXTURE_2D, tex[s.tex] ?? dark);
+			gl.uniform3fv(u.uO, s.o);
+			gl.uniform3fv(u.uU, s.u);
+			gl.uniform3fv(u.uN, s.n);
+			gl.uniform2f(u.uS, s.w, s.h);
+			gl.uniform3fv(u.uWall, WALLS[s.own]);
+			gl.uniform1i(u.uOwn, s.own);
+			gl.bindVertexArray(quad.vao);
+			gl.enable(gl.POLYGON_OFFSET_FILL);
+			gl.drawArrays(gl.TRIANGLES, 0, 6);
+			gl.disable(gl.POLYGON_OFFSET_FILL);
+		};
 		const solids = (mirror) => {
 			const low = mirror < 0 ? 1 : 0;
-			let u = use("block", low);
-			gl.uniform1f(u.uMirror, mirror);
-			gl.bindVertexArray(blocks.vao);
-			gl.drawArrays(gl.TRIANGLES, 0, blocks.n);
+			let u;
+			// The reflection looks into the blocks from below, where they are open.
+			if (!low) gl.enable(gl.CULL_FACE);
+			for (const b of order) {
+				if (env.flat < 1) for (const s of faces) if (s.own === b) hang(s, mirror);
+				u = use("block", low);
+				gl.uniform1f(u.uMirror, mirror);
+				gl.bindVertexArray(blocks.vao);
+				gl.drawArrays(gl.TRIANGLES, from[b], from[b + 1] - from[b]);
+			}
 			if (far && env.flat < 1) {
 				for (const [x, z] of FAR) {
 					const M = VP.slice();
@@ -814,33 +855,7 @@ export async function createCity(canvas, base = "./") {
 				gl.uniformMatrix4fv(u.uVP, false, VP);
 				gl.uniform3fv(u.uEye, eye);
 			}
-			if (env.flat < 1) {
-				u = use("screen", low);
-				gl.uniform1f(u.uMirror, mirror);
-				gl.bindVertexArray(quad.vao);
-				gl.enable(gl.POLYGON_OFFSET_FILL);
-				gl.uniform1f(u.uSoft, low ? 26 : 1);
-				for (const s of faces) {
-					const x = s.u.map((c) => c * s.w),
-						a = s.o;
-					if (
-						!inView(
-							[a, [a[0] + x[0], a[1], a[2] + x[2]], [a[0], a[1] + s.h, a[2]], [a[0] + x[0], a[1] + s.h, a[2] + x[2]]],
-							mirror,
-						)
-					)
-						continue;
-					gl.bindTexture(gl.TEXTURE_2D, tex[s.tex] ?? dark);
-					gl.uniform3fv(u.uO, s.o);
-					gl.uniform3fv(u.uU, s.u);
-					gl.uniform3fv(u.uN, s.n);
-					gl.uniform2f(u.uS, s.w, s.h);
-					gl.uniform3fv(u.uWall, WALLS[s.own]);
-					gl.uniform1i(u.uOwn, s.own);
-					gl.drawArrays(gl.TRIANGLES, 0, 6);
-				}
-				gl.disable(gl.POLYGON_OFFSET_FILL);
-			}
+			gl.disable(gl.CULL_FACE);
 			if (jobs) {
 				u = use("job", low);
 				gl.uniform1f(u.uMirror, mirror);
