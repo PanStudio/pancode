@@ -86,9 +86,13 @@ const articles = collections.flatMap((collection) =>
 function readingOrder(items, group, key, featured) {
 	const groups = [...new Set(items.map((item) => item[group]))];
 	const catalog = groups.flatMap((name) => items.filter((item) => item[group] === name));
-	const order = new Set([...featured, ...catalog.map((item) => item[key])]);
-	return [...order].map((id) => items.find((item) => item[key] === id));
+	const byId = new Map(catalog.map((item) => [item[key], item]));
+	return [...new Set([...featured, ...byId.keys()])].map((id) => {
+		if (!byId.has(id)) throw new Error(`content/steps.json names an unpublished article: ${id}`);
+		return byId.get(id);
+	});
 }
+const tutorialSteps = new Map(steps.flatMap((step) => step.tutorials.map((slug) => [slug, step])));
 const guideOrder = readingOrder(
 	index,
 	"group",
@@ -99,15 +103,15 @@ const tutorialOrder = readingOrder(
 	articles.filter((item) => item.collection.id === "tutorials" && !item.draft),
 	"category",
 	"slug",
-	steps.flatMap((step) => step.tutorials),
+	tutorialSteps.keys(),
 );
 const related = new Map();
-for (const item of [...tutorialOrder, ...articles.filter((item) => item.collection.id === "research")]) {
-	const step = item.collection.id === "tutorials" && steps.find((step) => step.tutorials.includes(item.slug));
-	if (step) item.guides = [...new Set([...step.guides, ...item.guides])];
-	for (const path of item.guides ?? []) {
+for (const item of [...tutorialOrder, ...articles.filter((item) => !tutorialOrder.includes(item))]) {
+	const step = item.collection.id === "tutorials" && tutorialSteps.get(item.slug);
+	const guides = new Set([...(step?.guides ?? []), ...(item.guides ?? [])]);
+	for (const path of guides) {
 		if (!index.some((doc) => doc.path === path)) throw new Error(`Article ${item.slug} names an unknown guide: ${path}`);
-		related.set(path, [...(related.get(path) ?? []), item]);
+		if (!item.draft) related.set(path, [...(related.get(path) ?? []), item]);
 	}
 }
 for (const [id, item] of Object.entries(captures)) {
@@ -1177,7 +1181,7 @@ for (const item of articles) {
 	const folder = item.folder;
 	const markdown = await read(`${folder}/${item.source}`);
 	const content = renderMarkdown(markdown, `site/${folder}/${item.source}`, true);
-	const guides = guideOrder.filter((guide) => item.guides?.includes(guide.path));
+	const guides = guideOrder.filter((guide) => related.get(guide.path)?.includes(item));
 	const guideLinks = guides.map((guide) => `<li><a href="${docUrl(guide.path)}">${escapeHtml(guide.title)}</a></li>`);
 	const references = guideLinks.length
 		? `<h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul>${guideLinks.join("")}</ul></nav>`
@@ -1200,7 +1204,7 @@ for (const item of articles) {
 			? `<img class="cover" src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" loading="lazy">`
 			: "";
 	const position = tutorialOrder.indexOf(item);
-	const step = position >= 0 && steps.find((step) => step.tutorials.includes(item.slug));
+	const step = position >= 0 && tutorialSteps.get(item.slug);
 	const prev = tutorialOrder[position - 1];
 	const next = tutorialOrder[position + 1];
 	const pathStrip =
