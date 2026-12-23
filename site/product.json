@@ -23,22 +23,22 @@
 		"/learn.html": {
 			"title": "PanCode tutorials: from first coding tasks to the whole system",
 			"description": "Follow tutorials from a first checked fix to multi-agent fleets on remote hosts and spreadsheet-to-report analysis in Knowledge work.",
-			"preview": "cast-first-launch"
+			"preview": "docs"
 		},
 		"/research.html": {
 			"title": "PanCode Open Research: architecture and planned studies",
 			"description": "Explore PanCode's five harness subsystems, build new ideas on the source skeleton, and follow the four studies planned on it.",
-			"preview": "tui-context"
+			"preview": "research"
 		},
 		"/docs.html": {
 			"title": "PanCode Docs: install and open your first project",
 			"description": "Install PanCode, connect a model and start in your repository. Search the guides for the command, permission or setting you need next.",
-			"preview": "tui-configure-saved"
+			"preview": "docs"
 		},
 		"/hub.html": {
 			"title": "PanHub: add skills, plugins and extensions to PanCode",
 			"description": "Browse skills, plugins and extensions by domain, check their origin and contents, preview what they install, and copy the exact command.",
-			"preview": "tui-hub-installed"
+			"preview": "hub"
 		},
 		"/privacy.html": {
 			"title": "PanCode privacy: cookies, coding sessions and analytics",

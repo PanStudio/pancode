@@ -7,6 +7,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { cardFile, headlines } from "./cards/catalog.mjs";
 import { checkPolicy } from "./policy.mjs";
 import { fontFiles, siteType } from "./tokens.mjs";
 import * as markedModule from "./vendor/marked.min.js";
@@ -148,8 +149,21 @@ for (const item of articles)
 	if (item.cover && !social.images[item.cover])
 		throw new Error(`Article ${item.slug} has no social preview; run python3 site/image-variants.py --social.`);
 if (!social.images[social.default]) throw new Error("The default social preview is missing.");
-// product.json "pages" maps a top-level URL to its title, description and optional share card (a capture id
-// with a preview in social-images.json); an entry overrides what the build would otherwise write. A listed
+// Link unfurlers read static HTML without a visitor's theme setting. Publish both exports and name
+// the site's default in the metadata. Keep article captures separate from the illustrated cards.
+const pageCards = Object.fromEntries(
+	Object.entries(headlines).map(([name, title]) => [
+		name,
+		{
+			path: `assets/${cardFile(name, brand.defaultTheme)}`,
+			width: 1200,
+			height: 630,
+			alt: `PanCode: ${title.replaceAll("\n", " ")}`,
+		},
+	]),
+);
+// product.json "pages" maps a top-level URL to its title, description and optional share card (a scene
+// or a capture in social-images.json); an entry overrides what the build would otherwise write. A listed
 // page that no other part of this build writes is built from the template of the same name, so a new page is
 // a template plus an entry here.
 const pageMeta = product.pages ?? {};
@@ -159,7 +173,7 @@ for (const [path, meta] of Object.entries(pageMeta)) {
 		if (!["title", "description", "preview"].includes(key))
 			throw new Error(`product.json pages ${path}: unknown key ${key}.`);
 	if (!meta.title || !meta.description) throw new Error(`product.json pages ${path}: needs a title and a description.`);
-	if (meta.preview && !social.images[meta.preview])
+	if (meta.preview && !pageCards[meta.preview] && !social.images[meta.preview])
 		throw new Error(`product.json pages ${path}: preview ${meta.preview} has no social image.`);
 }
 // Sitemap lastmod and article dateModified come from the last commit that
@@ -486,15 +500,16 @@ function head(
 	title,
 	description,
 	type = "WebPage",
-	{ lastmod = null, published = null, preview = social.default, cast = false } = {},
+	{ lastmod = null, published = null, preview, cast = false } = {},
 ) {
 	const url = `${product.origin}${path}`;
 	const article = articles.find((item) => item.url === path);
-	const image = social.images[preview];
+	// A cover from a previous release must not stand in for the current product.
+	if (!preview || (captures[preview] && captures[preview].version !== product.version))
+		preview = article ? (article.collection.id === "research" ? "research" : "docs") : "landing";
+	const image = pageCards[preview] ?? social.images[preview];
 	const imageUrl = `${product.origin}/${image.path}`;
-	// The shared preview card is named for the product; article covers keep their own description.
-	// Every share image is a real capture, so its alt is that capture's short caption.
-	const imageAlt = captures[preview].caption;
+	const imageAlt = image.alt ?? captures[preview].caption;
 	const graph = {
 		"@context": "https://schema.org",
 		"@graph": [
@@ -910,10 +925,7 @@ for (const path of [
 	await cp(join(root, path), join(out, path));
 for (const name of [
 	"temperature-calibration.zip",
-	"social-card.png",
-	"social-card-light.png",
-	"social-square.png",
-	"social-square-light.png",
+	...[...Object.keys(pageCards), "square"].flatMap((id) => [cardFile(id, "dark"), cardFile(id, "light")]),
 ])
 	await cp(join(root, "assets", name), join(out, "assets", name));
 await mkdir(join(out, "assets/social"), { recursive: true });
@@ -1054,6 +1066,7 @@ for (const item of index) {
 	let html = template;
 	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(docUrl(item.path), html, pageTitle(item.title), docDescription(item, markdown), "TechArticle", {
+		preview: "docs",
 		sources: [`content/docs/${item.path}`, item.summary ? `content/doc-summaries/${item.summary}` : `../${item.source}`],
 	});
 }
@@ -1204,7 +1217,7 @@ for (const item of articles) {
 	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(item.url, html, pageTitle(item.title), item.description, "Article", {
 		sources: articleSources(item, markdown),
-		...(item.cover ? { preview: item.cover } : {}),
+		preview: item.cover,
 	});
 }
 
