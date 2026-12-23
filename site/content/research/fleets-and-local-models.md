@@ -1,44 +1,17 @@
-## The question
+## Start with a single local coder
 
-When do compete and council beat one agent on acceptance, time and cost? Which tasks can a workstation model finish? Does mixing strong planners and small workers help, and do diffusion models hold up on long work?
-
-## What is known so far
-
-In PanCode 0.9.13, compete runs two to four candidates in scratch worktrees with a read-only judge, and a review gate adds a read-only reviewer with bounded revision. Read-only councils have two to five named members with their own model, connection, and thinking level; `/poll` is a one-round vote for two to five participants.
-
-Sealed records give route, usage, cost, and assessment, not a counterfactual. Parallel architect runs write plans under `.pancode/artifacts/` with writer-set checks ([writer-set.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/writer-set.ts), [worker-tools.ts](https://github.com/PanStudio/pancode/blob/main/src/engine/worker-tools.ts)).
-
-Smart worker routing orders multi-target routes after measured history by live occupancy, credential-matched quota state, and known cost headroom under deterministic cross-process reservations ([route-smart-order.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/route-smart-order.ts), [reservation-store.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/reservation-store.ts), [capacity-lease.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/capacity-lease.ts)). Fleet preflight checks non-swapping local `modelResident` state without loading models ([fleet-preflight.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/fleet-preflight.ts)).
-
-Sessions in one trusted workspace share non-isolated worker ledger findings while isolating control and blinded compete slots ([audience.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/audience.ts), [workspace.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/workspace.ts)). Cross-host mail and task watching use an SSH relay with user-settings host pinning, mutual HMAC-SHA256 proofs, and metadata-only active tool sidecars ([relay.ts](https://github.com/PanStudio/pancode/blob/main/src/lib/mailbox/relay.ts), [mail-relay.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/mail-relay.ts)).
-
-On fleet hosts, launch-authenticated direct children allow one-hop task control and urgent creator-to-child command interrupts ([agents.ts](https://github.com/PanStudio/pancode/blob/main/src/tools/agents.ts), [mail-host.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/mail-host.ts)). Remote same-workspace peers allow `message`, `reply`, and `withdraw` of their own unread messages or replies only, refusing non-child task control and peer interrupts, while relays block operator rail mail ([mail-host-ops.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/mail-host-ops.ts), [relay.ts](https://github.com/PanStudio/pancode/blob/main/src/lib/mailbox/relay.ts)).
-
-Single-host SSH recovery v1 protects detached remote runs with HKDF-SHA256 and AES-256-GCM encrypted spools, a monotonic 8-hour expiry, Ed25519 post-seal deletion receipts, and derived `safeToStop` state ([delivery-recovery.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/delivery-recovery.ts), [detach-spool.ts](https://github.com/PanStudio/pancode/blob/main/src/worker/detach-spool.ts)). LM Studio, Ollama, and llama.cpp report serving windows where available; Mercury diffusion is less tested on long work, and cloud routes still send input to providers.
-
-## Use PanCode on it today
-
-First launch offers known local servers, such as LM Studio on port 1234 or Ollama on port 11434. For a different address, choose a model server in `pancode configure`. Use a tool-calling model.
+Use `pancode configure` to [connect a local model](/tutorials/run-on-a-local-model.html) that can call tools. If you name the connection `local`, you can send the coder a task without changing the route for future runs:
 
 ```sh
-pancode run --agent <agent-id> --route <agent-id>=<connection-id> --output-format stream-json "<task>"
-pancode telemetry cost --run <run-id> --json
-pancode fleet status --json
-pancode doctor
+pancode run --agent coder --route coder=local "Fix the failing parser test"
 ```
 
-`--route`, `--routes` and `--model` override one run. Name rosters in settings, then try `/council --synthesis judge <task>` or `/poll --models workstation,lab --options yes|no --rationale 4 Is this patch safe to merge?`.
+Keep the patch and run a regression test the coder hasn't seen. Use `pancode evidence inspect <run-id>` to find out which checks the coder ran.
 
-## Directions to work on
+## Give the same bug to competing workers
 
-Compare checked tasks across one agent, compete, and council. Map failures in tool use, context, and multi-file edits. Experiment with worker routing via `routes` and `routeSets` and concurrency caps via `fleet.concurrency`, or compare similarly priced diffusion and autoregressive models.
+Start from the original commit. With `mode: "compete"` in a [dispatch](/docs/guide/fleet-dispatch.html), PanCode 0.9.14 gives each candidate its own worktree. PanCode runs any checks you declare in each worktree before a read-only judge ranks the candidates.
 
-## Build on it
+Run your independent test on the selected patch. Compare the time and work across all candidates with the single run. An unpriced local route still uses your machine, and a winning patch can still fail the test.
 
-Use PanCode's dispatch and fleet layers as a skeleton for multi-agent scheduling or local-model orchestration research, and share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
-
-::: next
-- [Connect a local model](/tutorials/run-on-a-local-model.html)
-- [Fleet guide](/docs/guide/fleet-dispatch.html)
-- [Diffusion models](/tutorials/diffusion-models.html)
-:::
+[Suggest a bug](https://github.com/PanStudio/pancode/issues) with several plausible fixes or [contribute a test](../../../CONTRIBUTING.md) that distinguishes them.
