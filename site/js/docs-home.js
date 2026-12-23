@@ -287,7 +287,8 @@ async function live() {
 		dirty = true,
 		running = false,
 		before = 0;
-	const heat = PIECES.map(() => 0);
+	const heat = PIECES.map(() => 0),
+		boxes = [];
 	addEventListener(
 		"pointermove",
 		(e) => {
@@ -383,8 +384,8 @@ async function live() {
 		if (small) {
 			const bottom = Math.max(head + band, slot + sigma * 95 - scrollY),
 				away = Math.min(0, all.getBoundingClientRect().top - head - band);
-			root.style.setProperty("--t", `${Math.max(head - 14, slot - scrollY - 14)}px`);
-			root.style.setProperty("--b", `${bottom}px`);
+			canvas.style.setProperty("--t", `${Math.max(head - 14, slot - scrollY - 14)}px`);
+			canvas.style.setProperty("--b", `${bottom}px`);
 			canvas.style.transform = away ? `translateY(${Math.max(away, -H)}px)` : "";
 		}
 		out.forEach((poly, i) => {
@@ -396,12 +397,10 @@ async function live() {
 				w = Math.max(...xs) - x0,
 				h = Math.max(...ys) - y0,
 				seen = drop >= 1 && y0 > head - h * 0.4 && y0 < H && p < n - 0.4 && w > 24;
-			a.style.visibility = seen ? "visible" : "hidden";
-			if (!seen) return;
-			a.style.width = `${w.toFixed(1)}px`;
-			a.style.height = `${h.toFixed(1)}px`;
-			a.style.transform = `translate(${x0.toFixed(1)}px,${y0.toFixed(1)}px)`;
-			a.style.clipPath = `polygon(${poly.map((v) => `${(v[0] - x0).toFixed(1)}px ${(v[1] - y0).toFixed(1)}px`).join()})`;
+			const box = seen
+				? `visibility:visible;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;transform:translate(${x0.toFixed(1)}px,${y0.toFixed(1)}px);clip-path:polygon(${poly.map((v) => `${(v[0] - x0).toFixed(1)}px ${(v[1] - y0).toFixed(1)}px`).join()})`
+				: "";
+			if (box !== boxes[i]) a.style.cssText = boxes[i] = box;
 		});
 	}
 	function frame(now) {

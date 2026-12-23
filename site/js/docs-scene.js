@@ -177,6 +177,15 @@ const SH = {
 		if(face) a+=c*flat1; o=vec4(a*(1.-ink),1.); }`,
 	],
 };
+// A thread as two triangles: which end of it, and which side.
+const STRIP = [
+	[0, -1],
+	[0, 1],
+	[1, 1],
+	[0, -1],
+	[1, 1],
+	[1, -1],
+];
 const mat = (a, b) => {
 	const o = new Float32Array(16);
 	for (let c = 0; c < 4; c++)
@@ -433,20 +442,12 @@ export async function createScene(canvas, labels) {
 				gl.uniform2f(u.at, mv[0] - LIGHT[0] * t, mv[2] - LIGHT[2] * t);
 				go(s.pool);
 			}
-			const lines = set.flatMap(({ s, o, on }) =>
-				s.hang.flatMap((h) => {
-					const a = on(h),
-						b = [a[0], 26, a[2]];
-					return [
-						[0, -1],
-						[0, 1],
-						[1, 1],
-						[0, -1],
-						[1, 1],
-						[1, -1],
-					].flatMap((e) => [...a, ...b, ...e, o.home ?? 0, text.thread]);
-				}),
-			);
+			const lines = [];
+			for (const { s, o, on } of set)
+				for (const h of s.hang) {
+					const [X, Y, Z] = on(h);
+					for (const [end, side] of STRIP) lines.push(X, Y, Z, X, 26, Z, end, side, o.home ?? 0, text.thread);
+				}
 			gl.bindVertexArray(threads.v);
 			gl.bindBuffer(gl.ARRAY_BUFFER, threads.b);
 			gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lines), gl.DYNAMIC_DRAW);
