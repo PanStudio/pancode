@@ -7,10 +7,11 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { cardFile, headlines } from "./cards/catalog.mjs";
 
 const site = dirname(fileURLToPath(import.meta.url));
 const root = resolve(site, "..");
-const { values } = parseArgs({ options: { chrome: { type: "string" } } });
+const { values } = parseArgs({ options: { chrome: { type: "string" }, out: { type: "string" } } });
 const chrome = resolve(values.chrome ?? process.env.PANCODE_CHROME ?? "/usr/bin/google-chrome");
 if (!existsSync(chrome)) throw new Error(`Chrome was not found at ${chrome}; pass --chrome <path>.`);
 const requireFromGui = createRequire(join(root, "apps/pancode-gui/package.json"));
@@ -19,7 +20,7 @@ const manifest = JSON.parse(readFileSync(join(root, "assets/media-manifest.json"
 const browser = await chromium.launch({
 	executablePath: chrome,
 	headless: true,
-	args: ["--font-render-hinting=none"],
+	args: ["--font-render-hinting=none", "--disable-gpu"],
 });
 try {
 	for (const card of manifest.socialExports) {
@@ -33,25 +34,30 @@ try {
 		try {
 			const page = await context.newPage();
 			await page.goto(pathToFileURL(join(root, card.template)).href, { waitUntil: "load" });
-			await page.evaluate(async () => {
-				await document.fonts.ready;
-				await new Promise((resolveFrame) => requestAnimationFrame(() => requestAnimationFrame(resolveFrame)));
-			});
-			const clipped = await page.evaluate(() =>
-				[...document.querySelectorAll("body > main, body > aside, footer")].some((element) => {
-					const bounds = element.getBoundingClientRect();
-					return bounds.bottom > innerHeight + 1 || bounds.right > innerWidth + 1;
-				}),
-			);
-			if (clipped) throw new Error(`Social card ${card.id} clips content outside its export dimensions.`);
-			await page.screenshot({
-				path: join(root, card.output),
-				animations: "disabled",
-				caret: "hide",
-				fullPage: false,
-				scale: "css",
-			});
-			console.log(`rendered ${card.id} at ${viewport.width}x${viewport.height}`);
+			const theme = await page.locator("html").getAttribute("data-theme");
+			const square = viewport.width === viewport.height;
+			for (const name of square ? ["square"] : Object.keys(headlines)) {
+				const file = cardFile(name, theme);
+				const title = square ? headlines.landing.replaceAll("\n", " ") : headlines[name];
+				await page.evaluate(
+					async ({ name, title, theme }) => {
+						document.body.className = name;
+						document.querySelector("h1").textContent = title;
+						document.querySelector(".scene").src = `${name}-${theme}.webp`;
+						await Promise.all([...document.images].map((image) => image.decode()));
+						await document.fonts.load('800 98px "Big Shoulders"');
+						await document.fonts.ready;
+						for (const element of document.querySelectorAll("img, h1")) {
+							const bounds = element.getBoundingClientRect();
+							if (bounds.x < 0 || bounds.y < 0 || bounds.bottom > innerHeight || bounds.right > innerWidth)
+								throw new Error(`${name} clips ${element.tagName} outside its export dimensions.`);
+						}
+					},
+					{ name, title, theme },
+				);
+				await page.screenshot({ path: join(values.out ?? join(site, "assets"), file), scale: "css" });
+				console.log(`rendered ${file} at ${viewport.width}x${viewport.height}`);
+			}
 		} finally {
 			await context.close();
 		}
@@ -59,9 +65,11 @@ try {
 } finally {
 	await browser.close();
 }
-const recorded = spawnSync("python3", [join(root, "scripts/maint/media-assets.py"), "--record-hashes"], {
-	cwd: root,
-	stdio: "inherit",
-});
-if (recorded.error) throw recorded.error;
-if (recorded.status !== 0) process.exit(recorded.status ?? 1);
+if (!values.out) {
+	const recorded = spawnSync("python3", [join(root, "scripts/maint/media-assets.py"), "--record-hashes"], {
+		cwd: root,
+		stdio: "inherit",
+	});
+	if (recorded.error) throw recorded.error;
+	if (recorded.status !== 0) process.exit(recorded.status ?? 1);
+}
