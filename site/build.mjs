@@ -700,9 +700,15 @@ function directives(markdown, render) {
 	flush();
 	return html;
 }
+// A walkthrough can ship before its recording is refreshed. Never illustrate a command with an older release.
+function currentCaptures(args) {
+	return args.split(/\s+/).filter((id) => {
+		if (!captures[id]) throw new Error(`Unknown capture: ${id}`);
+		return captures[id].version === product.version;
+	});
+}
 function captureFigure(id, { frame = false } = {}) {
 	const item = captures[id];
-	if (!item) throw new Error(`Unknown capture: ${id}`);
 	const image = `<a class="capture-frame" href="/${item.original}"><img src="/${item.image}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" loading="lazy" decoding="async"></a>`;
 	const source = `<span class="tag">${escapeHtml(item.interface)} · v${escapeHtml(item.version)}</span>`;
 	if (frame)
@@ -751,7 +757,8 @@ function directive(name, args, inner, render) {
 		case "note":
 			return `<aside class="guide-note"><p class="eyebrow">${escapeHtml(args || "Note")}</p>${render(inner)}</aside>`;
 		case "capture": {
-			const ids = args.split(/\s+/).filter(Boolean);
+			const ids = currentCaptures(args);
+			if (!ids.length) return "";
 			if (ids.length === 1) return captureFigure(ids[0]);
 			const caption = inner.trim()
 				? `<figcaption class="caption">${render(inner).replace(/<\/?p>/g, "")}</figcaption>`
@@ -1193,7 +1200,12 @@ for (const item of articles) {
 			"Works in",
 			(item.interfaces ?? (item.collection.id === "research" ? ["Terminal"] : ["Terminal", "Web"])).join(", "),
 		],
-		["Basis", item.basis ?? "Documented workflow"],
+		[
+			"Basis",
+			item.basis === "Recorded session" && !content.includes("guide-capture")
+				? "Documented workflow"
+				: (item.basis ?? "Documented workflow"),
+		],
 	]
 		.map(([label, value]) => `<div><dt class="eyebrow">${label}</dt><dd>${escapeHtml(value)}</dd></div>`)
 		.join("")
@@ -1240,7 +1252,7 @@ for (const item of articles) {
 	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(item.url, html, pageTitle(item.title), item.description, "Article", {
 		sources: articleSources(item, markdown),
-		...(item.cover ? { preview: item.cover } : {}),
+		...(item.cover && captures[item.cover].version === product.version ? { preview: item.cover } : {}),
 	});
 }
 
@@ -1596,26 +1608,24 @@ function plainDirectives(markdown) {
 		const labelled = (label) => `**${args || label}**${body ? `\n\n${body}` : ""}`;
 		const block = {
 			needs: () => `## ${args || "Before you start"}\n\n${body}`,
-			prompt: () => `**${args || "Ask PanCode"}**\n\n${body.replace(/^/gm, "> ")}`,
+			steps: () => (args ? `## ${args}\n\n${body}` : body),
+			prompt: () => `**${args || "Ask Panos"}**\n\n${body.replace(/^/gm, "> ")}`,
 			result: () => labelled("What you should see"),
 			limits: () => labelled("Boundaries"),
 			note: () => labelled("Note"),
 			next: () => labelled("Next steps"),
 			capture: () =>
 				[
-					...args
-						.split(/\s+/)
-						.filter(Boolean)
-						.map((id) =>
-							[
-								`![${captures[id].alt}](/${captures[id].image})\n\n*${captures[id].caption}*`,
-								...(captures[id].cast
-									? [
-											`[Recording (asciicast)](/${captures[id].cast}), ${castLength(captures[id].duration)}. Transcript:\n\n\`\`\`text\n${captures[id].transcriptText}\n\`\`\``,
-										]
-									: []),
-							].join("\n\n"),
-						),
+					...currentCaptures(args).map((id) =>
+						[
+							`![${captures[id].alt}](/${captures[id].image})\n\n*${captures[id].caption}*`,
+							...(captures[id].cast
+								? [
+										`[Recording (asciicast)](/${captures[id].cast}), ${castLength(captures[id].duration)}. Transcript:\n\n\`\`\`text\n${captures[id].transcriptText}\n\`\`\``,
+									]
+								: []),
+						].join("\n\n"),
+					),
 					...(body ? [body] : []),
 				].join("\n\n"),
 			diagram: () => {
