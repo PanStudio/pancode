@@ -4,9 +4,7 @@
 
 ### What's new
 
-- **PanCode moved to `@panmorphic/pancode`.** This is the first release under the new npm name, and `@panstudio/pancode` gets no more versions. Your settings, sessions and sign-ins stay where they are, but this one upgrade you have to do by hand:
-  - **Installed with npm:** `npm uninstall -g @panstudio/pancode`, then `npm install -g @panmorphic/pancode`. With pnpm or Bun, remove the old name and add the new one the same way.
-  - **Installed with the installer:** run it once more, `curl -fsSL https://pancode.dev/install.sh | sh`, or `irm https://pancode.dev/install.ps1 | iex` in PowerShell on Windows. `pancode upgrade` and the automatic update of 0.9.14 stop at the new package name. From 0.9.15 on they work again.
+- **PanCode moved to `@panmorphic/pancode`.** This is the first release under the new npm name. **If you installed PanCode with npm, move by hand once:** `npm uninstall -g @panstudio/pancode`, then `npm install -g @panmorphic/pancode`. With pnpm or Bun, remove the old name and add the new one the same way. `@panstudio/pancode` stays at 0.9.14, so `pancode upgrade` finds nothing new there. If you used the installer from pancode.dev, there is nothing to do: `pancode upgrade` and the automatic update bring you here. Your settings, sessions and sign-ins stay where they are either way.
 - **Panmorphic is the new home.** PanCode, its GitHub repository and PanHub's own packages now belong to `panmorphic`: https://github.com/panmorphic/pancode. Old GitHub links redirect.
 - **PanClip joins PanHub.** `pancode hub install plugin:panclip` gives you and Panos one clipboard: save, tag and find snippets across sessions.
 - **New releases in PanHub.** PanTLDR 0.5.0 writes short briefs whose claims link back to their evidence. Zulip is at 0.9.0, KeepIndex at 1.4.1, PanCite at 0.5.1 and PanWrite at 1.4.2.
