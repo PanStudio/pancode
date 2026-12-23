@@ -21,7 +21,7 @@ from an independently executed demonstration. State the version scope when
 commands or formats may change. Do not invent screenshots, benchmarks, costs,
 adoption numbers, or testimonials.
 
-Use existing Overview, Docs, Tutorials, and Research navigation. The install
+Use existing Overview, Docs, Research, and PanHub navigation. The install
 section and first-session tutorial are useful next actions. More articles are
 justified by more answered user questions, not keyword permutations.
 

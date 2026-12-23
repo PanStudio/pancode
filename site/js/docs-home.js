@@ -14,14 +14,6 @@ const $ = (s) => document.querySelector(s),
 	root = document.documentElement,
 	calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-// The menu names the side the reader came for.
-const side = () => {
-	const here = location.hash === "#tutorials" ? "/docs.html#tutorials" : "/docs.html";
-	for (const a of $$('.mast nav a[href^="/docs.html"]')) a.ariaCurrent = a.getAttribute("href") === here ? "page" : null;
-};
-addEventListener("hashchange", side);
-side();
-
 // What the reader has done, kept on their machine.
 const KEY = "pancode-learn",
 	steps = $$(".step");
