@@ -463,7 +463,10 @@ export class PantermSession {
 		);
 		await sleep(800);
 
-		const env = { ...process.env };
+		// PanTerm names the native sidebar and breadcrumb from its own cwd,
+		// before the shell switches to the project's sandbox path.
+		const home = join(this.dir, "home/researcher");
+		const env = { ...process.env, HOME: home };
 		delete env.WAYLAND_DISPLAY;
 		delete env.PANTERM_CONTROL;
 		delete env.PANTERM_TAB;
@@ -488,6 +491,7 @@ export class PantermSession {
 		this.controlProxy = await startControlProxy(readControlSock, this.proxySockPath, this.tabLauncher);
 
 		this.pt = spawn(this.pantermBin, ["--config-dir", this.cfgDir], {
+			cwd: this.scenario.repo ? join(home, "projects", this.scenario.repo) : home,
 			env,
 			stdio: ["ignore", "ignore", "pipe"],
 		});

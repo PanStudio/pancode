@@ -98,14 +98,15 @@ function rewriteRealToAlias(text, realToAlias) {
 
 export async function startLocalAiProxy({
 	scratch,
+	catalogOnly = false,
 	smokeScript = process.env.PANCODE_CAPTURE_SMOKE_HOME,
 	modelMapPath = process.env.PANCODE_CAPTURE_MODEL_MAP,
 } = {}) {
-	const aliasToReal = readModelMap(modelMapPath);
+	const aliasToReal = catalogOnly ? new Map() : readModelMap(modelMapPath);
 	const smokeDir = resolve(scratch, "_smoke-home");
-	const upstream = readScratchGatewayConfig(smokeDir, smokeScript);
-	const upstreamUrl = new URL(upstream.url);
-	const client = upstreamUrl.protocol === "https:" ? https : http;
+	const upstream = catalogOnly ? null : readScratchGatewayConfig(smokeDir, smokeScript);
+	const upstreamUrl = upstream && new URL(upstream.url);
+	const client = upstreamUrl?.protocol === "https:" ? https : http;
 
 	const realToAlias = [...aliasToReal.entries()].map(([alias, real]) => [real, alias]);
 
@@ -146,6 +147,11 @@ export async function startLocalAiProxy({
 			const body = JSON.stringify({ status: "ok" });
 			res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
 			res.end(body);
+			return;
+		}
+
+		if (!upstream) {
+			res.writeHead(404).end();
 			return;
 		}
 
@@ -306,14 +312,16 @@ export async function startLocalAiProxy({
 			server.listen(port, "127.0.0.1");
 		});
 	try {
-		await listenOn(4000);
+		await listenOn(catalogOnly ? 0 : 4000);
 	} catch {
 		await listenOn(0);
 	}
 	const address = server.address();
 	const port = typeof address === "object" && address ? address.port : 0;
 	const url = `http://127.0.0.1:${port}`;
-	const secrets = [upstream.key, upstreamUrl.hostname, upstream.url, ...aliasToReal.values()].filter(Boolean);
+	const secrets = upstream
+		? [upstream.key, upstreamUrl.hostname, upstream.url, ...aliasToReal.values()].filter(Boolean)
+		: [];
 
 	return {
 		port,

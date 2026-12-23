@@ -5,8 +5,8 @@
 // recording, a plain-text transcript, and stills rendered from the recording by
 // the same player the site embeds. One command reruns any of them:
 //
-//   node site/capture/run.mjs --scratch <dir> [--only id,id] [--pancode <path>] [--components <dir>] [--build-note <text>] [--rerender] [--publish --shots id,id]
-//   node site/capture/run.mjs --scratch <dir> --release <version> [--package <tarball>] [--components <dir>] [--publish]
+//   node site/capture/run.mjs --scratch <dir> [--only id,id] [--pancode <path>] [--build-note <text>] [--rerender] [--publish --shots id,id]
+//   node site/capture/run.mjs --scratch <dir> --release <version> [--package <tarball>] [--publish]
 //
 // --release re-records every scenario from a release: it installs
 // @panstudio/pancode@<version> (or --package, a packed candidate of that version)
@@ -19,13 +19,9 @@
 // prefix from `npm install -g --prefix <dir> @panstudio/pancode@latest` (or a packed
 // candidate), which doctor reports as an npm global install. --build-note says
 // where a build that is not a release came from.
-// A scenario with `profile: "configured"` has one connection, spec.copilot (a
-// scenario's own `copilot` overrides its model and source for a model mix): the
-// copilot-sdk runtime on GitHub Copilot. A scenario with `login` starts with no
-// connection and finds that login itself. Both copy the operator's Copilot login
-// (copilot-login.mjs) into the scratch home and need --components, the PanCode
-// components directory a scratch `pancode programs install copilot-sdk` filled; it
-// is bound read-only, so the SDK is installed once and never into a real home.
+// A configured scenario uses the loopback proxy and the local models in
+// scenarios.json. Supply --smoke-home-script and --model-map for the gateway.
+// No provider login is copied into the recording.
 // privateNet isolates the sandbox to its own loopback. peers lists host agent
 // CLIs bound read-only into ~/.local/bin for interop screens.
 // A stillsOnly scenario publishes only its stills.
@@ -240,9 +236,12 @@ function resolveInstalledFromPath() {
 
 function resolvePancodeCommit(build) {
 	const hostNode = build.nodeBin ? join(build.root, "bin/node") : process.execPath;
+	const home = join(scratch, "_version");
+	mkdirSync(home, { recursive: true });
 	const probe = spawnSync(hostNode, [join(build.root, build.packageDir, "dist/cli/index.js"), "version", "--json"], {
 		encoding: "utf8",
-		env: { ...process.env, PANCODE_AUTO_UPDATE: "0" },
+		cwd: home,
+		env: { HOME: home, TMPDIR: home, PATH: process.env.PATH, PANCODE_AUTO_UPDATE: "0", PANCODE_INTEROP_HOME: "none" },
 	});
 	if (probe.status === 0) {
 		try {
@@ -299,6 +298,7 @@ const needsLocalAi = (scenario) =>
 const localProxy = scenarios.some(needsLocalAi)
 	? await startLocalAiProxy({
 			scratch,
+			catalogOnly: !scenarios.some((scenario) => scenario.live),
 			smokeScript: values["smoke-home-script"] ?? process.env.PANCODE_CAPTURE_SMOKE_HOME,
 			modelMapPath: values["model-map"] ?? process.env.PANCODE_CAPTURE_MODEL_MAP,
 		})
@@ -978,6 +978,10 @@ async function browse(session, scenario, outDir, timing) {
 			colorScheme: "dark",
 			reducedMotion: "reduce",
 		});
+		const origin = new URL(link).origin;
+		await context.route("**/*", (route) =>
+			new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+		);
 		const page = await context.newPage();
 		await page.goto(link);
 		const text = () => page.locator("body").innerText();
