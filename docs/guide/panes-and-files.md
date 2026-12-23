@@ -9,7 +9,7 @@ This page covers the PanCode window, Panos at home, agent tabs and panes, the wi
 Bare `pancode` boots straight into the terminal it was started in. It starts no
 other program and installs nothing beyond PanCode itself. On Linux x64 (glibc
 2.28 or newer), WSL, macOS and native Windows x64, the installer places the
-PanCode window (`0.5.32-21`, built on Rio `v0.5.32`) beside PanCode, and the app
+PanCode window (`0.5.32-22`, built on Rio `v0.5.32`) beside PanCode, and the app
 launcher, Start Menu or `~/Applications/PanCode.app` opens PanCode in the exact
 window version this build ships. In
 the PanCode window, unless your settings set `interface.mode` or
@@ -73,7 +73,7 @@ and overlays keep the full terminal width.
 
 ### Native sidebar and window chrome
 
-The PanCode window (`0.5.32-21`) renders its workspace navigation, top chrome,
+The PanCode window (`0.5.32-22`) renders its workspace navigation, top chrome,
 and context menus directly in the window layer (`apps/panterm/patches/0008-model.patch`,
 `apps/panterm/patches/0009-strip.patch`):
 
