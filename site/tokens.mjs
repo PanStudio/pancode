@@ -7,6 +7,10 @@ const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 export async function designSystem() {
 	return JSON.parse(await readFile(file("design-system.json"), "utf8"));
 }
+/** The site's own faces and scale, type.json; `type` in design-system.json is what PanCode's own window and the brand kit ship. */
+export async function siteType() {
+	return JSON.parse(await readFile(file("type.json"), "utf8"));
+}
 /** Font files and license texts every consumer of the identity ships, in publication order. */
 export function fontFiles(design) {
 	return [...design.type.faces.map((face) => face.file), ...design.type.licenses];
@@ -39,9 +43,11 @@ export async function terminalGroundSource() {
 	if (start < 0 || end < start) throw new Error("src/core/theme-token-hex.ts lost its generated-rows markers.");
 	return source.slice(0, start) + rows + source.slice(end + TERMINAL_GROUND_END.length);
 }
-export async function tokenCSS() {
+/** The tokens as CSS, set in the site's type unless another is given. */
+export async function tokenCSS(set) {
 	const design = await designSystem();
-	const { palette, themes, code, type, space, layout, radius, elevation, glow, motion, defaultTheme } = design;
+	const type = set ?? (await siteType());
+	const { palette, themes, code, space, layout, radius, elevation, glow, motion, defaultTheme } = design;
 	if (!["dark", "light", "system"].includes(defaultTheme))
 		throw new Error("defaultTheme must be dark, light, or system.");
 	const initial = defaultTheme === "light" ? "light" : "dark";
