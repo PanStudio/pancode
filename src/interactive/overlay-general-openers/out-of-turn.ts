@@ -45,7 +45,7 @@ export function createOutOfTurnOpeners(
 			onClose: () => controller.abort(),
 			// Live as the rail reads it: a streaming turn, or a worker the board has not settled.
 			isRunLive: () =>
-				deps.isTurnInFlight?.() === true ||
+				Boolean(deps.isTurnInFlight?.()) ||
 				deps.telemetry.snapshot().runs.some((run) => !["completed", "failed", "aborted", "dead"].includes(run.status)),
 		});
 		deps.transitions.handle = session;

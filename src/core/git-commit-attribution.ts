@@ -10,6 +10,7 @@ import {
 	openSync,
 	readFileSync,
 	readSync,
+	statSync,
 } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { AI_AGENT_NAME } from "./agent-environment.js";
@@ -847,11 +848,26 @@ function installManagedScript(path: string, script: string): void {
 	safeResourceWrite(path, script, { encoding: "utf8", mode: 0o755, durable: false });
 }
 
+/** The stat identity each managed script had when it last read as written, by path. */
+const intactScripts = new Map<string, string>();
+/** A file changed this recently could change again without its times moving, so it is read each time until it settles. */
+const SCRIPT_SETTLED_MS = 1_000;
+
+/** Whether `path` holds exactly `script`. Every command asks for every script, so a file that did not move is not read again. */
+function holdsScript(path: string, script: string): boolean {
+	const { dev, ino, size, mode, mtimeNs, ctimeNs, ctimeMs } = statSync(path, { bigint: true });
+	const identity = [dev, ino, size, mode, mtimeNs, ctimeNs].join(":");
+	if (intactScripts.get(path) === identity) return true;
+	if (readFileSync(path, "utf8") !== script) return false;
+	if (Date.now() - Number(ctimeMs) > SCRIPT_SETTLED_MS) intactScripts.set(path, identity);
+	return true;
+}
+
 function managedHooksDirectoryIsIntact(directory: string): boolean {
 	try {
 		for (const name of MANAGED_HOOK_NAMES) {
 			const hook = join(directory, name);
-			if (readFileSync(hook, "utf8") !== MANAGED_HOOK_SCRIPT) return false;
+			if (!holdsScript(hook, MANAGED_HOOK_SCRIPT)) return false;
 			accessSync(hook, fsConstants.X_OK);
 		}
 		return true;
@@ -913,7 +929,7 @@ function managedGitShimDirectory(): { directory: string; launcherIssue: string |
 				: null,
 	});
 	try {
-		for (const [path, script] of files) if (readFileSync(path, "utf8") !== script) throw new Error("stale");
+		for (const [path, script] of files) if (!holdsScript(path, script)) throw new Error("stale");
 		accessSync(join(directory, "git"), fsConstants.X_OK);
 		return withLauncher();
 	} catch {

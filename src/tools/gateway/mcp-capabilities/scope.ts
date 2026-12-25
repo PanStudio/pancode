@@ -15,7 +15,6 @@ import type {
 	McpFileArgument,
 	McpServerCatalog,
 	McpServerSpec,
-	McpTeardownOutcome,
 	McpToolListing,
 	McpTrustActionClass,
 	ResolvedMcpServer,
@@ -33,10 +32,7 @@ import type {
 } from "../mcp-capability-types.js";
 import { type createMcpLaunchPlanner, launchConfinement, type McpLaunchDecision } from "../mcp-launch.js";
 import type { McpResourceHost } from "../mcp-resources.js";
-
-/** How long a remote server's client stays open with no call, and how often that is checked. */
-export const MCP_REMOTE_IDLE_MS = 5 * 60_000;
-export const MCP_REMOTE_IDLE_SWEEP_MS = 30_000;
+import { createMcpConnectionOwner } from "./server-connection.js";
 
 interface NamedTool {
 	name: string;
@@ -62,9 +58,7 @@ export interface McpCapabilityScope {
 	readonly ownerOf: (name: string) => ServerState | null;
 	readonly storeBackend: () => () => Promise<StoreBackend>;
 	readonly installExitHook: () => void;
-	readonly closeClient: (state: ServerState) => Promise<McpTeardownOutcome> | undefined;
-	readonly failWith: (state: ServerState, error: unknown) => void;
-	readonly watchIdle: (state: ServerState) => void;
+	readonly watchIdle: () => void;
 	readonly launchPlacement: (declaration: GatewayMcpServer) => { cwd: string; workspaceRoot: string };
 	readonly attestedNetwork: (serverId: string) => boolean;
 	readonly fileTransfersPermitted: (serverId: string) => boolean;
@@ -192,7 +186,6 @@ export function createMcpDeclarationReloader(deps: {
 	isClosed: () => boolean;
 	trustOptions: Parameters<typeof resolveMcpServers>[0];
 	states: () => Map<string, ServerState>;
-	close: (state: ServerState) => Promise<unknown> | undefined;
 	unregister: (name: DynamicToolName) => void;
 	admit: (declaration: ResolvedMcpServer) => GatewayMcpServer;
 	setDiagnostics: (next: string[]) => void;
@@ -250,14 +243,12 @@ export function resolvedDiagnostics(resolved: ReturnType<typeof resolveMcpServer
 export function freshServerState(declaration: GatewayMcpServer): ServerState {
 	return {
 		declaration,
-		client: null,
-		connection: null,
+		connection: createMcpConnectionOwner(),
 		tools: [],
 		truncated: false,
 		registered: [],
 		unregistrable: [],
 		refused: new Map(),
-		failure: null,
 		catalog: declaration.scope === "client" ? null : undefined,
 	};
 }
@@ -266,13 +257,13 @@ export function freshServerState(declaration: GatewayMcpServer): ServerState {
  * The swap `/reload mcp` makes: the session's declared servers against a fresh resolve. A removed or changed
  * server closes and its tools unregister; an added or changed one enters unlaunched, with the trust its
  * declaration holds now. Every declared server left untrusted is named, changed or not. Nothing is swapped while
- * a server it would close has a call in flight.
+ * a server it would close has a tool call in flight. Nothing else holds it back: polls and listings can overlap for
+ * ever, which would keep a server running that was just untrusted. An event job subscribes again after the swap.
  */
 async function swapMcpDeclarations(
 	states: Map<string, ServerState>,
 	resolved: ReadonlyArray<ResolvedMcpServer>,
 	host: {
-		close(state: ServerState): Promise<unknown> | undefined;
 		unregister(name: DynamicToolName): void;
 		admit(declaration: ResolvedMcpServer): GatewayMcpServer;
 	},
@@ -302,14 +293,17 @@ async function swapMcpDeclarations(
 			entering.push(next);
 		}
 	}
-	if (retired.some((state) => (state.inflight ?? 0) > 0)) return null;
+	const called = ({ connection }: ServerState): boolean => {
+		const now = connection.now();
+		return now.kind === "up" && now.calls > 0;
+	};
+	if (retired.some(called)) return null;
 	for (const declaration of resolved) {
 		if (states.has(declaration.id)) continue;
 		reload.added.push(declaration.id);
 		entering.push(declaration);
 	}
-	await Promise.all(retired.map((state) => host.close(state)));
-	await Promise.all(retired.map((state) => state.connection?.ready));
+	await Promise.all(retired.map((state) => state.connection.retire()));
 	for (const state of retired) {
 		for (const name of state.registered) host.unregister(name);
 		states.delete(state.declaration.id);

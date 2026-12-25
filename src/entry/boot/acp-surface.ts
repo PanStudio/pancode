@@ -308,7 +308,7 @@ export async function runAcpSurface(
 							session,
 							extract: (goal, extractOptions) => chat.extractHandoff(goal, extractOptions ?? {}),
 							readEntries: readSessionEntriesForCompact,
-							isTurnInFlight: () => chat.isStreaming(),
+							isTurnInFlight: () => chat.turnInFlight(),
 							createSession: createRoutedSession,
 							getDecisionBoard: () => decisionBoard.snapshot(),
 							absorbFlow: (set) => flowLedger.absorb(set, { tool: "handoff" }),

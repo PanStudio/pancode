@@ -102,6 +102,7 @@ export async function flushJournalBatch(state: CallJournalWriterState, deferSync
 					...(pending.origin ? { origin: pending.origin } : {}),
 				},
 				createRedactionTally(),
+				state.cleanStrings,
 			);
 			const accepted = readTelemetryRecord(record);
 			if (accepted.kind !== "record") {

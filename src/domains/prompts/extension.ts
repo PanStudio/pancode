@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isAbsolute, relative, resolve } from "node:path";
-import { setImmediate as loopTurn } from "node:timers/promises";
 import type { PancodeSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
@@ -155,11 +154,8 @@ export function createPromptsBundle(
 		return context.getContract("agents");
 	}
 
-	/**
-	 * Names and purposes only; every route below re-checks readiness and admission when used. Each catalog reads its
-	 * own files, and the loop goes round between them, so a key typed while a prompt compiles waits for one, not all.
-	 */
-	async function captureCatalogs(cwd: string): Promise<CatalogSnapshot> {
+	/** Names and purposes only; every route below re-checks readiness and admission when used. */
+	function captureCatalogs(cwd: string): CatalogSnapshot {
 		const snapshot: CatalogSnapshot = {
 			skills: [],
 			explicitSkills: [],
@@ -199,7 +195,6 @@ export function createPromptsBundle(
 		} catch {
 			// dispatch({list:true}) remains the authoritative roster.
 		}
-		await loopTurn();
 		try {
 			// A playbook needing an unregistered command is setup the operator owes, not a runnable playbook.
 			snapshot.playbooks = listPlaybooks(cwd).flatMap((listing) =>
@@ -208,7 +203,6 @@ export function createPromptsBundle(
 		} catch {
 			// `pancode playbook list` shows every playbook with its error; the index only names runnable ones.
 		}
-		await loopTurn();
 		try {
 			snapshot.mcpServers =
 				options.noMcp === true
@@ -219,7 +213,6 @@ export function createPromptsBundle(
 		} catch {
 			// Project and malformed declarations stay behind gateway find, which reports them.
 		}
-		await loopTurn();
 		try {
 			const inventory = readHubInventory({
 				cwd,
@@ -300,9 +293,25 @@ export function createPromptsBundle(
 				projectContext?.orientationObservedAt,
 			),
 			pancodeRepoAwareness: pancodeRepoAwarenessFragments(cwd),
-			catalogs: await captureCatalogs(cwd),
+			catalogs: captureCatalogs(cwd),
 			mailLaunchedChild: isMailLaunchedChild(sessionId),
 		};
+	}
+
+	function pinWorkspaceFacts(key: string, snapshot: SessionPromptSourceSnapshot): void {
+		const { capturedAt, workspaceRoot, sessionContext } = snapshot;
+		pinnedWorkspaceRoots.set(key, { capturedAt, workspaceRoot, sessionContext });
+	}
+
+	/** A reload while the git probe ran found no snapshot to drop, so what was read before it serves this compile only. */
+	function keepSessionSources(
+		key: string,
+		epoch: number,
+		captured: SessionPromptSourceSnapshot,
+	): SessionPromptSourceSnapshot {
+		if (epoch === sessionSourceEpoch) sessionSourceSnapshots.set(key, captured);
+		else pinWorkspaceFacts(key, captured);
+		return captured;
 	}
 
 	async function sessionSourceSnapshot(
@@ -316,11 +325,10 @@ export function createPromptsBundle(
 		// and adopted by the session created after it, which keeps turns one and
 		// two byte-identical instead of re-probing a tree turn one may have changed.
 		const pendingKey = sessionSourceKey("", cwd);
+		const epoch = sessionSourceEpoch;
 		if (sessionId.length === 0) {
 			pinnedWorkspaceRoots.delete(pendingKey);
-			const captured = await captureSessionSourceSnapshot(sessionId, cwd, sessionStartedAt);
-			sessionSourceSnapshots.set(pendingKey, captured);
-			return captured;
+			return keepSessionSources(pendingKey, epoch, await captureSessionSourceSnapshot(sessionId, cwd, sessionStartedAt));
 		}
 		const key = sessionSourceKey(sessionId, cwd);
 		const existing = sessionSourceSnapshots.get(key);
@@ -349,8 +357,7 @@ export function createPromptsBundle(
 			pin === undefined
 				? fresh
 				: { ...fresh, capturedAt: pin.capturedAt, workspaceRoot: pin.workspaceRoot, sessionContext: pin.sessionContext };
-		sessionSourceSnapshots.set(key, captured);
-		return captured;
+		return keepSessionSources(key, epoch, captured);
 	}
 
 	function invalidateSessionSources(cwd?: string): void {
@@ -360,11 +367,7 @@ export function createPromptsBundle(
 			// sessions captured before that ancestor had a handbook at all.
 			const descendant = workspace === undefined ? "" : relative(workspace, snapshot.cwd);
 			if (!relativePathEscapes(descendant)) {
-				pinnedWorkspaceRoots.set(key, {
-					capturedAt: snapshot.capturedAt,
-					workspaceRoot: snapshot.workspaceRoot,
-					sessionContext: snapshot.sessionContext,
-				});
+				pinWorkspaceFacts(key, snapshot);
 				sessionSourceSnapshots.delete(key);
 			}
 		}

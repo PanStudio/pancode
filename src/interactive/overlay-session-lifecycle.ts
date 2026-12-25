@@ -57,7 +57,7 @@ export interface OverlaySessionLifecycleDeps {
 	tui: ApplicationInputTui;
 	transitions: OverlayTransitions;
 	session?: SessionContract;
-	chat: Pick<ChatLoop, "cancel" | "isStreaming" | "resetForSession" | "whenSettled" | "extractHandoff">;
+	chat: Pick<ChatLoop, "cancel" | "turnInFlight" | "turnPhase" | "resetForSession" | "whenSettled" | "extractHandoff">;
 	chatPanel: ChatPanel;
 	/** The one transcript reset: the panel plus every view folded alongside it. */
 	resetTranscript(): void;
@@ -304,7 +304,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 				? undefined
 				: (listing.sessions.find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
 		if (refuseResume(deps, target && (openElsewhereNotice(target) ?? liveOwnerNotice(target)))) return;
-		const settlement = settleChatBeforeSessionSwitch(deps.chat);
+		const settlement = settleChatBeforeSessionSwitch(deps.chat, deps.notify, "resume");
 		if (settlement) await settlement;
 		try {
 			const replay = restoreSession(
@@ -428,7 +428,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.transitions.handle = openTreeSelector(deps.tui, {
 			session,
 			onSwitchTurn: async (turnId) => {
-				const settlement = settleChatBeforeSessionSwitch(deps.chat);
+				const settlement = settleChatBeforeSessionSwitch(deps.chat, deps.notify, "tree");
 				if (settlement) await settlement;
 				try {
 					session.switchTurn(turnId);
@@ -497,7 +497,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.transitions.handle = openMessagePicker(deps.tui, {
 			session,
 			onFork: async (parentTurnId) => {
-				const settlement = settleChatBeforeSessionSwitch(deps.chat);
+				const settlement = settleChatBeforeSessionSwitch(deps.chat, deps.notify, "fork");
 				if (settlement) await settlement;
 				forkSession(session, preForkSessionId, parentTurnId, name?.trim());
 			},
@@ -631,7 +631,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			...(deps.session ? { session: deps.session } : {}),
 			extract: (goal, options) => deps.chat.extractHandoff(goal, options ?? {}),
 			readEntries: (sessionId) => deps.readStructuredEntries(sessionId),
-			isTurnInFlight: () => deps.chat.isStreaming(),
+			isTurnInFlight: () => deps.chat.turnInFlight(),
 			...(deps.onNewSession ? { createSession: deps.onNewSession } : {}),
 			...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
 			...(deps.absorbFlow ? { absorbFlow: deps.absorbFlow } : {}),

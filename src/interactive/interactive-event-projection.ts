@@ -22,7 +22,7 @@ import { subscribeSessionNotices } from "../session-control/session-notices.js";
 import { chainStepToolCallId, displayToolCall, gatewayChainSteps } from "../tools/gateway-display.js";
 import { budgetAlertNotice, safetyBlockedNotice } from "./bus-notices.js";
 import { classifyNoticeLevel } from "./footer/notifications.js";
-import type { AgentStatus, TurnSummary } from "./status/index.js";
+import { type AgentStatus, finishedTurn, type TurnSummary } from "./status/index.js";
 import type { StreamIngress } from "./stream-pacer.js";
 
 export interface InteractiveEventProjectionDeps {
@@ -244,10 +244,15 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 		}),
 	);
 
+	let reportedTurn: TurnSummary | null = null;
 	primaryUnsubscribers.push(
 		deps.status.subscribe((status) => {
+			const finished = finishedTurn(status);
 			// The facts source marks the footer stale when this status changes something it paints.
-			if (status.phase === "ended" && status.summary) deps.setLastTurnSummary(status.summary);
+			if (finished !== null && finished !== reportedTurn) {
+				reportedTurn = finished;
+				deps.setLastTurnSummary(finished);
+			}
 			deps.requestRender();
 		}),
 	);

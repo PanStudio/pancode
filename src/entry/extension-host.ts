@@ -34,8 +34,7 @@ export interface ExtensionHostOptions {
 	list: NonNullable<OperatorExtensionsOptions["list"]>;
 	runtimeHooks: ExtensionRuntimeHookBridge;
 	bus: TelemetryHub;
-	chat: Pick<ChatLoop, "isStreaming" | "turnPreparation" | "onEvent"> &
-		Partial<Pick<ChatLoop, "toolLimits" | "currentTurnConstraints">>;
+	chat: Pick<ChatLoop, "turnPhase" | "onEvent"> & Partial<Pick<ChatLoop, "toolLimits" | "currentTurnConstraints">>;
 	sessionId: () => string | null;
 	connectionId: () => string;
 	frozenTools?: OperatorExtensionsOptions["frozenTools"];
@@ -66,10 +65,7 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 	// nothing to swap out from under it; the next generation must not wait for
 	// that turn to end, or every gate would fail closed until it is over.
 	let starting = true;
-	const isIdle = (): boolean =>
-		starting ||
-		operator.v2.awaitingGeneration ||
-		(!options.chat.isStreaming() && options.chat.turnPreparation().phase === "idle");
+	const isIdle = (): boolean => starting || operator.v2.awaitingGeneration || options.chat.turnPhase().kind === "idle";
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let disposed = false;
 	const readOnly = (): boolean =>

@@ -211,7 +211,7 @@ export function createChatLoopSteering(loop: ChatLoopAfterStateMachine, state: C
 	};
 
 	const runTriage = async (): Promise<void> => {
-		if (triageInFlight || !state.streaming || !state.runtime) return;
+		if (triageInFlight || state.phase.kind !== "streaming" || !state.runtime) return;
 		const settings = deps.getSettings();
 		const triage = triageSettingsView(settings, deps.providers);
 		if (triage.wire === "none") {
@@ -233,7 +233,7 @@ export function createChatLoopSteering(loop: ChatLoopAfterStateMachine, state: C
 				asked,
 				task: () => deps.currentOperatorTask?.() ?? "",
 				previous: () => (state.runtime ? lastAssistantText(state.runtime.agent.state.messages) : ""),
-				current: () => state.streaming && triageSnapshotMatches(asked, queues.entries()),
+				current: () => state.phase.kind === "streaming" && triageSnapshotMatches(asked, queues.entries()),
 				apply: (verdicts) =>
 					outcomeCollector.settleTriage(sessionId, verdicts, applyTriage(verdicts, triage.autoInterrupt)),
 				expired: (verdicts) => outcomeCollector.settleTriage(sessionId, verdicts, null),
@@ -245,7 +245,7 @@ export function createChatLoopSteering(loop: ChatLoopAfterStateMachine, state: C
 			triageInFlight = false;
 			if (triagePendingRerun) {
 				triagePendingRerun = false;
-				if (state.streaming && state.runtime) scheduleTriage();
+				if (state.phase.kind === "streaming" && state.runtime) scheduleTriage();
 				else queues.notifyTriageSettled();
 			} else {
 				queues.notifyTriageSettled();
@@ -361,7 +361,7 @@ export function createChatLoopSteering(loop: ChatLoopAfterStateMachine, state: C
 			if (entry === undefined) continue;
 			if (
 				autoInterrupt &&
-				state.streaming &&
+				state.phase.kind === "streaming" &&
 				triageMayInterrupt(verdict, entry, Date.now()) &&
 				interruptRefusalReason() === null
 			) {

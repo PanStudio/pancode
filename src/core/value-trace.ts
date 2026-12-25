@@ -71,3 +71,20 @@ export function matchesTrace(value: unknown, trace: ReadonlyArray<unknown>): boo
 		expected = [];
 	}
 }
+
+/**
+ * Derives a value from each element of a list and keeps it by position while that element still matches its trace, so
+ * a list that only grew derives its new tail. Equality is the exact trace, never an id, a count or an object reference.
+ */
+export function createTracedList<V, T>(derive: (value: V) => T): (values: ReadonlyArray<V>) => T[] {
+	let kept: Array<{ trace: unknown[] | null; derived: T }> = [];
+	return (values) => {
+		kept = values.map((value, index) => {
+			const prior = kept[index];
+			return prior?.trace && matchesTrace(value, prior.trace)
+				? prior
+				: { trace: traceValue(value), derived: derive(value) };
+		});
+		return kept.map((entry) => entry.derived);
+	};
+}
