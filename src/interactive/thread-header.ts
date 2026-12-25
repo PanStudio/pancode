@@ -3,7 +3,8 @@
 /**
  * The thread header (product spec §4): two rows above the transcript, the only place the current thread's goal
  * appears. Row 1 is the state, the goal and the `⚙` config chip; row 2 is the thread's folders (home first),
- * `+ attach`, and its sessions. The thread is read off the render path on bus events; the frame only lays it out.
+ * `+ attach`, what its linked plan, branch and PR or issue say (`+ link` before there is one), and its sessions.
+ * The thread is read off the render path on bus events; the frame only lays it out.
  * Mouse clicks act where the fullscreen screen routes them; every action goes through the operator's card. The
  * keyboard reaches the same items through the actions menu: Left and Right move between them, Enter does what a
  * click does and Esc returns to the composer.
@@ -11,6 +12,7 @@
 
 import { realpathSync } from "node:fs";
 import { basename, isAbsolute, normalize, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
@@ -18,7 +20,7 @@ import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { TurnSurfaceState } from "../core/views/surface-state.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import { editMemberGoal, sessionActivityAt } from "../domains/session/index.js";
-import type { ThreadEdit } from "../domains/session/thread-contract.js";
+import type { ThreadEdit, ThreadLinks } from "../domains/session/thread-contract.js";
 import {
 	type Component,
 	MouseRegion,
@@ -33,7 +35,7 @@ import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import { goalMark } from "./activity-marks.js";
-import { askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
+import { askGoalLink, askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
 import { headerBand } from "./header-band.js";
 import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import { type PancodeToken, pancodeTheme, RAIL_MARKS } from "./theme/index.js";
@@ -43,7 +45,8 @@ import { skinEpoch } from "./theme/tokens.js";
 const SESSION_CHIPS = 3;
 const ATTACH_LABEL = "+ attach";
 const COMPACT_ATTACH_LABEL = "+";
-/** Below W1 (44 cols), the thread header collapses to 1 row while keeping all interactive stops reachable. */
+const LINK_LABEL = "+ link";
+/** Below W1 (44 cols), the thread header collapses to 1 row while keeping every stop but the links reachable. */
 const THREAD_HEADER_W1_COLS = 44;
 
 interface ThreadHeaderDeps {
@@ -73,6 +76,7 @@ type HeaderAction =
 	| { kind: "web" }
 	| { kind: "folder"; path: string }
 	| { kind: "attach" }
+	| { kind: "links" }
 	| { kind: "session"; sessionId: string };
 
 /**
@@ -103,6 +107,8 @@ interface ThreadHeader extends RailFocusOwner {
 	readonly component: Component;
 	/** The current thread's title as last read, the terminal title PanTerm's thread tabs are found by. */
 	title(): string | null;
+	/** Read the thread again off the render path: its evidence changed without a bus event. */
+	refresh(): void;
 	dispose(): void;
 }
 
@@ -261,6 +267,8 @@ function enterWord(action: HeaderAction | undefined, currentId: string | undefin
 			return "open";
 		case "attach":
 			return "attach";
+		case "links":
+			return "links";
 		case "session":
 			return action.sessionId === currentId ? null : "resume";
 	}
@@ -549,15 +557,27 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 		sessionSegments.push({ text: theme.fg("metadata", `${runSep}${runText}`) });
 	}
 	const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
-	const folderRoom = Math.max(0, width - sessionsWidth - 2);
-	const labelRooms = folderLabelRooms(folders, folderRoom, compact);
+	const folderRoom = Math.max(LINK_LABEL.length, width - sessionsWidth - 2);
+	// The repository is in the link's own card; the row keeps the number and what came of it, the PR or issue first.
+	const linkText = thread.thread.links
+		? thread.evidence.reasons
+				.map((reason) => reason.replace(/^(PR|issue) \S+#/u, "$1 #"))
+				.reverse()
+				.join(` ${GLYPH.sep} `) || "checking links"
+		: LINK_LABEL;
+	// The links get their cells first, up to a third of the row and never less than `+ link` needs. Where the rest is too
+	// short for every folder's path and `+ attach`, folders go by name.
+	const linkCells = Math.min(visibleWidth(linkText), Math.max(LINK_LABEL.length, Math.floor(folderRoom / 3)));
+	const labelsRoom = folderRoom - linkCells - 2;
+	const named = compact || labelsRoom < 10 + 21 * folders.length;
+	const labelRooms = folderLabelRooms(folders, labelsRoom, named);
 	const folderSegments: Segment[] = [];
 	for (const [index, folder] of folders.entries()) {
-		const rawLabel = compact ? shortFolderName(folder.path) : collapseHomePath(folder.path);
+		const rawLabel = named ? shortFolderName(folder.path) : collapseHomePath(folder.path);
 		const label = fitPathLabel(rawLabel, labelRooms[index] ?? 12);
 		const key = `folder:${folder.key}`;
 		const tone = folder.liveHere && (folders.length > 1 || !folder.home) ? "selectedOption" : "workspacePath";
-		const tag = compact ? "" : folderTag(folder);
+		const tag = named ? "" : folderTag(folder);
 		folderSegments.push({
 			text: banded(key, `${theme.fg(tone, `${GLYPH.threadFolder} ${label}`)}${tag ? theme.fg("annotation", tag) : ""}`),
 			stop: { key, action: { kind: "folder", path: folder.path } },
@@ -565,19 +585,22 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 		folderSegments.push({ text: "  " });
 	}
 	if (folders.length === 0)
-		folderSegments.push({ text: theme.fg("annotation", compact ? `${GLYPH.none}  ` : "no folder  ") });
+		folderSegments.push({ text: theme.fg("annotation", named ? `${GLYPH.none}  ` : "no folder  ") });
 	folderSegments.push({
-		text: banded("attach", theme.fg("commandHint", compact ? COMPACT_ATTACH_LABEL : ATTACH_LABEL)),
+		text: banded("attach", theme.fg("commandHint", named ? COMPACT_ATTACH_LABEL : ATTACH_LABEL)),
 		stop: { key: "attach", action: { kind: "attach" } },
 	});
-	const left2 = lay(folderSegments, folderRoom, 1, stops);
-	const sessionStart = Math.max(left2.used + 1, width - sessionsWidth);
+	const labels = lay(folderSegments, labelsRoom, 1, stops);
+	// A folder that found no room after another leaves its gap drawn.
+	const linkGap = labels.used === 0 || labels.line.endsWith("  ") ? "" : "  ";
+	const linkStart = labels.used + linkGap.length;
+	const link = truncateToWidth(linkText, folderRoom - linkStart, GLYPH.ellipsis, false);
+	const linkEnd = linkStart + visibleWidth(link);
+	stops.push({ key: "links", y: 1, start: linkStart, end: linkEnd, action: { kind: "links" } });
+	const left2 = `${labels.line}${linkGap}${banded("links", theme.fg(thread.thread.links ? "fieldValue" : "commandHint", link))}`;
+	const sessionStart = Math.max(linkEnd + 1, width - sessionsWidth);
 	const right2 = lay(sessionSegments, Math.max(0, width - sessionStart), 1, stops, sessionStart);
-	const row2 = truncateToWidth(
-		`${left2.line}${" ".repeat(Math.max(1, sessionStart - left2.used))}${right2.line}`,
-		width,
-		GLYPH.ellipsis,
-	);
+	const row2 = truncateToWidth(`${left2}${" ".repeat(sessionStart - linkEnd)}${right2.line}`, width, GLYPH.ellipsis);
 	return [row1, row2];
 }
 
@@ -822,6 +845,19 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 				}
 				case "session":
 					return await openSession(thread, action.sessionId);
+				case "links": {
+					const change = await askGoalLink(thread, deps.current()?.cwd ?? process.cwd(), deps.ask);
+					// Another session may have edited this thread meanwhile, or replaced it here. Even a dismissed card reads
+					// again: it asks anew about links whose last answer is old.
+					reload(true);
+					if (typeof change === "string") return deps.notify(change);
+					if (!change) return;
+					const now = entry?.thread;
+					const [kind] = Object.keys(change) as [keyof ThreadLinks];
+					if (now?.id !== thread.thread.id || !isDeepStrictEqual(now.links?.[kind], thread.thread.links?.[kind]))
+						return deps.notify("Link not changed: the thread changed while the card was open.");
+					return edit({ kind: "links", links: { ...now.links, ...change } as ThreadLinks });
+				}
 			}
 		} finally {
 			busy = false;
@@ -1028,6 +1064,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			handleMouse,
 		),
 		title: () => entry?.row.title ?? null,
+		refresh: () => schedule(false),
 		isFocused: () => focused,
 		canFocus,
 		focus(): boolean {
