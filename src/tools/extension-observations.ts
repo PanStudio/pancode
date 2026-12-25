@@ -5,6 +5,7 @@ import type { Fact } from "../core/telemetry/fact.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { sumFacts } from "../core/telemetry/pricing.js";
 import { callSettlementFromMessage } from "../domains/telemetry/call-facts.js";
+import { endedOnCancelledInterview } from "../session-control/chat-loop/messages.js";
 import type { TurnPhase } from "../session-control/turn-state.js";
 
 /**
@@ -79,7 +80,7 @@ interface OpenTurn {
 	outcome: "completed" | "aborted" | "error";
 }
 
-/** No reply yet: a turn that ends here was refused or stopped before one. */
+/** No run ended yet: a turn that ends here was refused or stopped before one did. */
 const openTurn = (): OpenTurn => ({
 	input: [],
 	output: [],
@@ -96,17 +97,17 @@ const openTurn = (): OpenTurn => ({
  * An extension must never hear a second `turn_end` for one `turn_start`, nor a `turn_start` whose end never comes. A
  * run's `agent_end` therefore ends nothing here: a retry, a compaction or a request the harness adds may follow it.
  *
- * | turn out | `turnStart`              | `chatEvent` | `turnOver`     |
- * | -------- | ------------------------ | ----------- | -------------- |
- * | none     | sends start              | refused     | refused        |
- * | one      | sends its end, the start | folds in    | sends its end  |
+ * | turn out | `turnStart`              | `agent_start` | other `chatEvent` | `turnOver`    |
+ * | -------- | ------------------------ | ------------- | ----------------- | ------------- |
+ * | none     | sends start              | sends start   | refused           | refused       |
+ * | one      | sends its end, the start | folds in      | folds in          | sends its end |
  */
 export function createTurnObservations(
 	observe: (observation: ExtensionObservationV2) => void,
 	connectionId: () => string,
 ): {
-	/** The access filter strips `text` for an extension that did not declare `prompt`. */
-	turnStart(text: string): void;
+	/** The access filter strips `text` for an extension that did not declare `prompt`; a run no prompt started has none. */
+	turnStart(text?: string): void;
 	toolStart(toolCallId: string): void;
 	toolEnd(toolName: string, toolCallId: string, isError: boolean): void;
 	/** Every chat event. Only roles, model ids, stop reasons and usage are read; message content never leaves here. */
@@ -149,25 +150,36 @@ export function createTurnObservations(
 			},
 		});
 	};
+	const turnStart = (text?: string): void => {
+		turnOver();
+		open = openTurn();
+		send({ event: "turn_start", turnId: `turn-${turn + 1}`, ...(text !== undefined ? { text } : {}) });
+	};
 	return {
+		turnStart,
 		turnOver,
 		turnPhase({ kind }) {
 			if (kind === "idle" || kind === "waiting") turnOver();
 		},
-		turnStart(text) {
-			turnOver();
-			open = openTurn();
-			send({ event: "turn_start", turnId: `turn-${turn + 1}`, text });
-		},
 		chatEvent(raw) {
-			if (open === null) return;
 			const event = raw as {
 				type?: unknown;
 				status?: { phase?: unknown };
-				message?: { role?: unknown; model?: unknown; stopReason?: unknown; usage?: Record<string, unknown> };
+				message?: { role?: unknown; usage?: Record<string, unknown> };
+				messages?: ReadonlyArray<{ role?: unknown; model?: unknown; stopReason?: unknown }>;
 			};
+			// The repair of a schema answer and a handoff recovery run with no prompt of their own.
+			if (event.type === "agent_start" && open === null) turnStart();
+			if (open === null) return;
 			// A stop during a retry wait leaves no reply of its own.
 			if (event.type === "retry_status" && event.status?.phase === "cancelled") open.outcome = "aborted";
+			if (event.type === "agent_end" && event.messages) {
+				// Read from the run's own list: the empty reply a stop leaves is never sent as a `message_end`.
+				const { model, stopReason = "aborted" } = event.messages.filter((m) => m.role === "assistant").at(-1) ?? {};
+				if (typeof model === "string") open.modelId = model;
+				if (stopReason === "error") open.outcome = "error";
+				else open.outcome = stopReason === "aborted" || endedOnCancelledInterview(event.messages) ? "aborted" : "completed";
+			}
 			if (event.type !== "message_end" || event.message?.role !== "assistant") return;
 			// Each reply reads its usage as its call.settled does; a reply that never reached a provider adds nothing.
 			const reported = callSettlementFromMessage(event.message, "none").usage;
@@ -177,9 +189,6 @@ export function createTurnObservations(
 				open.cacheRead.push(reported.cacheRead);
 				open.cacheWrite.push(reported.cacheWrite);
 			}
-			const { model, stopReason } = event.message;
-			if (typeof model === "string") open.modelId = model;
-			open.outcome = stopReason === "aborted" || stopReason === "error" ? stopReason : "completed";
 		},
 		toolStart(toolCallId) {
 			started.set(toolCallId, performance.now());
