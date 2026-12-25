@@ -156,6 +156,7 @@ export function createAgentEventHandler(
 	const repetitionCheck = { text: 0, thinking: 0 };
 	let text = streamedBlocks("text");
 	let thinkingText = streamedBlocks("thinking");
+	let warmed = false;
 	const onAgentEvent = async (event: AgentEvent): Promise<void> => {
 		if (event.type === "agent_start") {
 			scope.runIdentity = deps.turnIdentity?.();
@@ -384,6 +385,11 @@ export function createAgentEventHandler(
 		// mediator, a dropped frame) therefore stops suspending the watchdog
 		// at the turn that issued it instead of for the rest of the run.
 		if (publicEvent?.type === "turn_end") scope.toolsInFlight = 0;
+		// So has every dispatch call this turn wrote: a worker process still warm was for one refused, denied or stopped.
+		if (publicEvent?.type === "turn_end" && warmed) {
+			warmed = false;
+			deps.warmWorkers?.(0, "");
+		}
 		if (publicEvent?.type === "message_update") {
 			const hasDelta = hasAssistantGenerationDelta(publicEvent.assistantMessageEvent);
 			if (hasDelta && scope.apiCallFirstDeltaAt === null) noteFirstOutput(eventClock);
@@ -454,8 +460,10 @@ export function createAgentEventHandler(
 					call.name === ToolNames.Dispatch &&
 					turnAllowsTool(state.currentTurnConstraints, call.name)
 				) {
-					const { tasks } = call.arguments ?? {};
-					deps.warmWorkers?.(Array.isArray(tasks) ? Math.max(1, tasks.length) : 1, partial.api);
+					const { mode, tasks } = call.arguments ?? {};
+					const oneByOne = mode === "sequential" || mode === "pipeline" || !Array.isArray(tasks);
+					warmed = true;
+					deps.warmWorkers?.(oneByOne ? 1 : Math.max(1, tasks.length), partial.api);
 				}
 			}
 			// Some adapters end every call block only when the stream ends, so the calls before a starting one are judged

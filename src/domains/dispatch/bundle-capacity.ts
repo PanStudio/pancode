@@ -524,6 +524,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		advisoryEndpointUsageForAssignment: readAdvisoryEndpointUsageForAssignment,
 		capacityAdmission,
 		configuredGlobalCapacity,
+		configuredLocalCapacity,
 		endpointCapacityForConnection,
 		endpointCapacityLookup,
 		enterAdmissionOrder,

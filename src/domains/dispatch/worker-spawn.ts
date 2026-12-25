@@ -1120,7 +1120,7 @@ const WARM_WORKERS_MAX = 4;
 
 /**
  * Keep `count` worker processes loading while the model still writes the dispatch call that will use them. None has a
- * task before an admitted run takes it. A call that is refused, or goes to another host, leaves them until they expire.
+ * task before an admitted run takes it, and those no run took end with the model's turn or when they expire.
  * Returns whether any was started.
  */
 export function warmNativeWorkers(count: number, api: string): boolean {

@@ -33,7 +33,7 @@ import { isSafeRunId } from "./run-id.js";
 import { subscribeRunRegistry } from "./state.js";
 import { type RunResult, runKindSupportsLiveSteering } from "./types.js";
 import { cleanupWorkerControlDir, initWorkerControlDir } from "./worker-control-mailbox.js";
-import { spawnNativeWorker, warmNativeWorkers } from "./worker-spawn.js";
+import { discardWarmWorkers, spawnNativeWorker, warmNativeWorkers } from "./worker-spawn.js";
 
 /**
  * Verify that the resolved target run belongs to `sessionId` (and to this process when checked via ledger),
@@ -361,11 +361,14 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		},
 		holdWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.hold(requestId),
 		warmWorkers(count, api) {
+			if (count === 0) return discardWarmWorkers();
 			if (rt.drain.draining || rt.core.spawnWorker !== spawnNativeWorker) return;
-			if (getEffectiveSettings()?.safety.workerIsolation === "process") return;
+			const settings = getEffectiveSettings();
+			if (settings?.safety.workerIsolation === "process") return;
+			const wanted = Math.min(count, rt.capacity.configuredLocalCapacity(settings).limit);
 			// Every worker's prompt shows the workspace's shared findings, and the session's first read of them is slow.
 			// A list that cannot be read is reported by the prompt that needs it.
-			if (warmNativeWorkers(count, api)) warmWorkspaceLedgers(process.cwd()).catch(() => undefined);
+			if (warmNativeWorkers(wanted, api)) warmWorkspaceLedgers(process.cwd()).catch(() => undefined);
 		},
 		workerRunShellConfined: (runId) => rt.control.currentAssignmentRun(runId)?.shellConfined === true,
 		restartWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.restart(requestId),

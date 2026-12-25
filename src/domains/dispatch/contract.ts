@@ -801,7 +801,7 @@ export interface DispatchContract {
 	workerPermissionWindow?(requestId: string): WorkerApprovalWindowView | null;
 	/**
 	 * The model is writing a dispatch call that names `count` tasks so far: start that many local worker processes, which
-	 * load what a run over `api` needs and wait for their specs.
+	 * load what a run over `api` needs and wait for their specs. Zero ends those no run took.
 	 */
 	warmWorkers?(count: number, api: string): void;
 	/** The main turn is waiting on this run, so cancelling the turn stops the worker too. */

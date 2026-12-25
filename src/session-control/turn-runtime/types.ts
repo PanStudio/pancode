@@ -53,7 +53,7 @@ export type AssistantDeltaEvent =
 export interface TurnRuntimeDeps {
 	onMemoryRequestSubmitted?: ((messages: readonly AgentMessage[], systemPrompt?: string) => void) | undefined;
 	turnIdentity?: () => unknown;
-	/** The model is writing a dispatch call that names `count` tasks so far. */
+	/** The model is writing a dispatch call that names `count` tasks so far; zero once its turn is over. */
 	warmWorkers?: ((count: number, api: string) => void) | undefined;
 	interactiveGuidance?: boolean;
 	state: TurnRuntimeState;
