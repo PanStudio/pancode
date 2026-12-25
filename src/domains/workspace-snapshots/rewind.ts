@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { closeSync, lstatSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
+import {
+	chmodSync,
+	closeSync,
+	lstatSync,
+	openSync,
+	readdirSync,
+	renameSync,
+	rmdirSync,
+	rmSync,
+	unlinkSync,
+} from "node:fs";
 import path from "node:path";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { shellJoin } from "../../core/shell-quote.js";
 import { errorText } from "../../core/type-guards.js";
-import { GITLINK_MODE, parseRawDiff, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
+import { GITLINK_MODE, parseRawDiff, type RawDiffEntry, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
 import {
 	headResetsInPlace,
 	pinnedBranchNames,
@@ -64,10 +75,63 @@ export async function ignoredOccupiedPaths(
 }
 
 /**
+ * The paths in `diff` that `target` lacks because staging left them out and not because they were absent, with the
+ * reason. Git's rules of that time decide, read from the snapshot's own `.gitignore` files: a turn that rewrote them
+ * would otherwise have the rewind delete the operator's `.env` and build output as new files.
+ */
+export async function leftOutPaths(
+	ctx: StagingContext,
+	repo: Repository,
+	target: WorkspaceSnapshotRecord,
+	diff: ReadonlyArray<RawDiffEntry>,
+	deadline: number,
+): Promise<Map<string, string>> {
+	const left = new Map<string, string>();
+	const added = diff.filter((entry) => entry.status === "A").map((entry) => entry.path);
+	for (const rel of added) {
+		const skip = target.skipped.find((at) => rel === at.path || rel.startsWith(`${at.path}/`));
+		if (skip !== undefined)
+			left.set(rel, `the snapshot left it out as ${skip.why === "too-large" ? "too large" : "a nested repository"}`);
+	}
+	const rulesChanged = diff.some((entry) => entry.status !== "A" && path.posix.basename(entry.path) === ".gitignore");
+	if (added.length === left.size || !rulesChanged) return left;
+	const scratch = path.join(ctx.dir, "rewind-ignore");
+	const indexFile = `${scratch}.index`;
+	const clear = (): void => {
+		rmSync(scratch, { recursive: true, force: true });
+		for (const file of [indexFile, `${indexFile}.lock`]) rmSync(file, { force: true });
+	};
+	clear();
+	try {
+		makeDirectorySync(scratch);
+		const config = await plumbingConfig(repo, deadline);
+		const call = objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile, config });
+		await runGit(["read-tree", target.tree], call);
+		const { stdout: rules } = await runGit(["ls-files", "-z", "--", ":(glob)**/.gitignore"], call);
+		await runGit(["checkout-index", `--prefix=${scratch}/`, "-z", "--stdin"], bytesCall(repo, { ...call, input: rules }));
+		const out = await runGit(
+			[
+				`--git-dir=${path.dirname(repo.realIndex)}`,
+				`--work-tree=${scratch}`,
+				"check-ignore",
+				"--no-index",
+				"-z",
+				"--stdin",
+			],
+			{ cwd: scratch, deadline, input: `${added.join("\0")}\0`, allowExit: [1] },
+		);
+		for (const rel of splitNul(out.stdout)) left.set(rel, "ignored by .gitignore when the snapshot was taken");
+	} finally {
+		clear();
+	}
+	return left;
+}
+
+/**
  * What a rewind to `target` changes in a work tree whose current content is
- * `current`. Both trees come from the same staging, so a path in neither is
- * something staging leaves out: an ignored file, an oversized untracked file
- * or a nested repository, and a rewind never touches those.
+ * `current`. A path in neither tree is something staging leaves out: an ignored
+ * file, an oversized untracked file or a nested repository. A rewind never
+ * touches those, nor one staging left out of `target` alone ({@link leftOutPaths}).
  */
 export async function planRewind(
 	ctx: StagingContext,
@@ -86,12 +150,16 @@ export async function planRewind(
 	);
 	const { entries: diff, converted } = await readConverted(ctx, repo, raw, deadline);
 	const filtered = await readFiltered(ctx, repo, converted, deadline);
+	const leftOut = await leftOutPaths(ctx, repo, target, diff, deadline);
 	let restore: string[] = [];
 	let remove: string[] = [];
 	const kept: RewindKept[] = [];
 	for (const entry of diff) {
+		const left = leftOut.get(entry.path);
 		if (entry.fromMode === GITLINK_MODE || entry.toMode === GITLINK_MODE) {
 			kept.push({ path: entry.path, why: "nested repository" });
+		} else if (left !== undefined) {
+			kept.push({ path: entry.path, why: left });
 		} else if (entry.status === "A") {
 			remove.push(entry.path);
 		} else if (
@@ -210,6 +278,9 @@ function writeBlocker(root: string, rel: string): string | null {
 	return null;
 }
 
+/** What naming the files a failed write left behind may take, also when the write used up the rewind's own time. */
+const COMPARE_MS = 10_000;
+
 const HELD_OPEN = "another program has it open";
 
 /**
@@ -261,6 +332,14 @@ export async function applyRewind(options: {
 	const { ctx, repo, target, pre, deadline } = options;
 	const plan = await planRewind(ctx, repo, target, pre.tree, deadline);
 	for (const rel of [...plan.remove, ...plan.restore]) insideRoot(repo.root, rel);
+	// A throwaway index holding the snapshot tree lets checkout-index write exactly the wanted paths with their modes and
+	// links. It is made first, so a disk with no room for it stops the rewind before any file has changed.
+	const indexFile = path.join(ctx.dir, "rewind-index");
+	rmSync(indexFile, { force: true });
+	rmSync(`${indexFile}.lock`, { force: true });
+	const config = await plumbingConfig(repo, deadline);
+	const call = objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile, config });
+	if (plan.restore.length > 0) await runGit(["read-tree", target.tree], call);
 	const removed: string[] = [];
 	const failed: RewindKept[] = [];
 	// Removals first, so a file the snapshot holds as a directory (or the
@@ -280,33 +359,38 @@ export async function applyRewind(options: {
 		else if (blocker === null) writable.push(rel);
 		else plan.kept.push({ path: rel, why: blocker });
 	}
-	if (writable.length > 0) {
-		// A throwaway index holding the snapshot tree lets checkout-index write
-		// exactly these paths with their modes and links.
-		const scratchIndex = path.join(ctx.dir, "rewind-index");
-		rmSync(scratchIndex, { force: true });
-		rmSync(`${scratchIndex}.lock`, { force: true });
-		try {
-			const config = await plumbingConfig(repo, deadline);
-			await runGit(
-				["read-tree", target.tree],
-				objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile: scratchIndex, config }),
-			);
-			for (const convert of [false, true]) {
-				const paths = writable.filter((rel) => plan.converted.has(rel) === convert);
-				if (paths.length === 0) continue;
-				const call = objectsCall(ctx.privateObjects, repo, {
-					cwd: repo.root,
-					deadline,
-					indexFile: scratchIndex,
-					config,
-					input: `${paths.join("\0")}\0`,
-				});
-				await runGit(["checkout-index", "-f", "-z", "--stdin"], convert ? call : bytesCall(repo, call));
-			}
-		} finally {
-			rmSync(scratchIndex, { force: true });
+	const modes = writable.map((rel) => lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false }));
+	const unwritten = new Set<string>();
+	for (const convert of [false, true]) {
+		const paths = writable.filter((rel) => plan.converted.has(rel) === convert);
+		if (paths.length === 0) continue;
+		const write = convert ? call : bytesCall(repo, call);
+		const input = `${paths.join("\0")}\0`;
+		const said = await runGit(["checkout-index", "-f", "-z", "--stdin"], { ...write, input, allowExit: [1, 128] }).then(
+			(out) => (out.exitCode === 0 ? "" : out.stderr),
+			errorText,
+		);
+		if (said === "") continue;
+		// Git goes on past a file it cannot write and may leave it cut short, so the work tree says which are not whole.
+		// `git diff` would answer too, but it writes the index, which a full disk refuses.
+		const reasons = said.split("\n").map((line) => line.replace(/^(?:error|fatal): /u, ""));
+		const compare = { ...write, deadline: performance.now() + COMPARE_MS };
+		const differing = splitNul((await runGit(["ls-files", "-m", "-z"], compare)).stdout);
+		const wanted = new Set(paths);
+		for (const rel of differing) {
+			if (!wanted.has(rel)) continue;
+			unwritten.add(rel);
+			failed.push({ path: rel, why: reasons.find((line) => line.includes(rel)) ?? `Git stopped at ${reasons[0]}` });
 		}
+	}
+	rmSync(indexFile, { force: true });
+	// Git writes 644 or 755 and holds no more of a mode, so a file only the operator could read stays that way.
+	for (const [i, rel] of writable.entries()) {
+		const abs = path.join(repo.root, rel);
+		const was = modes[i];
+		const now = lstatSync(abs, { throwIfNoEntry: false });
+		const sameKind = was?.isFile() === true && now?.isFile() === true && ((was.mode ^ now.mode) & 0o100) === 0;
+		if (sameKind && was.mode !== now.mode) chmodSync(abs, was.mode & 0o7777);
 	}
 	if (target.reason === "land" && failed.length === 0) {
 		const headPin = target.pins.find((pin) => pin.kind === "head");
@@ -318,5 +402,6 @@ export async function applyRewind(options: {
 		}
 	}
 	const refs = await placePins(repo, target, deadline);
-	return { kind: "restored", n: target.n, preRewind: pre, restored: writable, removed, kept: plan.kept, failed, refs };
+	const restored = writable.filter((rel) => !unwritten.has(rel));
+	return { kind: "restored", n: target.n, preRewind: pre, restored, removed, kept: plan.kept, failed, refs };
 }

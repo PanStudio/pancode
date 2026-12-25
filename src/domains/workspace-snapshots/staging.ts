@@ -265,12 +265,26 @@ async function seedFromHead(ctx: StagingContext, repo: Repository, deadline: num
 }
 
 /**
+ * The operator tells Git not to look at some files (`assume-unchanged`, `skip-worktree`), such as a config with local
+ * values. A copied index that kept the mark would hide the agent's change to one from every snapshot. A sparse checkout
+ * marks the files it leaves off the disk the same way, and those stay marked.
+ */
+async function clearUnwatched(ctx: StagingContext, repo: Repository, deadline: number): Promise<void> {
+	const call = objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile: ctx.indexFile });
+	const marked = splitNul((await runGit(["ls-files", "-s", "-v", "-z"], call)).stdout)
+		.filter((line) => /^[a-zS] /u.test(line) && existsSync(path.join(repo.root, line.slice(line.indexOf("\t") + 1))))
+		.map((line) => `${line.slice(2)}\0`);
+	if (marked.length > 0) await runGit(["update-index", "-z", "--index-info"], { ...call, input: marked.join("") });
+}
+
+/**
  * Copy the operator's index so the first snapshot inherits its stat cache instead of rehashing every file,
  * keeping its racily clean entries racy so a same-size edit in the index's second is still captured.
  */
 async function seedIndex(ctx: StagingContext, repo: Repository, deadline: number): Promise<"copy" | "head" | "empty"> {
 	try {
 		copyGitIndex(repo.realIndex, ctx.indexFile);
+		await clearUnwatched(ctx, repo, deadline);
 		return "copy";
 	} catch {
 		// No index yet (a fresh repository): fall back to HEAD's tree.

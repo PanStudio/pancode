@@ -19,7 +19,7 @@ import {
 	snapshotPins,
 	unpinnedRefs,
 } from "./pins.js";
-import { applyRewind, ignoredOccupiedPaths, placePins, planRewind } from "./rewind.js";
+import { applyRewind, ignoredOccupiedPaths, leftOutPaths, placePins, planRewind } from "./rewind.js";
 import {
 	compactPrivateObjects,
 	nameIndex,
@@ -734,13 +734,14 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 						entries.map((entry) => entry.path),
 						deadline,
 					);
-					const counts = new Map<number, number>(records.map((record) => [record.n, 0]));
-					const ignored = new Map<number, number>(records.map((record) => [record.n, 0]));
-					for (const entry of entries) {
-						const record = records[entry.pair];
-						if (record === undefined) continue;
-						if (ignoredPaths.has(entry.path)) ignored.set(record.n, (ignored.get(record.n) ?? 0) + 1);
-						else counts.set(record.n, (counts.get(record.n) ?? 0) + 1);
+					const counts = new Map<number, number>();
+					const ignored = new Map<number, number>();
+					for (const [pair, record] of records.entries()) {
+						const own = entries.filter((entry) => entry.pair === pair);
+						const leftOut = await leftOutPaths(staging, repo, record, own, deadline);
+						const alone = own.filter((entry) => ignoredPaths.has(entry.path) || leftOut.has(entry.path)).length;
+						ignored.set(record.n, alone);
+						counts.set(record.n, own.length - alone);
 					}
 					return { kind: "counts" as const, counts, ignored };
 				});
