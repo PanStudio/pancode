@@ -75,6 +75,8 @@ export interface CouncilGroupView {
 	selectedRunId?: string;
 	/** Every run in the group was recorded by an earlier PanCode process. */
 	earlier?: true;
+	/** The session that owns the council when it is not this one, as its rows carry it. */
+	otherSession?: string | null;
 }
 
 export type CouncilLayout = { mode: "grid"; columnWidth: number } | { mode: "stack"; columnWidth: number };
