@@ -4,6 +4,7 @@
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isStrictDescendant } from "../../core/path-containment.js";
+import { shellJoin } from "../../core/shell-quote.js";
 import { errorText } from "../../core/type-guards.js";
 import { GITLINK_MODE, parseRawDiff, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
 import {
@@ -20,6 +21,7 @@ import {
 	plumbingConfig,
 	type Repository,
 	readConverted,
+	readFiltered,
 	type StagingContext,
 } from "./staging.js";
 import type { RewindKept, RewindOutcome, RewindPlan, WorkspaceSnapshotRecord } from "./store.js";
@@ -83,6 +85,7 @@ export async function planRewind(
 		).stdout,
 	);
 	const { entries: diff, converted } = await readConverted(ctx, repo, raw, deadline);
+	const filtered = await readFiltered(ctx, repo, converted, deadline);
 	let restore: string[] = [];
 	let remove: string[] = [];
 	const kept: RewindKept[] = [];
@@ -97,6 +100,13 @@ export async function planRewind(
 			!lstatSync(insideRoot(repo.root, entry.path)).isDirectory()
 		) {
 			kept.push({ path: entry.path, why: "an ignored or untracked file is in the way" });
+		} else if (filtered.has(entry.path)) {
+			// The snapshot's commit and not the index, which holds the agent's version once that is staged or committed.
+			const command = shellJoin(["git", "checkout", target.commit.slice(0, 12), "--", entry.path]);
+			kept.push({
+				path: entry.path,
+				why: `the snapshot has only what its Git filter (such as Git LFS) stored, not its content; \`${command}\` brings it back`,
+			});
 		} else {
 			restore.push(entry.path);
 		}

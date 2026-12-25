@@ -149,6 +149,33 @@ export async function readConverted(
 }
 
 /**
+ * Which of the `converted` paths went through a clean filter the config names, as Git LFS files do. Their blob is what
+ * the filter stored, and no filter runs here that would turn it back. Asked of the attributes in the first index, since
+ * the agent may have changed the file that sets them.
+ */
+export async function readFiltered(
+	ctx: StagingContext,
+	repo: Repository,
+	converted: ReadonlySet<string>,
+	deadline: number,
+): Promise<ReadonlySet<string>> {
+	if (converted.size === 0) return new Set();
+	const config = await plumbingConfig(repo, deadline);
+	const { stdout } = await runGit(
+		["check-attr", "--cached", "--stdin", "-z", "filter"],
+		objectsCall(ctx.privateObjects, repo, {
+			cwd: repo.root,
+			deadline,
+			indexFile: firstIndex(ctx),
+			input: `${[...converted].join("\0")}\0`,
+		}),
+	);
+	const drivers = [...stdout.matchAll(/([^\0]+)\0filter\0([^\0]*)\0/gu)];
+	const driven = (name = ""): boolean => config.some((pair) => pair.startsWith(`filter.${name}.`));
+	return new Set(drivers.flatMap(([, rel = "", name]) => (driven(name) ? [rel] : [])));
+}
+
+/**
  * Whether a file can be created in `dir`. Asked of the filesystem by trying,
  * since a read-only bind mount and Landlock both refuse the write itself
  * while `access(2)` may still answer yes.
