@@ -557,7 +557,7 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 		sessionSegments.push({ text: theme.fg("metadata", `${runSep}${runText}`) });
 	}
 	const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
-	const folderRoom = Math.max(0, width - sessionsWidth - 2);
+	const folderRoom = Math.max(LINK_LABEL.length, width - sessionsWidth - 2);
 	// The repository is in the link's own card; the row keeps the number and what came of it, the PR or issue first.
 	const linkText = thread.thread.links
 		? thread.evidence.reasons
@@ -565,16 +565,19 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 				.reverse()
 				.join(` ${GLYPH.sep} `) || "checking links"
 		: LINK_LABEL;
-	// Long folder paths give the links up to a third of the row; below that the row belongs to folders and `+ attach`.
-	const linkReserve = folderRoom < 48 ? 0 : 2 + Math.min(visibleWidth(linkText), Math.floor(folderRoom / 3));
-	const labelRooms = folderLabelRooms(folders, folderRoom - linkReserve, compact);
+	// The links get their cells first, up to a third of the row and never less than `+ link` needs. Where the rest is too
+	// short for every folder's path and `+ attach`, folders go by name.
+	const linkCells = Math.min(visibleWidth(linkText), Math.max(LINK_LABEL.length, Math.floor(folderRoom / 3)));
+	const labelsRoom = folderRoom - linkCells - 2;
+	const named = compact || labelsRoom < 10 + 21 * folders.length;
+	const labelRooms = folderLabelRooms(folders, labelsRoom, named);
 	const folderSegments: Segment[] = [];
 	for (const [index, folder] of folders.entries()) {
-		const rawLabel = compact ? shortFolderName(folder.path) : collapseHomePath(folder.path);
+		const rawLabel = named ? shortFolderName(folder.path) : collapseHomePath(folder.path);
 		const label = fitPathLabel(rawLabel, labelRooms[index] ?? 12);
 		const key = `folder:${folder.key}`;
 		const tone = folder.liveHere && (folders.length > 1 || !folder.home) ? "selectedOption" : "workspacePath";
-		const tag = compact ? "" : folderTag(folder);
+		const tag = named ? "" : folderTag(folder);
 		folderSegments.push({
 			text: banded(key, `${theme.fg(tone, `${GLYPH.threadFolder} ${label}`)}${tag ? theme.fg("annotation", tag) : ""}`),
 			stop: { key, action: { kind: "folder", path: folder.path } },
@@ -582,28 +585,22 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 		folderSegments.push({ text: "  " });
 	}
 	if (folders.length === 0)
-		folderSegments.push({ text: theme.fg("annotation", compact ? `${GLYPH.none}  ` : "no folder  ") });
+		folderSegments.push({ text: theme.fg("annotation", named ? `${GLYPH.none}  ` : "no folder  ") });
 	folderSegments.push({
-		text: banded("attach", theme.fg("commandHint", compact ? COMPACT_ATTACH_LABEL : ATTACH_LABEL)),
+		text: banded("attach", theme.fg("commandHint", named ? COMPACT_ATTACH_LABEL : ATTACH_LABEL)),
 		stop: { key: "attach", action: { kind: "attach" } },
 	});
-	const linkRoom = folderRoom - 2 - folderSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
-	if (linkRoom >= LINK_LABEL.length) {
-		const text = truncateToWidth(linkText, linkRoom, GLYPH.ellipsis, false);
-		folderSegments.push({ text: "  " });
-		folderSegments.push({
-			text: banded("links", theme.fg(thread.thread.links ? "fieldValue" : "commandHint", text)),
-			stop: { key: "links", action: { kind: "links" } },
-		});
-	}
-	const left2 = lay(folderSegments, folderRoom, 1, stops);
-	const sessionStart = Math.max(left2.used + 1, width - sessionsWidth);
+	const labels = lay(folderSegments, labelsRoom, 1, stops);
+	// A folder that found no room after another leaves its gap drawn.
+	const linkGap = labels.used === 0 || labels.line.endsWith("  ") ? "" : "  ";
+	const linkStart = labels.used + linkGap.length;
+	const link = truncateToWidth(linkText, folderRoom - linkStart, GLYPH.ellipsis, false);
+	const linkEnd = linkStart + visibleWidth(link);
+	stops.push({ key: "links", y: 1, start: linkStart, end: linkEnd, action: { kind: "links" } });
+	const left2 = `${labels.line}${linkGap}${banded("links", theme.fg(thread.thread.links ? "fieldValue" : "commandHint", link))}`;
+	const sessionStart = Math.max(linkEnd + 1, width - sessionsWidth);
 	const right2 = lay(sessionSegments, Math.max(0, width - sessionStart), 1, stops, sessionStart);
-	const row2 = truncateToWidth(
-		`${left2.line}${" ".repeat(Math.max(1, sessionStart - left2.used))}${right2.line}`,
-		width,
-		GLYPH.ellipsis,
-	);
+	const row2 = truncateToWidth(`${left2}${" ".repeat(sessionStart - linkEnd)}${right2.line}`, width, GLYPH.ellipsis);
 	return [row1, row2];
 }
 
