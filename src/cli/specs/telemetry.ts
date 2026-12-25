@@ -4,7 +4,7 @@ import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["telemetry"],
-	summary: "read session and run telemetry (--json for the DTO)",
+	summary: "read session and run telemetry (each report takes --json)",
 	hidden: false,
 });
 
