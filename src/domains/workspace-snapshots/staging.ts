@@ -66,7 +66,8 @@ export async function plumbingConfig(repo: Repository, deadline: number): Promis
 			})
 		).stdout,
 	);
-	const config = ["core.hooksPath=/dev/null", "core.fsmonitor=false"];
+	// A sparse checkout has `git add` refuse a file outside its patterns, and the operator's file there is as much theirs.
+	const config = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "core.sparseCheckout=false"];
 	for (const key of keys) {
 		if (/^filter\..*\.(?:clean|smudge|process|required)$/u.test(key))
 			config.push(`${key}=${key.endsWith(".required") ? "false" : ""}`);
@@ -267,7 +268,7 @@ async function seedFromHead(ctx: StagingContext, repo: Repository, deadline: num
 /**
  * The operator tells Git not to look at some files (`assume-unchanged`, `skip-worktree`), such as a config with local
  * values. A copied index that kept the mark would hide the agent's change to one from every snapshot. A sparse checkout
- * marks the files it leaves off the disk the same way, and those stay marked.
+ * marks the files it leaves off the disk the same way, and those stay marked until they are on the disk.
  */
 async function clearUnwatched(ctx: StagingContext, repo: Repository, deadline: number): Promise<void> {
 	const call = objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile: ctx.indexFile });
@@ -321,6 +322,17 @@ async function listUntracked(repo: Repository, deadline: number): Promise<string
 	const config = await plumbingConfig(repo, deadline);
 	const args = ["ls-files", "-z", "--others", "--exclude-standard"];
 	return splitNul((await runGit(args, { cwd: repo.root, deadline, config })).stdout);
+}
+
+/**
+ * Files the operator's index tracks although `.gitignore` names them, after a `git add -f` or on another branch.
+ * `git add -A` passes over one the private index does not have yet.
+ */
+async function listTrackedIgnored(repo: Repository, deadline: number): Promise<string[]> {
+	const args = ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"];
+	return splitNul((await runGit(args, { cwd: repo.root, deadline })).stdout).filter(
+		(rel) => lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false })?.isDirectory() !== true,
+	);
 }
 
 /** The untracked paths a snapshot leaves out: nested repositories, and files over the limit. */
@@ -405,8 +417,14 @@ export async function stageWorkspace(
 	rmSync(`${ctx.indexFile}.lock`, { force: true });
 	const seed = existsSync(ctx.indexFile) ? "existing" : await seedIndex(ctx, repo, deadline);
 	const config = await plumbingConfig(repo, deadline);
+	if (seed === "existing" && existsSync(path.join(path.dirname(repo.realIndex), "info", "sparse-checkout")))
+		await clearUnwatched(ctx, repo, deadline);
 	const at = performance.now();
-	const skipped = skipsAmong(ctx, repo, await listUntracked(repo, deadline));
+	const [untracked, trackedIgnored] = await Promise.all([
+		listUntracked(repo, deadline),
+		listTrackedIgnored(repo, deadline),
+	]);
+	const skipped = skipsAmong(ctx, repo, untracked);
 	try {
 		await addAll(ctx, repo, skipped, deadline);
 	} catch (error) {
@@ -415,6 +433,14 @@ export async function stageWorkspace(
 		if (seed !== "copy") throw error;
 		await seedFromHead(ctx, repo, deadline);
 		await addAll(ctx, repo, skipped, deadline);
+	}
+	if (trackedIgnored.length > 0) {
+		const input = `${trackedIgnored.join("\0")}\0`;
+		const call = { cwd: repo.root, deadline, indexFile: ctx.indexFile, config, input };
+		await runGit(
+			["update-index", "--add", "--remove", "-z", "--stdin"],
+			bytesCall(repo, objectsCall(ctx.privateObjects, repo, call)),
+		);
 	}
 	if (skipped.length > 0) {
 		await runGit(

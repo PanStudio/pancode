@@ -55,23 +55,34 @@ function insideRoot(root: string, rel: string): string {
 }
 
 /**
- * Return the subset of `relPaths` that currently exist in `repo.root` and are ignored by `.gitignore`.
+ * The entries of `diff` whose path exists in `repo.root` and is ignored by `.gitignore`. Git answers for the operator's
+ * view and does not report a file it tracks, except one the snapshot lacks: it may have been ignored and not tracked then.
  * Shared by both `planRewind` and snapshot difference counting so the `/rewind` list matches its preview.
  */
-export async function ignoredOccupiedPaths(
+export async function ignoredOccupied(
 	repo: Repository,
-	relPaths: Iterable<string>,
+	diff: ReadonlyArray<RawDiffEntry>,
 	deadline: number,
-): Promise<Set<string>> {
-	const candidates = [...new Set(relPaths)].filter((rel) => occupied(repo.root, rel));
-	if (candidates.length === 0) return new Set();
-	const out = await runGit(["check-ignore", "-z", "--stdin"], {
-		cwd: repo.root,
-		deadline,
-		input: `${candidates.join("\0")}\0`,
-		allowExit: [1],
-	});
-	return new Set(splitNul(out.stdout));
+): Promise<ReadonlySet<RawDiffEntry>> {
+	const present = diff.filter((entry) => occupied(repo.root, entry.path));
+	const ignoredAmong = async (entries: RawDiffEntry[], flags: string[]): Promise<RawDiffEntry[]> => {
+		if (entries.length === 0) return [];
+		const input = `${[...new Set(entries.map((entry) => entry.path))].join("\0")}\0`;
+		const call = { cwd: repo.root, deadline, input, allowExit: [1] };
+		const ignored = new Set(splitNul((await runGit(["check-ignore", ...flags, "-z", "--stdin"], call)).stdout));
+		return entries.filter((entry) => ignored.has(entry.path));
+	};
+	const [added, held] = await Promise.all([
+		ignoredAmong(
+			present.filter((entry) => entry.status === "A"),
+			["--no-index"],
+		),
+		ignoredAmong(
+			present.filter((entry) => entry.status !== "A"),
+			[],
+		),
+	]);
+	return new Set([...added, ...held]);
 }
 
 /**
@@ -151,8 +162,9 @@ export async function planRewind(
 	const { entries: diff, converted } = await readConverted(ctx, repo, raw, deadline);
 	const filtered = await readFiltered(ctx, repo, converted, deadline);
 	const leftOut = await leftOutPaths(ctx, repo, target, diff, deadline);
-	let restore: string[] = [];
-	let remove: string[] = [];
+	const ignored = await ignoredOccupied(repo, diff, deadline);
+	const restore: string[] = [];
+	const remove: string[] = [];
 	const kept: RewindKept[] = [];
 	for (const entry of diff) {
 		const left = leftOut.get(entry.path);
@@ -160,7 +172,7 @@ export async function planRewind(
 			kept.push({ path: entry.path, why: "nested repository" });
 		} else if (left !== undefined) {
 			kept.push({ path: entry.path, why: left });
-		} else if (entry.status === "A") {
+		} else if (entry.status === "A" && !ignored.has(entry)) {
 			remove.push(entry.path);
 		} else if (
 			entry.status === "D" &&
@@ -175,23 +187,12 @@ export async function planRewind(
 				path: entry.path,
 				why: `the snapshot has only what its Git filter (such as Git LFS) stored, not its content; \`${command}\` brings it back`,
 			});
+		} else if (ignored.has(entry)) {
+			// The private index can still carry a file an earlier snapshot took before it was ignored.
+			kept.push({ path: entry.path, why: "ignored by .gitignore" });
 		} else {
 			restore.push(entry.path);
 		}
-	}
-	// The private index can still carry a file an earlier snapshot took before
-	// it was ignored. Git answers for the operator's view: tracked files are
-	// never reported, so only ignored untracked files are held back.
-	const candidates = [...remove, ...restore.filter((rel) => occupied(repo.root, rel))];
-	if (candidates.length > 0) {
-		const ignored = await ignoredOccupiedPaths(repo, candidates, deadline);
-		const keepIgnored = (rel: string): boolean => {
-			if (!ignored.has(rel) || !occupied(repo.root, rel)) return true;
-			kept.push({ path: rel, why: "ignored by .gitignore" });
-			return false;
-		};
-		restore = restore.filter(keepIgnored);
-		remove = remove.filter(keepIgnored);
 	}
 	// Audit finding 2: inspect replacement directories before deleting their
 	// children, or planning can then refuse to restore the original file.
