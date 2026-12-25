@@ -22,7 +22,7 @@
  * file is reported as an issue without aborting anything.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -41,7 +41,7 @@ import {
 	planMainSandboxSpawn,
 } from "../../core/sandbox/main-session.js";
 import { layeredConfineList, layeredMainHomeReads } from "../../core/settings-layers.js";
-import { utf8ConsoleStart } from "../../core/win32-console.js";
+import { spawnUtf8Console } from "../../core/win32-console.js";
 import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
 import {
 	captureProjectSurface,
@@ -381,9 +381,7 @@ export function spawnAsyncCommandRunner(
 
 			let child: ChildProcess;
 			try {
-				const { file, args: startArgs, ...startOptions } = utf8ConsoleStart(command, args, env);
-				child = spawn(file, startArgs, {
-					...startOptions,
+				child = spawnUtf8Console(command, args, {
 					...(cwd !== undefined ? { cwd } : {}),
 					shell: false,
 					env,

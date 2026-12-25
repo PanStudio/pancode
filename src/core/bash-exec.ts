@@ -33,6 +33,7 @@ import { signalSandboxPayload } from "./sandbox/signal.js";
 import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
+import { watchWin32Command } from "./win32-command-watch.js";
 import { killWin32ProcessTree, WIN32_COMMAND_ID } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
@@ -884,6 +885,8 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
 	}
+	const commandId = randomUUID();
+	const unwatch = watchWin32Command(commandId);
 	return new Promise<BashCommandResult>((deliver) => {
 		const timeout = clampTimerDelayMs(options.timeoutMs ?? BASH_DEFAULT_TIMEOUT_MS);
 		let aborted = false;
@@ -903,7 +906,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		}
 		const output = createBashOutputProgressController(options.onUpdate, undefined, options.onOutput);
 
-		const commandId = randomUUID();
 		const child = spawn(contained.spawnFile, contained.spawnArgs, {
 			...(options.cwd === undefined ? {} : { cwd: options.cwd }),
 			env: process.platform === "win32" ? { ...contained.spawnEnv, [WIN32_COMMAND_ID]: commandId } : contained.spawnEnv,
@@ -1223,5 +1225,5 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			);
 		};
 		child.on("close", (code, signalName) => settleExit(code, signalName));
-	});
+	}).finally(unwatch);
 }
