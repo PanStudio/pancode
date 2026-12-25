@@ -389,10 +389,17 @@ async function main(): Promise<number> {
 		});
 	});
 	const demux = createWorkerStdinDemux();
+	// A detached worker reads its inbox instead: a lost link that comes back must not mix its bytes or its end in.
+	let channelDetached = false;
+	const linkEnded = (): void => {
+		if (!channelDetached) demux.eof();
+	};
 	process.stdin.setEncoding("utf8");
-	process.stdin.on("data", (chunk: string) => demux.feed(chunk));
-	process.stdin.on("end", () => demux.eof());
-	process.stdin.on("error", () => demux.eof());
+	process.stdin.on("data", (chunk: string) => {
+		if (!channelDetached) demux.feed(chunk);
+	});
+	process.stdin.on("end", linkEnded);
+	process.stdin.on("error", linkEnded);
 	process.stdin.resume();
 
 	// The announcement reads this registry, and a worker started ahead of its run has the time to build it now.
@@ -451,7 +458,6 @@ async function main(): Promise<number> {
 	setProtectedModelsProvider(() => spec.protectedModels ?? []);
 	let detachSpool: WorkerDetachSpool | null = null;
 	let spoolErrored = false;
-	let channelDetached = false;
 	const writeWorkerDiagnostic = (message: string): void => {
 		const text = spec.detach !== undefined ? maskDeliveryDiagnostics(message, diagnosticSecrets) : message;
 		if (text.length === 0) return;
@@ -482,15 +488,33 @@ async function main(): Promise<number> {
 		}, CHANNEL_CLOSE_EXIT_GRACE_MS);
 		forceExit.unref?.();
 	};
+	const goDetached = (spool: WorkerDetachSpool, cause: string): void => {
+		// Keep running autonomously in encrypted spool-only mode; orchestrator reconnects via `pancode worker --attach`.
+		// Keep pending hooks alive so reattached inbox.ndjson answers can still resolve them within their deadlines.
+		channelDetached = true;
+		detachControlLane((text) => spool.appendDiagnostic(text));
+		configureStdoutSpool("detached");
+		demux.reopen();
+		writeWorkerDiagnostic(`${cause}; continuing detached in spool mode`);
+		spool.startInboxTail((line) => demux.feed(`${line}\n`));
+		// The run keeps working to its own deadline rather than a short orphan cap: a client asleep overnight
+		// reattaches on waking, and the run's time limit already bounds one whose client never returns.
+		const deadlineAt = spec.limits.time?.deadlineAt;
+		detachedCapMs =
+			typeof deadlineAt === "number" ? Math.max(1_000, deadlineAt - (input.now ?? Date.now)()) : DETACHED_ORPHAN_CAP_MS;
+		detachedSinceAt = performance.now();
+	};
 	const stopHeartbeat = startWorkerHeartbeat(1000, () => {
 		detachSpool?.touchHeartbeat();
-		if (detachedSinceAt === null || detachSpool === null) return;
-		// Reset monotonic orphan clock while an orchestrator `--attach` is live so long reattached runs never abort.
+		if (detachSpool === null) return;
 		if (detachSpool.isAttachLive()) {
+			// The orchestrator dials again only after it lost the first link, which sshd here may not notice for minutes.
+			if (!channelDetached) goDetached(detachSpool, "the orchestrator attached again");
+			// Reset monotonic orphan clock while an orchestrator `--attach` is live so long reattached runs never abort.
 			detachedSinceAt = performance.now();
 			return;
 		}
-		if (performance.now() - detachedSinceAt >= detachedCapMs && !runSettled) {
+		if (detachedSinceAt !== null && performance.now() - detachedSinceAt >= detachedCapMs && !runSettled) {
 			detachedSinceAt = null;
 			writeWorkerDiagnostic("detached orphan cap reached; aborting run");
 			abortOnce("internal");
@@ -716,23 +740,7 @@ async function main(): Promise<number> {
 		});
 		demux.onChannelClose(() => {
 			if (runSettled) return;
-			if (detachSpool !== null) {
-				// Keep running autonomously in encrypted spool-only mode; orchestrator reconnects via `pancode worker --attach`.
-				// Keep pending hooks alive so reattached inbox.ndjson answers can still resolve them within their deadlines.
-				channelDetached = true;
-				detachControlLane((text) => detachSpool?.appendDiagnostic(text));
-				configureStdoutSpool("detached");
-				demux.reopen();
-				writeWorkerDiagnostic("control channel closed; continuing detached in spool mode");
-				detachSpool.startInboxTail((line) => demux.feed(`${line}\n`));
-				// The run keeps working to its own deadline rather than a short orphan cap: a client asleep overnight
-				// reattaches on waking, and the run's time limit already bounds one whose client never returns.
-				const deadlineAt = spec.limits.time?.deadlineAt;
-				detachedCapMs =
-					typeof deadlineAt === "number" ? Math.max(1_000, deadlineAt - (input.now ?? Date.now)()) : DETACHED_ORPHAN_CAP_MS;
-				detachedSinceAt = performance.now();
-				return;
-			}
+			if (detachSpool !== null) return goDetached(detachSpool, "control channel closed");
 			for (const pending of pendingHooks.values()) pending.reject(new Error("the control channel closed"));
 			pendingHooks.clear();
 			ledgerPort.channelClosed();

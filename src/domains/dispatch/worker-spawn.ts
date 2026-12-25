@@ -154,7 +154,9 @@ export interface SpawnedWorkerResult {
 	 * and exits 1. Absent when the host never signalled.
 	 */
 	hostSignals?: NodeJS.Signals[];
-	/** True when an SSH transport's remote cleanup failed, so the remote worker may still be running. */
+	/** What became of a worker on another host that this side stopped or lost, in the run detail's words. */
+	remoteEnd?: string;
+	/** True when nothing proved that worker's end, so it may still be running. */
 	remoteCleanupIncomplete?: boolean;
 }
 

@@ -30,11 +30,14 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 	let workerControlSubscriptions: Array<() => void> = [];
 
-	/** Reap dead-host runs through the retryable stall path. */
+	/**
+	 * Reap dead-host runs through the retryable stall path. A detachable run is left alone: its worker goes on without
+	 * the link, and its transport reconnects or gives up by itself.
+	 */
 	function reapRunsOnDeadHost(hostId: string, excludeRunId: string): void {
 		for (const other of rt.runs.active.values()) {
 			if (other.runId === excludeRunId) continue;
-			if (other.host?.id !== hostId || other.aborted || other.stallKilled) continue;
+			if (other.host?.id !== hostId || other.aborted || other.stallKilled || other.isDetached !== undefined) continue;
 			other.stallKilled = true;
 			other.heartbeatStatus = "dead";
 			emitHeartbeatStatus(other, "dead");

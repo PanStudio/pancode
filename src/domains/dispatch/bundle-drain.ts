@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { writeShutdownNotice } from "../../core/termination.js";
 import { AdmissionCanceledError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
@@ -73,7 +74,14 @@ export function createDrainMachine(rt: DispatchRuntime) {
 						// Await finalization even when the runtime's abort throws.
 					}
 				}
-				await Promise.allSettled([...dispatching, ...runs.map((run) => run.finalPromise)]);
+				const [ended] = await Promise.all([
+					Promise.allSettled(runs.map((run) => run.finalPromise)),
+					Promise.allSettled(dispatching),
+				]);
+				// This process is about to exit, so whether a worker elsewhere stopped is said now or not at all.
+				for (const run of ended)
+					if (run.status === "fulfilled" && run.value.host?.kind === "ssh")
+						writeShutdownNotice(`[pancode] run ${run.value.runId}: ${run.value.outcomeDetail ?? run.value.outcome}`);
 			}
 			while (rt.control.memberWork.size > 0) {
 				await Promise.allSettled([...rt.control.memberWork.values()].flatMap((work) => [...work]));
