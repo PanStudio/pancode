@@ -10,23 +10,21 @@
  * remote host included, changes that stat and re-parses that one ledger; an append that lands during the parse leaves
  * the older stat stored, so the next listing re-parses too. A ledger that failed to parse, or read with a damaged line,
  * is never stored, so its error or warning repeats on every listing as before. The file is disposable: a missing,
- * corrupt or other-version file reads as empty, and a failed write costs the next listing a re-parse.
+ * corrupt or other-format file reads as empty, and a failed write costs the next listing a re-parse.
  */
 import { readFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
-import { runningBuildId } from "../../core/build-info.js";
-import { readPancodeVersion } from "../../core/package-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
 import { SESSION_FILE_MODE } from "../../engine/session.js";
 
 /**
- * Bump when what history.ts derives into {@link ListingFacts} changes, so no file written before is trusted. A file is
- * also trusted only by the build that wrote it: every landing installs under the same version, and a later build may
- * derive rows differently without anyone bumping this.
+ * Bump when what history.ts derives into {@link ListingFacts} changes, so no file written before is trusted. Nothing
+ * else ends a file: tied to the build, the first listing after every update read every transcript of the project again
+ * and held the keys for seconds.
  */
-const CACHE_FORMAT = 2;
+const CACHE_FORMAT = 3;
 
 /** The ledger-derived part of one listing row; history.ts applies it to the session's meta.json. */
 export interface ListingFacts {
@@ -103,14 +101,7 @@ function readCacheFile(file: string): unknown {
 function readEntries(file: string): Map<string, CacheEntry> {
 	const entries = new Map<string, CacheEntry>();
 	const parsed = readCacheFile(file);
-	if (
-		!isRecord(parsed) ||
-		parsed.format !== CACHE_FORMAT ||
-		parsed.pancodeVersion !== readPancodeVersion() ||
-		(parsed.build ?? null) !== runningBuildId
-	)
-		return entries;
-	if (!isRecord(parsed.sessions)) return entries;
+	if (!isRecord(parsed) || parsed.format !== CACHE_FORMAT || !isRecord(parsed.sessions)) return entries;
 	for (const [id, value] of Object.entries(parsed.sessions)) if (isEntry(value)) entries.set(id, value);
 	return entries;
 }
@@ -158,11 +149,7 @@ export function openListingCache(bucket: string): ListingCache {
 					dirty = true;
 				}
 			}
-			if (dirty) {
-				const sessions = Object.fromEntries(entries);
-				const stamp = { format: CACHE_FORMAT, pancodeVersion: readPancodeVersion(), build: runningBuildId };
-				writeCache(file, { ...stamp, sessions });
-			}
+			if (dirty) writeCache(file, { format: CACHE_FORMAT, sessions: Object.fromEntries(entries) });
 			dirty = false;
 		},
 	};
@@ -170,7 +157,7 @@ export function openListingCache(bucket: string): ListingCache {
 
 /**
  * Drops a removed session's row, so its preview does not outlive its transcript until the next full listing. A file of
- * another format or version is edited too: it still holds the text.
+ * another format is edited too: it still holds the text.
  */
 export function forgetCachedListing(bucket: string, id: string): void {
 	const file = cacheFile(pancodeCachePath(), bucket);
