@@ -81,6 +81,7 @@ export {
 export { runHeadlessCompaction } from "./headless-compact.js";
 export { sessionActivityAt } from "./home-entries.js";
 export {
+	entriesHaveModelTurn,
 	FLOW_RESTRICTION_ENTRY_TYPE,
 	isOperatorMessage,
 	MEMORY_OFF_ENTRY_TYPE,

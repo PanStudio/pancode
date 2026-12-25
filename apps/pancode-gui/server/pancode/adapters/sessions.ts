@@ -15,11 +15,11 @@ import {
 	listWorkspaceSessions,
 } from "../../../../../src/domains/session/history.js";
 import {
+	entriesHaveModelTurn,
 	readTreeBundle,
 	renderTranscriptMarkdown,
 	UnreadableSessionError,
 } from "../../../../../src/domains/session/index.js";
-import { entriesHaveModelTurn } from "../../../../../src/domains/session/listing-scan.js";
 import type { LiveElsewhere } from "../../../contracts/sessions.js";
 import { AppProblem } from "../../services/problem.js";
 
