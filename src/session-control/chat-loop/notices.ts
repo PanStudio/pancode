@@ -48,18 +48,22 @@ export function createChatLoopNotices(
 		requests: ReadonlyArray<PendingSkillRequest>,
 		inlinedPaths: ReadonlyArray<string>,
 	): boolean => {
+		const refuse = (text: string, reason: string): true => {
+			emit({ type: "notice", level: "warning", surface: "transcript", text, admission: { reason } });
+			return true;
+		};
+		const missing = requests.find((request) => !request.installed);
+		if (missing !== undefined)
+			return refuse(
+				missing.marketplaceRef === undefined
+					? `Skill "${missing.name}" is not installed and the local hub catalog has none by that name; \`pancode hub components --kind skill\` lists the skills you can use.`
+					: `Skill "${missing.name}" is not installed; \`pancode hub install skill:${missing.name}\` installs it.`,
+				"skill-not-installed",
+			);
 		if (!requests.some((request) => request.name.trim() === "context-handoff")) return false;
 		// The file this request inlines is judged, not labeled: a refused request sends nothing, so it labels nothing.
 		const refusal = deps.refuseHandoffSkill?.(inlinedPaths) ?? null;
-		if (refusal === null) return false;
-		emit({
-			type: "notice",
-			level: "warning",
-			surface: "transcript",
-			text: refusal,
-			admission: { reason: "handoff-skill-refused" },
-		});
-		return true;
+		return refusal === null ? false : refuse(refusal, "handoff-skill-refused");
 	};
 
 	const emitFooterNotice = (level: ChatNoticeEvent["level"], text: string, key: string): void => {

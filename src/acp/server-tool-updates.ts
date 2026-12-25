@@ -288,7 +288,7 @@ const TOOL_KIND_BY_CLASS: Readonly<Record<ToolClass, AcpToolKind>> = {
 const ACP_ADMISSION_REASON_SET: ReadonlySet<string> = new Set(ACP_ADMISSION_REASONS);
 
 /** A refusal whose notice carries no settings path and tells the client what to do instead, so it crosses the wire as text. */
-const ACP_VISIBLE_ADMISSION_REASONS = new Set(["handoff-skill-refused"]);
+const ACP_VISIBLE_ADMISSION_REASONS = new Set(["handoff-skill-refused", "skill-not-installed"]);
 
 const ACP_ADMISSION_FALLBACK_REASON: AcpAdmissionReason = "admission-failed";
 

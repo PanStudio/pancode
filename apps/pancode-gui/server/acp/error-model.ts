@@ -31,6 +31,8 @@ const ADMISSION_DETAIL: Record<AcpAdmissionReason, string> = {
 	"context-window-exceeded":
 		"PanCode did not start this turn because the request exceeds the model's context window. Compact the conversation or reduce the request before retrying.",
 	"handoff-skill-refused": UNADMITTED,
+	"skill-not-installed":
+		"PanCode did not start this turn because the skill it names is not installed. Install it from the hub or pick an installed one before retrying.",
 	"admission-failed": UNADMITTED,
 };
 
