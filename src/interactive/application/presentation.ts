@@ -21,6 +21,7 @@ import { createCommandClipboard, createTerminalClipboardCopy } from "../command-
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
 import { isTerminalStatus } from "../dispatch-row-model.js";
 import { createFolderReport } from "../folder-report.js";
+import { workspaceFactsFrom } from "../footer/chrome-projection.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
 import { focusedComponent, keyboardOwner } from "../keyboard-owner.js";
@@ -166,13 +167,13 @@ export function createAppPresentation(scope: ApplicationScope) {
 		? createThreadHeader({
 				read: (rescan) => scope.goalProjection?.readCurrent(rescan) ?? null,
 				current: () => deps.session?.current() ?? null,
+				place: () => workspaceFactsFrom(workspaceFacts.getLiveWorkspaceSnapshot(), null),
 				settings: () => {
 					const settings = deps.getSettings?.();
 					return settings
 						? {
 								model: mainRoute(settings)?.model ?? null,
 								autonomy: settings.safety.autonomy,
-								yolo: presentation.harnessFacts.yoloMode()?.text ?? null,
 								yoloAccepted: settings.safety.yoloAccepted,
 							}
 						: null;
@@ -202,12 +203,9 @@ export function createAppPresentation(scope: ApplicationScope) {
 					overlays.openResumeOverlayState(sessionId);
 					return null;
 				},
-				canInteract: () => !scope.leaderArmed && scope.overlayLifecycle?.getState() === "closed",
-				turnState: scope.turnState,
 				...(canOpenBrowser() ? { openWeb } : {}),
 				notify: (text) => notify("info", text, "thread-header"),
 				requestRender: () => tui.requestRender(),
-				onFocusChange: () => scope.refreshPresentationFooter(),
 				subscribe: (listener) => subscribeThreadHeader(deps, listener),
 			})
 		: null;
@@ -252,8 +250,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
-		focusedRailHint: () =>
-			[scope.contextBoard, threadHeader].find((rail) => rail?.isFocused() === true)?.focusHint() ?? null,
+		focusedRailHint: () => (scope.contextBoard?.isFocused() === true ? scope.contextBoard.focusHint() : null),
 		edgeTargets: () => {
 			const panels = panelRouter.canSwitch();
 			return { workers: panels, tasks: panels };
@@ -324,7 +321,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				canDisplay: () => {
 					if ((scope.overlayLifecycle?.getState() ?? "closed") !== "closed") return false;
 					if (tui instanceof TuiAltScreen && tui.isSearchFocused) return false;
-					if ([scope.contextBoard, threadHeader, footer.focusOwner].some((rail) => rail?.isFocused() === true)) {
+					if ([scope.contextBoard, footer.focusOwner].some((rail) => rail?.isFocused() === true)) {
 						return false;
 					}
 					if (scope.arcade?.isOpen() === true) return false;

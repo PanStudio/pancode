@@ -885,12 +885,10 @@ export function createAppInput(scope: ApplicationScope) {
 			.queueEntries()
 			.filter((entry) => entry.origin === undefined)
 			.map((entry) => entry.display?.text ?? entry.text);
-	// One rail, the thread header, or the Expanded Footer holds the keyboard at a time:
+	// One rail or the Expanded Footer holds the keyboard at a time:
 	// focusing one gives the others' focus back first (keys spec row F, #56).
 	const rails = (): RailFocusOwner[] =>
-		[scope.contextBoard, scope.appPresentation.threadHeader, footer.focusOwner].filter(
-			(rail): rail is RailFocusOwner => rail !== null && rail !== undefined,
-		);
+		[scope.contextBoard, footer.focusOwner].filter((rail): rail is RailFocusOwner => rail !== null && rail !== undefined);
 	const focusOwner = (target: RailFocusOwner | null): boolean => {
 		if (!target?.canFocus()) return false;
 		for (const rail of rails()) if (rail !== target) rail.blur();
@@ -1042,8 +1040,8 @@ export function createAppInput(scope: ApplicationScope) {
 				focus: focusRail,
 			},
 			headerFocus: {
-				canFocus: () => scope.appPresentation.threadHeader?.canFocus() === true,
-				focus: () => focusOwner(scope.appPresentation.threadHeader),
+				canFocus: () => scope.appPresentation.threadHeader !== null,
+				focus: () => scope.appPresentation.threadHeader?.openCard() === true,
 			},
 			toggleContextBoard: () => {
 				const refusal = toggleContextBoard(scope.contextBoard);

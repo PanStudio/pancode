@@ -514,7 +514,7 @@ function renderRunsWith(theme: PancodeTheme, state: FooterDashboardRenderState, 
 }
 
 /** Left text, then right text at the row's end; the right end yields whole when both do not fit. */
-function edgeRow(theme: PancodeTheme, left: string, right: string, width: number): string {
+export function edgeRow(theme: PancodeTheme, left: string, right: string, width: number): string {
 	const inner = width >= 4 ? width - 2 : width;
 	const gap = inner - visibleWidth(left) - visibleWidth(right);
 	const line = right && gap >= 2 ? `${left}${" ".repeat(gap)}${right}` : left;

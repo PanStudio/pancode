@@ -33,8 +33,8 @@ interface LayoutParts {
 	banner: Component;
 	chat: TranscriptComponent;
 	/**
-	 * The thread header (`thread-header.ts`): above the transcript and the board beside it on the fullscreen screen,
-	 * and heading the dock on the regular screen, whose transcript is the terminal's own scrollback.
+	 * The top edge (`thread-header.ts`): above the transcript and the board beside it on the fullscreen screen, and the
+	 * footer's first row on the regular screen, whose top is the terminal's own scrollback.
 	 */
 	threadHeader?: Component;
 	/** A panel the fullscreen transcript shares its rows with on the right while it is shown. */
@@ -122,11 +122,8 @@ interface DockAwareEditor extends Component {
 /**
  * The activity line stays next to the upper input rail, below any workspace and pending bands.
  */
-function aboveEditorSlots(parts: LayoutParts, fullscreen = false): BottomRegionSlot[] {
+function aboveEditorSlots(parts: LayoutParts): BottomRegionSlot[] {
 	return [
-		...(parts.threadHeader && !fullscreen
-			? [{ id: "thread-header", component: parts.threadHeader, priority: 1, foldable: false }]
-			: []),
 		...(parts.workspace ? [{ id: "workspace", component: parts.workspace, priority: 1, foldable: false }] : []),
 		...(parts.pending ? [{ id: "pending", component: parts.pending, priority: 0, foldable: false }] : []),
 		...(parts.activity ? [{ id: "activity", component: parts.activity, priority: 0, foldable: false }] : []),
@@ -143,9 +140,9 @@ function footerStackOf(footer: LayoutParts["footer"]): ReadonlyArray<Component> 
 
 function bottomRegionManagerOf(parts: LayoutParts, options: LayoutOptions, fullscreen = false): BottomRegionManager {
 	return createBottomRegionManager({
-		aboveEditor: aboveEditorSlots(parts, fullscreen),
+		aboveEditor: aboveEditorSlots(parts),
 		editor: parts.editor,
-		footerStack: footerStackOf(parts.footer),
+		footerStack: [...(parts.threadHeader && !fullscreen ? [parts.threadHeader] : []), ...footerStackOf(parts.footer)],
 		...(options.getTerminalRows ? { getTerminalRows: options.getTerminalRows } : {}),
 	});
 }
@@ -438,7 +435,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	});
 	transcript.requestContentRender = options.requestContentRender;
 	options.onTranscript?.(transcript);
-	const slots = aboveEditorSlots(parts, true);
+	const slots = aboveEditorSlots(parts);
 	const manager = bottomRegionManagerOf(parts, options, true);
 	const root = new VStack();
 	const row = transcriptRow(transcript, parts.transcriptSide);
