@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { GLYPH } from "../core/glyphs.js";
 import { activatedNativeSwitch, runningBuildIsStale } from "../core/running-build.js";
 
 /** One footer notice; `ttlMs: 0` pins it until the process ends. */
@@ -35,7 +34,7 @@ export function createStaleBuildNotice(
 				text: `${label} is installed. Run /restart to resume this session on the new version.`,
 				key: "build:stale",
 			});
-			notify({ level: "warning", text: `update ready ${GLYPH.sep} /restart`, key: "build:stale:pin", ttlMs: 0 });
+			notify({ level: "warning", text: "update: /restart", key: "build:stale:pin", ttlMs: 0 });
 			return;
 		}
 		notify({
@@ -44,6 +43,6 @@ export function createStaleBuildNotice(
 				"The build this session runs was replaced on disk. Loaded code is unchanged, features not yet loaded may fail, and /restart resumes this session on the new build.",
 			key: "build:stale",
 		});
-		notify({ level: "warning", text: `build replaced ${GLYPH.sep} /restart`, key: "build:stale:pin", ttlMs: 0 });
+		notify({ level: "warning", text: "new build: /restart", key: "build:stale:pin", ttlMs: 0 });
 	};
 }

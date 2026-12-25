@@ -5,6 +5,7 @@
  * The left end holds the tasks and, while there is one, the most urgent thing PanCode has to say.
  */
 
+import { tierPolicy } from "../../core/presentation-tier.js";
 import { terminalBackground } from "../../core/terminal-background.js";
 import { asciiOnly, colorDepth } from "../../core/terminal-preferences.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
@@ -81,11 +82,19 @@ function newestFirst(notices: ReadonlyArray<Notification>): Notification[] {
 	return [...notices].sort((a, b) => b.addedAt - a.addedAt);
 }
 
-function isDroppedTuiInfoNotice(entry: Notification): boolean {
-	if (entry.level !== "info") return false;
-	if (/^\s*tip:/iu.test(entry.text)) return true;
-	if (entry.key === "context.cache.cold" || entry.key === "context.cache.reuse-uncertain") return true;
-	return /^\s*next reply may be slower:/iu.test(entry.text);
+/** The folders before a file's name. */
+const FOLDERS = /(?<![^\s("'`])(?:~|\.{1,2}|[A-Za-z]:)?(?:[/\\][^\s/\\:;,"'`()]+)+[/\\](?=[^\s/\\])/gu;
+
+/**
+ * A notice from its whole text down to its first clause, without its tag and the folders of a file; the command or the
+ * file it leads with says enough where not even that clause fits. The opened footer has it in full.
+ */
+function noticeForms(notice: Notification | undefined): string[] {
+	const whole = (notice?.text ?? "").replace(/^\s*\[[^\]/]+\]\s*/u, "").replace(FOLDERS, "");
+	const clauses = [...whole.matchAll(/; |\. | · /gu)].map(({ index }) => whole.slice(0, index)).reverse();
+	const command = /^\/\S+ \S+/u.exec(whole)?.[0] ?? "";
+	const file = /^([\w.-]+\.\w+)[:\d]*: /u.exec(whole)?.[1];
+	return [whole, ...clauses, command, file ? `check ${file}` : ""];
 }
 
 /** The time of a turn in words: `42 s`, `3 min 05 s`, `1 h 05 min`. */
@@ -150,15 +159,11 @@ function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean): Stone
 			.filter(Boolean);
 		return forms.length > 0 ? { forms, alarm } : null;
 	};
-	const live = newestFirst(
-		state.notices.filter(
-			(entry) => (entry.expiresAt === null || entry.expiresAt > now) && !isDroppedTuiInfoNotice(entry),
-		),
-	);
+	const live = newestFirst(state.notices);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
 	const urgent =
 		say(pendingKey(state)) ??
-		say(live.find((entry) => entry.level === "error")?.text, true) ??
+		say(noticeForms(live.find((entry) => entry.level === "error")), true) ??
 		say(routeFault(state), true) ??
 		say(displacedLoopAlertText(state.loops ?? [], now), true) ??
 		say(weekly?.severity === "critical" ? weekly.label : null, true) ??
@@ -166,8 +171,10 @@ function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean): Stone
 		say(state.scrolledAway ? scrolledWords() : null);
 	if (urgent !== null || (hasTasks && isMainBusy(status))) return urgent;
 	const operation = state.agent.contextActivity;
+	const passes = (entry: Notification): boolean =>
+		entry.presentation === "setting" || tierPolicy().noticeFloor === "info";
 	const passing =
-		say((live.find((entry) => entry.level === "warning") ?? live[0])?.text) ??
+		say(noticeForms(live.find((entry) => entry.level === "warning") ?? live.find(passes))) ??
 		say(operation && operation.completedAtMs === null ? contextActivityWords(operation) : null);
 	// A waiting update and an extension's own line stand there for good, so the tasks come before them.
 	if (passing !== null || hasTasks) return passing;
