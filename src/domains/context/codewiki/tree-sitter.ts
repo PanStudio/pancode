@@ -231,8 +231,25 @@ function addSymbol(
 	target.push({ name: clean, kind, line: line(node), sig: sig(node), ...(exported !== undefined ? { exported } : {}) });
 }
 
+/** Every node type asked for so far, in any grammar; a tree without a type yields no node of it. */
+const askedTypes = new Set<string>();
+const walks = new WeakMap<SyntaxNode, { types: ReadonlySet<string>; nodes: SyntaxNode[] }>();
+
+/**
+ * The nodes of `types` under `root`, in document order. An extractor asks for up to nine groups of types and each walk
+ * visits the whole tree, so one walk collects every type asked for so far and later questions filter it.
+ */
 function descendants(root: SyntaxNode, types: string | string[]): SyntaxNode[] {
-	return root.descendantsOfType(types).filter((node): node is SyntaxNode => node !== null);
+	const wanted = typeof types === "string" ? [types] : types;
+	let walk = walks.get(root);
+	if (!walk || wanted.some((type) => !walk?.types.has(type))) {
+		for (const type of wanted) askedTypes.add(type);
+		const all = [...askedTypes];
+		const nodes = root.descendantsOfType(all).filter((node): node is SyntaxNode => node !== null);
+		walk = { types: new Set(all), nodes };
+		walks.set(root, walk);
+	}
+	return walk.nodes.filter((node) => wanted.includes(node.type));
 }
 
 function compareStrings(a: string, b: string): number {
@@ -850,11 +867,9 @@ export async function createTreeSitterExtractor(): Promise<TreeSitterExtractor> 
 					throw new Error(`tree-sitter returned no tree for ${path}`);
 				}
 				tree = parsed;
-				const symbols = sortSymbols(extractSymbolsByGrammar(grammar, parsed.rootNode));
-				return {
-					symbols,
-					imports: extractImportsByGrammar(grammar, parsed.rootNode),
-				};
+				const root = parsed.rootNode;
+				const symbols = sortSymbols(extractSymbolsByGrammar(grammar, root));
+				return { symbols, imports: extractImportsByGrammar(grammar, root) };
 			} catch {
 				throw new Error(`tree-sitter parse failed for ${path}`);
 			} finally {
