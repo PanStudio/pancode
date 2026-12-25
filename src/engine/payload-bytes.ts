@@ -6,8 +6,11 @@ import { cacheMarksOf, stampCacheMarks } from "../core/telemetry/cache-marks.js"
 import { observeWireEffort, wireEffortOf } from "../core/telemetry/call-effort.js";
 import type { RelayStage } from "./stream-relay.js";
 
-/** APIs whose SDK posts `JSON.stringify` of exactly the payload Pi hands it, so the text it sends is the payload's. */
-const POSTS_PAYLOAD_VERBATIM: ReadonlySet<string> = new Set(["openai-completions", "openai-responses"]);
+/**
+ * APIs whose SDK posts the whole payload as one JSON text, which is then the request text. A completions route that
+ * takes tool-call arguments as objects has rewritten them by the time it posts.
+ */
+const POSTS_PAYLOAD_AS_TEXT: ReadonlySet<string> = new Set(["openai-completions", "openai-responses"]);
 
 /**
  * Under transport option B Pi serializes and sends the request, so the payload it hands its provider is the request
@@ -19,12 +22,12 @@ const POSTS_PAYLOAD_VERBATIM: ReadonlySet<string> = new Set(["openai-completions
  */
 export function payloadBytesStage(
 	model: Model<Api>,
-	/** Research capture's copy of the serialized payload, handed over once when the call ends (#434). */
+	/** Research capture's copy of the request text, handed over once when the call ends (#434). */
 	onSettled?: (serialized: string | undefined) => void,
 	main = false,
 ): RelayStage {
 	let payload: unknown;
-	// The text the SDK posted for `payload`, which saves serializing the whole request a second time.
+	// The text posted for `payload`, which saves serializing the whole request a second time.
 	let posted: string | undefined;
 	// Each payload a Pi provider hands over is a whole request, a retry included, so the last one names the effort sent
 	// and one that names none sent none. A route whose requests are partial (Copilot sessions) claims its message and
@@ -63,7 +66,7 @@ export function payloadBytesStage(
 		name: "payload-bytes",
 		options(options) {
 			const onPayload = options?.onPayload;
-			const send = POSTS_PAYLOAD_VERBATIM.has(model.api) ? options?.fetch : undefined;
+			const send = POSTS_PAYLOAD_AS_TEXT.has(model.api) ? options?.fetch : undefined;
 			return {
 				...options,
 				...(send

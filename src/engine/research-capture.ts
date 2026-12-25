@@ -22,7 +22,7 @@ export function researchCaptureFor(call: TelemetryCall | undefined, ctx: Telemet
 	const headers = telemetryCaptures("provider.headers_captured", ctx);
 	if (!body && !headers) return undefined;
 	return {
-		/** The serialized payload Pi handed its provider; absent when it never got that far. */
+		/** The text posted for the request, or else the payload Pi handed its provider, serialized; absent without one. */
 		settle(serialized: string | undefined): void {
 			try {
 				if (body && serialized !== undefined) {
