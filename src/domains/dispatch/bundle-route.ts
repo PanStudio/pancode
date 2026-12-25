@@ -31,6 +31,7 @@ import {
 	type LiveRouteCandidate,
 	type LiveRouteContext,
 	resolveDispatchRoute,
+	type TargetVerdict,
 } from "./connection-resolution.js";
 import type {
 	DispatchContract,
@@ -216,10 +217,18 @@ function collectWorkerRouteHints(
 	if (dispatchable.length === 0) return null;
 	const byHint = new Map<string, string[]>();
 	const affectedRoles: string[] = [];
+	// Most agents share a few route targets; each is judged once.
+	const verdicts = new Map<string, TargetVerdict>();
 
 	for (const spec of dispatchable) {
 		try {
-			const { resolution, evaluated } = resolveDispatchRoute({ agentId: spec.id }, spec.latencyClass, settings, providers);
+			const { resolution, evaluated } = resolveDispatchRoute(
+				{ agentId: spec.id },
+				spec.latencyClass,
+				settings,
+				providers,
+				{ verdicts },
+			);
 			if (resolution.status !== "routed" || resolution.targets.length !== 1) continue;
 			const first = resolution.targets[0];
 			if (first === undefined) continue;

@@ -12,8 +12,8 @@ import {
 	ceilChars,
 } from "../../domains/session/context-accounting.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
-import { readPromptCompileRecords } from "../../domains/session/prompt-manifest.js";
-import { readSessionContextSnapshots } from "../../domains/telemetry/index.js";
+import { newestPromptCompile } from "../../domains/session/prompt-manifest.js";
+import { newestSessionContextSnapshot } from "../../domains/telemetry/index.js";
 import { engineInitialSystemPrompt } from "../../engine/agent.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { extractUserText } from "../chat-loop/messages.js";
@@ -203,8 +203,7 @@ export function createTurnContextSession(shared: TurnContextAfterCache) {
 			shared.resumedPromptHashRead = false;
 			return null;
 		}
-		const records = readPromptCompileRecords(currentSession);
-		const previous = records[records.length - 1];
+		const previous = newestPromptCompile(currentSession);
 		shared.resumedPromptHash = previous?.systemPromptHash ?? null;
 		shared.previousPromptSections = previous?.sections ?? null;
 		return shared.resumedPromptHash;
@@ -283,15 +282,14 @@ export function createTurnContextSession(shared: TurnContextAfterCache) {
 			shared.late.bindMemoryScope();
 			shared.budgetProducer.reset();
 			const session = shared.deps.session?.current();
-			const snapshots = session ? readSessionContextSnapshots(pancodeStateDir(), session.id) : [];
-			const persisted = snapshots.at(-1) ?? null;
+			const newest = (wanted: (snapshot: ContextSnapshot) => boolean) =>
+				session ? newestSessionContextSnapshot(pancodeStateDir(), session.id, wanted) : null;
+			const reconciled = (snapshot: ContextSnapshot) =>
+				snapshot.sources.total === "reconciled" && snapshot.reconciledTokens !== undefined;
+			const persisted = newest(() => true);
 			// The figure the session was last measured at, so the journal can set the resumed projection beside it: the
 			// newest reconciled snapshot, since a submit cancelled before usage leaves an estimated one after it.
-			let measured: (typeof snapshots)[number] | undefined;
-			for (let index = snapshots.length - 1; index >= 0 && measured === undefined; index -= 1) {
-				const snapshot = snapshots[index];
-				if (snapshot?.sources.total === "reconciled" && snapshot.reconciledTokens !== undefined) measured = snapshot;
-			}
+			const measured = persisted === null || reconciled(persisted) ? persisted : newest(reconciled);
 			shared.resumedBudget = session
 				? {
 						sessionId: session.id,

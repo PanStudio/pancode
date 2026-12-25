@@ -18,7 +18,7 @@ import {
 import { stepCheckpointApplies } from "../../domains/context/fold/contract.js";
 import { voiceRegisterForOrigin } from "../../domains/prompts/index.js";
 import { acceptsImageInput } from "../../domains/providers/index.js";
-import { readPromptCompileRecords } from "../../domains/session/prompt-manifest.js";
+import { newestPromptCompile } from "../../domains/session/prompt-manifest.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
 import { countImageBlocks } from "../../engine/image-context.js";
 import type { ImageContent } from "../../engine/types.js";
@@ -237,11 +237,7 @@ export async function prepareSubmittedTurn(
 			previousThinkingLevel ??= fingerprint?.thinkingLevel;
 			if (previousThinkingLevel === undefined) {
 				const meta = deps.session?.current();
-				const compile = meta
-					? readPromptCompileRecords(meta)
-							.reverse()
-							.find((record) => record.at <= entry.timestamp)
-					: undefined;
+				const compile = meta ? newestPromptCompile(meta, (record) => record.at <= entry.timestamp) : null;
 				previousThinkingLevel = compile?.thinkingLevel ?? undefined;
 				const change = entries
 					.slice(0, lastCall)

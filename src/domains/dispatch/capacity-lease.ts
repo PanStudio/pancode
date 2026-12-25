@@ -326,15 +326,7 @@ function scanCapacityState(nowMs: number): CapacityStateScan {
 		return false;
 	});
 	const { cacheLanes: _stored, ...rest } = parsed;
-	return {
-		state: {
-			...rest,
-			leases: leases.map(clone),
-			reservations: structuredClone(reservations),
-			...(cacheLanes.length > 0 ? { cacheLanes: cacheLanes.map((record) => ({ ...record })) } : {}),
-		},
-		invalid,
-	};
+	return { state: { ...rest, leases, reservations, ...(cacheLanes.length > 0 ? { cacheLanes } : {}) }, invalid };
 }
 
 function liveInvalidRefusal(live: ReadonlyArray<InvalidAdmissionRecord>): string {
