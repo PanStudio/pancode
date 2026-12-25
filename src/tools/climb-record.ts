@@ -70,11 +70,13 @@ function fateOf({ settings }: ContestView, { played: { kept, detail }, id, done,
 	const own = measured.get(Number(id.slice(1)));
 	if (own === undefined) return "not kept; no gain on record";
 	if (own.unconfirmed) return `${formatGain(own.gain)}; not confirmed when measured again`;
-	const larger = [...measured.values()].some(({ gain }) => gain.median > own.gain.median);
-	const lacks =
-		gainShortfall(own.gain, settings.minGain) ?? (larger ? "another change of that round gained more" : null);
+	// Only the largest gain of a round is measured again, and it may then come out below this one.
+	const second = kept !== undefined || [...measured.values()].some(({ unconfirmed }) => unconfirmed);
 	// What is on record is rounded, so a gain just under the smallest one reads as large enough.
-	return `${formatGain(own.gain)}; ${lacks ?? "gain too small"}`;
+	const lacks =
+		gainShortfall(own.gain, settings.minGain) ??
+		(second ? "another change of that round gained more when both were measured" : "gain too small");
+	return `${formatGain(own.gain)}; ${lacks}`;
 }
 
 /** What an attempt changed: what its coder called it, when it finished, and its size as git counts it. */
