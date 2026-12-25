@@ -238,6 +238,25 @@ export async function compactEngineCodex(
 	});
 }
 
+/**
+ * Pi loads an API's client on that API's first request, which put 55 ms of module loading between the operator's Enter
+ * and the first request. An agent is built while a session resumes or its cache warms, so the load starts there; the
+ * request imports the same module and shares its outcome, failure included.
+ */
+const API_CLIENTS: Readonly<Record<string, () => Promise<unknown>>> = {
+	"anthropic-messages": () => import("@earendil-works/pi-ai/api/anthropic-messages"),
+	"openai-completions": () => import("@earendil-works/pi-ai/api/openai-completions"),
+	"openai-responses": () => import("@earendil-works/pi-ai/api/openai-responses"),
+};
+
+function loadApiClient(api: string | undefined): void {
+	if (api === undefined || !Object.hasOwn(API_CLIENTS, api)) return;
+	setImmediate(() => {
+		// The request that needs the client reports why it cannot load.
+		API_CLIENTS[api]?.().catch(() => {});
+	}).unref();
+}
+
 export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgentHandle {
 	const {
 		streamFn,
@@ -250,6 +269,7 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 		refuseServedModelMismatch,
 		...agentOptions
 	} = options;
+	loadApiClient(options.initialState?.model?.api);
 	const correlations = new WeakMap<AgentMessage, string>();
 	let activeCorrelationId: string | undefined;
 	const invoke: StreamFn = async (model, context, streamOptions) => {
