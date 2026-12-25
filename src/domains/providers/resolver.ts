@@ -292,6 +292,20 @@ function resolveUnlisted(
 }
 
 /**
+ * Probe what `pattern` needs an answer from. A `connection/model` its connection lists matches before anything else in
+ * {@link resolveModelReference}, so that one catalog decides it and a start does not wait for the slowest other one.
+ */
+async function refreshCatalogsFor(pattern: string, providers: ProvidersContract): Promise<void> {
+	const full = splitThinkingSuffix(pattern.trim()).base.toLowerCase();
+	const named = providers.list().find(({ connection }) => full.startsWith(`${connection.id.toLowerCase()}/`));
+	if (named) {
+		await providers.probeConnection(named.connection.id);
+		if (collectCandidates(providers).some((candidate) => candidate.full.toLowerCase() === full)) return;
+	}
+	await providers.probeAllLive();
+}
+
+/**
  * The settings a start's route flags give, `--model` resolved once against freshly probed catalogs (#416). Boot and
  * `run --dry-run` both resolve here, so a plan names the route its run takes.
  */
@@ -304,7 +318,7 @@ export async function resolveCallRoutes(
 	const notices: string[] = [];
 	if (flags?.model === undefined) return { settings, notices };
 	try {
-		await providers.probeAllLive();
+		await refreshCatalogsFor(flags.model, providers);
 	} catch (err) {
 		notices.push(`model refresh failed; resolving cached catalog: ${err instanceof Error ? err.message : String(err)}`);
 	}

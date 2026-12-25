@@ -9,6 +9,7 @@
 
 import { type ModelRouteRefusal, modelRouteGuarded } from "../../core/response-model-id.js";
 import { mainRoute } from "../../core/route-layers.js";
+import { yieldToInput } from "../../core/timers.js";
 import {
 	type ConnectionStatus,
 	modelOfferForStatus,
@@ -150,6 +151,8 @@ export function createRouteControl(rt: TurnRuntimeBaseScope) {
 		const probe = (async (): Promise<void> => {
 			let status: Awaited<ReturnType<ProvidersContract["probeConnection"]>> = null;
 			try {
+				// Started while the terminal is built, the first request would load Node's fetch ahead of the first frame.
+				await yieldToInput();
 				status = await deps.providers.probeConnection(connectionId);
 			} catch {
 				// Unexpected provider-contract failures retry after the TTL.
