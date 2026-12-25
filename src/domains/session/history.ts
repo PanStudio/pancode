@@ -775,7 +775,7 @@ export function latestPriorSession(
 		// session offers its id and time only: labels are per session, and a name can be set after the read.
 		// A session recorded with memory off gets the same answer, because off also covers what later prompts may read.
 		const withheld = scan.flowRestricted || scan.memoryOff;
-		const preview = withheld ? null : (scan.firstUserMessage ?? scan.firstAssistantMessage);
+		const preview = withheld ? null : (scan.firstOperatorText ?? scan.firstAssistantMessage);
 		return {
 			id: candidate.meta.id,
 			lastActiveAt: candidate.lastActiveAt,

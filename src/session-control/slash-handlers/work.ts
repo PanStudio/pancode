@@ -273,6 +273,8 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		handle(command, ctx) {
 			if (command.kind !== "oracle") return;
+			// The answer arrives as a note of its own, so the question stands above it as a council's does.
+			ctx.echoOperatorCommand?.(`/oracle ${command.question}`);
 			const operation = (async () => {
 				await handleOracle(command.question, ctx);
 				ctx.render?.();
