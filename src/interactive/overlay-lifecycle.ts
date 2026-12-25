@@ -233,7 +233,7 @@ export interface OverlayLifecycleController {
 	openTreeOverlayState(): void;
 	openMessagePickerOverlayState(name?: string): void;
 	openHelpOverlayState(query?: string): void;
-	openTourOverlayState(options?: { readonly firstRun?: boolean }): boolean;
+	openTourOverlayState(): boolean;
 	openWhatsNewOverlayState(options?: {
 		readonly startup?: boolean;
 		readonly sections?: ReadonlyArray<WhatsNewSection>;
@@ -421,15 +421,10 @@ function createTourOpener(
 	isBusy: () => boolean,
 ) {
 	let opening = false;
-	return (options?: { readonly firstRun?: boolean }): boolean => {
-		const firstRun = options?.firstRun === true;
-		const blocked = () =>
-			transitions.state !== "closed" ||
-			isBusy() ||
-			deps.app.toolRegistry?.hasParkedCalls() === true ||
-			(firstRun && (deps.editor.getText().length > 0 || deps.app.chat.turnPhase().kind !== "idle"));
+	return (): boolean => {
+		const blocked = () => transitions.state !== "closed" || isBusy() || deps.app.toolRegistry?.hasParkedCalls() === true;
 		if (opening || blocked()) {
-			if (!firstRun && !opening) deps.notify("info", "Close the open panel first, then run /tour.", "tour:blocked");
+			if (!opening) deps.notify("info", "Close the open panel first, then run /tour.", "tour:blocked");
 			return false;
 		}
 		opening = true;
@@ -438,7 +433,6 @@ function createTourOpener(
 				opening = false;
 				if (blocked()) return;
 				const handle = launchOnboardingTour(deps.tui, {
-					firstRun,
 					noticeSink: deps.busNoticeSink,
 					onClose: transitions.close,
 					onSubmitPrompt: (prompt) => deps.submitPrompt?.(prompt),
@@ -451,7 +445,7 @@ function createTourOpener(
 			(error) => {
 				opening = false;
 				const message = error instanceof Error ? error.message : String(error);
-				if (!firstRun) deps.notify("error", `Tour could not load: ${message}`, "tour:load-failed");
+				deps.notify("error", `Tour could not load: ${message}`, "tour:load-failed");
 			},
 		);
 		return true;
@@ -489,7 +483,7 @@ function createWhatsNewOpener(
 			}
 			return false;
 		}
-		// Reuse the tour's blocked() rule so startup never interrupts typing, a turn, or another overlay (#54).
+		// The tour's blocked() rule and more, so startup never interrupts typing, a turn, or another overlay (#54).
 		const blocked = () =>
 			transitions.state !== "closed" ||
 			isBusy() ||

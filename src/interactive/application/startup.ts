@@ -10,13 +10,11 @@
 import { hydrateHarnessProfile } from "../../core/harness-profile.js";
 import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { readPancodeVersion } from "../../core/package-root.js";
-import { isRestartHandoff } from "../../core/restart-status.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import { keepVerifiedPackages } from "../../core/verified-tree.js";
-import { welcomeSeen } from "../../core/welcome-seen.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
@@ -152,7 +150,7 @@ export function createAppStartup(scope: ApplicationScope) {
 			deps.chat.turnPhase().kind !== "idle" ||
 			deps.dispatch.snapshot().running.length > 0;
 		if (isBusy()) return;
-		const inventory = welcomeSeen() && !deps.startsResumed && !deps.startupAttach;
+		const inventory = !deps.startsResumed && !deps.startupAttach;
 		void deps.interop
 			?.detect({ cwd: startupWorkspace, inventory })
 			.then(async (report) => {
@@ -254,21 +252,6 @@ export function createAppStartup(scope: ApplicationScope) {
 		if (deps.yoloHeldAtBoot === true && yoloActivation !== undefined) {
 			afterPaint(() => {
 				if (!startupAbort.signal.aborted) void yoloActivation.requestHeldAtBoot();
-			});
-		}
-		if (
-			process.stdout.isTTY === true &&
-			!deps.startsResumed &&
-			!deps.opensResumePicker &&
-			!deps.startupAttach &&
-			!deps.yoloHeldAtBoot &&
-			!isRestartHandoff() &&
-			!welcomeSeen()
-		) {
-			afterPaint(() => {
-				if (!startupAbort.signal.aborted && scope.arcade?.isOpen() !== true) {
-					scope.overlayLifecycle.openTourOverlayState({ firstRun: true });
-				}
 			});
 		}
 		// First interactive start after an upgrade: thank fixed reports and show What's new, claiming once shown (#54).
