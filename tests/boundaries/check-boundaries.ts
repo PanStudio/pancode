@@ -706,7 +706,6 @@ const COMPOSITION_ROOT_FUNCTIONS: ReadonlySet<string> = new Set([
 	"replayCompactionHistory",
 	"readSessionEntriesForCompact",
 	"readFlowSessionEntries",
-	"readRecentSessionEntriesForContract",
 	"bindAcpHandoff",
 ]);
 
