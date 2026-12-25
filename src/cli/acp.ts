@@ -9,7 +9,6 @@ import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
 import type { StartupAttach } from "../entry/boot-options.js";
 import { parseAttachFlag, printError } from "./argv.js";
-import { exitOnceWritten } from "./lib/exit.js";
 import { restoreStdout, takeOverStdout, writeRawStdout } from "./output-guard.js";
 import { leaves as acpLeaves, spec as acpSpec } from "./specs/acp.js";
 
@@ -191,7 +190,7 @@ export async function runAcpCommand(
 			return 2;
 		}
 	}
-	if (terminalAuth) return exitOnceWritten(await (await import("./configure.js")).runConfigureCommand(["--quick"]));
+	if (terminalAuth) return (await import("./configure.js")).runConfigureCommand(["--quick"]);
 	takeOverStdout();
 	try {
 		// Both launch forms serve through the deferred front, so initialize is

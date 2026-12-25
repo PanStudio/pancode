@@ -77,7 +77,7 @@ import { incompleteInstallationAdvice } from "../core/incomplete-installation.js
 import { installProxyFromEnv } from "../core/proxy-env.js";
 import { extractGlobalFlags, parseFlags, printError } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
-import { exitOnceWritten } from "./lib/exit.js";
+import { endWithOpenRequests } from "./lib/exit.js";
 import type { CommandSpecLoader, CommandSpecLoaders } from "./lib/help.js";
 
 const HELP = `PanCode command line
@@ -488,7 +488,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"configure",
 		{
-			run: async (subArgs) => exitOnceWritten(await (await import("./configure.js")).runConfigureCommand(subArgs)),
+			run: async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs),
 			spec: () => import("./specs/configure.js"),
 		},
 	],
@@ -509,7 +509,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"models",
 		{
-			run: async (subArgs) => exitOnceWritten(await (await import("./models.js")).runModelsCommand(subArgs)),
+			run: async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs),
 			spec: () => import("./specs/models.js"),
 		},
 	],
@@ -800,7 +800,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 				}
 				// Internal: the native worker stream server (WorkerSpec on stdin,
 				// NDJSON on stdout). The entry module runs main() on import and owns
-				// process exit; this settles only on a pre-run import failure.
+				// process exit and its status, so this never settles.
 				// This is how SSH placement launches a worker on the remote install,
 				// where no local spawn boundary injected NODE_COMPILE_CACHE; `dispatch`
 				// enabled the remote cache in-process, so the worker's own children
@@ -810,7 +810,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 				// NODE_COMPILE_CACHE.
 				Reflect.deleteProperty(process.env, "PANCODE_INJECTED_COMPILE_CACHE");
 				await import("../worker/entry.js");
-				return 0;
+				return new Promise<never>(() => {});
 			},
 			spec: () => import("./specs/worker.js"),
 		},
@@ -892,4 +892,5 @@ main(process.argv.slice(2))
 				// The record is best effort; the exit status above stands.
 			}
 		}
-	});
+	})
+	.finally(endWithOpenRequests);

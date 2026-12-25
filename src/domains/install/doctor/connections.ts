@@ -7,6 +7,7 @@ import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
 import { plainHttpWarning } from "../../../core/plaintext-transport-warning.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
+import { modelRouteGuarded } from "../../../core/response-model-id.js";
 import {
 	agentsRoute,
 	defaultModelLookup,
@@ -615,22 +616,26 @@ export async function runDoctorModelChecks(
 					...cache,
 				];
 			}
-			// The Copilot runtime serves models its listing omits (gemini-3.8-flash), so an unlisted id is sent
-			// as typed and the provider answers for it; proposing a repair would rewrite a working route.
-			if (runtime.servesUnlistedModels) {
-				const listed = roles.filter((entry) => modelListed(entry.model, advertised, runtime.id));
-				const pronoun = missing.length === 1 ? "it" : "them";
-				return [
-					connectionFinding,
-					{
-						ok: true,
-						level: "info",
-						name: `model ${connection.id}`,
-						detail: `${listed.length > 0 ? `${formatModelRoles(listed)} found in ${source}; ` : ""}${formatModelRoles(missing)} not listed in ${source}; ${runtime.displayName} serves models it does not list, so PanCode sends ${pronoun} as typed and the provider answers for ${pronoun}. No repair proposed.`,
-					},
-					...cache,
-				];
+			// The Copilot runtime serves models its listing omits (gemini-3.8-flash), and a gateway or a local server can:
+			// the id is sent as typed and the provider answers for it, so a repair would rewrite a working route.
+			const { displayName, servesUnlistedModels } = runtime;
+			const unproven = missing.filter(
+				(entry) =>
+					servesUnlistedModels || !(modelRouteGuarded(runtime) || listRulesOutModel(connection, advertised, entry.model)),
+			);
+			const absent = missing.filter((entry) => !unproven.includes(entry));
+			const unprovenRows: DoctorFinding[] = [];
+			if (unproven.length > 0) {
+				const listed = roles.filter((entry) => !missing.includes(entry));
+				const pronoun = unproven.length === 1 ? "it" : "them";
+				unprovenRows.push({
+					ok: true,
+					level: servesUnlistedModels ? "info" : "warn",
+					name: `model ${connection.id}`,
+					detail: `${listed.length > 0 ? `${formatModelRoles(listed)} found in ${source}; ` : ""}${formatModelRoles(unproven)} not listed in ${source}; ${displayName} ${servesUnlistedModels ? "serves" : "can serve"} models it does not list, so PanCode sends ${pronoun} as typed and the provider answers for ${pronoun}. No repair proposed.`,
+				});
 			}
+			if (absent.length === 0) return [connectionFinding, ...unprovenRows, ...cache];
 			const resident = live
 				? observation.resident.length > 0
 					? observation.resident.join(", ")
@@ -640,9 +645,9 @@ export async function runDoctorModelChecks(
 				ok: !active || !live,
 				...(!active || !live ? { level: "warn" as const } : {}),
 				name: `model ${connection.id}`,
-				detail: `${formatModelRoles(missing)} not found in ${source} (${advertised.length} ids). Resident instances: ${resident}.`,
+				detail: `${formatModelRoles(absent)} not found in ${source} (${advertised.length} ids). Resident instances: ${resident}.`,
 			};
-			for (const entry of missing) {
+			for (const entry of absent) {
 				const to = nearestModelId(entry.model, advertised);
 				// A model a project layer chose is the project's to change; --fix writes only the user's settings.
 				if (to && !settingsSourceFor(sources, entry.path ?? entry.role).startsWith("project")) {
@@ -653,10 +658,10 @@ export async function runDoctorModelChecks(
 				}
 			}
 			row.detail += " Run `pancode doctor --fix`.";
-			const ruledOut = missing.filter((entry) => live && listRulesOutModel(connection, advertised, entry.model));
+			const ruledOut = absent.filter((entry) => live && listRulesOutModel(connection, advertised, entry.model));
 			for (const model of new Set(ruledOut.map((entry) => entry.model)))
 				row.detail += ` ${describeMissing({ kind: "model", connection: connection.id, model }).sentence}`;
-			return [connectionFinding, row, ...cache];
+			return [connectionFinding, ...unprovenRows, row, ...cache];
 		}),
 	);
 	const findings = [

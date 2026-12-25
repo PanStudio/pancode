@@ -150,6 +150,11 @@ export class ChildrenFile {
 	async reap(row: ChildRow) {
 		// Recheck both identities immediately before each signal. No row means no candidate.
 		if (!this.orphan(row)) return "other-owner" as const;
+		// A pid no process has proves the child gone, also where no birth token is to be had, as on Windows and macOS.
+		if (!(await childRunning(row.pid))) {
+			await this.remove(row);
+			return "closed" as const;
+		}
 		if (!row.birthToken || row.birthToken.startsWith("pid-") || processBirthToken(row.pid) !== row.birthToken) {
 			await this.remove(row);
 			return "identity-mismatch" as const;

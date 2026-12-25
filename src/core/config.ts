@@ -29,6 +29,7 @@ import { writeUserSettings } from "./settings-file-write.js";
 import {
 	formatSettingsFailure,
 	issuesKind,
+	refusedIssue,
 	SettingsChangeError,
 	type SettingsIssue,
 	SettingsValidationError,
@@ -224,7 +225,7 @@ export function validateSettingsFile(): SettingsValidationResult {
 
 /** The issue user settings carry when they set `store.projectId`, which only a project's tracked file sets. */
 export const STORE_PROJECT_ID_USER_MESSAGE =
-	"store.projectId is set only in the project's tracked .pancode/settings.yaml; value ignored";
+	"set only in the project's tracked .pancode/settings.yaml; edit that file instead";
 
 /** An issue when the user settings document `raw` sets `store.projectId`, else null. */
 export function userStoreProjectIdIssue(raw: unknown): SettingsIssue | null {
@@ -279,8 +280,15 @@ export function readSettings(): PancodeSettings {
  * YAML document and readers never need the settings lock. Module-internal:
  * every mutation goes through updateSettings so there is exactly one writer
  * path and it always holds the lock.
+ *
+ * A change never adds a reason to refuse the file. One that stood before stays, for its owner to repair key by key.
  */
 function persistSettings(document: unknown): void {
+	const standing = new Set(validateSettingsFile().issues.map(refusedIssue));
+	const misplaced = userStoreProjectIdIssue(document);
+	const issues = [...validateSettings(document).issues, ...(misplaced === null ? [] : [misplaced])];
+	const added = issues.filter((issue) => !issue.notice && !standing.has(refusedIssue(issue)));
+	if (added.length > 0) throw new SettingsChangeError(added);
 	const path = settingsPath();
 	let existing: string | null = null;
 	try {

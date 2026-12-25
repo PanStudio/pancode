@@ -794,7 +794,7 @@ async function executeRunCommand(
 							? { outputSchema: { schema: outputSchema, finish: structured } }
 							: {}),
 					});
-					if (parsed.json) await flushRawStdout();
+					await flushRawStdout();
 					return code;
 				} finally {
 					if (parsed.json) restoreStdout();
