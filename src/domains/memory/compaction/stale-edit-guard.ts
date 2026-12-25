@@ -74,7 +74,7 @@ interface GuardView {
 }
 
 function buildGuardView(entries: ReadonlyArray<SessionEntry>, cwd: string): GuardView {
-	const paths = createPathIndexBuilder({ cwd });
+	const paths = createPathIndexBuilder({ cwd, surfaced: false });
 	paths.append(entries, 0);
 	const view: GuardView = {
 		entries,
