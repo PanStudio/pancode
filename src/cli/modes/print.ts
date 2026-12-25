@@ -595,7 +595,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			`not run: ${ToolNames.Verify} ${redactSecretsText(redactSecretString(redactUrlCredentials(check)), createRedactionTally())}`,
 	);
 	// Fleet design 4.3: the envelope carries the host's seal of the typed declaration, never a reading of the answer:
-	// the claim, its assessment from the turn's facts, and state = assessed, which `--exit-code` maps (ruling 7).
+	// the claim, its assessment from the turn's facts, and state = assessed.
 	noteRunCompletion({
 		declared: sealedCompletion.declared,
 		claimed: sealedCompletion.claimed,
@@ -609,7 +609,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	if (options.outputSchema !== undefined) {
 		noteStructuredV2({
 			enforcedBy: "host",
-			...(structuredVerdict?.ok === true && exitCode === 0
+			...(structuredVerdict?.ok === true && (exitCode === 0 || terminal.outcomeDetail === "incomplete")
 				? { structured: structuredVerdict.value, json: structuredVerdict.json }
 				: {}),
 			...(structuredVerdict !== null && !structuredVerdict.ok ? { errors: structuredVerdict.errors } : {}),
