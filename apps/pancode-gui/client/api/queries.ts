@@ -54,6 +54,17 @@ export function workspacesQuery(client: Client) {
 	});
 }
 
+/** What is installed and offered in a workspace, or with no workspace for the user's own copies. */
+export function hubQuery(client: Client, workspaceId: string) {
+	return queryOptions({
+		queryKey: ["hub", workspaceId],
+		queryFn: () =>
+			workspaceId
+				? client.call(routes.hub, { ...emptyInput, params: { id: workspaceId } })
+				: client.call(routes.installationHub, emptyInput),
+	});
+}
+
 export function metaQuery(client: Client) {
 	return queryOptions({
 		queryKey: ["meta"],

@@ -660,6 +660,7 @@ export async function runPancodeCommand(
 		}
 	}
 	let homeHandled = false;
+	let starter: string | undefined;
 	if (
 		willOpenHome &&
 		routeState.startupSettings?.interface.home !== "off" &&
@@ -673,6 +674,7 @@ export async function runPancodeCommand(
 				home: canonicalHome,
 				launcherWindow,
 				...(pendingLauncherNotice !== null ? { notice: pendingLauncherNotice } : {}),
+				starters: async () => (await import("../domains/plugins/index.js")).offeredStarters(),
 			},
 			launcherWindow,
 		);
@@ -714,6 +716,7 @@ export async function runPancodeCommand(
 		if (outcome.kind === "resume") {
 			options = { ...options, resume: { kind: "id", id: outcome.id } };
 		}
+		starter = outcome.starter;
 	}
 	if (
 		!homeHandled &&
@@ -795,7 +798,8 @@ export async function runPancodeCommand(
 			const { probeTerminalBackground } = await import("../core/terminal-background.js");
 			await probeTerminalBackground();
 			const { createProcessTerminalLease, instantShellEnabled } = await import("../interactive/terminal-lease.js");
-			if (instantShellEnabled()) {
+			// A starter needs the lease too: its editor is the message box the text waits in (#117).
+			if (instantShellEnabled() || starter !== undefined) {
 				let stage0FrameId: number | null = null;
 				const { withHostInterface } = await import("../core/terminal-host.js");
 				const shellSources = routeState.startupSettingsSources ?? readLayeredSettings(process.cwd()).sources;
@@ -816,6 +820,10 @@ export async function runPancodeCommand(
 				if (stage0FrameId !== null) {
 					const line = formatBootTrace("Stage 0 shell commit", `frameId=${stage0FrameId}`);
 					if (line) terminalLease.deferDiagnostic("stderr", line);
+				}
+				if (starter !== undefined) {
+					terminalLease.editor.setText(starter);
+					terminalLease.tui.requestRender();
 				}
 			}
 		}

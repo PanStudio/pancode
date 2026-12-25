@@ -130,6 +130,8 @@ export const HubInventory = Type.Object(
 		),
 		copies: Type.Array(HubCopy),
 		resources: Type.Array(HubComponent),
+		/** First prompts of installed skills and plugins, already chosen and cleaned. */
+		starters: Type.Array(Type.Object({ text: Type.String(), from: Type.String() }, closed)),
 		diagnostics: strings,
 		truncated: Type.Object({ packages: Type.Boolean(), copies: Type.Boolean(), resources: Type.Boolean() }, closed),
 	},

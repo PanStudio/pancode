@@ -78,9 +78,18 @@ export interface SelectOptions<T> {
 	 * (`CSI I`). Returning `true` exits the prompt cleanly so the caller can act (e.g. Home build relaunch).
 	 */
 	onFocusIn?: () => boolean;
+	/**
+	 * Rows below `choices` that are not known yet when the menu opens. Asked once the first frame is on screen, so the
+	 * menu never waits for them, and again every {@link LATE_CHOICES_MS}, so a row that no longer holds goes away. Once
+	 * a key was pressed rows only leave: nothing appears under a hand that is already choosing. Not for a searchable menu.
+	 */
+	lateChoices?: () => Promise<ReadonlyArray<SelectChoice<T>>>;
 	input?: NodeJS.ReadStream;
 	output?: NodeJS.WriteStream;
 }
+
+/** How often an open menu asks for its late rows again. */
+const LATE_CHOICES_MS = 2_000;
 
 export type SelectResult<T> = { kind: "selected"; value: T } | { kind: "back" } | { kind: "quit"; cancelled?: true };
 
@@ -668,6 +677,25 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 	};
 
 	let armedAt = 0;
+	let open = true;
+	let touched = false;
+	let lateTimer: NodeJS.Timeout | undefined;
+	const words = (row: SelectChoice<T>): string => `${row.label}\0${row.hint}`;
+	const askLate = async (lateChoices: () => Promise<ReadonlyArray<SelectChoice<T>>>): Promise<void> => {
+		// A failed read offers nothing; the menu itself does not depend on it.
+		const asked = await lateChoices().catch(() => []);
+		if (!open) return;
+		const shown = choices.slice(options.choices.length);
+		const holding = new Set(asked.map(words));
+		const late = touched ? shown.filter((row) => holding.has(words(row))) : asked;
+		if (late.map(words).join("\n") !== shown.map(words).join("\n")) {
+			const current = choices[index];
+			choices = [...options.choices, ...late];
+			index = Math.max(0, current === undefined ? 0 : choices.indexOf(current));
+			render();
+		}
+		lateTimer = setTimeout(() => void askLate(lateChoices), LATE_CHOICES_MS);
+	};
 	const result = await readKeys<SelectResult<T>>(
 		input,
 		output,
@@ -675,6 +703,8 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 		() => {
 			armedAt = performance.now() + (options.settleMs ?? 0);
 			render();
+			const { lateChoices } = options;
+			if (lateChoices) lateTimer = setTimeout(() => void askLate(lateChoices), 0);
 		},
 		(str, key, finish) => {
 			if (key.sequence === FOCUS_IN || str === FOCUS_IN) {
@@ -687,6 +717,7 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 				return;
 			}
 			if (performance.now() < armedAt) return;
+			touched = true;
 			if (options.searchable) {
 				if (key.ctrl && key.name === "u") {
 					query = "";
@@ -769,7 +800,10 @@ export async function promptSelect<T>(options: SelectOptions<T>): Promise<Select
 		},
 		() => ({ kind: "quit", cancelled: true }),
 		options.onFocusIn !== undefined,
-	);
+	).finally(() => {
+		open = false;
+		clearTimeout(lateTimer);
+	});
 	if (options.clearOnExit) frame.erase();
 	return result;
 }

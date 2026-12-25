@@ -3098,6 +3098,7 @@
 										"packages",
 										"copies",
 										"resources",
+										"starters",
 										"diagnostics",
 										"truncated"
 									],
@@ -3505,6 +3506,22 @@
 														"items": {
 															"type": "string"
 														}
+													}
+												},
+												"additionalProperties": false
+											}
+										},
+										"starters": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["text", "from"],
+												"properties": {
+													"text": {
+														"type": "string"
+													},
+													"from": {
+														"type": "string"
 													}
 												},
 												"additionalProperties": false
@@ -4801,6 +4818,7 @@
 										"packages",
 										"copies",
 										"resources",
+										"starters",
 										"diagnostics",
 										"truncated"
 									],
@@ -5208,6 +5226,22 @@
 														"items": {
 															"type": "string"
 														}
+													}
+												},
+												"additionalProperties": false
+											}
+										},
+										"starters": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["text", "from"],
+												"properties": {
+													"text": {
+														"type": "string"
+													},
+													"from": {
+														"type": "string"
 													}
 												},
 												"additionalProperties": false

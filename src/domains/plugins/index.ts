@@ -44,6 +44,7 @@ export {
 	reloadPluginResources,
 } from "./resources.js";
 export { readServedPlugins } from "./served-plugins.js";
+export { type OfferedStarter, offeredStarters } from "./starters.js";
 export {
 	auditPluginInstallRecords,
 	disablePlugin,
