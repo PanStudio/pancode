@@ -41,6 +41,20 @@ export function yieldToEventLoop(): Promise<void> {
 }
 
 /**
+ * Resolve after the loop has polled for input. An immediate queued from an I/O callback runs in that same iteration,
+ * before any key is read; the second one is queued from the check phase and so follows a poll wherever the caller
+ * began. `background` lets the process exit while it waits.
+ */
+export async function yieldToInput(background = false): Promise<void> {
+	for (let immediates = 0; immediates < 2; immediates++) {
+		await new Promise<void>((resolve) => {
+			const immediate = setImmediate(resolve);
+			if (background) immediate.unref();
+		});
+	}
+}
+
+/**
  * A queue that runs each task in its own event-loop iteration, in the order given.
  *
  * `setImmediate` callbacks queued together all run in the same check phase, so their costs add up to one block in

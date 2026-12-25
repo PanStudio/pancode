@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
+import { yieldToInput } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
@@ -168,12 +169,6 @@ export interface DurableWorkerRunsRead {
 	complete: boolean;
 }
 
-/** A loop turn with an input poll in it (see stage1-preload's nextTurn) that never keeps the process alive. */
-export async function idleTurn(): Promise<void> {
-	await new Promise<void>((resolve) => setImmediate(resolve).unref());
-	await new Promise<void>((resolve) => setImmediate(resolve).unref());
-}
-
 /** The history load in flight or finished, taken once by the read that sees it complete. */
 let loading: { cwd: string; worktreeRoot: string | undefined; rows: DispatchBoardRow[]; complete: boolean } | null =
 	null;
@@ -190,7 +185,7 @@ export function readDurableWorkerRuns(
 	cwd: string,
 	worktreeRoot?: string,
 	onArrive?: () => void,
-	nextTurn: () => Promise<void> = idleTurn,
+	nextTurn: () => Promise<void> = () => yieldToInput(true),
 ): DurableWorkerRunsRead {
 	const current = loading;
 	if (current !== null && current.cwd === cwd && current.worktreeRoot === worktreeRoot) {

@@ -21,7 +21,7 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { StartupTimer } from "../../core/startup-timer.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { yieldToEventLoop } from "../../core/timers.js";
+import { yieldToInput } from "../../core/timers.js";
 import { captureProjectSurface, projectSurfaceTrustNotice } from "../../core/workspace-trust.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
 import { createWorktreeBootRecovery } from "../../domains/dispatch/index.js";
@@ -222,10 +222,7 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 	const lease = options.terminalLease;
 	const bootPhaseBoundary = lease
 		? async (): Promise<void> => {
-				// The first immediate of a phase that began in an I/O callback runs before the loop polls again, so it reads no
-				// key; the second one follows a poll wherever the phase began.
-				await yieldToEventLoop();
-				await yieldToEventLoop();
+				await yieldToInput();
 				lease.abortSignal.throwIfAborted();
 			}
 		: undefined;
