@@ -819,7 +819,14 @@ async function repairUnknownKeysForDoctor(
 	const projectFindings = await repairUnknownKeysInFile(projectRow, project, confirm, (paths) =>
 		removeUnknownProjectSettingsKeys(workspaceRoot, paths, { renameSuggested: true }),
 	);
-	// The user file's own row names its unknown safety keys, since they keep that file refused.
+	// The user file's own row names its version and its unknown safety keys, since they keep that file refused.
+	if (project.version !== undefined)
+		projectFindings.push({
+			ok: true,
+			level: "warn",
+			name: "project settings.yaml",
+			detail: `${project.file}:${project.version.line}: version: ${project.version.message}`,
+		});
 	if (project.safetyKeys.length > 0)
 		projectFindings.push({
 			ok: true,

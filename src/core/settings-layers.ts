@@ -250,6 +250,14 @@ function readRawLayer(
 	return { origin, path, blob: parsed, text: read.text };
 }
 
+/** The issue of a layer another PanCode version wrote. */
+function layerVersionIssue({ origin, blob, text }: RawLayer): SettingsLayerIssue | null {
+	if (blob?.version === undefined || blob.version === 2) return null;
+	const [issue] = validateSettings({ version: blob.version }).issues;
+	const line = text === undefined ? undefined : createYamlLineLocator(text)?.("version");
+	return issue === undefined ? null : { ...issue, origin, ...(line !== undefined ? { line } : {}) };
+}
+
 /**
  * Remove credential-bearing keys from a project layer, recording where each was
  * dropped. Recurses through nested objects and arrays so a credential nested
@@ -1713,6 +1721,8 @@ function validateLayerStack(
 		}
 		mergeInto(merged, blob, "thread", [], sources);
 	}
+	// Every file has its own version; merged, one file's would silence what is wrong in the others.
+	delete merged.version;
 	const validation = validateSettings(merged);
 	let downgraded: Set<string> = new Set();
 	// Arrays replace wholesale, so a project layer that sets `connections` supplied every entry.
@@ -1788,6 +1798,12 @@ function validateLayerStack(
 		externalAgentIds,
 	);
 	attachRouteLayers(validation.settings, routeLayers);
+	for (const layer of layersByOrigin.values()) {
+		const version = layerVersionIssue(layer);
+		if (version === null) continue;
+		const others = issues.filter((issue) => issue.origin !== layer.origin);
+		issues.splice(0, issues.length, ...others, version);
+	}
 	return { settings: validation.settings, sources, routeLayers };
 }
 
@@ -2114,6 +2130,8 @@ function withProjectSettingsLock<T>(
 			if (issues.length > 0 || (layer.blob === undefined && text !== null)) {
 				throw new Error(`${file} cannot be parsed for saving`);
 			}
+			const version = layerVersionIssue(layer);
+			if (version !== null) throw new Error(`nothing was saved: ${file}:${version.line}: version: ${version.message}`);
 			return layer.blob ?? {};
 		};
 		const commit = (saved: unknown): void => {

@@ -30,6 +30,7 @@ import {
 	expectString,
 	expectStringArray,
 	Issues,
+	otherVersionText,
 	refusedIssue,
 	type SettingsCoercion,
 	type SettingsIssue,
@@ -94,6 +95,9 @@ export function validateSettings(raw: unknown, options: ValidateSettingsOptions 
 	const walk: Walk = { issues: new Issues(), settings: structuredClone(DEFAULT_SETTINGS), options };
 	if (!isRecord(raw)) walk.issues.add("(root)", `expected a map, got ${describe(raw)}`);
 	else visitFields(walk, SETTINGS_SCHEMA, "", raw, walk.settings as unknown as Record<string, unknown>);
+	// Another version gives its keys its own meaning, so no complaint about them, and no repair of them, is ours to make.
+	const version = walk.issues.list.find((issue) => issue.path === "version");
+	if (version !== undefined) return { settings: walk.settings, issues: [version], coercions: [] };
 	return { settings: walk.settings, issues: walk.issues.list, coercions: walk.issues.coercions };
 }
 
@@ -183,11 +187,7 @@ function fraction(walk: Walk, path: string, value: unknown, floor: ">" | ">="): 
 
 const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 	version: ({ issues }, path, value) => {
-		if (value !== 2)
-			issues.add(
-				path,
-				`expected 2, got ${describe(value)}; only version 2 is read: move settings.yaml aside and the next pancode run writes a version-2 file with the defaults`,
-			);
+		if (value !== 2) issues.add(path, `${otherVersionText(value)}; to start over, move this file aside`);
 		return undefined;
 	},
 	funding: ({ issues }, path, value) => {

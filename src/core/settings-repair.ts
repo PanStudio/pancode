@@ -205,15 +205,18 @@ function claimRenameTarget(
 
 /**
  * Read-only list of unknown keys in `file` (defaults to user `settings.yaml`), with 1-based line numbers. `safetyKeys`
- * are the ones no repair touches.
+ * are the ones no repair touches; `version` is set instead of either for a file another PanCode version wrote.
  */
 export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	file: string;
 	keys: UnknownSettingsKeyEntry[];
 	safetyKeys: SettingsIssue[];
+	version?: SettingsIssue;
 } {
 	if (!existsSync(file)) return { file, keys: [], safetyKeys: [] };
 	const issues = readIssuesForFile(file);
+	const version = issues.find((issue) => issue.path === "version");
+	if (version !== undefined) return { file, keys: [], safetyKeys: [], version };
 	const safetyKeys = issues.filter(isUnknownSafetyKey);
 	const unknowns = issues.filter((issue) => issue.unknownKey === true && !isUnknownSafetyKey(issue));
 	if (unknowns.length === 0) return { file, keys: [], safetyKeys };
