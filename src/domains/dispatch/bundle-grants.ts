@@ -413,7 +413,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 						grantBroker.expire(record.requestId);
 						return true;
 					},
-					extend: (holdMs) => rt.runs.active.get(record.runId)?.holdPermission?.(record.workerRequestId, holdMs) ?? false,
+					extend: (holdMs) =>
+						rt.runs.active.get(record.runId)?.holdPermission?.(record.workerRequestId, holdMs) === true &&
+						grantBroker.renew(record.requestId, holdMs),
 				});
 			}
 			// An operator rail goes straight to the operator's card when this
