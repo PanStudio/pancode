@@ -13,6 +13,9 @@ import { createDropAlerts } from "../telemetry-drops.js";
 import { GLYPH } from "../theme/index.js";
 import type { PresentationScope } from "./scope.js";
 
+/** From this height on a card or a menu stands above the opened footer; below it the footer closes for as long. */
+const ROWS_FOR_BOTH = 40;
+
 export function createPresentationFooter(scope: PresentationScope) {
 	const { deps, factories, requestRender } = scope;
 	const { fleetBand, harnessFacts, notify } = scope.factsStage;
@@ -32,7 +35,13 @@ export function createPresentationFooter(scope: PresentationScope) {
 			return { ...ask, keys };
 		},
 		isScrolledAway: () => scope.transcriptView?.isFollowingEnd === false,
-		isSurfaceOpen: () => dockTop(deps.tui) !== null || scope.composerEditor?.isShowingAutocomplete() === true,
+		isSurfaceOpen: () => {
+			const docked = dockTop(deps.tui);
+			if (docked?.canvas === true) return true;
+			const open = docked !== null || scope.composerEditor?.isShowingAutocomplete() === true;
+			return open && (deps.terminal.rows ?? 0) < ROWS_FOR_BOTH;
+		},
+		onNoRoom: () => notify("info", "The footer opens in a window of 60 columns and 23 rows or more.", "keyboard:footer"),
 		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		...(deps.workspaceSurfaces

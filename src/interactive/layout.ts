@@ -576,6 +576,9 @@ class RegularRoot implements Component {
 				put("");
 			}
 		}
+		// A page that ends above the terminal's last row still has room below; only what does not fit there covers the chat.
+		if (terminalRows !== undefined)
+			covered = Math.min(covered, Math.max(0, row + currentBottomRows + covered - terminalRows));
 		if (covered > 0) {
 			row = Math.max(0, row - covered);
 			this.under = { at: row, rows: out.slice(row, row + covered) };

@@ -254,16 +254,19 @@ function routeAccount(route: Pick<DispatchBoardRow, "runtimeId" | "host">, provi
 export function routeWeeklyQuota(
 	route: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "host">,
 	providers: QuotaProviders,
-): { label: string; account: string; severity: QuotaSeverity } | null {
+): { label: string; account: string; severity: QuotaSeverity; used: number | null } | null {
 	const account = routeAccount(route, providers);
 	const weekly = account?.windows.filter((window) => window.key === "weekly" || window.key.endsWith(".weekly"));
 	if (account?.status !== "ok" || weekly?.length !== 1) return null;
 	const window = weekly[0];
 	if (!window) return null;
+	const { fact } = window.usedPct;
 	return {
 		label: `${account.stale ? `STALE ${GLYPH.sep} ` : ""}weekly ${window.usedPct.display} used`,
 		account: account.provider,
-		severity: severityForPct(factKnownValue(window.usedPct.fact)),
+		severity: severityForPct(factKnownValue(fact)),
+		// A stale reading is the past's, and an unknown one is no zero.
+		used: !account.stale && (fact.kind === "measured" || fact.kind === "estimated") ? fact.value / 100 : null,
 	};
 }
 

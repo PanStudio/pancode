@@ -83,6 +83,8 @@ export interface DockEntry {
 
 /** The input box at rest: one line between two rules. */
 export const MIN_EDITOR_ROWS = 3;
+/** The footer's rows until the operator opens it. */
+export const FOOTER_ROWS = 3;
 /** The most lines of a draft the composer shows; a longer one scrolls inside them. */
 export const MAX_DRAFT_ROWS = 6;
 

@@ -128,9 +128,7 @@ export function createPresentationTickers(
 				scope.localBashStartedAt !== null ||
 				backgroundCalls.active().length > 0 ||
 				isDispatchRunning();
-			// Only the opened footer counts down to a loop's next run.
-			const loopNeedsRender = scope.loopSnapshot.length > 0 && scope.footer?.isExpanded() === true;
-			if (deps.chat.turnPhase().kind !== "idle" || statusActive || loopNeedsRender) {
+			if (deps.chat.turnPhase().kind !== "idle" || statusActive) {
 				// FooterView's timeBucket advances on each second and recomposes with cachedSnapshot without re-reading history budget.
 				needsRender = true;
 			}
