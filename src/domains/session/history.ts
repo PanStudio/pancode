@@ -831,4 +831,3 @@ function readMtimeIso(path: string): string | null {
 		return null;
 	}
 }
-
