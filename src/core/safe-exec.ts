@@ -9,6 +9,7 @@ import {
 	reportCommitAttributionDiagnostic,
 	withManagedGitCommitAttributionEnvironment,
 } from "./git-commit-attribution.js";
+import { goneProjectFolder } from "./make-directory.js";
 import { relativePathEscapes } from "./path-containment.js";
 import { bridgeEgress, type EgressReport, type EgressSession, egressStdio } from "./sandbox/egress/bridge.js";
 import {
@@ -580,6 +581,9 @@ interface ContainedLaunchResultFields {
  * lifecycle shared by `runCommandVector` and `runBashCommand`.
  */
 export function planContainedLaunch(input: ContainedLaunchInput) {
+	// Node reports a missing cwd as a missing program (`spawn /bin/bash ENOENT`).
+	const gone = goneProjectFolder(input.cwd);
+	if (gone !== null) return { kind: "refused" as const, message: gone };
 	// A set resource ceiling this host cannot enforce refuses before the sandbox is planned (D13).
 	const resourceLaunch = launchResourceLimits(input.resourceLimits);
 	const resourceRefusal = launchResourceRefusal(resourceLaunch);

@@ -16,7 +16,9 @@ import {
 	snapshotTaskWorktree,
 } from "../../tools/task-worktree.js";
 import { inspectCommand } from "../../tools/task-worktree-claims.js";
+import { checkTaskWorktreeHead } from "../../tools/task-worktree-ownership.js";
 import { receiptWithDrift, type TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
+import { ignoredAuthoredPaths } from "../../tools/worktree-commit.js";
 import type { AgentAudience } from "../agents/spec.js";
 import type { SafetyContract } from "../safety/contract.js";
 import type { FinishContractAssessment } from "../safety/finish-contract.js";
@@ -294,6 +296,28 @@ export function snapshotUnappliedTaskWorktree(
 }
 
 /**
+ * What a run that never reached its commit records on its claim: the files it wrote that git does not list, which a
+ * later landing must not delete with the worktree. Every untracked file git does list still lands.
+ */
+export function accountUnappliedTaskWorktree(
+	worktree: NonNullable<DispatchRequest["taskWorktree"]>,
+	authoredPaths: Iterable<string> | null,
+): TaskWorktreePreview | undefined {
+	try {
+		const head = checkTaskWorktreeHead(worktree);
+		if (!head.ok) return undefined;
+		return {
+			commit: head.commit,
+			untracked: new Map(),
+			ignored: ignoredAuthoredPaths(worktree.path, authoredPaths),
+		};
+	} catch (error) {
+		reportDispatchDiagnostic(`list what task worktree ${worktree.runId} holds`, error);
+		return undefined;
+	}
+}
+
+/**
  * Finishes an applied worktree's cleanup before its preservation paths are sealed, puts the worktree on the
  * receipt draft, and tells the operator's transcript that a merge landed. Returns the worktree as sealed.
  */
@@ -340,7 +364,8 @@ export function settleUnappliedTaskWorktree(
 	const { runId } = taskWorktree;
 	const canceled = outcome === "canceled";
 	try {
-		if ((canceled || idleBuilder) && discardIdleTaskWorktree(taskWorktree)) return;
+		const holdsUnlisted = (accounted?.ignored?.length ?? 0) > 0;
+		if ((canceled || idleBuilder) && !holdsUnlisted && discardIdleTaskWorktree(taskWorktree)) return;
 		settleTaskWorktree(taskWorktree, accounted);
 	} catch (settleError) {
 		reportDispatchDiagnostic(`settle task worktree ${runId}`, settleError);

@@ -143,6 +143,13 @@ export const ACP_NOTICE_META_KEY = "pancode/notice";
 export const ACP_SELF_SENT_META_KEY = "pancode/selfSent";
 /** `{ open }` on `session_info_update`: brackets a turn PanCode started with no job record to carry `turn` (mail, ended background work). */
 export const ACP_SELF_TURN_META_KEY = "pancode/selfTurn";
+/** The same bracket stands around a turn a person started without a prompt: a shared result, an attached terminal's message. */
+export interface AcpSelfTurn {
+	open: boolean;
+	/** On the closing one, how a turn that did not end normally ended: stopped, or the error a prompt would be answered with. */
+	cancelled?: true;
+	error?: AcpJsonRpcFailure["error"];
+}
 export const ACP_EGGS_META_KEY = "pancode/eggs";
 /** `{ state }` of the always-on memory guardian, pushed on `session_info_update` when it changes. */
 export const ACP_MEMORY_META_KEY = "pancode/memory";

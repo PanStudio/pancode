@@ -976,7 +976,9 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		if (options?.continues?.id !== undefined) pending.finish([options.continues.id]);
 		queuedAt.set(entry, performance.now());
 		if (options?.interruptCommand === true) cmdInterrupt.mark(entry);
-		if (holdState.mode === "operator" && options?.origin === undefined) holdState.markTypedAfterStop(entry);
+		// An attached person's words carry an origin too, and answer the stop as typed ones do.
+		if (holdState.mode === "operator" && (entry.origin === undefined || entry.operatorAuthored === true))
+			holdState.markTypedAfterStop(entry);
 		if (options?.front === true) queue.unshift(entry);
 		else queue.push(entry);
 		publishChange();
