@@ -9,7 +9,7 @@ import { isRecord } from "../core/type-guards.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { AcpCommandControl } from "./commands.js";
-import { ACP_SESSION_LIMIT_CODE, AcpRequestError } from "./errors.js";
+import { ACP_SESSION_LIMIT_CODE, AcpRequestError, unknownSession } from "./errors.js";
 import { ACP_WORKSPACE_META_KEY } from "./live-telemetry.js";
 import { requireBoundedClientString } from "./server-bounds.js";
 import type { PancodeAcpServerOptions } from "./server-options.js";
@@ -144,7 +144,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 
 	const workspaceMeta = (sessionId: string): SessionMeta => {
 		const meta = workspaceListing().sessions.find((candidate) => candidate.id === sessionId);
-		if (!meta) throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+		if (!meta) throw unknownSession(sessionId);
 		return meta;
 	};
 
@@ -178,8 +178,9 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		if (child !== undefined)
 			throw new AcpRequestError(-32002, `session ${id} was closed when its fork ${child} took this process`, {
 				code: "session_replaced",
+				sessionId: id,
 			});
-		throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+		throw unknownSession(id);
 	};
 
 	/** A branch change rewrites the context a running turn is reading, so it waits for the turn. */
@@ -198,7 +199,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 	/** The checkpoint yields, so a request that arrived meanwhile may have closed or started work on the session. */
 	const requireStillIdle = (session: AcpServerSession, action: string): void => {
 		if (scope.sessions.get(session.id) !== session || scope.closingSessions.has(session.id)) {
-			throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+			throw unknownSession(session.id);
 		}
 		requireIdle(session, action);
 	};
