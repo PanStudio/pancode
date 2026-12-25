@@ -80,7 +80,7 @@ import type { BootOptions } from "../boot-options.js";
 import type { BootResult, createProductionAutoCompact } from "../orchestrator.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";
 import { buildBootAutonomy } from "./autonomy.js";
-import { startBootChat } from "./chat.js";
+import { prepareBootReplay, startBootChat } from "./chat.js";
 import { loadBootDomains } from "./domains.js";
 import { wireBootExtensions } from "./extension-reload.js";
 import { startGitHooksBaseline } from "./git-hooks-baseline.js";
@@ -222,6 +222,9 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 	const lease = options.terminalLease;
 	const bootPhaseBoundary = lease
 		? async (): Promise<void> => {
+				// The first immediate of a phase that began in an I/O callback runs before the loop polls again, so it reads no
+				// key; the second one follows a poll wherever the phase began.
+				await yieldToEventLoop();
 				await yieldToEventLoop();
 				lease.abortSignal.throwIfAborted();
 			}
@@ -895,6 +898,10 @@ async function runBootRuntime(
 		settings.createRoutedSession();
 	}
 
+	if (resumeState.resumedSessionAtBoot) await bootPhaseBoundary?.();
+	const preparedReplay = resumeState.resumedSessionAtBoot
+		? prepareBootReplay(sessionStart.session, turnHooks.readCurrentSessionEntries, seams.replayCurrentSession)
+		: null;
 	// The last boundary before the application. Once the chat loop starts, its producers' notices reach only the
 	// built application, so the loop and the application are built in the same turn.
 	await bootPhaseBoundary?.();
@@ -942,6 +949,7 @@ async function runBootRuntime(
 		readCurrentSessionEntries: turnHooks.readCurrentSessionEntries,
 		readOrchTurnToolCallBudget: seams.readOrchTurnToolCallBudget,
 		releasePancodeLoadedModelsOnExit: seams.releasePancodeLoadedModelsOnExit,
+		preparedReplay,
 		replayCurrentSession: seams.replayCurrentSession,
 		resolveEffectiveAutonomy: autonomy.resolveEffectiveAutonomy,
 		resumedSessionAtBoot: resumeState.resumedSessionAtBoot,

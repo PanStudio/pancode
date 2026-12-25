@@ -178,9 +178,12 @@ export async function idleTurn(): Promise<void> {
 let loading: { cwd: string; worktreeRoot: string | undefined; rows: DispatchBoardRow[]; complete: boolean } | null =
 	null;
 
+/** A launch gives its first second to the keys and to what the first prompt needs. */
+const HISTORY_DELAY_MS = 1000;
+
 /**
- * The durable worker rows for a board, never read on the caller's turn: the first read starts a load that reads a
- * run per loop turn and returns nothing yet, so a prompt submitted at launch never waits for the history. Later reads
+ * The durable worker rows for a board, never read on the caller's turn: the first read starts a load that waits a
+ * second, reads a run per loop turn and returns nothing yet, so nothing typed at launch waits for it. Later reads
  * show the rows loaded so far; `onArrive` fires once the last one is in. An unreadable ledger loads no rows.
  */
 export function readDurableWorkerRuns(
@@ -197,6 +200,7 @@ export function readDurableWorkerRuns(
 	const load = { cwd, worktreeRoot, rows: [] as DispatchBoardRow[], complete: false };
 	loading = load;
 	void (async () => {
+		await new Promise<void>((resolve) => setTimeout(resolve, HISTORY_DELAY_MS).unref());
 		try {
 			const steps = durableWorkerRunRows(cwd, worktreeRoot, load.rows);
 			for (;;) {

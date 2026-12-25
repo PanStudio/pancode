@@ -8,7 +8,8 @@ import { SAFE_TASK_RUN_ID, TASK_WORKTREE_KIND, TASK_WORKTREE_OWNER_SUFFIX } from
 import type { TaskWorktree, TaskWorktreeApply, TaskWorktreeReceipt } from "./task-worktree.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
 import { WORKTREE_HEAD_MOVED } from "./task-worktree-reasons.js";
-import { git, gitFailureReason, isCanonicalWorktreePathInside } from "./worktree-git.js";
+import type { GitSteps } from "./worktree-git.js";
+import { git, gitFailureReason, isCanonicalWorktreePathInside, runGitSteps } from "./worktree-git.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
 export const SAFE_RUN_ID = SAFE_TASK_RUN_ID;
@@ -72,20 +73,24 @@ function headMovedDetail(worktree: TaskWorktree, actual: string, candidate: stri
  * git fact is read from the working tree itself, not assumed from the claim.
  */
 export function checkTaskWorktreeHead(worktree: TaskWorktree): TaskHeadCheck {
+	return runGitSteps(taskWorktreeHeadSteps(worktree));
+}
+
+export function* taskWorktreeHeadSteps(worktree: TaskWorktree): GitSteps<TaskHeadCheck> {
 	assertOwnership(worktree);
 	let headCommit: string | null = null;
 	try {
-		headCommit = git(worktree.path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		headCommit = yield [worktree.path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]];
 	} catch {
 		// An unreadable HEAD is reported as a mismatch below rather than thrown.
 	}
 	const candidate = headCommit !== null && headCommit !== worktree.base ? headCommit : null;
 	const moved = (actual: string): TaskHeadCheck => ({ ok: false, detail: headMovedDetail(worktree, actual, candidate) });
 	try {
-		const top = git(worktree.path, ["rev-parse", "--show-toplevel"]);
+		const top = yield [worktree.path, ["rev-parse", "--show-toplevel"]];
 		if (canonicalOrResolved(top) !== canonicalOrResolved(worktree.path)) return moved(`a working tree rooted at ${top}`);
-		const common = git(worktree.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-		const rootCommon = git(worktree.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+		const common = yield [worktree.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]];
+		const rootCommon = yield [worktree.root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]];
 		if (canonicalOrResolved(common) !== canonicalOrResolved(rootCommon))
 			return moved(`a checkout of another repository (${common})`);
 	} catch (error) {
@@ -93,7 +98,7 @@ export function checkTaskWorktreeHead(worktree: TaskWorktree): TaskHeadCheck {
 	}
 	let symbolic = "";
 	try {
-		symbolic = git(worktree.path, ["symbolic-ref", "-q", "HEAD"]);
+		symbolic = yield [worktree.path, ["symbolic-ref", "-q", "HEAD"]];
 	} catch {
 		// symbolic-ref exits nonzero on a detached HEAD, reported below.
 	}
