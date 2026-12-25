@@ -8,6 +8,7 @@ import { routeOf } from "../../core/route-layers.js";
 import type { RoleSpec } from "../../core/routes.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
+import { wikiRunReason } from "../../core/views/context-work.js";
 import type { NoticeLevel } from "../../core/views/notice-words.js";
 import {
 	computeWikiPreflight,
@@ -243,7 +244,7 @@ function createWikiRuntimeController(deps: WikiRuntimeDeps): WikiRuntimeControll
 				sessionId: deps.getSessionId?.() ?? null,
 				cwd,
 				origin: "operator",
-				reason: `context wiki ${action.kind}`,
+				reason: wikiRunReason(action.kind),
 			},
 			(event) => deps.bus.emit("context.activity_changed", event),
 		);

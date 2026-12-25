@@ -163,6 +163,7 @@ export interface ComposerProps {
 	readonly initialFocus: boolean;
 	/** The id of the turn running right now, or null when none is. */
 	readonly runningTurnId: string | null;
+	/** Context work holds the session, so nothing goes out. A wiki run in the background does not. */
 	readonly contextRunning?: boolean;
 	/** The session's latest context operation, so a context command does not repeat the card that reports it. */
 	readonly contextOperation?: ContextOperationRef | null;

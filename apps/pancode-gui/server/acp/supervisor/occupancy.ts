@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { holdsSession } from "../../../contracts/context-work.js";
 import type { SessionSnapshot } from "../../../contracts/sessions.js";
 import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 
 /** Work that holds a session between its turns. */
 export type SessionWork =
-	/** A context command sent from here, until it answers. The work it leaves running, a wiki run, holds nothing. */
+	/** A context command sent from here, until it answers. */
 	| { readonly kind: "context" }
 	/** A handoff document is being drawn up; a request now would make it describe a moving session. */
 	| { readonly kind: "drafting" }
@@ -42,18 +43,21 @@ const OCCUPIED: Record<Exclude<Occupant, "turn">, string> = {
  *   reload, decision, snapshot restore         refused  refused      refused
  *   configuration change                       refused  refused      taken, as the agent takes it
  */
-export function occupant(entry: Entry): Occupant | null {
+export function occupant(host: SnapshotHost, entry: Entry): Occupant | null {
 	if (entry.turn.kind !== "idle") return "turn";
-	return entry.configuring ? "configuring" : (entry.work?.kind ?? null);
+	if (entry.configuring) return "configuring";
+	if (entry.work) return entry.work.kind;
+	// A context command from another client of the session is known here only by the operation it opened.
+	return holdsSession(host.snapshot(entry.id).contextWork?.active) ? "context" : null;
 }
 
 /** Refuses an operation while anything holds the session. `turn` is the operation's own words for an open turn. */
-export function requireFree(entry: Entry, turn: string) {
-	const held = occupant(entry);
+export function requireFree(host: SnapshotHost, entry: Entry, turn: string) {
+	const held = occupant(host, entry);
 	if (held !== null) throw new AppProblem("conflict", held === "turn" ? turn : OCCUPIED[held]);
 }
 
 /** Whether ending the child would cut something off: what holds the session, or context work that runs beside it. */
 export function engaged(host: SnapshotHost, entry: Entry) {
-	return occupant(entry) !== null || !!host.snapshot(entry.id).contextWork?.active;
+	return occupant(host, entry) !== null || !!host.snapshot(entry.id).contextWork?.active;
 }

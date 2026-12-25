@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useQuery } from "@tanstack/react-query";
 import { memo, useId, useRef } from "react";
+import { holdsSession } from "../../../../src/core/views/context-work.js";
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionWorkspace } from "../../contracts/session-telemetry.js";
@@ -58,6 +59,7 @@ export const ContextPanel = memo(function ContextPanel({
 	const operation = work?.active?.operation ?? work?.latest;
 	const operationView = operation ? contextWorkView(operation, work?.active ?? undefined, nowMs, sessionOpen) : null;
 	const stop = useStopContext(client, sessionId);
+	const busy = running || holdsSession(work?.active);
 	const view = ledger.data ? contextView(ledger.data) : null;
 	const meter = ledger.data ? contextMeter(ledger.data) : null;
 	const segments = ledger.data?.display.segments ?? [];
@@ -110,7 +112,7 @@ export const ContextPanel = memo(function ContextPanel({
 				<ContextControls
 					client={client}
 					sessionId={sessionId}
-					busy={running || !!work?.active}
+					busy={busy}
 					onSettled={() => {
 						if (supported) void ledger.refetch();
 						if (capabilities.context?.status) void status.refetch();
@@ -336,7 +338,7 @@ export const ContextPanel = memo(function ContextPanel({
 					sessionId={sessionId}
 					sessionOpen={sessionOpen}
 					capabilities={capabilities}
-					busy={running || !!work?.active}
+					busy={busy}
 				/>
 			) : null}
 		</div>

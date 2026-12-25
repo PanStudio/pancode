@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router";
+import { holdsSession } from "../../../../src/core/views/context-work.js";
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSummary } from "../../contracts/sessions.js";
@@ -870,7 +871,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 								sessionState={snapshot.state}
 								initialFocus={snapshot.timeline.length === 0}
 								runningTurnId={turn?.status === "running" ? turn.id : null}
-								contextRunning={contextRunning}
+								contextRunning={contextRunning && holdsSession(contextActivity)}
 								contextOperation={contextOperationRef}
 								route={route}
 							/>

@@ -7,6 +7,8 @@ import type {
 	ContextActivityPayload,
 } from "./wire.js";
 
+export { holdsSession } from "../../../src/core/views/context-work.js";
+
 // The GUI validates the canonical core evidence at its JSON boundary. Types remain core-owned.
 const closed = { additionalProperties: false };
 const text = Type.String();
