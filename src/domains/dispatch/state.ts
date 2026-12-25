@@ -28,7 +28,7 @@ import { Value } from "typebox/value";
 import { resolveGuardrail } from "../../core/guardrails.js";
 import { ownerIdentity, processBirthToken } from "../../core/process-identity.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
-import { withStateFileLock } from "../../core/state-file-lock.js";
+import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
 import { EXECUTION_ROLE_VOCABULARY, gatePositionRole } from "../../core/telemetry/run-vocabulary.js";
 import { RunSpendSumsSchema, RunUsageFactsSchema } from "../../core/telemetry/schemas.js";
@@ -455,6 +455,22 @@ function withRunsLock(target: string, fn: () => Promise<void>): Promise<void> {
 	const run = queuedPersist.then(() => (stateRootRemoved() ? undefined : withStateFileLock(target, fn)));
 	queuedPersist = run.catch(() => {});
 	return run;
+}
+
+/**
+ * Close one unfinished row from a forced exit, which can await nothing. The lock is waited for only briefly: its holder
+ * may be this process's own persist, which never resumes, and an exit that waited longer would look hung.
+ */
+export function closeRunRowNow(runId: string, patch: Partial<RunEnvelope>): void {
+	const target = runsPath();
+	const close = (): void => {
+		const rows = readRuns(target);
+		const row = rows.find((run) => run.id === runId);
+		if (row === undefined || row.endedAt !== null) return;
+		Object.assign(row, patch);
+		safeResourceWrite(target, JSON.stringify(rows, null, 2), { mode: 0o600 });
+	};
+	if (!stateRootRemoved()) withStateFileLockSync(target, close, { timeoutMs: 500, onAcquireFailure: "run-unlocked" });
 }
 
 /** A file's identity and content stamp; a rename over it changes the inode, an append its size and mtime. */
