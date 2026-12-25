@@ -93,6 +93,8 @@ export interface DockEntry {
 
 /** The fullscreen editor reserves at least the two rails and one input row. */
 export const MIN_EDITOR_ROWS = 3;
+/** The most lines of a draft the composer shows; a longer one scrolls inside them. */
+export const MAX_DRAFT_ROWS = 6;
 
 /** Every open menu shares this body height while the terminal has room. */
 export const DOCK_BODY_ROWS_MAX = 16;

@@ -29,6 +29,7 @@ import {
 	dockGrowthRows,
 	dockSpringFor,
 	dockTop,
+	MAX_DRAFT_ROWS,
 	MIN_EDITOR_ROWS,
 } from "./dock.js";
 import { guardPastedEditorOperator, remapPastedBangOffsets, unguardPastedEditorOperator } from "./editor-bash.js";
@@ -155,6 +156,8 @@ export class PancodeEditor extends Editor {
 	/** The address on the line just submitted, so a refused steer comes back with its address still hidden. */
 	private sentSteer: { runId: string; agentId: string } | null = null;
 	private mousePressSeq = 0;
+	/** How many rows the last frame drew here. */
+	private renderedRows = MIN_EDITOR_ROWS;
 	private readonly mouseController = new EditorMouseController({
 		bridge: () => this as unknown as EditorSelectionBridge,
 		getPaddingX: () => this.getPaddingX(),
@@ -1906,7 +1909,23 @@ export class PancodeEditor extends Editor {
 		return this.dockHost instanceof TuiMainScreen ? this.dockHost.captureRenderState() : undefined;
 	}
 
+	/**
+	 * The rows drawn past the box at rest. They lie over the last rows of the chat, so a growing draft or an open menu
+	 * moves nothing on the page. A decision keeps those rows in view, because they are what it is about.
+	 */
+	coveredRows(): number {
+		const docked = dockTop(this.dockHost);
+		const decides = docked?.approval === true || docked?.canvas === true || docked?.frame.dockAwaitingInput?.() === true;
+		return decides ? 0 : Math.max(0, this.renderedRows - MIN_EDITOR_ROWS);
+	}
+
 	override render(width: number, imageRows = 0): string[] {
+		const rows = this.renderComposer(width, imageRows);
+		this.renderedRows = rows.length;
+		return rows;
+	}
+
+	private renderComposer(width: number, imageRows: number): string[] {
 		if (this.renderedSkinEpoch !== skinEpoch()) {
 			this.renderedSkinEpoch = skinEpoch();
 			this.surfacePainters.clear();
@@ -2058,6 +2077,15 @@ export class PancodeEditor extends Editor {
 			];
 		}
 		if (completing) return this.paintComposerBody(this.renderAutocompleteDock(lines, width, theme, frame), width);
+		const drafted = lines.slice(1, -1);
+		if (drafted.length > MAX_DRAFT_ROWS) {
+			const cursor = drafted.findIndex((line) => line.includes(FAKE_CURSOR_START));
+			const [start, end] = centeredWindow(drafted.length, Math.max(0, cursor), MAX_DRAFT_ROWS);
+			this.renderedTopHidden += start;
+			this.renderedBottomHidden += drafted.length - end;
+			this.autocompleteRowMap = [0, ...drafted.slice(start, end).map((_, index) => start + index + 1), lines.length - 1];
+			lines = ["", ...drafted.slice(start, end), ""];
+		}
 		lines[0] = this.topRail(width, this.renderedTopHidden, frame);
 		lines[lines.length - 1] = this.inputRail(width, this.renderedBottomHidden, frame);
 		const painted = this.paintComposerBody(lines, width);
