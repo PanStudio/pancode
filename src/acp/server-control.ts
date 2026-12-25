@@ -4,6 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { isRecord } from "../core/type-guards.js";
+import { runsInBackground } from "../core/views/context-work.js";
 import type { SessionLinkSurface, SessionPrincipalKind } from "../core/views/session-control.js";
 import { ACP_CONTEXT_META_KEY } from "./context-ledger.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
@@ -431,6 +432,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 				operation.kind === "context-clear"
 			) {
 				if (options.cancelContextOperation?.(session.id, scope.canonicalCwd, operationId) !== true) return false;
+				if (runsInBackground(operation)) return true;
 			} else if (operation.kind !== "compaction" && operation.kind !== "context-recover") return false;
 		} else if (session.id === scope.boundSessionId) options.cancelContextOperation?.(session.id, scope.canonicalCwd);
 		// A shell line never runs beside a prompt, so this stops whichever of the two is running.

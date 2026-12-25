@@ -128,10 +128,12 @@ import type { PermissionTimers } from "./permissions.js";
 import { projectSessionOverview } from "./session-overview.js";
 import { control, unboundControl } from "./supervisor/control-children.js";
 import { liveJobs } from "./supervisor/job-projection.js";
+import { engaged, occupant, requireFree } from "./supervisor/occupancy.js";
 import { openSession } from "./supervisor/open-session.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
-import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
-import { admit, begin, failTurn, finish, finishReplay, runningTurns, turnFailure } from "./supervisor/turn-slots.js";
+import { beginRebase, branching, endRebase, resetTimeline, settleMove } from "./supervisor/timeline.js";
+import { heldTurn, nextTurn, type QueuedTurn } from "./supervisor/turn-life.js";
+import { admit, begin, failTurn, finish, putBack, runningTurns, turnFailure } from "./supervisor/turn-slots.js";
 import { sessionResultTelemetry } from "./telemetry.js";
 
 /** A branch change reads and replays a whole session, which a long one makes slow. */
@@ -176,7 +178,6 @@ export class Supervisor {
 	readonly controls = new Set<Promise<void>>();
 	readonly workspaceControls = new Set<AbortController>();
 	readonly loading = new Set<string>();
-	readonly configuring = new Set<string>();
 	stopping = false;
 	private readonly monitor: ReturnType<typeof setInterval>;
 	private capacity: number;
@@ -237,17 +238,12 @@ export class Supervisor {
 			entry.bound &&
 			!entry.parking &&
 			!entry.closing &&
-			entry.turnId === null &&
-			!entry.contextCommand &&
-			!this.snapshot(entry.id).contextWork?.active &&
-			!entry.rebase &&
-			!entry.drafting &&
+			!engaged(this, entry) &&
 			entry.queueEmpty === true &&
 			entry.client.pending === 0 &&
 			!liveJobs(this, entry.id) &&
 			!entry.workers?.hasWork &&
 			entry.client.capabilities.loadSession &&
-			!this.configuring.has(entry.id) &&
 			this.snapshots.get(entry.id)?.state === "open"
 		);
 	}
@@ -299,21 +295,8 @@ export class Supervisor {
 	}
 	get busy() {
 		return (
-			!!(
-				this.starting ||
-				this.opening.size ||
-				this.controls.size ||
-				this.loading.size ||
-				this.configuring.size ||
-				this.reapers.size
-			) ||
-			[...this.entries.values()].some(
-				(entry) =>
-					entry.turnId !== null ||
-					!!entry.closing ||
-					entry.client.pending > 0 ||
-					!!this.snapshot(entry.id).contextWork?.active,
-			)
+			!!(this.starting || this.opening.size || this.controls.size || this.loading.size || this.reapers.size) ||
+			[...this.entries.values()].some((entry) => entry.closing || entry.client.pending > 0 || engaged(this, entry))
 		);
 	}
 	/** Resting, reloadable conversations survive restart; pending RPCs and unsaved work do not. */
@@ -474,12 +457,7 @@ export class Supervisor {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a turn.");
-		if (entry.turnId) throw new AppProblem("conflict", "A turn is already running in this session.");
-		if (this.configuring.has(id)) throw new AppProblem("conflict", "Session configuration is being changed.");
-		if (entry.rebase) throw new AppProblem("conflict", "The conversation is moving to another branch.");
-		if (entry.drafting) throw new AppProblem("conflict", "PanCode is drawing up a handoff for this conversation.");
-		if (entry.contextCommand || this.snapshot(id).contextWork?.active)
-			throw new AppProblem("conflict", "Context work is running in this session. Wait for it or stop it.");
+		requireFree(this, entry, "A turn is already running in this session.");
 		if (images.length > 0 && !entry.client.capabilities.images)
 			throw new AppProblem("conflict", "This PanCode build does not accept images with a request.");
 		if (files.length > 0 && !entry.client.capabilities.embeddedContext)
@@ -491,27 +469,30 @@ export class Supervisor {
 			);
 		// Capture and verify the originating control grant BEFORE mutating entry state or publishing turn.started.
 		const capturedControl = this.requireControl(entry, control);
-		entry.replay = null;
 		entry.activeAt = performance.now();
-		// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
-		const queued = runningTurns(this) >= this.turnCapacity;
-		const turnId = begin(this, entry, text, "live", randomUUID(), images.length, files.length, queued);
-		const run = () =>
+		const turnId = randomUUID();
+		const send = () => {
 			entry.client
 				.prompt(id, text, images, files, capturedControl)
-				.then((result) => {
-					if (entry.turnId === turnId)
-						finish(this, entry, result.stopReason, result.usage, null, new Date().toISOString(), result.details);
-				})
+				.then(({ stopReason, usage, details }) =>
+					finish(this, entry, turnId, stopReason, usage, null, new Date().toISOString(), details),
+				)
 				.catch((error) => {
-					if (entry.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
+					const problem = turnFailure(entry, error);
+					if (problem.problem.code !== "conflict" || !putBack(this, entry, turnId)) failTurn(this, entry, turnId, problem);
 				});
-		if (queued)
-			entry.prompt = new Promise<void>((resolve) => {
-				entry.queued = { admit: () => resolve(run()), drop: () => resolve() };
+		};
+		entry.prompt = new Promise<void>((done) => {
+			const message: QueuedTurn = { kind: "queued", turnId, admit: send, done };
+			// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
+			if (runningTurns(this) >= this.turnCapacity) {
+				begin(this, entry, text, message, images.length, files.length);
 				this.waiting.push(entry);
-			});
-		else entry.prompt = run();
+			} else {
+				begin(this, entry, text, { kind: "running", turnId, message }, images.length, files.length);
+				send();
+			}
+		});
 		return { turnId };
 	}
 	/** Keeps the task's newest 32 distinct notice texts. */
@@ -658,28 +639,36 @@ export class Supervisor {
 	async cancel(id: string, turnId: string, control?: BoundHostGrant) {
 		const entry = this.active(id);
 		const required = this.requireControl(entry, control);
-		// Only the running turn can be stopped. Answering a stale id with success would tell the
+		// Only an open turn can be stopped. Answering a stale id with success would tell the
 		// operator a stop landed while the current turn runs on.
-		if (entry.turnId !== turnId) {
-			const ended = this.snapshot(id).turns.some((turn) => turn.id === turnId && turn.status !== "running");
-			const another = entry.turnId !== null ? " Another turn is running now; stop that one instead." : "";
+		const turn = heldTurn(entry.turn, turnId);
+		if (!turn) {
+			const ended = this.snapshot(id).turns.some((row) => row.id === turnId && row.status !== "running");
+			const another = entry.turn.kind !== "idle" ? " Another turn is running now; stop that one instead." : "";
 			throw new AppProblem(
 				"conflict",
 				`${ended ? "That turn already ended" : "That turn is not running in this session"}, so PanCode stopped nothing.${another}`,
 			);
 		}
-		// A queued turn never reached the agent, so there is nothing to cancel there.
-		if (entry.queued) finish(this, entry, "cancelled", null, null, new Date().toISOString());
-		else if (entry.stopUnconfirmedAt !== undefined) {
+		// The agent never took a queued turn, and one behind a job's it does not run: a cancel there would stop the job's.
+		if (turn.kind === "queued" || turn !== entry.turn)
+			finish(this, entry, turnId, "cancelled", null, null, new Date().toISOString());
+		else if (turn.stop === "unconfirmed") {
 			// The operator asked twice and the agent confirmed neither. The child goes, the saved session stays.
-			failTurn(this, entry, new AppProblem("upstream_acp", STOP_FORCED));
 			entry.parking = true;
+			failTurn(this, entry, turnId, new AppProblem("upstream_acp", STOP_FORCED));
 			await retire(this, entry);
 		} else await this.cancelEntry(entry, required);
 		return {};
 	}
 	/** A stop the agent has not confirmed keeps the session: a busy agent answering late is normal. */
 	async cancelEntry(entry: Entry, control?: BoundHostGrant) {
+		const { turnId } = entry.turn;
+		// A turn that ended meanwhile may have let the message behind it go out; that one was never asked to stop.
+		const mark = (stop: "asked" | "unconfirmed" | "refused") => {
+			if (entry.turn.turnId === turnId) entry.turn = nextTurn(entry.turn, { kind: "stop", stop });
+		};
+		mark("asked");
 		try {
 			await entry.client.request(
 				ACP_SESSION_CANCEL_METHOD,
@@ -693,8 +682,9 @@ export class Supervisor {
 			entry.interviews?.cancel();
 			entry.elicitations?.cancel();
 		} catch (error) {
-			if (error instanceof AppProblem && error.problem.code === "conflict") throw error;
-			if (entry.turnId !== null) entry.stopUnconfirmedAt = performance.now();
+			const refused = error instanceof AppProblem && error.problem.code === "conflict";
+			mark(refused ? "refused" : "unconfirmed");
+			if (refused) throw error;
 			throw new AppProblem("upstream_acp", STOP_UNCONFIRMED);
 		}
 	}
@@ -718,7 +708,8 @@ export class Supervisor {
 	}
 	async setConfig(id: string, body: SetConfigOption) {
 		const entry = this.active(id);
-		if (entry.turnId || this.configuring.has(id))
+		const held = occupant(this, entry);
+		if (held === "turn" || held === "configuring")
 			throw new AppProblem("conflict", "Wait for the current turn or configuration change to finish.");
 		const config = this.snapshot(id).config;
 		const option = config?.options.find((row) => row.id === body.configId);
@@ -726,7 +717,7 @@ export class Supervisor {
 		if (Buffer.byteLength(body.value) > 256)
 			throw new AppProblem("validation", "Choose a value PanCode reports for this conversation.");
 		const listed = option.options.some((row) => row.value === body.value);
-		this.configuring.add(id);
+		entry.configuring = true;
 		try {
 			if (!listed) {
 				const connection =
@@ -748,7 +739,7 @@ export class Supervisor {
 			this.publish({ type: "session.configured", payload: { resource: id, revision: this.revision(id), config: next } });
 			return next;
 		} finally {
-			this.configuring.delete(id);
+			entry.configuring = false;
 		}
 	}
 	async connections(id: string) {
@@ -798,7 +789,7 @@ export class Supervisor {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.steering)
 			throw new AppProblem("conflict", "This PanCode build does not expose mid-turn steering.");
-		if (entry.queued)
+		if (entry.turn.kind === "queued")
 			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		return entry;
 	}
@@ -867,15 +858,12 @@ export class Supervisor {
 		const controlMeta = this.controlMeta(entry, control);
 		const shell = entry.client.capabilities.shell;
 		if (!shell) throw new AppProblem("conflict", "This PanCode build does not run shell lines from this window.");
-		if (entry.turnId) throw new AppProblem("conflict", "A shell line runs between turns. Wait for this turn or stop it.");
-		if (this.configuring.has(id)) throw new AppProblem("conflict", "Session configuration is being changed.");
-		if (entry.rebase) throw new AppProblem("conflict", "The conversation is moving to another branch.");
-		if (entry.drafting) throw new AppProblem("conflict", "PanCode is drawing up a handoff for this conversation.");
+		requireFree(this, entry, "A shell line runs between turns. Wait for this turn or stop it.");
 		const command = body.command.trim();
 		const excludeFromContext = body.excludeFromContext === true;
-		entry.replay = null;
 		entry.activeAt = performance.now();
-		const turnId = begin(this, entry, `${excludeFromContext ? "!!" : "!"}${command}`, "live");
+		const turnId = randomUUID();
+		begin(this, entry, `${excludeFromContext ? "!!" : "!"}${command}`, { kind: "running", turnId });
 		entry.prompt = entry.client
 			.request<unknown>(
 				shell.run,
@@ -889,7 +877,7 @@ export class Supervisor {
 				shell.timeoutMs + 15_000,
 			)
 			.then((raw) => {
-				if (entry.turnId !== turnId) return;
+				if (!heldTurn(entry.turn, turnId)) return;
 				const outcome = Value.Clean(ShellOutcome, structuredClone(raw));
 				if (!Value.Check(ShellOutcome, outcome))
 					throw new AppProblem("upstream_acp", "PanCode returned an invalid shell result.");
@@ -916,11 +904,9 @@ export class Supervisor {
 							},
 						},
 					});
-				finish(this, entry, outcome.cancelled ? "cancelled" : "end_turn", null, null, new Date().toISOString());
+				finish(this, entry, turnId, outcome.cancelled ? "cancelled" : "end_turn", null, null, new Date().toISOString());
 			})
-			.catch((error) => {
-				if (entry.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
-			});
+			.catch((error) => failTurn(this, entry, turnId, turnFailure(entry, error)));
 		return { turnId };
 	}
 	interrupt(id: string, reason?: string, control?: BoundHostGrant) {
@@ -969,21 +955,20 @@ export class Supervisor {
 		return this.projected(id, ACP_SESSION_TREE_METHOD, { sessionId: id }, SessionTree);
 	}
 	async switchTurn(id: string, turnId: string) {
-		const entry = beginRebase(this, id, { mode: "switch", reset: false });
+		const entry = beginRebase(this, id, "switching");
 		try {
 			const result = record(
 				await entry.client.request(ACP_SESSION_SWITCH_TURN_METHOD, { sessionId: id, turnId }, BRANCH_TIMEOUT_MS),
 			);
 			if (result.leafId !== turnId) throw new AppProblem("upstream_acp", "PanCode moved to a different turn.");
-			if (entry.rebase?.mode === "switch" && !entry.rebase.reset) resetTimeline(this, entry);
-			if (entry.replay !== null && entry.turnId) finishReplay(this, entry);
+			if (entry.work?.kind === "switching" && !entry.work.arrived) resetTimeline(this, entry);
 			return { leafId: turnId, replayedTurns: this.snapshot(id).turns.length };
 		} finally {
-			delete entry.rebase;
+			endRebase(this, entry);
 		}
 	}
 	async fork(id: string, turnId: string) {
-		const entry = beginRebase(this, id, { mode: "move", moved: false });
+		const entry = beginRebase(this, id, "moving");
 		try {
 			const result = record(
 				await entry.client.request(ACP_SESSION_FORK_METHOD, { sessionId: id, turnId }, BRANCH_TIMEOUT_MS),
@@ -997,7 +982,7 @@ export class Supervisor {
 				replayed: sessionMeta.replayFailed !== true,
 			};
 		} finally {
-			delete entry.rebase;
+			endRebase(this, entry);
 		}
 	}
 	artifacts(id: string) {
@@ -1066,8 +1051,7 @@ export class Supervisor {
 	}
 	reloadExtensions(id: string) {
 		const entry = this.extending(id);
-		if (entry.turnId)
-			throw new AppProblem("conflict", "Wait for the current turn to finish before reloading extensions.");
+		requireFree(this, entry, "Wait for the current turn to finish before reloading extensions.");
 		return this.projected(id, ACP_EXTENSIONS_RELOAD_METHOD, { sessionId: id }, ExtensionReload, BRANCH_TIMEOUT_MS);
 	}
 	/**
@@ -1094,9 +1078,8 @@ export class Supervisor {
 				async (entry): Promise<{ ok: true; generation: number; changed: boolean } | { ok: false; error: string }> => {
 					if (!entry.client.capabilities.hub)
 						return { ok: false, error: "an open conversation cannot reload its packs; close and reopen it" };
-					if (entry.turnId)
-						return { ok: false, error: "an open conversation is running a turn; reload it when the turn ends" };
 					try {
+						requireFree(this, entry, "an open conversation is running a turn; reload it when the turn ends");
 						const result = await this.projected(
 							entry.id,
 							ACP_HUB_RELOAD_METHOD,
@@ -1181,8 +1164,7 @@ export class Supervisor {
 	}
 	fleetRun(id: string, body: Static<typeof FleetRunRequest>) {
 		const entry = this.fleeting(id);
-		if (entry.turnId || entry.rebase || entry.drafting)
-			throw new AppProblem("conflict", "Wait for the current turn to finish before starting a fleet run.");
+		requireFree(this, entry, "Wait for the current turn to finish before starting a fleet run.");
 		return this.projected(id, ACP_FLEET_RUN_METHOD, { sessionId: id, ...body }, FleetRunResult, BRANCH_TIMEOUT_MS);
 	}
 	hasActiveCollectives(id: string): boolean {
@@ -1227,9 +1209,8 @@ export class Supervisor {
 	}
 	async prepareHandoff(id: string, goal: string) {
 		const entry = this.handing(id);
-		if (entry.turnId || entry.rebase || entry.drafting || this.configuring.has(id))
-			throw new AppProblem("conflict", "Wait for the current turn to finish before drawing up a handoff.");
-		entry.drafting = true;
+		requireFree(this, entry, "Wait for the current turn to finish before drawing up a handoff.");
+		entry.work = { kind: "drafting" };
 		try {
 			// The extraction is a model round with one repair, as long as a command's.
 			return await this.projected(
@@ -1240,12 +1221,12 @@ export class Supervisor {
 				COMMAND_TIMEOUT_MS,
 			);
 		} finally {
-			delete entry.drafting;
+			delete entry.work;
 		}
 	}
 	async commitHandoff(id: string, handoffId: string, document: string) {
 		const entry = this.handing(id);
-		beginRebase(this, id, { mode: "move", moved: false });
+		beginRebase(this, id, "moving");
 		try {
 			const raw = record(
 				await entry.client.request(ACP_HANDOFF_COMMIT_METHOD, { sessionId: id, handoffId, document }, BRANCH_TIMEOUT_MS),
@@ -1256,7 +1237,7 @@ export class Supervisor {
 				throw new AppProblem("upstream_acp", "PanCode returned an invalid handoff result.");
 			return value;
 		} finally {
-			delete entry.rebase;
+			endRebase(this, entry);
 		}
 	}
 	cancelHandoff(id: string, handoffId: string) {
@@ -1271,8 +1252,7 @@ export class Supervisor {
 	}
 	supersedeDecision(id: string, body: Static<typeof DecisionSupersedeRequest>) {
 		const entry = this.boardWrites(id, "supersede");
-		if (entry.turnId || entry.rebase || entry.drafting)
-			throw new AppProblem("conflict", "Wait for the current turn to finish before revising a decision.");
+		requireFree(this, entry, "Wait for the current turn to finish before revising a decision.");
 		return this.projected(id, ACP_DECISION_SUPERSEDE_METHOD, { sessionId: id, ...body }, DecisionSuperseded);
 	}
 	proposeMemory(id: string, body: Static<typeof MemoryProposeRequest>) {
@@ -1348,8 +1328,7 @@ export class Supervisor {
 			};
 		}
 		const contextCommand = body.command === "context" || body.command === "compact";
-		if (contextCommand && (entry.contextCommand || entry.turnId !== null || this.snapshot(id).contextWork?.active))
-			throw new AppProblem("conflict", "Context work runs between turns. Wait for the current work to finish.");
+		if (contextCommand) requireFree(this, entry, "Context work runs between turns. Wait for the current work to finish.");
 		const request = this.projected(
 			id,
 			ACP_COMMANDS_INVOKE_METHOD,
@@ -1357,11 +1336,11 @@ export class Supervisor {
 			CommandResult,
 			COMMAND_TIMEOUT_MS,
 		);
-		if (contextCommand) entry.contextCommand = request;
+		if (contextCommand) entry.work = { kind: "context" };
 		try {
 			return await request;
 		} finally {
-			if (contextCommand) delete entry.contextCommand;
+			if (contextCommand) delete entry.work;
 		}
 	}
 	/** Workspace reads use an unbound peer so listing never creates or resumes a ledger. */
@@ -1445,11 +1424,7 @@ export class Supervisor {
 	/** Restoring changes files a running turn may be reading, so it waits for the turn as the engine does. */
 	snapshotRestore(id: string, n: number) {
 		const { entry, methods } = this.snapshotting(id);
-		if (entry.turnId || entry.rebase || entry.contextCommand || this.configuring.has(id))
-			throw new AppProblem(
-				"conflict",
-				"Panos is working, so nothing restores now. Wait for the turn to finish, or stop it.",
-			);
+		requireFree(this, entry, "Panos is working, so nothing restores now. Wait for the turn to finish, or stop it.");
 		return this.projected(id, methods.restore, { sessionId: id, n }, SnapshotOutcome, BRANCH_TIMEOUT_MS);
 	}
 	private snapshotting(id: string) {

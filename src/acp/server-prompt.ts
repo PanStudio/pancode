@@ -107,6 +107,9 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 		const promptCeiling = requestCeiling(params, "ACP prompt ceiling");
 		assertCeilingEnforceable(options, promptCeiling);
 		if (scope.contextCommandInFlight !== null || session.activePrompt || options.chat.isStreaming()) {
+			// A job holds the session before its turn's first frame. Its client hears of the job first, so it can tell a
+			// message that waits for the job from one that failed.
+			session.activePrompt?.scheduled?.open();
 			throw new AcpRequestError(-32602, "this session already has an active prompt", { code: "prompt_active" });
 		}
 		// The line rebuilds the chat's context when it settles, which aborts a

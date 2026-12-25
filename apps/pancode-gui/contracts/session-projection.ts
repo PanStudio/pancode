@@ -303,10 +303,11 @@ export function applySessionDelta(current: SessionSnapshot, event: SessionDelta)
 			return { ...state, config: event.payload.config };
 		case "session.reset": {
 			const { usage: _usage, plan: _plan, budget: _budget, ...telemetry } = state.telemetry ?? {};
-			const { contextWork: _contextWork, ...branchState } = state;
-			// Turns, their items and their approvals belong to the branch that was left.
+			const { contextWork, ...branchState } = state;
+			// Turns, their items and their approvals belong to the branch that was left. A wiki run goes on beside it.
 			return {
 				...branchState,
+				...(contextWork?.active ? { contextWork: { ...contextWork, latest: null } } : {}),
 				timeline: [],
 				timelineTruncated: false,
 				turns: [],
@@ -318,7 +319,10 @@ export function applySessionDelta(current: SessionSnapshot, event: SessionDelta)
 		}
 		case "turn.started": {
 			const turn = event.payload.turn;
-			state = { ...state, turns: [...state.turns, turn].slice(-128) };
+			// A message the agent refused for a job's turn starts over as a waiting one, in its own row.
+			state = state.turns.some((row) => row.id === turn.id)
+				? { ...state, turns: state.turns.map((row) => (row.id === turn.id ? turn : row)) }
+				: { ...state, turns: [...state.turns, turn].slice(-128) };
 			if (turn.prompt)
 				upsert({
 					id: `${turn.id}:user`,
@@ -426,6 +430,18 @@ export function applySessionDelta(current: SessionSnapshot, event: SessionDelta)
 			};
 			break;
 		}
+	}
+	// The last turn is the one the session is on. A message that waits for its slot goes out after the job's turn that
+	// went ahead of it, so it and its words move there once that turn is over.
+	const waiting = state.turns.at(-1)?.status === "running" ? undefined : state.turns.find((turn) => turn.queued);
+	if (waiting) {
+		const said = state.timeline.filter((item) => item.turnId === waiting.id);
+		state = {
+			...state,
+			turns: [...state.turns.filter((turn) => turn !== waiting), waiting],
+			timeline: state.timeline.filter((item) => item.turnId !== waiting.id),
+		};
+		for (const item of said) upsert(item);
 	}
 	return state;
 }

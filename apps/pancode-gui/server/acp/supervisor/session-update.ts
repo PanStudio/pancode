@@ -24,6 +24,7 @@ import { projectConfigOptions } from "../session-config.js";
 import { projectTelemetryValue, sessionInfoTitle, sessionUpdateTelemetry } from "../telemetry.js";
 import { findToolCall, projectToolCall } from "../tool-content.js";
 import { moveTo, resetTimeline, type TimelineHost } from "./timeline.js";
+import { nextTurn } from "./turn-life.js";
 import { begin, finishReplay } from "./turn-slots.js";
 
 /** The Supervisor members the session/update projection reads and writes. */
@@ -51,11 +52,10 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 		update.sessionUpdate === "available_commands_update";
 	// session/new can send metadata before its response binds the server's ID.
 	if (metadataUpdate && !entry.bound && params.sessionId !== entry.id) return;
-	if (entry.rebase?.mode === "move" && !entry.rebase.moved && params.sessionId !== entry.id)
+	if (entry.work?.kind === "moving" && !entry.work.arrived && params.sessionId !== entry.id)
 		moveTo(host, entry, params.sessionId);
 	if (params.sessionId !== entry.id)
 		throw new FrameFault("foreign session", "ACP update has a different session identity.");
-	if (entry.rebase?.mode === "switch" && !entry.rebase.reset) resetTimeline(host, entry);
 	if (update.sessionUpdate === "current_mode_update") {
 		const autonomy = entry.client.modeUpdate(entry.id, update.currentModeId);
 		host.publish({
@@ -109,29 +109,37 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 	if (metadataUpdate || entry.resuming) return;
 	const replayMeta = record(meta[ACP_REPLAY_META_KEY]);
 	const replay = replayMeta.turn;
-	if (typeof replay === "number" && Number.isInteger(replay) && replay > 0 && replay !== entry.replay) {
-		if (entry.turnId) finishReplay(host, entry);
-		entry.replay = replay;
-		entry.replayStopReason =
+	const replayId = `replay-${replay}`;
+	const replayed = typeof replay === "number" && Number.isInteger(replay) && replay > 0;
+	const rebasing = entry.work?.kind === "moving" || entry.work?.kind === "switching";
+	// Late history of a branch change that failed or timed out: nothing waits for it, so it opens nothing.
+	if (replayed && entry.bound && !rebasing) return;
+	// Only the replay itself shows the agent took the switch. It can still refuse one after a notice or a job's frame.
+	if (replayed && entry.work?.kind === "switching" && !entry.work.arrived) resetTimeline(host, entry);
+	if (replayed && replayId !== entry.turn.turnId) {
+		finishReplay(host, entry);
+		const stopReason =
 			typeof replayMeta.stopReason === "string" &&
 			["end_turn", "cancelled", "error", "refusal", "max_tokens", "max_turn_requests"].includes(replayMeta.stopReason)
 				? replayMeta.stopReason
 				: "end_turn";
 		const startedAt = recordedInstant(replayMeta.startedAt);
 		const finishedAt = startedAt === null ? null : recordedInstant(replayMeta.finishedAt);
-		if (finishedAt !== null) entry.replayFinishedAt = finishedAt;
-		begin(host, entry, "", "replay", `replay-${replay}`, 0, 0, false, startedAt);
+		const recorded = { stopReason, finishedAt };
+		if (!begin(host, entry, "", { kind: "replaying", turnId: replayId, recorded }, 0, 0, startedAt))
+			throw new FrameFault("replay during a turn", "ACP replayed history into a turn that is running.");
 	}
-	if (entry.replay !== null && meta[ACP_TURN_META_KEY] !== undefined) {
+	if (entry.turn.kind === "replaying" && meta[ACP_TURN_META_KEY] !== undefined) {
 		const details = cleanSchema(TurnDetails, record(meta[ACP_TURN_META_KEY]), { clone: true });
-		if (details !== undefined) entry.replayDetails = details;
+		if (details !== undefined) entry.turn = nextTurn(entry.turn, { kind: "record", recorded: { details } });
 	}
-	if (entry.replay !== null && meta[ACP_USAGE_META_KEY] !== undefined) {
+	if (entry.turn.kind === "replaying" && meta[ACP_USAGE_META_KEY] !== undefined) {
 		const usage = cleanSchema(Usage, meta[ACP_USAGE_META_KEY]);
-		if (usage !== undefined) entry.replayUsage = usage;
+		if (usage !== undefined) entry.turn = nextTurn(entry.turn, { kind: "record", recorded: { usage } });
 	}
-	if (!entry.turnId) throw new FrameFault("no active turn", "ACP update arrived without a turn.");
-	const origin = entry.replay === null ? ("live" as const) : ("replay" as const);
+	const { turnId } = entry.turn;
+	if (turnId === null) throw new FrameFault("no active turn", "ACP update arrived without a turn.");
+	const origin = entry.turn.kind === "replaying" ? ("replay" as const) : ("live" as const);
 	const attribution = meta[ACP_AGENT_META_KEY];
 	const provenance = attribution === undefined ? undefined : cleanSchema(Provenance, attribution);
 	if (attribution !== undefined && provenance === undefined)
@@ -139,7 +147,7 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 	const common = {
 		resource: entry.id,
 		revision: host.revision(entry.id),
-		turnId: entry.turnId,
+		turnId,
 		origin,
 		...(provenance ? { provenance } : {}),
 	};
@@ -157,8 +165,8 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 						resource: entry.id,
 						revision: host.revision(entry.id),
 						item: {
-							id: `${entry.turnId}:notice:${randomUUID()}`,
-							turnId: entry.turnId,
+							id: `${turnId}:notice:${randomUUID()}`,
+							turnId,
 							sequence: 0,
 							kind: "notice",
 							toolKind: TRANSCRIPT_NOTICE_KIND,
@@ -200,7 +208,6 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 	if (kind === "tool_call" || kind === "tool_call_update") {
 		if (typeof update.toolCallId !== "string" || update.toolCallId.length > 128)
 			throw new AppProblem("upstream_acp", "ACP tool identity is invalid.");
-		const { turnId } = entry;
 		const previous = findToolCall(host.snapshot(entry.id).timeline, turnId, update.toolCallId);
 		const item = projectToolCall(update, update.toolCallId, meta, previous, turnId, origin, provenance);
 		host.publish({ type: "turn.tool", payload: { resource: entry.id, revision: host.revision(entry.id), item } });
