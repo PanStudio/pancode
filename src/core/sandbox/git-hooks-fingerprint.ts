@@ -20,15 +20,9 @@ import { expandHome } from "../expand-home.js";
 import { sha256Hex } from "../hash.js";
 import { gitExecFileSync } from "../internal-git-run.js";
 import { isStrictDescendant } from "../path-containment.js";
-import {
-	bareGitDirLayout,
-	endsGitSearch,
-	gitConfigScopeFiles,
-	mainSandboxGitLayout,
-	searchable,
-	unreadGitPointer,
-} from "./main-session.js";
+import { bareGitDirLayout, gitConfigScopeFiles, mainSandboxGitLayout, unreadGitPointer } from "./main-session.js";
 import type { WorkerSandboxSpec } from "./types.js";
+import { endsGitSearch, searchable } from "./worktree-git.js";
 
 /**
  * What git would run outside PanCode's sandbox. A hook runs with the full
