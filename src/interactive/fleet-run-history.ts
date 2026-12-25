@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
+import { yieldToInput } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
@@ -168,26 +169,23 @@ export interface DurableWorkerRunsRead {
 	complete: boolean;
 }
 
-/** A loop turn with an input poll in it (see stage1-preload's nextTurn) that never keeps the process alive. */
-export async function idleTurn(): Promise<void> {
-	await new Promise<void>((resolve) => setImmediate(resolve).unref());
-	await new Promise<void>((resolve) => setImmediate(resolve).unref());
-}
-
 /** The history load in flight or finished, taken once by the read that sees it complete. */
 let loading: { cwd: string; worktreeRoot: string | undefined; rows: DispatchBoardRow[]; complete: boolean } | null =
 	null;
 
+/** A launch gives its first second to the keys and to what the first prompt needs. */
+const HISTORY_DELAY_MS = 1000;
+
 /**
- * The durable worker rows for a board, never read on the caller's turn: the first read starts a load that reads a
- * run per loop turn and returns nothing yet, so a prompt submitted at launch never waits for the history. Later reads
+ * The durable worker rows for a board, never read on the caller's turn: the first read starts a load that waits a
+ * second, reads a run per loop turn and returns nothing yet, so nothing typed at launch waits for it. Later reads
  * show the rows loaded so far; `onArrive` fires once the last one is in. An unreadable ledger loads no rows.
  */
 export function readDurableWorkerRuns(
 	cwd: string,
 	worktreeRoot?: string,
 	onArrive?: () => void,
-	nextTurn: () => Promise<void> = idleTurn,
+	nextTurn: () => Promise<void> = () => yieldToInput(true),
 ): DurableWorkerRunsRead {
 	const current = loading;
 	if (current !== null && current.cwd === cwd && current.worktreeRoot === worktreeRoot) {
@@ -197,6 +195,7 @@ export function readDurableWorkerRuns(
 	const load = { cwd, worktreeRoot, rows: [] as DispatchBoardRow[], complete: false };
 	loading = load;
 	void (async () => {
+		await new Promise<void>((resolve) => setTimeout(resolve, HISTORY_DELAY_MS).unref());
 		try {
 			const steps = durableWorkerRunRows(cwd, worktreeRoot, load.rows);
 			for (;;) {
