@@ -128,6 +128,7 @@ import type { PermissionTimers } from "./permissions.js";
 import { projectSessionOverview } from "./session-overview.js";
 import { control, unboundControl } from "./supervisor/control-children.js";
 import { liveJobs } from "./supervisor/job-projection.js";
+import { occupant, requireFree } from "./supervisor/occupancy.js";
 import { openSession } from "./supervisor/open-session.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
 import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
@@ -177,7 +178,6 @@ export class Supervisor {
 	readonly controls = new Set<Promise<void>>();
 	readonly workspaceControls = new Set<AbortController>();
 	readonly loading = new Set<string>();
-	readonly configuring = new Set<string>();
 	stopping = false;
 	private readonly monitor: ReturnType<typeof setInterval>;
 	private capacity: number;
@@ -238,17 +238,12 @@ export class Supervisor {
 			entry.bound &&
 			!entry.parking &&
 			!entry.closing &&
-			entry.turn.kind === "idle" &&
-			!entry.contextCommand &&
-			!this.snapshot(entry.id).contextWork?.active &&
-			!entry.rebase &&
-			!entry.drafting &&
+			occupant(this, entry) === null &&
 			entry.queueEmpty === true &&
 			entry.client.pending === 0 &&
 			!liveJobs(this, entry.id) &&
 			!entry.workers?.hasWork &&
 			entry.client.capabilities.loadSession &&
-			!this.configuring.has(entry.id) &&
 			this.snapshots.get(entry.id)?.state === "open"
 		);
 	}
@@ -300,20 +295,9 @@ export class Supervisor {
 	}
 	get busy() {
 		return (
-			!!(
-				this.starting ||
-				this.opening.size ||
-				this.controls.size ||
-				this.loading.size ||
-				this.configuring.size ||
-				this.reapers.size
-			) ||
+			!!(this.starting || this.opening.size || this.controls.size || this.loading.size || this.reapers.size) ||
 			[...this.entries.values()].some(
-				(entry) =>
-					entry.turn.kind !== "idle" ||
-					!!entry.closing ||
-					entry.client.pending > 0 ||
-					!!this.snapshot(entry.id).contextWork?.active,
+				(entry) => entry.closing || entry.client.pending > 0 || occupant(this, entry) !== null,
 			)
 		);
 	}
@@ -475,12 +459,7 @@ export class Supervisor {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a turn.");
-		if (entry.turn.kind !== "idle") throw new AppProblem("conflict", "A turn is already running in this session.");
-		if (this.configuring.has(id)) throw new AppProblem("conflict", "Session configuration is being changed.");
-		if (entry.rebase) throw new AppProblem("conflict", "The conversation is moving to another branch.");
-		if (entry.drafting) throw new AppProblem("conflict", "PanCode is drawing up a handoff for this conversation.");
-		if (entry.contextCommand || this.snapshot(id).contextWork?.active)
-			throw new AppProblem("conflict", "Context work is running in this session. Wait for it or stop it.");
+		requireFree(this, entry, "A turn is already running in this session.");
 		if (images.length > 0 && !entry.client.capabilities.images)
 			throw new AppProblem("conflict", "This PanCode build does not accept images with a request.");
 		if (files.length > 0 && !entry.client.capabilities.embeddedContext)
@@ -722,7 +701,8 @@ export class Supervisor {
 	}
 	async setConfig(id: string, body: SetConfigOption) {
 		const entry = this.active(id);
-		if (entry.turn.kind !== "idle" || this.configuring.has(id))
+		const held = occupant(this, entry);
+		if (held === "turn" || held === "configuring")
 			throw new AppProblem("conflict", "Wait for the current turn or configuration change to finish.");
 		const config = this.snapshot(id).config;
 		const option = config?.options.find((row) => row.id === body.configId);
@@ -730,7 +710,7 @@ export class Supervisor {
 		if (Buffer.byteLength(body.value) > 256)
 			throw new AppProblem("validation", "Choose a value PanCode reports for this conversation.");
 		const listed = option.options.some((row) => row.value === body.value);
-		this.configuring.add(id);
+		entry.configuring = true;
 		try {
 			if (!listed) {
 				const connection =
@@ -752,7 +732,7 @@ export class Supervisor {
 			this.publish({ type: "session.configured", payload: { resource: id, revision: this.revision(id), config: next } });
 			return next;
 		} finally {
-			this.configuring.delete(id);
+			entry.configuring = false;
 		}
 	}
 	async connections(id: string) {
@@ -871,11 +851,7 @@ export class Supervisor {
 		const controlMeta = this.controlMeta(entry, control);
 		const shell = entry.client.capabilities.shell;
 		if (!shell) throw new AppProblem("conflict", "This PanCode build does not run shell lines from this window.");
-		if (entry.turn.kind !== "idle")
-			throw new AppProblem("conflict", "A shell line runs between turns. Wait for this turn or stop it.");
-		if (this.configuring.has(id)) throw new AppProblem("conflict", "Session configuration is being changed.");
-		if (entry.rebase) throw new AppProblem("conflict", "The conversation is moving to another branch.");
-		if (entry.drafting) throw new AppProblem("conflict", "PanCode is drawing up a handoff for this conversation.");
+		requireFree(this, entry, "A shell line runs between turns. Wait for this turn or stop it.");
 		const command = body.command.trim();
 		const excludeFromContext = body.excludeFromContext === true;
 		entry.activeAt = performance.now();
@@ -974,21 +950,21 @@ export class Supervisor {
 		return this.projected(id, ACP_SESSION_TREE_METHOD, { sessionId: id }, SessionTree);
 	}
 	async switchTurn(id: string, turnId: string) {
-		const entry = beginRebase(this, id, { mode: "switch", reset: false });
+		const entry = beginRebase(this, id, "switching");
 		try {
 			const result = record(
 				await entry.client.request(ACP_SESSION_SWITCH_TURN_METHOD, { sessionId: id, turnId }, BRANCH_TIMEOUT_MS),
 			);
 			if (result.leafId !== turnId) throw new AppProblem("upstream_acp", "PanCode moved to a different turn.");
-			if (entry.rebase?.mode === "switch" && !entry.rebase.reset) resetTimeline(this, entry);
+			if (entry.work?.kind === "switching" && !entry.work.arrived) resetTimeline(this, entry);
 			finishReplay(this, entry);
 			return { leafId: turnId, replayedTurns: this.snapshot(id).turns.length };
 		} finally {
-			delete entry.rebase;
+			delete entry.work;
 		}
 	}
 	async fork(id: string, turnId: string) {
-		const entry = beginRebase(this, id, { mode: "move", moved: false });
+		const entry = beginRebase(this, id, "moving");
 		try {
 			const result = record(
 				await entry.client.request(ACP_SESSION_FORK_METHOD, { sessionId: id, turnId }, BRANCH_TIMEOUT_MS),
@@ -1002,7 +978,7 @@ export class Supervisor {
 				replayed: sessionMeta.replayFailed !== true,
 			};
 		} finally {
-			delete entry.rebase;
+			delete entry.work;
 		}
 	}
 	artifacts(id: string) {
@@ -1071,8 +1047,7 @@ export class Supervisor {
 	}
 	reloadExtensions(id: string) {
 		const entry = this.extending(id);
-		if (entry.turn.kind !== "idle")
-			throw new AppProblem("conflict", "Wait for the current turn to finish before reloading extensions.");
+		requireFree(this, entry, "Wait for the current turn to finish before reloading extensions.");
 		return this.projected(id, ACP_EXTENSIONS_RELOAD_METHOD, { sessionId: id }, ExtensionReload, BRANCH_TIMEOUT_MS);
 	}
 	/**
@@ -1099,9 +1074,8 @@ export class Supervisor {
 				async (entry): Promise<{ ok: true; generation: number; changed: boolean } | { ok: false; error: string }> => {
 					if (!entry.client.capabilities.hub)
 						return { ok: false, error: "an open conversation cannot reload its packs; close and reopen it" };
-					if (entry.turn.kind !== "idle")
-						return { ok: false, error: "an open conversation is running a turn; reload it when the turn ends" };
 					try {
+						requireFree(this, entry, "an open conversation is running a turn; reload it when the turn ends");
 						const result = await this.projected(
 							entry.id,
 							ACP_HUB_RELOAD_METHOD,
@@ -1186,8 +1160,7 @@ export class Supervisor {
 	}
 	fleetRun(id: string, body: Static<typeof FleetRunRequest>) {
 		const entry = this.fleeting(id);
-		if (entry.turn.kind !== "idle" || entry.rebase || entry.drafting)
-			throw new AppProblem("conflict", "Wait for the current turn to finish before starting a fleet run.");
+		requireFree(this, entry, "Wait for the current turn to finish before starting a fleet run.");
 		return this.projected(id, ACP_FLEET_RUN_METHOD, { sessionId: id, ...body }, FleetRunResult, BRANCH_TIMEOUT_MS);
 	}
 	hasActiveCollectives(id: string): boolean {
@@ -1232,9 +1205,8 @@ export class Supervisor {
 	}
 	async prepareHandoff(id: string, goal: string) {
 		const entry = this.handing(id);
-		if (entry.turn.kind !== "idle" || entry.rebase || entry.drafting || this.configuring.has(id))
-			throw new AppProblem("conflict", "Wait for the current turn to finish before drawing up a handoff.");
-		entry.drafting = true;
+		requireFree(this, entry, "Wait for the current turn to finish before drawing up a handoff.");
+		entry.work = { kind: "drafting" };
 		try {
 			// The extraction is a model round with one repair, as long as a command's.
 			return await this.projected(
@@ -1245,12 +1217,12 @@ export class Supervisor {
 				COMMAND_TIMEOUT_MS,
 			);
 		} finally {
-			delete entry.drafting;
+			delete entry.work;
 		}
 	}
 	async commitHandoff(id: string, handoffId: string, document: string) {
 		const entry = this.handing(id);
-		beginRebase(this, id, { mode: "move", moved: false });
+		beginRebase(this, id, "moving");
 		try {
 			const raw = record(
 				await entry.client.request(ACP_HANDOFF_COMMIT_METHOD, { sessionId: id, handoffId, document }, BRANCH_TIMEOUT_MS),
@@ -1261,7 +1233,7 @@ export class Supervisor {
 				throw new AppProblem("upstream_acp", "PanCode returned an invalid handoff result.");
 			return value;
 		} finally {
-			delete entry.rebase;
+			delete entry.work;
 		}
 	}
 	cancelHandoff(id: string, handoffId: string) {
@@ -1276,8 +1248,7 @@ export class Supervisor {
 	}
 	supersedeDecision(id: string, body: Static<typeof DecisionSupersedeRequest>) {
 		const entry = this.boardWrites(id, "supersede");
-		if (entry.turn.kind !== "idle" || entry.rebase || entry.drafting)
-			throw new AppProblem("conflict", "Wait for the current turn to finish before revising a decision.");
+		requireFree(this, entry, "Wait for the current turn to finish before revising a decision.");
 		return this.projected(id, ACP_DECISION_SUPERSEDE_METHOD, { sessionId: id, ...body }, DecisionSuperseded);
 	}
 	proposeMemory(id: string, body: Static<typeof MemoryProposeRequest>) {
@@ -1353,8 +1324,7 @@ export class Supervisor {
 			};
 		}
 		const contextCommand = body.command === "context" || body.command === "compact";
-		if (contextCommand && (entry.contextCommand || entry.turn.kind !== "idle" || this.snapshot(id).contextWork?.active))
-			throw new AppProblem("conflict", "Context work runs between turns. Wait for the current work to finish.");
+		if (contextCommand) requireFree(this, entry, "Context work runs between turns. Wait for the current work to finish.");
 		const request = this.projected(
 			id,
 			ACP_COMMANDS_INVOKE_METHOD,
@@ -1362,11 +1332,11 @@ export class Supervisor {
 			CommandResult,
 			COMMAND_TIMEOUT_MS,
 		);
-		if (contextCommand) entry.contextCommand = request;
+		if (contextCommand) entry.work = { kind: "context" };
 		try {
 			return await request;
 		} finally {
-			if (contextCommand) delete entry.contextCommand;
+			if (contextCommand) delete entry.work;
 		}
 	}
 	/** Workspace reads use an unbound peer so listing never creates or resumes a ledger. */
@@ -1450,11 +1420,7 @@ export class Supervisor {
 	/** Restoring changes files a running turn may be reading, so it waits for the turn as the engine does. */
 	snapshotRestore(id: string, n: number) {
 		const { entry, methods } = this.snapshotting(id);
-		if (entry.turn.kind !== "idle" || entry.rebase || entry.contextCommand || this.configuring.has(id))
-			throw new AppProblem(
-				"conflict",
-				"Panos is working, so nothing restores now. Wait for the turn to finish, or stop it.",
-			);
+		requireFree(this, entry, "Panos is working, so nothing restores now. Wait for the turn to finish, or stop it.");
 		return this.projected(id, methods.restore, { sessionId: id, n }, SnapshotOutcome, BRANCH_TIMEOUT_MS);
 	}
 	private snapshotting(id: string) {

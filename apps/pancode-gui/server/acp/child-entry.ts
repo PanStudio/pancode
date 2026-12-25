@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Static } from "typebox";
-import type { CommandResult } from "../../contracts/steering.js";
 import type { AcpJob, AcpReadoutsNotification } from "../../contracts/wire.js";
 import type { ChildRow } from "./children-file.js";
 import type { AcpClient } from "./client.js";
@@ -9,6 +8,7 @@ import type { Elicitations } from "./elicitations.js";
 import type { Interviews } from "./interviews.js";
 import type { Permissions } from "./permissions.js";
 import type { SessionWorkers } from "./session-overview.js";
+import type { SessionWork } from "./supervisor/occupancy.js";
 import type { TurnLife } from "./supervisor/turn-life.js";
 
 export type Entry = {
@@ -30,16 +30,10 @@ export type Entry = {
 	readoutsEarly?: Static<typeof AcpReadoutsNotification>;
 	prompt?: Promise<void>;
 	retired?: Promise<void>;
-	/**
-	 * A branch change in flight. Its replay arrives before its response: a fork's
-	 * or a handoff's under the new session's id, which moves this child to that
-	 * id, and a switch's under the same id, after the old transcript is cleared.
-	 */
-	rebase?: { mode: "move"; moved: boolean } | { mode: "switch"; reset: boolean };
-	/** A handoff document is being drawn up; a request now would make it describe a moving session. */
-	drafting?: boolean;
-	/** Context commands run outside the conversation; they still own its context while pending. */
-	contextCommand?: Promise<Static<typeof CommandResult>>;
+	/** What holds the session between turns. `occupant` reads it for every operation that needs the session free. */
+	work?: SessionWork;
+	/** A configuration change is in flight. The agent takes one beside `work`, so it is held apart. */
+	configuring?: boolean;
 	/** When a request, a turn or a window last touched this child, on the monotonic clock. */
 	activeAt: number;
 	/** Unknown ownership is not safe to park; reads must not replace a newer queue push. */

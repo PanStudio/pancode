@@ -8,6 +8,7 @@ import type { Entry } from "../child-entry.js";
 import { ENGINE_ENDED, PARKED_KEPT } from "../child-lifecycle.js";
 import type { ChildRow, ChildrenFile } from "../children-file.js";
 import type { AcpClient } from "../client.js";
+import { occupant } from "./occupancy.js";
 import { failTurn, type TurnSlotsHost } from "./turn-slots.js";
 
 /** The Supervisor members closing and parking a child read and write. */
@@ -40,10 +41,7 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
 	entry.closing = true;
 	clearTimeout(entry.jobTimer);
 	try {
-		const busy =
-			(entry.turn.kind !== "idle" || entry.contextCommand || host.snapshot(entry.id).contextWork?.active) &&
-			entry.turn.kind !== "queued" &&
-			!entry.client.transport.closed;
+		const busy = occupant(host, entry) !== null && entry.turn.kind !== "queued" && !entry.client.transport.closed;
 		if (busy) {
 			entry.permissions?.cancel();
 			entry.interviews?.cancel();

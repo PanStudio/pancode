@@ -52,12 +52,12 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 		update.sessionUpdate === "available_commands_update";
 	// session/new can send metadata before its response binds the server's ID.
 	if (metadataUpdate && !entry.bound && params.sessionId !== entry.id) return;
-	if (entry.rebase?.mode === "move" && !entry.rebase.moved && params.sessionId !== entry.id)
+	if (entry.work?.kind === "moving" && !entry.work.arrived && params.sessionId !== entry.id)
 		moveTo(host, entry, params.sessionId);
 	if (params.sessionId !== entry.id)
 		throw new FrameFault("foreign session", "ACP update has a different session identity.");
 	// A job's turn that opened first makes the agent refuse the switch, so its frames are not the new branch.
-	if (entry.rebase?.mode === "switch" && !entry.rebase.reset && entry.turn.kind === "idle") resetTimeline(host, entry);
+	if (entry.work?.kind === "switching" && !entry.work.arrived && entry.turn.kind === "idle") resetTimeline(host, entry);
 	if (update.sessionUpdate === "current_mode_update") {
 		const autonomy = entry.client.modeUpdate(entry.id, update.currentModeId);
 		host.publish({
