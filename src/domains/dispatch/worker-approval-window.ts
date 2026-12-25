@@ -15,8 +15,14 @@
  * with. A person still at the card can renew the hold past it only when the
  * worker honors the `permission_hold` frame, which moves its backstop; every
  * renewal stays within WORKER_PERMISSION_HOLD_LIMIT_MS of the ask opening.
+ *
+ * Must never: an ask whose window ended is approved or held open again. The
+ * window alone holds the deadline, the grant broker asks it, and its clock
+ * counts the time the machine slept: a card left open over a night is refused
+ * on waking, as every attached client already shows it.
  */
 
+import { onceClockReaches } from "../../core/timers.js";
 import { WORKER_APPROVAL_BACKSTOP_MARGIN_MS, WORKER_PERMISSION_HOLD_LIMIT_MS } from "../../lib/worker-wire/protocol.js";
 
 /** The longest a first hold waits, counted from when the ask was opened; a renewal waits this long from the key that renewed it. */
@@ -68,11 +74,9 @@ interface WorkerApprovalWindowInput {
 }
 
 interface WorkerApprovalWindowsDeps {
-	/** Monotonic milliseconds, so a wall-clock jump cannot end a window. */
+	/** `bootClock`: a wall-clock jump cannot end a window, and time asleep counts. */
 	now(): number;
 	onChange?(ask: { runId: string; agentId: string; requestId: string }, view: WorkerApprovalWindowView): void;
-	setTimer?(callback: () => void, ms: number): unknown;
-	clearTimer?(handle: unknown): void;
 }
 
 interface WorkerApprovalWindows {
@@ -88,7 +92,7 @@ interface WorkerApprovalWindows {
 	restart(requestId: string): boolean;
 	/** The ask reached the person's card: the whole window starts there, never past its ceiling. */
 	handToOperator(requestId: string): boolean;
-	/** The parent already sent the timeout denial, so an answer now reaches nothing. */
+	/** The window ended, so an answer now is refused. */
 	isExpired(requestId: string): boolean;
 	/** The current session changed: every open ask states its window again, so its surfaces learn whose it is now. */
 	republish(): void;
@@ -105,20 +109,10 @@ interface OpenWindow extends WorkerApprovalWindowInput {
 	ceilingMs: number;
 	deadline: number;
 	held: boolean;
-	expired: boolean;
-	timer: unknown;
+	disarm: () => void;
 }
 
 export function createWorkerApprovalWindows(deps: WorkerApprovalWindowsDeps): WorkerApprovalWindows {
-	const setTimer =
-		deps.setTimer ??
-		((callback: () => void, ms: number): unknown => {
-			const handle = setTimeout(callback, ms);
-			// The worker's backstop bounds the ask, so this never keeps a finished process alive.
-			handle.unref?.();
-			return handle;
-		});
-	const clearTimer = deps.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
 	const windows = new Map<string, OpenWindow>();
 
 	const viewOf = (entry: OpenWindow): WorkerApprovalWindowView => {
@@ -132,27 +126,22 @@ export function createWorkerApprovalWindows(deps: WorkerApprovalWindowsDeps): Wo
 			fallback: entry.fallback,
 		};
 	};
-	const disarm = (entry: OpenWindow): void => {
-		if (entry.timer !== null) clearTimer(entry.timer);
-		entry.timer = null;
-	};
 	const expire = (entry: OpenWindow): void => {
-		entry.timer = null;
-		entry.expired = true;
 		// The entry stays until the worker's resolution arrives, so an answer racing it is known to be late.
 		if (!entry.deny()) windows.delete(entry.requestId);
 	};
 	const arm = (entry: OpenWindow): void => {
-		disarm(entry);
-		entry.timer = setTimer(() => expire(entry), Math.max(0, entry.deadline - deps.now()));
+		entry.disarm();
+		entry.disarm = onceClockReaches(deps.now, entry.deadline, () => expire(entry));
 	};
 	const changed = (entry: OpenWindow): void => {
 		if (entry.runId === null) return;
 		deps.onChange?.({ runId: entry.runId, agentId: entry.agentId, requestId: entry.requestId }, viewOf(entry));
 	};
+	const ended = (entry: OpenWindow): boolean => deps.now() >= entry.deadline;
 	const live = (requestId: string): OpenWindow | null => {
 		const entry = windows.get(requestId);
-		return entry === undefined || entry.expired ? null : entry;
+		return entry === undefined || ended(entry) ? null : entry;
 	};
 
 	return {
@@ -168,8 +157,7 @@ export function createWorkerApprovalWindows(deps: WorkerApprovalWindowsDeps): Wo
 				ceilingMs,
 				deadline: at + input.windowMs,
 				held: false,
-				expired: false,
-				timer: null,
+				disarm: () => {},
 			};
 			windows.set(input.requestId, entry);
 			arm(entry);
@@ -224,26 +212,25 @@ export function createWorkerApprovalWindows(deps: WorkerApprovalWindowsDeps): Wo
 			return true;
 		},
 		isExpired(requestId) {
-			return windows.get(requestId)?.expired === true;
+			const entry = windows.get(requestId);
+			return entry !== undefined && ended(entry);
 		},
 		republish() {
-			for (const entry of windows.values()) if (!entry.expired) changed(entry);
+			for (const entry of windows.values()) if (!ended(entry)) changed(entry);
 		},
 		settle(requestId) {
-			const entry = windows.get(requestId);
-			if (entry === undefined) return;
-			disarm(entry);
+			windows.get(requestId)?.disarm();
 			windows.delete(requestId);
 		},
 		settleRun(runId) {
 			for (const entry of [...windows.values()]) {
 				if (entry.runId !== runId) continue;
-				disarm(entry);
+				entry.disarm();
 				windows.delete(entry.requestId);
 			}
 		},
 		dispose() {
-			for (const entry of windows.values()) disarm(entry);
+			for (const entry of windows.values()) entry.disarm();
 			windows.clear();
 		},
 	};

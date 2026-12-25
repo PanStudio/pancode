@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { emitApproval } from "../../core/telemetry/approvals.js";
+import { bootClock } from "../../core/timers.js";
 import { countNoun } from "../../core/views/count-words.js";
 import {
 	discardCompeteResult,
@@ -181,7 +182,7 @@ function authoringRecipeId(
 
 export function createGrantDesk(rt: DispatchRuntime) {
 	const { context, options } = rt;
-	const { getEffectiveSettings, getProtectedArtifactState, monotonicNow, now, withLiveAutonomy } = rt.core;
+	const { getEffectiveSettings, getProtectedArtifactState, now, withLiveAutonomy } = rt.core;
 	// Phase D: the trusted broker for worker asks routed to the main agent. It
 	// is process-local, like the workers it answers.
 	// Contained yolo never waits for the operator, so its worker asks and
@@ -414,9 +415,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 						grantBroker.expire(record.requestId);
 						return true;
 					},
-					extend: (holdMs) =>
-						rt.runs.active.get(record.runId)?.holdPermission?.(record.workerRequestId, holdMs) === true &&
-						grantBroker.renew(record.requestId, holdMs),
+					extend: (holdMs) => rt.runs.active.get(record.runId)?.holdPermission?.(record.workerRequestId, holdMs) ?? false,
 				});
 			}
 			// An operator rail goes straight to the operator's card when this
@@ -492,6 +491,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	};
 	const grantBroker = createGrantBroker({
 		now,
+		clock: bootClock,
+		windowLeftMs: (requestId) => workerApprovalWindows.read(requestId)?.remainingMs ?? 0,
 		deliver: (record, decision, reason, cause) => {
 			const parked = rt.retry.writeRootPark.deliver(record, decision, reason);
 			if (parked !== null) return parked;
@@ -573,7 +574,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		for (const record of grantBroker.list({ state: "pending" })) foreignAskOwner(record.runId, record.requestId);
 	};
 	const workerApprovalWindows = createWorkerApprovalWindows({
-		now: monotonicNow,
+		now: bootClock,
 		onChange: ({ runId, agentId, requestId }, view) => {
 			const owner = foreignAskOwner(runId, requestId);
 			context.bus.emit("run.progressed", {

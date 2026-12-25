@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { uptime } from "node:os";
+
 /** Largest delay Node can schedule without overflowing to an approximately 1 ms timer. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
@@ -10,6 +12,28 @@ export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 export function clampTimerDelayMs(value: number): number {
 	if (Number.isNaN(value) || value <= 0) return 0;
 	return value >= MAX_TIMER_DELAY_MS ? MAX_TIMER_DELAY_MS : Math.floor(value);
+}
+
+/**
+ * Milliseconds that keep counting while the machine sleeps and that no wall-clock change moves. `performance.now()`
+ * stands still through a suspend on Linux, so a deadline on it is still open after a night with the lid closed.
+ */
+export function bootClock(): number {
+	return uptime() * 1000;
+}
+
+/**
+ * Call `run` once `clock` reaches `at`; the returned function cancels it. A timer stands still while the machine
+ * sleeps, so this looks at the clock every second. It never keeps a finished process alive.
+ */
+export function onceClockReaches(clock: () => number, at: number, run: () => void): () => void {
+	let timer: ReturnType<typeof setTimeout>;
+	const arm = (): void => {
+		timer = setTimeout(() => (clock() >= at ? run() : arm()), Math.min(Math.max(0, at - clock()), 1_000));
+		timer.unref?.();
+	};
+	arm();
+	return () => clearTimeout(timer);
 }
 
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
