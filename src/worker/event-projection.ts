@@ -47,15 +47,17 @@
  *     account counts and sums (src/cli/modes/json-stream.ts).
  * A message keeps its thinking text, from which that account estimates
  * reasoning when a provider counts none (src/domains/telemetry/call-facts.ts).
- * Every other event passes through byte-identical.
+ * No frame carries `details.textHunks`, which only an ACP client draws. Every other event passes through byte-identical.
  */
 
 import { isRecord } from "../core/type-guards.js";
 import type { AgentEvent } from "../engine/types.js";
 import type { PancodeWorkerEvent } from "../engine/worker-events.js";
+import { withoutTextHunks } from "../tools/gateway-display.js";
 
 /** A message whose content is only its thinking text, without the signature. */
-function withoutContent(message: unknown): unknown {
+function withoutContent(source: unknown): unknown {
+	const message = withoutTextHunks(source);
 	if (!isRecord(message) || !("content" in message)) return message;
 	const blocks: unknown[] = Array.isArray(message.content) ? message.content : [];
 	const content = blocks.flatMap((block) =>
@@ -77,6 +79,10 @@ export function projectWorkerEventForStdout(event: AgentEvent | PancodeWorkerEve
 		}
 		case "message_start":
 			return { ...frame, message: withoutContent(frame.message) };
+		case "message_end":
+			return { ...frame, message: withoutTextHunks(frame.message) };
+		case "tool_execution_end":
+			return { ...frame, result: withoutTextHunks(frame.result) };
 		case "turn_end": {
 			const { toolResults: _toolResults, ...rest } = frame;
 			return rest;

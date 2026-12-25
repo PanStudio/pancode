@@ -9,6 +9,7 @@ import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { CHAIN_OUTPUT_TRUNCATED_MARKER } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
+import { withoutTextHunks } from "../gateway-display.js";
 import {
 	registerChainObservationSteps,
 	settleObservationCharge,
@@ -468,7 +469,7 @@ export async function runGatewayChain(
 						durationMs: durations.get(step.id) ?? 0,
 						result: {
 							content: [{ type: "text", text: projectedOutput(step, result) }],
-							details: { ...result.details, kind: result.kind },
+							details: { ...withoutTextHunks(result).details, kind: result.kind },
 						},
 					},
 				];
