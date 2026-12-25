@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { outputStyleLabel } from "../../core/defaults.js";
-import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
-import { setPresentationTier, tierPolicy } from "../../core/presentation-tier.js";
+import { setPresentationTier } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { resolveSteerTarget } from "../editor-steer.js";
-import { harnessEditorChrome, projectThinkingRail } from "../footer/chrome-projection.js";
-import { COMPACT_KEYS_DOOR_LIFETIME } from "../footer/teaching.js";
-import { formatKeyLabel } from "../keybinding-manager.js";
+import { projectThinkingRail } from "../footer/chrome-projection.js";
 import type { PancodeEditor } from "../pancode-editor.js";
 import type { EditorChrome, EditorSuggestionChrome } from "../pancode-editor-model.js";
 import type { SuggestionController } from "../suggestion-controller.js";
@@ -17,16 +14,11 @@ import type { PresentationScope } from "./scope.js";
 
 export function createPresentationEditor(scope: PresentationScope) {
 	const { deps, factories } = scope;
-	const { keybindings } = scope.panelsStage;
 	const { harnessFacts, notifications } = scope.factsStage;
-	let compactKeysDoorCounted = false;
 	const editorChrome: EditorChrome = {
-		...harnessEditorChrome(harnessFacts),
 		...(deps.isAwaitingApproval ? { isAwaitingApproval: deps.isAwaitingApproval } : {}),
 		...(deps.isApprovalSteerFocused ? { isApprovalSteerFocused: deps.isApprovalSteerFocused } : {}),
 		...(deps.getApprovalSteerTarget ? { getApprovalSteerTarget: deps.getApprovalSteerTarget } : {}),
-		...(deps.getPermissionInspection ? { getPermissionInspection: deps.getPermissionInspection } : {}),
-		...(deps.getPermissionTerms ? { getPermissionTerms: deps.getPermissionTerms } : {}),
 		getTurnPhase: () => deps.chat.turnPhase(),
 		getDraftOperator: draftOperator,
 		getSteerRecipient: (token) => {
@@ -43,25 +35,6 @@ export function createPresentationEditor(scope: PresentationScope) {
 				return null;
 			}
 		},
-		...(deps.getQueuedMessageCount ? { getQueuedFollowUpCount: deps.getQueuedMessageCount } : {}),
-		getQueueReviewKeyLabel: () => keybindings.actionLabel("pancode.queue.open") ?? null,
-		isShellDraftLearned: () => (peekHarnessProfile().profile.features["!"] ?? 0) > 0,
-		showCompactKeysDoor: () => {
-			if (tierPolicy().hintRow) return false;
-			const { profile, hydrated } = peekHarnessProfile();
-			if (!hydrated) return false;
-			if ((profile.features["?"] ?? 0) > 0) return false;
-			return compactKeysDoorCounted || (profile.lessons["compact:keys"]?.shown ?? 0) < COMPACT_KEYS_DOOR_LIFETIME;
-		},
-		onCompactKeysDoorShown: () => {
-			if (compactKeysDoorCounted) return;
-			compactKeysDoorCounted = true;
-			setImmediate(() => recordLessonShown("compact:keys"));
-		},
-		getSubmitKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.submit")[0], "Enter"),
-		getNewlineKeyLabel: () => formatKeyLabel(keybindings.getKeys("tui.input.newLine")[0], "Ctrl+J"),
-		getLoops: () => scope.loopSnapshot,
-		...(deps.now ? { now: deps.now } : {}),
 	};
 	const editor = deps.editor ?? factories.createEditor(deps.tui, editorChrome);
 	scope.composerEditor = editor;

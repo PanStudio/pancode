@@ -24,7 +24,12 @@ import { failsTheSameOnBase } from "../../domains/dispatch/host-verification-not
 import type { RunCallUsage, RunUsageFacts } from "../../domains/dispatch/run-call-usage.js";
 import type { RunResult } from "../../domains/dispatch/types.js";
 import type { RecordedScriptedAnswer } from "../run-answers.js";
-import type { RunJsonDispatchedRunOutcome, RunJsonDispatchedRunRoute, RunJsonVerifyResult } from "./run-json-schema.js";
+import type {
+	RunJsonDispatchedRunOutcome,
+	RunJsonDispatchedRunRoute,
+	RunJsonResultFrame,
+	RunJsonVerifyResult,
+} from "./run-json-schema.js";
 
 export const RUN_RESULT_SCHEMA_VERSION = 3;
 
@@ -492,6 +497,8 @@ export interface RunResultEnvelopeV2 {
 	 * run succeeded.
 	 */
 	notRetried?: string;
+	/** `--agent` only: the kept worktree the run's change is in, as `fleet run` names its own; absent when none is kept. */
+	worktree?: RunJsonResultFrame["worktree"];
 	/**
 	 * Fleet design 4.3: how the main agent declared the run ended through its `finish` tool, never read from the
 	 * answer text. `declared: false` with state `unknown` when it declared nothing. `run --exit-code` maps an assessed
@@ -512,7 +519,8 @@ export interface RunResultEnvelopeV2 {
 	route?: { connection?: string; model?: string };
 	/** The compact scopes unless the run was given `--full-usage`. */
 	usage?: RunUsageV2 | RunUsageV2<RunScopeUsageCompactV2>;
-	tools?: { calls: number; refused: number; writes: number };
+	/** `failed` counts the failed calls, refusals aside; `failedWrites` names each file whose write failed and never landed. */
+	tools?: { calls: number; refused: number; failed?: number; writes: number; failedWrites?: string[] };
 	safety?: {
 		decisions: { allowed: number; blocked: number; guardBlocked: number; permissionRequested: number };
 		blockedAttempts: unknown[];

@@ -4,34 +4,28 @@
 import { isDeepStrictEqual } from "node:util";
 import { tierRevision } from "../core/presentation-tier.js";
 import { DISPATCH_READ_ROOTS_RULE_ID } from "../core/views/approval-words.js";
-import { type Component, wrapTextWithAnsi } from "../engine/tui.js";
+import { type Component, stripTerminalSequences, wrapTextWithAnsi } from "../engine/tui.js";
 import { redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
-import { CARD_CALLOUT_MAX_WIDTH } from "./card.js";
 import { extractApprovalCommand } from "./command-clipboard.js";
-import {
-	ISLAND_FRAME,
-	ISLAND_MAX_WIDTH,
-	type IslandClock,
-	type IslandWindow,
-	islandFace,
-	islandFrame,
-} from "./decision-island.js";
+import { type IslandClock, type IslandWindow, islandButtons, islandFace } from "./decision-island.js";
 import { planDetailText } from "./dispatch-plan-summary.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPreview } from "./mutation-preview.js";
 import { pageStep, type RowBudgetedBody } from "./overlay-frame.js";
 import {
+	ALONE,
 	ARTIFACT_TITLES,
+	type CardDesk,
+	draftKeyRow,
 	islandBackRows,
 	islandCallRows,
 	islandParts,
 	planTextRows,
+	verdictAct,
 	verdictRows,
 } from "./permission-card-rows.js";
 import {
-	MUTATION_PREVIEW_KEY,
 	PERMISSION_STOP_KEY,
-	PERMISSION_TERMS_KEY,
 	permissionCopyKeyLabel,
 	permissionKeyLabel,
 	permissionSessionMenuLabel,
@@ -41,7 +35,8 @@ import { permissionInspectionLines, permissionTermsRows, windowReadingRows } fro
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
 import { isWorkerWindow, permissionDecisionPresentation, standingGrantWords } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
-import { choiceRows, pancodeTheme, sectionRule } from "./theme/index.js";
+import { GLYPH, pancodeTheme, sectionRule } from "./theme/index.js";
+import type { StoneAsk } from "./theme/stone.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Guard per-frame getters so a throwing callback never breaks an active approval dialog. */
@@ -59,9 +54,6 @@ function clampScroll(current: number, delta: number, pageRows: number, maxScroll
 	return Math.max(0, Math.min(current + pageStep(delta, pageRows), maxScroll));
 }
 
-/** Composer gutter left of a docked card (`DOCK_GUTTER`), counted toward the callout width. */
-const DOCK_INDENT = 2;
-
 /** Late-arriving advisory line, read once per frame because the dialog opens before the network answer arrives. */
 export type PermissionAdvisoryReader = () => string;
 
@@ -72,6 +64,7 @@ type PermissionMainTurnReader = () => boolean;
 /** Whole window from configured main wait, worker arrival window, or held worker ceiling; null when none runs. */
 export type PermissionWindowReader = () => number | null;
 type PermissionSettlingReader = () => boolean;
+type PermissionDeskReader = () => CardDesk;
 
 export interface PermissionOverlayBodyHandle extends Component, RowBudgetedBody {
 	canInspect(): boolean;
@@ -85,8 +78,6 @@ export interface PermissionOverlayBodyHandle extends Component, RowBudgetedBody 
 	toggleTerms(): void;
 	/** True while the island shows its answer buttons, so the rail carries only the keys the island omits. */
 	isShowingChoices(): boolean;
-	/** True while the island carries the reading keys beside its answers, so the rail does not repeat them. */
-	isShowingReadingKeys(): boolean;
 	/** True while the card face is up and its buttons are scrolled out of view, keeping Enter inert. */
 	choicesOutOfView(): boolean;
 	/** Whether Enter on this card reviews a standing grant instead of answering (keys spec row A). */
@@ -95,6 +86,9 @@ export interface PermissionOverlayBodyHandle extends Component, RowBudgetedBody 
 	openReview(): boolean;
 	closeReview(): void;
 	isReviewing(): boolean;
+	/** The card's verdict for the footer, with the keys that answer it in the view that is open. */
+	ask(): StoneAsk;
+	clock(): IslandClock | null;
 	/** The review is open and its confirmation rows have been on screen, so `y` may commit. */
 	reviewReady(): boolean;
 	isCardScrollable(): boolean;
@@ -125,8 +119,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	private inspectVerdictVisible = true;
 	private termsMaxScroll = 0;
 	private termsPageRows = 1;
-	private readingOnCard = false;
-	private windowMs: number | null = null;
 	private readonly commandToCopy: string | null;
 	private copyStatus: string | null = null;
 	private memo: { key: string; lines: string[] } | null = null;
@@ -145,6 +137,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		private readonly workerWindow?: WorkerWindowReader,
 		private readonly settling?: PermissionSettlingReader,
 		private readonly window?: PermissionWindowReader,
+		private readonly around?: PermissionDeskReader,
 	) {
 		this.rootsShown = view.axis.kind !== "net" || view.axis.ruleId !== DISPATCH_READ_ROOTS_RULE_ID;
 		this.commandToCopy = extractApprovalCommand(view, invocation);
@@ -171,6 +164,32 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	closeReview(): void {
 		this.reviewing = false;
 		this.reviewSeen = false;
+	}
+
+	ask(): StoneAsk {
+		const { origin } = this.view;
+		const act = verdictAct(this.view);
+		const { draft } = safeRead(this.around, ALONE);
+		const inner = draft !== null || this.reviewing || this.terms || this.isInspecting();
+		// A draft that has the keyboard takes Enter and Esc for itself, and an empty one sends nothing.
+		const enter =
+			draft !== null
+				? { key: GLYPH.enterKey, long: "send note", short: "send" }
+				: this.reviewing
+					? { key: REVIEW_CONFIRM_KEY, long: "allow", short: "yes" }
+					: this.reviewsStandingGrant()
+						? { key: GLYPH.enterKey, long: "review", short: "review" }
+						: { key: GLYPH.enterKey, long: "allow", short: "yes" };
+		const silent = draft === null ? this.choicesOutOfView() : draft === "empty";
+		return {
+			who: origin.kind === "worker" ? origin.agentId : "Panos",
+			wants: `wants ${act}`,
+			brief: `${act.replace(/^to /u, "")}?`,
+			keys: [
+				...(silent ? [] : [enter]),
+				inner ? { key: "Esc", long: "back", short: "back" } : { key: "Esc", long: "deny", short: "no" },
+			],
+		};
 	}
 
 	isReviewing(): boolean {
@@ -245,10 +264,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		return !this.reviewing && !this.terms && !this.isInspecting() && this.face.buttonsShown;
 	}
 
-	isShowingReadingKeys(): boolean {
-		return this.isShowingChoices() && this.readingOnCard;
-	}
-
 	choicesOutOfView(): boolean {
 		if (!this.rootsShown) return true;
 		if (this.reviewing) return !this.reviewSeen;
@@ -257,12 +272,13 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	isCardScrollable(): boolean {
-		if (this.reviewing || this.isInspecting()) return false;
+		if (this.reviewing) return false;
+		if (this.isInspecting()) return this.lastLineCount > this.lastVisibleRows;
 		return this.terms ? this.termsMaxScroll > 0 : this.face.maxScroll > 0;
 	}
 
 	scrollCard(delta: number): boolean {
-		if (!this.isCardScrollable()) return false;
+		if (this.isInspecting() || !this.isCardScrollable()) return false;
 		if (this.terms) {
 			this.termsScroll = clampScroll(this.termsScroll, delta, this.termsPageRows, this.termsMaxScroll);
 			return true;
@@ -273,10 +289,10 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 
 	render(width: number): string[] {
 		const advisory = safeRead(this.advisory, "");
-		const countdownMs = safeRead(() => this.workerWindow?.() ?? this.countdown?.() ?? null, null);
+		const countdownMs = this.countdownMs();
 		const mainTurn = safeRead(this.mainTurn, undefined);
 		const settling = safeRead(this.settling, false);
-		this.windowMs = safeRead(this.window, null);
+		const desk = safeRead(this.around, ALONE);
 		// Key the countdown by displayed second so timed cards redraw once a second and untimed cards never do.
 		const key = [
 			width,
@@ -294,9 +310,10 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 				: isWorkerWindow(countdownMs)
 					? `${Math.ceil(countdownMs.remainingMs / 1000)}:${countdownMs.held}`
 					: (countdownMs ?? ""),
-			this.windowMs ?? "",
 			mainTurn,
 			settling,
+			desk.waiting,
+			desk.draft,
 			this.copyStatus ?? "",
 			permissionKeyLabel(PERMISSION_STOP_KEY),
 			permissionCopyKeyLabel() ?? "",
@@ -306,19 +323,24 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			tierRevision(),
 		].join("|");
 		if (this.memo?.key === key) return this.memo.lines;
-		const theme = pancodeTheme();
-		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const rows = this.renderView(Math.max(1, island - ISLAND_FRAME), advisory, countdownMs, mainTurn, settling);
-		// The face's edge names the key that opens the timer's sentence; an open view names its own way out.
-		const face = this.preview === null && !this.terms && !this.argumentsOpen && !this.reviewing;
-		const terms = { key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms" };
-		const lines = islandFrame(theme, rows, island, cardClock(this.view, countdownMs, this.windowMs), face ? terms : null);
+		let lines = this.renderView(width, advisory, countdownMs, mainTurn, settling, desk);
+		if (desk.draft !== null) {
+			// The draft below has the keyboard, so the card goes quiet but for its risk and the keys as they work now.
+			const theme = pancodeTheme();
+			const kept = new Set([...verdictRows(theme, this.view, width, desk), draftKeyRow(desk.draft, width)]);
+			lines = lines.map((row) => (kept.has(row) ? row : theme.fg("annotation", stripTerminalSequences(row))));
+		}
 		this.memo = { key, lines };
 		return lines;
 	}
 
-	private innerRows(): number {
-		return this.bodyRows > 0 ? Math.max(1, this.bodyRows - 2) : 0;
+	private countdownMs(): CardCountdown {
+		return safeRead(() => this.workerWindow?.() ?? this.countdown?.() ?? null, null);
+	}
+
+	/** The time left, for the rule under the card. */
+	clock(): IslandClock | null {
+		return cardClock(this.view, this.countdownMs(), safeRead(this.window, null));
 	}
 
 	private noteRootRows(target: ReadonlyArray<string>, shown: ReadonlyArray<string>): void {
@@ -341,6 +363,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		countdown: CardCountdown,
 		mainTurn: boolean | undefined,
 		settling: boolean,
+		desk: CardDesk,
 	): string[] {
 		if (this.argumentsOpen && this.invocation) {
 			const theme = pancodeTheme();
@@ -372,17 +395,13 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 					sectionRule(theme, content, "Exact invocation"),
 				);
 			}
-			const rule = sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation", {
-				meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
-			});
-			const verdict = verdictRows(theme, this.view, content);
-			const opts = { unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS };
-			return this.syncInspect(windowReadingRows(verdict, [rule], rows, this.scroll, this.innerRows(), content, opts));
+			const rule = sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation");
+			const verdict = verdictRows(theme, this.view, content, desk);
+			const opts = { unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS, blocks: [verdict, [rule, ...rows]] };
+			return this.syncInspect(windowReadingRows(verdict, [rule], rows, this.scroll, this.bodyRows, content, opts));
 		}
-		// Prose stops at the callout width while the island itself takes the dock width so commands do not fold early.
-		const card = Math.min(width, CARD_CALLOUT_MAX_WIDTH - DOCK_INDENT);
-		if (this.reviewing && this.standing !== null) return this.renderReview(width, card, this.standing);
-		if (this.preview === null && this.terms) return this.renderTerms(width, card, countdown, mainTurn);
+		if (this.reviewing && this.standing !== null) return this.renderReview(width, this.standing, desk);
+		if (this.preview === null && this.terms) return this.renderTerms(width, countdown, mainTurn, desk);
 		if (this.preview === null) {
 			const parts = islandParts(
 				this.view,
@@ -394,43 +413,45 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 				this.invocation,
 				this.canCopyCommand(),
 				this.copyStatus,
+				desk,
 			);
-			this.readingOnCard = parts.readingOnCard;
-			const rows = islandFace(pancodeTheme(), parts, width, this.innerRows(), this.face);
+			const rows = islandFace(pancodeTheme(), parts, width, this.bodyRows, this.face);
 			if (!this.rootsShown) this.noteRootRows(parts.callRows, rows);
 			return rows;
 		}
-		return this.syncInspect(permissionInspectionLines(this.view, this.preview, width, this.scroll, this.innerRows()));
+		return this.syncInspect(permissionInspectionLines(this.view, this.preview, width, this.scroll, this.bodyRows, desk));
 	}
 
 	/**
 	 * The review of a standing grant: the verdict and exact call stay on top, then what allowing keeps and the two
 	 * answers, pinned to the bottom so a short dock never hides the key that commits.
 	 */
-	private renderReview(width: number, prose: number, standing: string): string[] {
+	private renderReview(width: number, standing: string, desk: CardDesk): string[] {
 		const theme = pancodeTheme();
 		const content = Math.max(8, Math.floor(width));
-		const callout = Math.max(8, Math.min(content, Math.floor(prose)));
 		const target = islandCallRows(theme, this.view, content, this.invocation);
-		const rule = sectionRule(theme, content, "Review", { meta: "Esc back" });
-		const keeps = wrapTextWithAnsi(theme.fg("warning", `Allowing ${standing}.`), callout);
-		const confirm = choiceRows(
+		const rule = sectionRule(theme, content, "Review");
+		const keeps = wrapTextWithAnsi(theme.fg("warning", `Allowing ${standing}.`), content);
+		const confirm = islandButtons(
 			theme,
 			[
-				{ key: REVIEW_CONFIRM_KEY, verb: "allow", consequence: standing },
-				{ key: "Esc", verb: "back", consequence: "returns to the card; nothing is answered" },
+				{ key: REVIEW_CONFIRM_KEY, label: ["allow", "allow"] },
+				{ key: "Esc", label: ["back", "back"] },
 			],
-			callout,
+			"warning",
+			[],
+			content,
 		);
-		const verdict = verdictRows(theme, this.view, content);
+		const verdict = verdictRows(theme, this.view, content, desk);
 		const sub = [...target, rule];
-		const windowed = windowReadingRows(verdict, sub, keeps, 0, this.innerRows(), content, {
+		const windowed = windowReadingRows(verdict, sub, keeps, 0, this.bodyRows, content, {
 			extra: [
 				{ head: [...verdict, ...sub], tail: confirm },
 				{ head: verdict, overflow: sub, tail: confirm },
 				{ head: [], overflow: [...verdict, ...sub], tail: confirm, minRoom: 0 },
 			],
 			tail: confirm,
+			blocks: [verdict, target, [rule, ...keeps], confirm],
 		});
 		this.face.maxScroll = 0;
 		this.reviewSeen = confirm.every((row) => windowed.lines.includes(row));
@@ -438,21 +459,20 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	/** Terms are a layer of their own because folded into the face they had no row left at 40x15. */
-	private renderTerms(width: number, prose: number, countdown: CardCountdown, mainTurn: boolean | undefined): string[] {
+	private renderTerms(width: number, countdown: CardCountdown, mainTurn: boolean | undefined, desk: CardDesk): string[] {
 		const theme = pancodeTheme();
 		const content = Math.max(8, Math.floor(width));
-		const callout = Math.max(8, Math.min(content, Math.floor(prose)));
 		const target = islandCallRows(theme, this.view, content, this.invocation);
-		const rule = sectionRule(theme, content, "Terms", {
-			meta: `Esc or ${permissionKeyLabel(PERMISSION_TERMS_KEY)} hides`,
-		});
+		const rule = sectionRule(theme, content, "Terms");
 		const rows = [
-			...islandBackRows(theme, this.view, callout, mainTurn, countdown),
-			...permissionTermsRows(theme, this.view, callout),
+			...islandBackRows(theme, this.view, content, mainTurn, countdown),
+			...permissionTermsRows(theme, this.view, content),
 		];
 		this.face.maxScroll = 0;
-		const verdict = verdictRows(theme, this.view, content);
-		const windowed = windowReadingRows(verdict, [...target, rule], rows, this.termsScroll, this.innerRows(), content);
+		const verdict = verdictRows(theme, this.view, content, desk);
+		const windowed = windowReadingRows(verdict, [...target, rule], rows, this.termsScroll, this.bodyRows, content, {
+			blocks: [verdict, target, [rule, ...rows]],
+		});
 		this.termsPageRows = windowed.visibleRows;
 		this.termsScroll = windowed.start;
 		this.termsMaxScroll = windowed.maxScroll;
@@ -477,25 +497,7 @@ function cardClock(view: ApprovalRequestView, countdown: CardCountdown, windowMs
 
 /** The inspector is the only path mutation text takes: never placed on `view` so forwarded views cannot leak bytes. */
 export function createPermissionOverlayBody(
-	view: ApprovalRequestView,
-	inspect?: MutationInspector,
-	invocation?: () => unknown,
-	advisory?: PermissionAdvisoryReader,
-	countdown?: PermissionCountdownReader,
-	mainTurn?: PermissionMainTurnReader,
-	workerWindow?: WorkerWindowReader,
-	settling?: PermissionSettlingReader,
-	window?: PermissionWindowReader,
+	...card: ConstructorParameters<typeof PermissionOverlayBody>
 ): PermissionOverlayBodyHandle {
-	return new PermissionOverlayBody(
-		view,
-		inspect,
-		invocation,
-		advisory,
-		countdown,
-		mainTurn,
-		workerWindow,
-		settling,
-		window,
-	);
+	return new PermissionOverlayBody(...card);
 }

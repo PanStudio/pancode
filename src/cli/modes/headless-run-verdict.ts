@@ -3,6 +3,7 @@
 
 import { EXPLORATION_STALLED_EXIT_CODE } from "../../core/exit-codes.js";
 import { headlessRouteFailureText } from "../../core/model-router-routing.js";
+import { relativeWithin } from "../../core/path-containment.js";
 import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
@@ -24,7 +25,6 @@ import type { ChatLoop, ChatLoopEvent } from "../../session-control/chat-loop.js
 import { type SealedCompletion, sealCompletion } from "../../tools/finish.js";
 import { toolResultText } from "../../tools/result-disposition.js";
 import { UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from "../run-answers.js";
-import { runResultV2Active } from "../run-failure.js";
 import { boundedOutcomeDetail, type DispatchedRunsSettlement, describeRuns } from "./headless-dispatched-runs.js";
 import { printedAnswer } from "./headless-run-events.js";
 import type { HeadlessTerminalOutcome } from "./headless-run-record.js";
@@ -97,6 +97,12 @@ export function writtenPaths(stats: HeadlessMainAgentRunStats): number {
 	return [...stats.runEffects.snapshot().mutatedPaths].filter((target) => !stats.reportPaths.has(target)).length;
 }
 
+/** The files a write or edit failed on and nothing wrote since, as the run's directory names them. */
+export function failedWrites(stats: HeadlessMainAgentRunStats): string[] {
+	const failed = stats.runEffects.snapshot().failedWrites ?? [];
+	return failed.map((target) => relativeWithin(target, process.cwd()) ?? target);
+}
+
 export function changedWorkspace(stats: HeadlessMainAgentRunStats): boolean {
 	return writtenPaths(stats) > 0 || stats.mergedTaskWorktrees > 0 || stats.delegatedChangedPaths.size > 0;
 }
@@ -137,13 +143,14 @@ export function dispatchFailureReason(event: ChatLoopEvent): string {
 	return boundedOutcomeDetail(text.trim().split("\n", 1)[0] ?? "") || "dispatch failed";
 }
 
-export function toolTotals(stats: Map<string, ToolCallStat>): { calls: number; succeeded: number; blocked: number } {
-	const totals = { calls: 0, succeeded: 0, blocked: 0 };
+export function toolTotals(stats: Map<string, ToolCallStat>) {
+	const totals = { calls: 0, succeeded: 0, blocked: 0, failed: 0 };
 	for (const stat of stats.values()) {
 		// A notice the spent observation pool returned in a call's place ran nothing, so it is no call here (C-17).
 		totals.calls += stat.count - (stat.withheld ?? 0);
 		totals.succeeded += stat.ok;
 		totals.blocked += stat.blocked;
+		totals.failed += stat.errors;
 	}
 	return totals;
 }
@@ -387,10 +394,9 @@ export function resolveHeadlessTerminalVerdict(params: {
 			terminal = failed(failureMessage, limited ? "limitation" : "noop");
 			stderrMessage = failureMessage;
 		}
-		// CLI-13, schema v2 only: an answer that ends on calls it only wrote out did not finish (the turn-ending reading
-		// `call_not_run`), so it fails as `no_answer`, which outranks noop and limitation (SPEC 6.5). v1 keeps exit 0.
-		const callsNotRunFail = result.callsNotRun !== null && !result.sawTerminatingToolResult && runResultV2Active();
-		if (callsNotRunFail) {
+		// CLI-13: an answer that ends on calls it only wrote out did not finish (the turn-ending reading `call_not_run`), so
+		// it fails as `no_answer` in every output format, which outranks noop and limitation (SPEC 6.5).
+		if (result.callsNotRun !== null && !result.sawTerminatingToolResult) {
 			const failureMessage = `pancode run: ${result.callsNotRun}`;
 			terminal = failed(failureMessage, "no_answer");
 			stderrMessage = failureMessage;
@@ -436,10 +442,6 @@ export function resolveHeadlessTerminalVerdict(params: {
 			answerMessage = structuredVerdict.json;
 		}
 		if (terminal.exitCode === 0 && !runStats.changeAsked) appendStderr(blockedCallsNotice(runStats));
-		// The answer stands, so the run still succeeds; the caller still learns that its last calls never ran.
-		if (result.callsNotRun !== null && !result.sawTerminatingToolResult && !callsNotRunFail) {
-			appendStderr(`pancode run: ${result.callsNotRun}`);
-		}
 		// ns:61: a worker the run canceled through steer did not fail it, but stderr still names it.
 		if (settlement.canceled.length > 0) {
 			appendStderr(
@@ -492,6 +494,18 @@ export function resolveHeadlessTerminalVerdict(params: {
 		const missing = sealedCompletion.unverified.filter((line) => line.startsWith("missing output: "));
 		const failureMessage = `pancode run: ${missing.length > 0 ? missing.join("; ") : "missing output"}`;
 		terminal = failed(failureMessage, "missing_output");
+		appendStderr(failureMessage);
+	}
+	// SPEC C19, ruling 7: `done` and an undeclared run keep 0. Failed here, the closing line, the run record and the
+	// envelope all say so.
+	const { assessed } = sealedCompletion;
+	if (
+		terminal.exitCode === 0 &&
+		options.exitCodeVerdict === true &&
+		(assessed === "partly_done" || assessed === "not_done")
+	) {
+		const failureMessage = `pancode run: --exit-code: completion is ${assessed}`;
+		terminal = failed(failureMessage, "incomplete");
 		appendStderr(failureMessage);
 	}
 	return { terminal, stderrMessage, answerMessage, answerState, sealedCompletion };

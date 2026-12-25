@@ -136,8 +136,10 @@ function coderState({ round, coder }: CoderRow): TableCell {
 			failed: { text: "did not finish", tone: "error" as const },
 		}[coder.work ?? "working"];
 	if (coder.failed === "candidate") return { text: "did not finish", tone: "error" };
-	if (coder.failed !== undefined) return { text: "cannot win", tone: "error" };
+	if (coder.failed !== undefined)
+		return { text: round.state === "compared" ? "did not pass" : "cannot win", tone: "error" };
 	if (coder.commit === undefined) return { text: "no change", tone: "muted" };
+	if (round.state === "compared") return { text: "passed", tone: "success" };
 	if (round.state === "vote") return { text: "ready", tone: "action" };
 	if (round.winner === coder.name) return { text: round.by === undefined ? "kept" : "won", tone: "success" };
 	return { text: round.state === "tie" ? "tied" : "not kept", tone: "muted" };
@@ -288,6 +290,7 @@ export function contestDetail(
 		vote: "your vote, before you know who built what",
 		judge: "a judge model",
 		score: `the ${best} ${score?.metric} from ${score?.check}`,
+		none: "nobody; it compares how the coders did",
 	}[facts.pick];
 	const played = playing === undefined ? `${facts.rounds.length} of ${roundsPlanned} played` : undefined;
 	const task = wrapPaths(flat(facts.task), width);

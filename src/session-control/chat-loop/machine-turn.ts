@@ -46,7 +46,8 @@ export function createChatLoopMachineTurn(
 			return refused(
 				"The attended turn projection is detached; delivery remains with its job controller until the host is available.",
 			);
-		const paused = deps.autonomy?.halted() ?? null;
+		// A bound host answers for the pause itself: it knows its session's level, which may not be the settings' one.
+		const paused = machineProjectionBinding === null ? (deps.autonomy?.halted() ?? null) : null;
 		if (paused !== null)
 			return refused(`YOLO is paused for the operator (${paused.detail}); delivery remains with its job controller.`);
 		if (!loop.late.api.machineTurnAvailable?.())
@@ -128,6 +129,8 @@ export function createChatLoopMachineTurn(
 				...(request.operatorAuthored === true ? { operatorAuthored: true } : {}),
 				...(request.constraints === undefined ? {} : { constraints: request.constraints }),
 				...(request.titleText === undefined ? {} : { titleText: request.titleText }),
+				...(request.display === undefined ? {} : { display: request.display }),
+				...(request.announcedWork === undefined ? {} : { announcedWork: request.announcedWork }),
 				isAdmissionCurrent: current,
 				machineTurn: {
 					preparationToken: token,
@@ -149,8 +152,9 @@ export function createChatLoopMachineTurn(
 						type: "queued_user_turn",
 						text: request.text,
 						kind: "follow-up",
+						...(request.display === undefined ? {} : { display: request.display }),
 						origin: request.origin,
-						clientOwnedPrompt: true,
+						clientOwnedPrompt: false,
 					});
 					if (request.notice !== undefined) emitNotice(request.notice, "warning", "job.clock-resumed");
 					if (request.signal.aborted) cancel();

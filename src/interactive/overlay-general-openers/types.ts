@@ -68,7 +68,6 @@ export interface OverlayGeneralOpenersDeps {
 	/** The live inbox an open /tasks overlay follows, so another terminal's edit shows without a key. */
 	userTasksInbox?: Pick<UserTasksInboxWatcher, "subscribe">;
 	getDecisionBoard?: Parameters<typeof openDecisionsOverlay>[1];
-	decisionHistory?: Parameters<typeof openDecisionsOverlay>[2]["history"];
 	sessionFlowRestricted?: (sessionId: string) => boolean;
 	supersedeDecision?: (interviewId: string, key: string, correction?: string) => unknown;
 	submitChat: (text: string) => void;

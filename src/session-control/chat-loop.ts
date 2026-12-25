@@ -136,7 +136,7 @@ interface QueuedUserTurnEvent {
 	members?: ReadonlyArray<QueuedMemberView>;
 	/**
 	 * True when the submitting client already holds this text (its own opening prompt); false for mail PanCode
-	 * delivered (in-run injection, a fresh-prompt batch, a server-assembled replacement prompt).
+	 * delivered (in-run injection, a fresh-prompt batch, a server-assembled replacement prompt, a turn it started).
 	 */
 	clientOwnedPrompt: boolean;
 }
@@ -304,6 +304,8 @@ export interface ChatSubmitOptions {
 	announcedWork?: ReadonlyArray<string>;
 	/** An `origin` turn whose text the operator wrote (an operator loop's task or an attach pair message); the safety judge reads it. */
 	operatorAuthored?: boolean;
+	/** The text is a worker's answer the operator passed on: their turn in every other way, persisted as `WORKER_RESULT_ORIGIN`. */
+	workerResult?: boolean;
 	/** Rechecked after admission awaits; a retired task inbox cannot start a turn. */
 	isAdmissionCurrent?: () => boolean;
 	/** Internal: the operator-stop serial when the public submit took its FIFO ticket; a stop since refuses admission. */
@@ -1070,6 +1072,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		unsubscribeConfigNextTurn,
 		unsubscribeConfigReload,
 		unsubscribePluginsReload,
+		unsubscribeCompactionPhase,
 		unsubscribeSynthesisLock,
 		unsubscribeToolBudgetLock,
 	} = bus;
@@ -1200,6 +1203,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			unsubscribeConfigReload?.();
 			unsubscribeConfigNextTurn?.();
 			unsubscribePluginsReload?.();
+			for (const unsubscribe of unsubscribeCompactionPhase) unsubscribe?.();
 			unsubscribeSynthesisLock?.();
 			unsubscribeToolBudgetLock?.();
 			detachOutcomeLedger?.();

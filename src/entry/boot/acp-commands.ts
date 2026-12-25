@@ -305,19 +305,8 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 					mcpPrompts: () => mcpPromptSlashRows(mcpSubmit, resources?.promptsForDisplay(process.cwd()).items ?? []),
 				}
 			: {}),
-		submitTurn: (text, submitOptions) => {
-			void chat
-				.submit(
-					text,
-					submitOptions.pendingSkillRequests === undefined
-						? {}
-						: { pendingSkillRequests: [...submitOptions.pendingSkillRequests] },
-				)
-				.catch(() => undefined);
-		},
-		submitOperatorNote: (text) => {
-			void chat.submit(text).catch(() => undefined);
-		},
+		submitTurn: chat.submit,
+		submitOperatorNote: (text, admission) => chat.submit(text, { workerResult: true, ...admission }),
 		...(chat.operatorMemory ? { operatorMemory: chat.operatorMemory } : {}),
 	};
 }

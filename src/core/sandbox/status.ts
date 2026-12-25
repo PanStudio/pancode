@@ -19,11 +19,11 @@ import type {
  * sandbox (a kernel or container forbids its namespaces). `missing`: no
  * trusted backend binary, or a platform with none. `off`: the setting.
  */
-export type SandboxOutcome = "available" | "partial" | "lost" | "missing" | "off";
+type SandboxOutcome = "available" | "partial" | "lost" | "missing" | "off";
 
 /**
  * One host's sandbox state, the single answer `pancode version --sandbox`,
- * doctor, the welcome and worker diagnostics read. The first four keys are
+ * doctor and worker diagnostics read. The first four keys are
  * the line a fleet host has always printed; the rest were added after it.
  */
 interface SandboxStatus {
@@ -72,7 +72,7 @@ interface SandboxStatusInput {
 }
 
 /** Pure: the outcome for this setting and probe. */
-export function sandboxOutcome(setting: SandboxMode, availability: SandboxAvailability): SandboxOutcome {
+function sandboxOutcome(setting: SandboxMode, availability: SandboxAvailability): SandboxOutcome {
 	if (setting === "off") return "off";
 	if (availability.available) return availability.degraded !== undefined ? "partial" : "available";
 	return availability.found !== undefined ? "lost" : "missing";

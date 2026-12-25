@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
-import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
 import type { LocalCapacity } from "../../domains/scheduling/local-capacity.js";
@@ -10,6 +9,7 @@ import type { ContextUsageBreakdown } from "../../domains/session/context-accoun
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
 import type { TaskBoardSnapshot } from "../../domains/session/task-board.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
+import type { ContextActivitySnapshot } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { fitFooterText } from "../footer-panel.js";
 import type { TurnSummary } from "../status/index.js";
@@ -105,11 +105,7 @@ export interface ContextEngineFacts {
 export interface AgentWorkFacts {
 	statusText: string | null;
 	dispatchRows: ReadonlyArray<DispatchBoardRow>;
-	contextActivity?: {
-		message: string;
-		detail: string | null;
-		status: ContextActivityStatus;
-	} | null;
+	contextActivity?: ContextActivitySnapshot | null;
 	/** Metrics for the most recent completed turn, surfaced when the agent is idle. */
 	lastTurn: TurnSummary | null;
 	/** Session task board declared through the tasks tool; null before any plan. */

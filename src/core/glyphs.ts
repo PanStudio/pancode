@@ -125,9 +125,6 @@ const UNICODE_GLYPHS = {
 	warnInline: "!",
 	phaseWaiting: "◔",
 	phaseThinking: "◐",
-	// Nerd Font nf-fa-brain: a full, symmetric two-hemisphere monochrome glyph.
-	// Opt-in only; the composer uses ordinary dots unless font support is declared.
-	brain: "\uEE9C",
 	phaseWriting: "◑",
 	// A tool call made by a worker: the hollow form of the tool gutter `▸`.
 	phaseTool: "▹",
@@ -263,7 +260,6 @@ const ASCII_GLYPHS: { readonly [K in keyof typeof UNICODE_GLYPHS]: string } = {
 	warnInline: "!",
 	phaseWaiting: "o",
 	phaseThinking: "?",
-	brain: "?",
 	phaseWriting: ">",
 	phaseTool: ">",
 	phaseBlocked: "=",

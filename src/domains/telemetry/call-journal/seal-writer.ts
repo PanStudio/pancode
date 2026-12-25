@@ -34,6 +34,9 @@ export type RepairSealedScopeResult =
 	| { status: "locked" }
 	| { status: "conflict"; reason: string };
 
+/** A writer opened with `keepSealed` found the scope sealed. */
+export class SealedScopeError extends Error {}
+
 /**
  * Idempotently repair missing `sealed.json` and/or `bundle.json` descriptors for a scope
  * whose journal already ends with a valid terminal `<kind>.sealed` record (e.g. after a

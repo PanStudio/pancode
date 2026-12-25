@@ -481,7 +481,7 @@ A headless turn (`pancode run`) starts a fresh session unless `--resume <id|pref
 - Under `--read-only`, `--resume` and `--continue` save the new turn like any run. Read-only limits what the agent changes outside PanCode's home, not the session record.
 - An explicit `--route main=<connection>[/<model>]` resolves connections from layered project settings (`.pancode/settings.yaml`, `.pancode/settings.local.yaml`) as well as user settings before applying connection validation.
 - With no saved main route, a run uses the one usable route for that run only and names it on stderr (a `notice` frame under `--output-format stream-json`): a saved connection that holds its key, a stored login, or an API key in the environment. When several are usable it exits 2, names each, and asks for one with `--route main=<id>`; a route whose runtime has no default model needs `--model <id>` or `--route main=<id>/<model>`, and without it the run exits 2. Copilot sign-in, loopback servers and connections defined in project settings are never used this way, and when a project's settings define `connections`, your own saved connections are not borrowed either.
-- A text-mode run prints the `No PANCODE.md detected` bootstrap hint and the imported-context refresh hint to stderr only when stderr is a terminal. A `--output-format json|stream-json` run or a piped one prints neither, and neither prints the interactive project-instructions line.
+- A text-mode run prints the hint that the repository has no `PANCODE.md` yet and the imported-context refresh hint to stderr only when stderr is a terminal. A `--output-format json|stream-json` run or a piped one prints neither, and neither prints the interactive project-instructions line.
 - The session ID is discoverable via the `session` event under `--output-format stream-json` (and `sessionId` on the `run_end` envelope) and on stderr via the `pancode run: session <id>` line in text mode. Standard output remains reserved for the assistant answer alone.
 
 ### JSON Event Streaming and Wire Projection Promise
@@ -875,11 +875,10 @@ On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file me
 | `Ctrl+R`, `PageUp`/`PageDown`, `Ctrl+↑`/`↓` | Fullscreen transcript search (Enter/Up next/prev match, Esc/Ctrl+C/Ctrl+R closes), paging, and previous/next prompt |
 | `Esc` | Close completion, glance, dictation, steer target, or next-prompt suggestion first; then stop an active `!` command or running turn (keeps draft); otherwise clear active editor selection |
 | `Ctrl+C` | Close open menu/search/context board/overlay or stop `!` command; otherwise clear a non-empty draft (keeps any running turn, undoable with `Ctrl+_`); on an empty composer, stop a running turn or press twice while idle to quit |
-| `Mouse wheel` | Scroll an overflowing draft (same acceleration and 5× `Alt+wheel` as the transcript); a short draft passes the wheel to the transcript |
-| `Left click / drag / double / triple-click` | Move cursor; drag selects characters (auto-scrolling at edges); double-click selects a word (same joiners `/-+\~_.:` as the transcript); triple-click selects the logical line; releasing a selection auto-copies expanded text and flashes confirmation |
+| `Mouse wheel` | In full screen, scroll the transcript (5× with `Alt`), also with the pointer over the input box |
+| `Left drag / double / triple-click` | In full screen, select characters, a word or a line of the transcript and copy them. The input box, the header and the footer take no clicks: move the cursor with the keys above |
 | `Ctrl+left click` | In fullscreen chat (without `Alt`/`Shift` and without dragging), open an OSC 8 hyperlink or plain wrapped `http(s)://` URL through `BROWSER` or the local platform opener; blocks unsafe schemes, refuses over SSH or headless Linux without a display server (except WSL with `wslview`), and flashes a status notice ([Opening links with Ctrl+click](keyboard-and-terminals.md#opening-links-with-ctrlclick)) |
-| `Right-click` | Paste from the system clipboard into the draft (replacing any active selection, skipped in terminals that paste natively on right-click) |
-| `Click empty composer suggestion` | Rotate inline next-prompt suggestions |
+| `Right-click` | In full screen, paste from the system clipboard into the draft (replacing any active selection), unless a menu or card is open; skipped in terminals that paste natively on right-click |
 
 Reviews, model-scope choices, permissions and interviews own their input. They
 expose no global send, navigation, background or quit actions. The top-level hub,

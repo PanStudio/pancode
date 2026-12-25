@@ -187,6 +187,7 @@ export function registerAcpServerShell(scope: AcpServerScope): void {
 		} finally {
 			if (scope.activeShell?.abort === abort) scope.activeShell = null;
 			settle();
+			void scope.readoutFeed.lookForWork();
 		}
 	});
 }

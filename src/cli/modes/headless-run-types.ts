@@ -81,6 +81,8 @@ export interface HeadlessMainAgentOptions {
 	failOnNoop?: boolean;
 	/** `--fail-on-verify`: a `--verify` check that failed or timed out fails the run (`verify_failed`). */
 	failOnVerify?: boolean;
+	/** `--exit-code`: a completion assessed `partly_done` or `not_done` fails the run (`incomplete`). */
+	exitCodeVerdict?: boolean;
 	/**
 	 * Unpriced routes the run can reach: `main` is chat and compaction, `delegating` adds the fleet's. Read only under
 	 * `run --require-priced`, which refuses before the turn when any is listed (SPEC 6.9).

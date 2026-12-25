@@ -229,10 +229,16 @@ function bootstrapFor(root) {
 // Either follows the active version's Node, so prune can collect the version it left.
 function writeLauncher(root, node, launcher) {
 	const bootstrap = bootstrapFor(root);
+	// V8 grows the young generation to 128 MB within ten turns and keeps it resident; 16 here limits it to 32 MB.
+	const nodeFlags = "--max-semi-space-size=16";
 	fs.mkdirSync(path.dirname(launcher), { recursive: true });
 	if (process.platform !== "win32") {
 		const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-		atomic(launcher, `#!/bin/sh\n${MARK}\nexec ${quote(node)} ${quote(bootstrap)} launch ${quote(root)} "$@"\n`, 0o755);
+		// src/core/agent-environment.ts explains the glibc setting and keeps it from tool commands.
+		const tunables =
+			process.platform === "linux" ? `GLIBC_TUNABLES="\${GLIBC_TUNABLES:-glibc.malloc.mmap_threshold=131072}" ` : "";
+		const command = `exec ${quote(node)} ${nodeFlags} ${quote(bootstrap)} launch ${quote(root)} "$@"`;
+		atomic(launcher, `#!/bin/sh\n${MARK}\n${tunables}${command}\n`, 0o755);
 		return launcher;
 	}
 	if (/[%\r\n"]/u.test(node + bootstrap + root + launcher))
@@ -240,12 +246,12 @@ function writeLauncher(root, node, launcher) {
 	const cmd = path.join(path.dirname(launcher), "pancode.cmd");
 	const exe = installWindowsLauncher(
 		cmd,
-		`${node}\n${quoteWindows(bootstrap)} launch ${quoteWindows(root)}\nutf8-console\n`,
+		`${node}\n${nodeFlags} ${quoteWindows(bootstrap)} launch ${quoteWindows(root)}\nutf8-console\n`,
 	);
 	if (exe) return exe;
 	atomic(
 		cmd,
-		`@echo off\r\nsetlocal DisableDelayedExpansion\r\nfor /f "tokens=2 delims=:" %%C in ('chcp') do set "PANCODE_LAUNCHER_CP=%%C"\r\nchcp 65001 >nul\r\nrem ${MARK}\r\n"${node}" "${bootstrap}" launch "${root}" %*\r\nset "PANCODE_LAUNCHER_EXIT=%errorlevel%"\r\nchcp %PANCODE_LAUNCHER_CP% >nul\r\nexit /b %PANCODE_LAUNCHER_EXIT%\r\n`,
+		`@echo off\r\nsetlocal DisableDelayedExpansion\r\nfor /f "tokens=2 delims=:" %%C in ('chcp') do set "PANCODE_LAUNCHER_CP=%%C"\r\nchcp 65001 >nul\r\nrem ${MARK}\r\n"${node}" ${nodeFlags} "${bootstrap}" launch "${root}" %*\r\nset "PANCODE_LAUNCHER_EXIT=%errorlevel%"\r\nchcp %PANCODE_LAUNCHER_CP% >nul\r\nexit /b %PANCODE_LAUNCHER_EXIT%\r\n`,
 		0o755,
 	);
 	return cmd;
@@ -815,7 +821,7 @@ async function main() {
 		if (path.resolve(current.node) === path.resolve(process.execPath)) {
 			await import(pathToFileURL(cli).href);
 		} else {
-			const result = spawnSync(current.node, [cli, ...args], {
+			const result = spawnSync(current.node, [...process.execArgv, cli, ...args], {
 				stdio: "inherit",
 				env: { ...process.env, PANCODE_LAUNCHER_PID: String(process.pid) },
 			});

@@ -45,7 +45,12 @@ import {
  *     frames and is followed by a start/end pair per settled step, each with
  *     `toolCallId` `<parent>:<step id>` and `parentToolCallId`.
  *   - The text a call writes into a file has its secrets hidden in the call's
- *     arguments, as in the diff of that write.
+ *     arguments, as in the diff of that write. Raw argument text, in which no
+ *     rule could know a secret, stays out with its length: a worker's
+ *     `toolcall_delta` carries `deltaLength`, and the `toolcall_end` after it
+ *     has the arguments whole; a call whose arguments never parsed carries
+ *     `argumentsErrorLength`, because `argumentsError` repeats them. The
+ *     arguments that a refused call's result repeats read as the call's do.
  *   - No frame carries `details.textHunks`, which only an ACP client draws.
  *   - Every other event passes through unchanged.
  *
@@ -58,7 +63,7 @@ import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { sumRunUsage } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
-import { hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
+import { hideEchoedSecrets, hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
 import {
 	chainStepToolCallId,
 	displayToolCall,
@@ -123,7 +128,7 @@ const mappedArgs = new WeakMap<MapText, WeakMap<object, unknown>>();
  * nothing to rewrite comes back as itself.
  */
 function mapStrings(value: unknown, map: MapText, depth = 0): unknown {
-	if (typeof value === "string") return map(value);
+	if (typeof value === "string") return map(hideEchoedSecrets(value));
 	if (depth > 32) return value;
 	if (Array.isArray(value)) {
 		const items = value.map((item) => mapStrings(item, map, depth + 1));
@@ -131,6 +136,7 @@ function mapStrings(value: unknown, map: MapText, depth = 0): unknown {
 	}
 	if (!isRecord(value)) return value;
 	const entries = Object.entries(value).map(([key, item]) => {
+		if (key === "argumentsError" && typeof item === "string") return ["argumentsErrorLength", item.length] as const;
 		if (!CALL_ARGS.has(key) || !isRecord(item)) return [key, mapStrings(item, map, depth + 1)] as const;
 		const done = mappedArgs.get(map) ?? new WeakMap<object, unknown>();
 		mappedArgs.set(map, done);
@@ -144,7 +150,6 @@ function mapStrings(value: unknown, map: MapText, depth = 0): unknown {
 }
 
 const isDeltaType = (type: unknown): boolean => type === "text_delta" || type === "thinking_delta";
-const isUpdateDeltaType = (type: unknown): boolean => isDeltaType(type) || type === "toolcall_delta";
 const BLOCK_END_TYPES: ReadonlySet<string> = new Set(["text_end", "thinking_end", "toolcall_end"]);
 
 const heldText = (text: string): string => redactStreamingUrlCredentials(text);
@@ -209,9 +214,13 @@ export function createJsonCredentialScrub(): {
 				...heldOuter,
 				assistantMessageEvent: { ...rest, delta, ...heldPartial },
 			});
-			const index = String(inner.contentIndex ?? "");
-			if (isUpdateDeltaType(inner.type) && typeof inner.delta === "string") {
-				return through(`update:${String(inner.type)}:${index}`, inner.delta, shape);
+			if (inner.type === "toolcall_delta") {
+				const { delta, ...piece } = rest;
+				const deltaLength = String(delta ?? "").length;
+				return deltaLength > 0 ? [{ ...heldOuter, assistantMessageEvent: { ...piece, deltaLength } }] : [];
+			}
+			if (isDeltaType(inner.type) && typeof inner.delta === "string") {
+				return through(`update:${String(inner.type)}:${String(inner.contentIndex ?? "")}`, inner.delta, shape);
 			}
 			if (BLOCK_END_TYPES.has(String(inner.type))) {
 				// Providers end the open block ahead of a message the token limit stopped, so a block's end cannot release what

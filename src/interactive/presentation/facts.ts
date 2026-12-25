@@ -13,8 +13,6 @@ import { waitingOperatorTasks } from "../../domains/user-tasks/watch.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { pantermTabTitle } from "../../lib/panterm/thread-tabs.js";
 import { createBackgroundCallTracker } from "../background-calls.js";
-import { createContextProgressRail } from "../context-activity.js";
-import { admissionHint } from "../context-operation-view.js";
 import { dockTop } from "../dock.js";
 import type { FleetBand } from "../footer/fleet-band.js";
 import { createFleetBand } from "../footer/fleet-band.js";
@@ -65,13 +63,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 	};
 	const dismissContextBootstrapNotices = (): void => {
 		for (const notice of notifications.list()) {
-			if (
-				/^(?:pancode|pancode): (No PanCode(?:-CODER)?\.md detected|malformed PanCode(?:-CODER)?\.md ignored|Imported agent context changed)/.test(
-					notice.text,
-				)
-			) {
-				notifications.dismiss(notice.id);
-			}
+			if (/^(?:\/context init |stale agent context|malformed )/u.test(notice.text)) notifications.dismiss(notice.id);
 		}
 	};
 	const announceTaskMemorySeedOffer = (): void => {
@@ -232,8 +224,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 			prev.modelRequest === next.modelRequest &&
 			(prev.activeTools?.length ?? 0) === (next.activeTools?.length ?? 0) &&
 			(prev.activeTools ?? []).every((item, idx) => item === next.activeTools?.[idx]) &&
-			lastBumpedSecond === Math.floor(performance.now() / 1_000) &&
-			scope.footer?.isExpanded() !== true
+			lastBumpedSecond === Math.floor(performance.now() / 1_000)
 		) {
 			return;
 		}
@@ -308,14 +299,9 @@ export function createPresentationFacts(scope: PresentationScope) {
 		unsubscribeSessionRenamed();
 		for (const stop of unsubscribeBadgeEvents) stop();
 	};
-	const contextProgress = createContextProgressRail(
-		() => contextActivityStore.current(),
-		(activity) => admissionHint(activity, deps.chat.turnPhase().kind),
-	);
 	return {
 		announceTaskMemorySeedOffer,
 		backgroundCalls,
-		contextProgress,
 		currentAgentStatus,
 		dismissContextBootstrapNotices,
 		fleetBand,

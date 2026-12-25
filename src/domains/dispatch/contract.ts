@@ -132,6 +132,12 @@ export interface DispatchRequest extends JobSpec {
 	expect?: "red";
 	/** Inline-summary allowance for a mutation-report worker, range-checked at the tool boundary. */
 	resultSummary?: DispatchResultSummaryAllowance;
+	/**
+	 * The write roots are the host's own staging files in this checkout, which no merge-back could deliver. Where the
+	 * placement cannot confine commands to them the run stays in the checkout without its command tools, as it does
+	 * outside git, instead of moving to a task worktree. It widens nothing. Never model-authored.
+	 */
+	rootsInPlace?: true;
 	/** Orchestrator-prepared task worktree state. Model arguments cannot author it. */
 	taskWorktree?: {
 		root: string;
@@ -153,6 +159,8 @@ export interface DispatchRequest extends JobSpec {
 	 * model-authored.
 	 */
 	candidateWorktree?: { root: string; path: string; base: string };
+	/** A skill of the recipe this run is not offered (`arena --without skill:<name>`). Set by a contest only. */
+	withoutSkill?: string;
 	/**
 	 * The task worktree a `worktree` playbook runs every step in, and the checkout it was cut from. The step does not
 	 * own it, so nothing lands through this: a sandboxed step borrows that checkout's installed dependencies, as a

@@ -114,7 +114,9 @@
 			"properties": {
 				"calls": { "type": "integer", "minimum": 0 },
 				"refused": { "type": "integer", "minimum": 0 },
-				"writes": { "type": "integer", "minimum": 0 }
+				"failed": { "type": "integer", "minimum": 1 },
+				"writes": { "type": "integer", "minimum": 0 },
+				"failedWrites": { "type": "array", "items": { "type": "string" } }
 			}
 		},
 		"safety": {

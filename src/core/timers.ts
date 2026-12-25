@@ -68,49 +68,35 @@ export async function yieldToInput(background = false): Promise<void> {
 	}
 }
 
-/**
- * A queue that runs each task in its own event-loop iteration, in the order given.
- *
- * `setImmediate` callbacks queued together all run in the same check phase, so their costs add up to one block in
- * which no key is read: four after-paint tasks held a real session's first keystrokes for 640 ms. Chained, the loop
- * polls for input between every pair.
- */
-export function immediateSequence(): (task: () => void) => void {
-	const queue: Array<() => void> = [];
-	let scheduled = false;
-	const step = (): void => {
-		const task = queue.shift();
-		scheduled = queue.length > 0;
-		// Queued before the task runs, so a task that throws does not strand the ones behind it.
-		if (scheduled) setImmediate(step);
-		task?.();
-	};
-	return (task) => {
-		queue.push(task);
-		if (scheduled) return;
-		scheduled = true;
-		setImmediate(step);
-	};
-}
+const ownTurns: Array<() => void> = [];
+let ownTurnScheduled = false;
 
-let ownTurnSequence: ((task: () => void) => void) | null = null;
+function nextOwnTurn(): void {
+	const task = ownTurns.shift();
+	ownTurnScheduled = ownTurns.length > 0;
+	// Queued before the task runs, so a task that throws does not strand the ones behind it.
+	if (ownTurnScheduled) setImmediate(nextOwnTurn);
+	task?.();
+}
 
 /**
  * Runs `task` in an event-loop iteration of its own, after every task handed here before it, and settles with its
- * result. For work that starts a child, syncs a file or links a module while the application is still being built:
- * started with a plain `yieldToEventLoop()` each, they would all land in the same check phase as one block.
+ * result. `setImmediate` callbacks queued together all run in the same check phase, so their costs add up to one block
+ * in which no key is read: four after-paint tasks held a real session's first keystrokes for 640 ms. One queue serves
+ * the process, so the loop polls for input between every pair, whoever queued them.
  */
 export function runInOwnTurn<T>(task: () => T | PromiseLike<T>): Promise<T> {
-	ownTurnSequence ??= immediateSequence();
-	const sequence = ownTurnSequence;
 	return new Promise<T>((resolve, reject) => {
-		sequence(() => {
+		ownTurns.push(() => {
 			try {
 				resolve(task());
 			} catch (error) {
 				reject(error);
 			}
 		});
+		if (ownTurnScheduled) return;
+		ownTurnScheduled = true;
+		setImmediate(nextOwnTurn);
 	});
 }
 

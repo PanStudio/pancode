@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ChildProcessByStdio } from "node:child_process";
-import { spawn } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { codexSubprocessPermissionConfig } from "../../core/runtimes/external-cli-policy.js";
 import { buildSafeToolEnv, resolveSafeCwd } from "../../core/safe-exec.js";
 import { asRecord } from "../../core/type-guards.js";
+import { spawnConfiguredCommand } from "../../core/win32-console.js";
 import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { bindExternalUsage } from "../external-call-telemetry.js";
 import { cliWorkOrderPrompt, finiteUsage } from "../external-cli/jsonl-runner.js";
@@ -211,12 +211,9 @@ export function startCodexCliWorkerRun(
 	const args = buildCodexExecArgs(input);
 	const prompt = cliWorkOrderPrompt(input);
 	const cwd = resolveSafeCwd(input.cwd, dependencies.workspaceRoot ?? process.cwd());
-	const child: CodexChildProcess = spawn(dependencies.binary ?? CODEX_BINARY, args, {
+	const child: CodexChildProcess = spawnConfiguredCommand(dependencies.binary ?? CODEX_BINARY, args, {
 		cwd,
 		env: buildSafeToolEnv(sourceEnv.CODEX_HOME ? { CODEX_HOME: sourceEnv.CODEX_HOME } : {}, sourceEnv),
-		detached: process.platform !== "win32",
-		windowsHide: true,
-		stdio: ["pipe", "pipe", "pipe"],
 	});
 	const state: StreamState = {
 		started: false,
@@ -272,10 +269,10 @@ export function startCodexCliWorkerRun(
 					(outcome.incomplete ? "Codex CLI process group cleanup incomplete" : "") ||
 					(outcome.pipeDrainIncomplete ? "Codex CLI output pipe draining incomplete" : "") ||
 					state.error ||
+					(exitCode !== 0 ? stderr || `Codex CLI exited with status ${exitCode}` : "") ||
 					(state.terminal === "failed" ? "Codex turn failed" : "") ||
 					(state.terminal === null ? "Codex CLI ended without a terminal JSONL turn" : "") ||
-					(!state.text.trim() ? "Codex CLI ended without an assistant response" : "") ||
-					(exitCode !== 0 ? stderr || `Codex CLI exited with status ${exitCode}` : "");
+					(!state.text.trim() ? "Codex CLI ended without an assistant response" : "");
 			const finalMessage = assistantMessage(state, exitCode, aborted, diagnostic);
 			finalMessage.model = input.wireModelId;
 			if (!state.started) emit({ type: "message_start", message: finalMessage } as AgentEvent);

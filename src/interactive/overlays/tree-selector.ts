@@ -166,9 +166,15 @@ function isSwitchable(node: TreeSnapshotNode): boolean {
 
 function flattenTreeSnapshot(snapshot: TreeSnapshot): TreeRow[] {
 	const rows: TreeRow[] = [];
-	const walk = (id: string, depth: number, rail = "", rest = ""): void => {
+	// Every message is the child of the one before it, so a call per child overflows the stack on a long session.
+	const pending = snapshot.rootIds.map((id) => ({ id, depth: 0, rail: "", rest: "" })).reverse();
+	// A damaged journal that repeats a turn id can lead a turn back to itself; each turn is drawn once.
+	const seen = new Set<string>();
+	for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+		const { id, depth, rail, rest } = next;
 		const node = snapshot.nodesById[id];
-		if (!node) return;
+		if (!node || seen.has(id)) continue;
+		seen.add(id);
 		rows.push({
 			depth,
 			rail,
@@ -188,21 +194,22 @@ function flattenTreeSnapshot(snapshot: TreeSnapshot): TreeRow[] {
 		// Each branch opens with a rail glyph and the ones above the last keep a
 		// vertical rail down their rows, so where one branch ends and the next
 		// begins reads at a glance instead of as one continuous column.
-		if (node.children.length > 1) {
-			node.children.forEach((childId, index) => {
-				const last = index === node.children.length - 1;
-				walk(
-					childId,
-					depth + 1,
-					`${rest}${last ? `${GLYPH.bottomLeft} ` : `${GLYPH.branch} `}`,
-					`${rest}${last ? "  " : `${GLYPH.rail} `}`,
-				);
-			});
-			return;
+		const forks = node.children.length > 1;
+		// Pushed newest first, so the oldest child is drawn next.
+		for (const [index, childId] of [...node.children.entries()].reverse()) {
+			const last = index === node.children.length - 1;
+			pending.push(
+				forks
+					? {
+							id: childId,
+							depth: depth + 1,
+							rail: `${rest}${last ? `${GLYPH.bottomLeft} ` : `${GLYPH.branch} `}`,
+							rest: `${rest}${last ? "  " : `${GLYPH.rail} `}`,
+						}
+					: { id: childId, depth, rail: rest, rest },
+			);
 		}
-		for (const childId of node.children) walk(childId, depth, rest, rest);
-	};
-	for (const rootId of snapshot.rootIds) walk(rootId, 0);
+	}
 	return rows;
 }
 
@@ -225,16 +232,20 @@ function foldToolRows(
 	const folded = new Set(rows.filter(folds).map((row) => row.node.id));
 	const owner = new Map<string, string>();
 	const counts = new Map<string, number>();
+	const climbed = new Set<string>();
 	for (const id of folded) {
-		const seen = new Set<string>();
-		let parent = snapshot.nodesById[id]?.parentId ?? null;
-		while (parent !== null && folded.has(parent) && !seen.has(parent)) {
-			seen.add(parent);
-			parent = snapshot.nodesById[parent]?.parentId ?? null;
+		// A chain of tool turns is climbed once: its later turns take the row the first climb found.
+		const chain: string[] = [];
+		let at: string | null = id;
+		while (at !== null && folded.has(at) && !climbed.has(at)) {
+			climbed.add(at);
+			chain.push(at);
+			at = snapshot.nodesById[at]?.parentId ?? null;
 		}
-		if (parent === null || folded.has(parent)) continue;
-		owner.set(id, parent);
-		counts.set(parent, (counts.get(parent) ?? 0) + 1);
+		const holder = at !== null && folded.has(at) ? (owner.get(at) ?? null) : at;
+		if (holder === null) continue;
+		for (const turn of chain) owner.set(turn, holder);
+		counts.set(holder, (counts.get(holder) ?? 0) + chain.length);
 	}
 	const kept = rows
 		.filter((row) => !owner.has(row.node.id))
@@ -262,7 +273,7 @@ const TREE_ROLE_WORDS: Readonly<Record<string, string>> = {
 const TREE_ROLE_WIDTH = 11;
 
 function treeSpeaker(node: TreeSnapshotNode): string {
-	if (node.kind === "user") return userRowSpeaker(node.preview ?? "", node.origin);
+	if (node.kind === "user") return userRowSpeaker(node.origin);
 	return TREE_ROLE_WORDS[node.kind] ?? node.kind.replace(/_/gu, " ");
 }
 

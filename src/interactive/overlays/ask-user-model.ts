@@ -22,23 +22,18 @@ const TEXT_ASKING_DESCRIPTION = "opens a text field for your answer";
 export const OTHER_POINTER = "[t] type an answer";
 
 /**
- * One way to spend the body's rows. The question and its choices are what the
- * operator acts on, so the rows around them go first: blank spacing, then the
- * header rows, then the key legend. An option's description is its consequence,
- * so it is part of the decision and never gives way at any tier or size; a list
- * that cannot show every option whole windows instead.
+ * One way to spend the body's rows. The question and its choices are what the operator acts on, so the rows around them
+ * go first: blank spacing, then the header rows. An option's description is its consequence, so it is part of the
+ * decision and never gives way at any tier or size; a list that cannot show every option whole windows instead.
  */
 export interface BodyFit {
 	spacing: boolean;
 	headers: boolean;
-	legend: boolean;
 }
 
-export const FULL_FIT: BodyFit = { spacing: true, headers: true, legend: true };
-export const TIGHT_FIT: BodyFit = { ...FULL_FIT, spacing: false };
-const HEADERLESS_FIT: BodyFit = { ...TIGHT_FIT, headers: false };
-export const BARE_FIT: BodyFit = { ...HEADERLESS_FIT, legend: false };
-export const BODY_FITS: ReadonlyArray<BodyFit> = [FULL_FIT, TIGHT_FIT, HEADERLESS_FIT, BARE_FIT];
+export const FULL_FIT: BodyFit = { spacing: true, headers: true };
+export const TIGHT_FIT: BodyFit = { spacing: false, headers: true };
+export const BARE_FIT: BodyFit = { spacing: false, headers: false };
 
 export type Mode = "select" | "text";
 

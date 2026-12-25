@@ -71,6 +71,7 @@ export interface JobRuntime {
 	pumping: boolean;
 	cleanupBlocked: boolean;
 	current(id: string): JobRecord;
+	amend(job: JobRecord, edit: (draft: JobRecord) => void): JobRecord;
 	commit(job: JobRecord, edit: (draft: JobRecord) => void): JobRecord;
 	terminal(id: string, reason: "canceled" | "deadline", abortNow?: boolean): JobRecord;
 	abortLive(id: string, reason: string, outcome: JobEvidence["outcome"]): void;

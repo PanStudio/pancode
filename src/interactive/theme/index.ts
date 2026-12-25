@@ -19,4 +19,4 @@ export * from "./rules.js";
 export * from "./segments.js";
 export { applySkin } from "./skin.js";
 export * from "./tokens.js";
-export { onRaisedTheme, paintRaisedSurfaceRow } from "./yolo-surface.js";
+export { edgeRoom, edgeRow, onRaisedTheme, paintRaisedSurfaceRow } from "./yolo-surface.js";

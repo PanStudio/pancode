@@ -3,6 +3,7 @@
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { resolvePackageRoot } from "../../../core/package-root.js";
 import { runCommandVector } from "../../../core/safe-exec.js";
 import { pancodeCacheDir, pancodeConfigDir, pancodeDataDir, pancodeStateDir } from "../../../core/xdg.js";
@@ -39,7 +40,8 @@ async function runPackageTests(path: string, files: ReadonlyArray<string>, scrat
 		[
 			"--experimental-strip-types",
 			"--import",
-			join(resolvePackageRoot(), "src/domains/extensions/authoring/test-register.mjs"),
+			// Node reads a Windows path here as a URL of the scheme `c:`.
+			pathToFileURL(join(resolvePackageRoot(), "src/domains/extensions/authoring/test-register.mjs")).href,
 			"--test",
 			...files,
 		],

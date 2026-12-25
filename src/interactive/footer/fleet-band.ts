@@ -14,7 +14,6 @@ import {
 	compareRuns,
 	type RunApprovalFacts,
 	type RunCell,
-	type RunCountBuckets,
 	type RunFacts,
 	type RunOrigin,
 	type RunValidation,
@@ -38,7 +37,6 @@ import {
 	isTerminalStatus,
 	rowOutcomeCode,
 } from "../dispatch-row-model.js";
-import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { HarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import { GLYPH, pancodeTheme } from "../theme/index.js";
@@ -283,18 +281,6 @@ function bandRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
 	return own.filter(
 		(row) =>
 			row.plan !== undefined || row.phase === undefined || row.progress?.awaitingApproval === true || settledFailure(row),
-	);
-}
-
-/**
- * The live runs the band counts, by state: a live plan is its plan row, not its steps. The idle footer reads these, so
- * it never says ready alone beside a band that shows a plan running.
- */
-export function liveRunCounts(rows: ReadonlyArray<DispatchBoardRow>, now: number): RunCountBuckets {
-	return runCountBuckets(
-		bandRuns(rows)
-			.filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status))
-			.map((row) => runFactsOf(row, now)),
 	);
 }
 

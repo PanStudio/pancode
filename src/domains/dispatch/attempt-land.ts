@@ -24,7 +24,7 @@ import { lifecycleMergeRoots } from "./envelope-stage.js";
 import { grade } from "./grading.js";
 import { mergeCardCauseNote } from "./merge-card.js";
 import { landCardClause, partialResultDetail, taskWorktreeCommitMessage } from "./merge-gate.js";
-import { snapshotUnappliedTaskWorktree } from "./run-finish.js";
+import { accountUnappliedTaskWorktree, snapshotUnappliedTaskWorktree } from "./run-finish.js";
 import type { RunResultDraft } from "./types.js";
 
 export async function landAttemptWorktree(
@@ -271,7 +271,7 @@ export async function landAttemptWorktree(
 				// fleet land's checks, so no sandboxed agent ever needs to run it.
 				try {
 					// A live claim reads as a running task to fleet land; the closing settle repeats this harmlessly.
-					await options?.beforeLandSnapshot?.(req.taskWorktree.root).catch(() => undefined);
+					await options?.checkoutSnapshot?.(req.taskWorktree.root).catch(() => undefined);
 					if (activeRunAborted(activeRun.state)) throw new Error("run canceled before landing");
 					moveActiveRun(activeRun, { type: "seal" });
 					settleTaskWorktree(req.taskWorktree, preview);
@@ -312,6 +312,8 @@ export async function landAttemptWorktree(
 				if (discard.outcome === "discarded") {
 					worktreeDiscarded = true;
 					claimReleased = discard.claimReleased;
+					if (discard.folderLeft !== undefined)
+						reportDispatchDiagnostic(`discard task worktree ${req.taskWorktree.runId}`, new Error(discard.folderLeft));
 				} else if (discard.outcome === "changed") {
 					// Nothing was removed, so this settles as a keep that says why.
 					discardChanged = discard.detail;
@@ -371,6 +373,7 @@ export async function landAttemptWorktree(
 	if (landingFailure !== null) attempt.failureMessage = settling.finalDetail ?? attempt.failureMessage;
 	if (req.taskWorktree !== undefined && worktreeReceipt === undefined) {
 		worktreeReceipt = snapshotUnappliedTaskWorktree(req.taskWorktree, req.apply ?? "merge");
+		settling.accounted ??= accountUnappliedTaskWorktree(req.taskWorktree, authoredPaths);
 		// An already failed run whose HEAD also moved says so, so the
 		// operator knows the preserved branch lacks the work (F5).
 		if (worktreeReceipt.detail !== undefined) {

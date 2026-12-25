@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatCount } from "../../core/format-time.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
+import { yieldToInput } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import type { CompiledSessionPrompt } from "../../domains/prompts/compiler.js";
@@ -71,15 +72,7 @@ export async function fitSubmittedTurn(
 	state: Pick<ChatLoopSubmitState, "disposed" | "submitGeneration">,
 	input: SubmitFitInput,
 ): Promise<SubmitFit | null> {
-	const {
-		context,
-		deps,
-		emitAdmissionNotice,
-		emitNotice,
-		moveTurn,
-		prepareCompactionPaint,
-		recordCanceledBeforeAdmission,
-	} = loop;
+	const { context, deps, emitAdmissionNotice, emitNotice, prepareCompactionPaint, recordCanceledBeforeAdmission } = loop;
 	const {
 		options,
 		owner,
@@ -104,10 +97,13 @@ export async function fitSubmittedTurn(
 	}
 	const forceNow = process.env.PANCODE_FORCE_COMPACT === "1";
 	const paintCompaction = prepareCompactionPaint();
+	// Every submit waits here, and an Esc that queued while the turn was prepared is read in this wait: it cancels the
+	// turn, and no compaction that never began is reported.
+	let compacting = false;
 	try {
-		moveTurn("compaction_started");
 		await paintCompaction();
 		if (!admissionCurrent()) return null;
+		compacting = true;
 		await context.runAutoCompact(
 			agentRuntime,
 			forceNow,
@@ -136,7 +132,7 @@ export async function fitSubmittedTurn(
 				`[PanCode] auto-compaction failed: ${compactCommandHint(deps.headless === true, deps.session?.current()?.id)} retries, ${routeCommandHint(deps.headless === true)} picks another route. This turn goes on without it${size && `, ${size}`}. ${compactionFailureReason(err)}.`,
 				"warning",
 			);
-		} else {
+		} else if (compacting) {
 			emitNotice(`[PanCode] auto-compaction cancelled${size && `; ${size}`}`);
 		}
 		if (aborted) {
@@ -148,14 +144,13 @@ export async function fitSubmittedTurn(
 			});
 			return null;
 		}
-	} finally {
-		moveTurn("compaction_ended");
 	}
 
 	if (!admissionCurrent()) return null;
 
 	// 3. Session prompt: recompiled only on an explicit event, otherwise the last compile
 	const compiledPrompt = await context.ensureSessionPrompt(agentRuntime, true, submittedText);
+	await yieldToInput();
 	if (!admissionCurrent()) return null;
 	submittedText = composeSubmittedText();
 
@@ -203,7 +198,6 @@ export async function fitSubmittedTurn(
 		!requestFits(firstInput, fitReserve(firstInput), admission.effectiveWindow)
 	) {
 		const paintOverflow = prepareCompactionPaint();
-		moveTurn("compaction_started");
 		let failure: string | undefined;
 		let canceled = false;
 		await paintOverflow()
@@ -226,8 +220,7 @@ export async function fitSubmittedTurn(
 			.catch((error: unknown) => {
 				canceled = error instanceof Error && error.name === "AbortError";
 				failure = error instanceof Error ? error.message : String(error);
-			})
-			.finally(() => moveTurn("compaction_ended"));
+			});
 		if (generation !== state.submitGeneration || state.disposed) return null;
 		// An operator cancel is not an admission failure: record it like the
 		// pre-admission cancels above and leave no window-exceeded notice.

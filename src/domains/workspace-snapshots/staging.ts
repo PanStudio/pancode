@@ -32,8 +32,6 @@ export interface Repository {
 export interface StagedWorkspace {
 	tree: string;
 	skipped: SnapshotSkip[];
-	/** The untracked paths Git listed, from which `skipped` was chosen. */
-	untracked: ReadonlyArray<string>;
 	/** `performance.now()` before the first file was read. */
 	at: number;
 }
@@ -68,7 +66,8 @@ export async function plumbingConfig(repo: Repository, deadline: number): Promis
 			})
 		).stdout,
 	);
-	const config = ["core.hooksPath=/dev/null", "core.fsmonitor=false"];
+	// A sparse checkout has `git add` refuse a file outside its patterns, and the operator's file there is as much theirs.
+	const config = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "core.sparseCheckout=false"];
 	for (const key of keys) {
 		if (/^filter\..*\.(?:clean|smudge|process|required)$/u.test(key))
 			config.push(`${key}=${key.endsWith(".required") ? "false" : ""}`);
@@ -267,12 +266,26 @@ async function seedFromHead(ctx: StagingContext, repo: Repository, deadline: num
 }
 
 /**
+ * The operator tells Git not to look at some files (`assume-unchanged`, `skip-worktree`), such as a config with local
+ * values. A copied index that kept the mark would hide the agent's change to one from every snapshot. A sparse checkout
+ * marks the files it leaves off the disk the same way, and those stay marked until they are on the disk.
+ */
+async function clearUnwatched(ctx: StagingContext, repo: Repository, deadline: number): Promise<void> {
+	const call = objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile: ctx.indexFile });
+	const marked = splitNul((await runGit(["ls-files", "-s", "-v", "-z"], call)).stdout)
+		.filter((line) => /^[a-zS] /u.test(line) && existsSync(path.join(repo.root, line.slice(line.indexOf("\t") + 1))))
+		.map((line) => `${line.slice(2)}\0`);
+	if (marked.length > 0) await runGit(["update-index", "-z", "--index-info"], { ...call, input: marked.join("") });
+}
+
+/**
  * Copy the operator's index so the first snapshot inherits its stat cache instead of rehashing every file,
  * keeping its racily clean entries racy so a same-size edit in the index's second is still captured.
  */
 async function seedIndex(ctx: StagingContext, repo: Repository, deadline: number): Promise<"copy" | "head" | "empty"> {
 	try {
 		copyGitIndex(repo.realIndex, ctx.indexFile);
+		await clearUnwatched(ctx, repo, deadline);
 		return "copy";
 	} catch {
 		// No index yet (a fresh repository): fall back to HEAD's tree.
@@ -309,6 +322,17 @@ async function listUntracked(repo: Repository, deadline: number): Promise<string
 	const config = await plumbingConfig(repo, deadline);
 	const args = ["ls-files", "-z", "--others", "--exclude-standard"];
 	return splitNul((await runGit(args, { cwd: repo.root, deadline, config })).stdout);
+}
+
+/**
+ * Files the operator's index tracks although `.gitignore` names them, after a `git add -f` or on another branch.
+ * `git add -A` passes over one the private index does not have yet.
+ */
+async function listTrackedIgnored(repo: Repository, deadline: number): Promise<string[]> {
+	const args = ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"];
+	return splitNul((await runGit(args, { cwd: repo.root, deadline })).stdout).filter(
+		(rel) => lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false })?.isDirectory() !== true,
+	);
 }
 
 /** The untracked paths a snapshot leaves out: nested repositories, and files over the limit. */
@@ -356,15 +380,15 @@ export function repositoryStamp({ commonDir, realIndex }: Repository): string {
 export async function stillStaged(
 	ctx: StagingContext,
 	repo: Repository,
-	{ skipped, untracked }: StagedWorkspace,
+	{ skipped }: StagedWorkspace,
 	deadline: number,
 ): Promise<boolean> {
-	const [listed, differences] = await Promise.all([
-		listUntracked(repo, deadline),
+	const [skips, differences] = await Promise.all([
+		// Only what was left out needs a listing: Git names any other file that came, went, changed or grew.
+		skipped.length === 0 ? skipped : listUntracked(repo, deadline).then((listed) => skipsAmong(ctx, repo, listed)),
 		addAll(ctx, repo, skipped, deadline, ["--dry-run"]),
 	]);
-	const now = [listed, skipsAmong(ctx, repo, listed)];
-	return differences.length === 0 && JSON.stringify(now) === JSON.stringify([untracked, skipped]);
+	return differences.length === 0 && JSON.stringify(skips) === JSON.stringify(skipped);
 }
 
 /**
@@ -393,8 +417,13 @@ export async function stageWorkspace(
 	rmSync(`${ctx.indexFile}.lock`, { force: true });
 	const seed = existsSync(ctx.indexFile) ? "existing" : await seedIndex(ctx, repo, deadline);
 	const config = await plumbingConfig(repo, deadline);
+	if (seed === "existing" && existsSync(path.join(path.dirname(repo.realIndex), "info", "sparse-checkout")))
+		await clearUnwatched(ctx, repo, deadline);
 	const at = performance.now();
-	const untracked = await listUntracked(repo, deadline);
+	const [untracked, trackedIgnored] = await Promise.all([
+		listUntracked(repo, deadline),
+		listTrackedIgnored(repo, deadline),
+	]);
 	const skipped = skipsAmong(ctx, repo, untracked);
 	try {
 		await addAll(ctx, repo, skipped, deadline);
@@ -404,6 +433,14 @@ export async function stageWorkspace(
 		if (seed !== "copy") throw error;
 		await seedFromHead(ctx, repo, deadline);
 		await addAll(ctx, repo, skipped, deadline);
+	}
+	if (trackedIgnored.length > 0) {
+		const input = `${trackedIgnored.join("\0")}\0`;
+		const call = { cwd: repo.root, deadline, indexFile: ctx.indexFile, config, input };
+		await runGit(
+			["update-index", "--add", "--remove", "-z", "--stdin"],
+			bytesCall(repo, objectsCall(ctx.privateObjects, repo, call)),
+		);
 	}
 	if (skipped.length > 0) {
 		await runGit(
@@ -433,5 +470,5 @@ export async function stageWorkspace(
 	}
 	if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new SnapshotUnavailableError("git write-tree returned no tree");
 	if (seed !== "existing" || !existsSync(firstIndex(ctx))) nameIndex(ctx.indexFile, firstIndex(ctx));
-	return { tree, skipped, untracked, at };
+	return { tree, skipped, at };
 }

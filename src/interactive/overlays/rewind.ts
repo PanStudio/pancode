@@ -20,16 +20,7 @@ import type {
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import {
-	ISLAND_FRAME,
-	ISLAND_MAX_WIDTH,
-	type IslandRisk,
-	type IslandWindow,
-	islandButtons,
-	islandFace,
-	islandFrame,
-	islandVerdict,
-} from "../decision-island.js";
+import { type IslandRisk, type IslandWindow, islandButtons, islandFace, islandVerdict } from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
 import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
@@ -45,6 +36,7 @@ import {
 	statusChip,
 	titleRow,
 } from "../theme/index.js";
+import { decisionKeys } from "../theme/stone.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
 import { detailWithHead, type ListOverlayItem } from "./list-overlay-model.js";
 
@@ -345,7 +337,7 @@ function buildRewindIslandParts(
 		...(actionable ? [{ label: ["Restore", "Restore"] as const, key: "Enter" }] : []),
 		{ label: ["Back to snapshots", "Back"] as const, key: "Esc" },
 	];
-	const { rows: buttons } = islandButtons(theme, entries, risk, [], inner);
+	const buttons = islandButtons(theme, entries, risk, [], inner);
 	return { verdict, body, buttons };
 }
 
@@ -381,12 +373,7 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 
 	render(width: number): string[] {
 		const theme = pancodeTheme();
-		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const inner = Math.max(8, island - ISLAND_FRAME);
-		const innerBudget = this.rows > 0 ? Math.max(1, this.rows - 2) : 0;
-		const parts = buildRewindIslandParts(this.record, this.plan, inner);
-		const face = islandFace(theme, parts, inner, innerBudget, this.window);
-		return islandFrame(theme, face, island, null);
+		return islandFace(theme, buildRewindIslandParts(this.record, this.plan, width), width, this.rows, this.window);
 	}
 
 	invalidate(): void {}
@@ -428,10 +415,20 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 	});
 	return showPancodeOverlayFrame(tui, focus, {
 		markerId: "rewind-confirm",
-		size: "half",
-		island: true,
+		card: true,
 		title: `Rewind to snapshot #${options.record.n}`,
-		...(actionable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
+		...(actionable
+			? {
+					awaitingInput: true,
+					tone: "decisionCue" as const,
+					asks: () => ({
+						who: `Rewind to snapshot #${options.record.n}`,
+						wants: "",
+						brief: "",
+						keys: decisionKeys(body.buttonsShown() ? "restore" : null, "back"),
+					}),
+				}
+			: {}),
 		footerHint: (innerWidth) => (body.buttonsShown() ? "" : scrolledHint(innerWidth)),
 	});
 }
@@ -447,14 +444,16 @@ export function formatRewindOutcome(outcome: RewindOutcome): {
 			level: "error",
 			text: `/rewind failed: ${outcome.reason}. Snapshot #${outcome.preRewind.n} holds the files from before the rewind.`,
 		};
-	const left = outcome.kept.length + outcome.failed.length;
+	const { kept, failed } = outcome;
+	const named = failed.slice(0, DETAIL_LIST_SHOWN).map((entry) => `${entry.path}: ${entry.why}`);
+	if (failed.length > named.length) named.push(`and ${failed.length - named.length} more`);
 	const recover = outcome.refs.flatMap((ref) => (ref.recover !== null ? [`  ${ref.recover}`] : []));
 	const refs =
 		recover.length > 0
 			? `\nRefs pinned by snapshot #${outcome.n} have moved or are gone. Run these to bring them back:\n${recover.join("\n")}`
 			: "";
 	return {
-		level: outcome.failed.length > 0 || recover.length > 0 ? "warning" : "success",
-		text: `Rewound files to snapshot #${outcome.n}: restored ${outcome.restored.length}, removed ${outcome.removed.length}${left > 0 ? `, left ${left} alone` : ""}${outcome.failed.length > 0 ? ` (${outcome.failed.map((f) => `${f.path}: ${f.why}`).join("; ")})` : ""}. Snapshot #${outcome.preRewind.n} holds the files from before the rewind.${refs}`,
+		level: failed.length > 0 || recover.length > 0 ? "warning" : "success",
+		text: `Rewound ${failed.length > 0 ? "only some " : ""}files to snapshot #${outcome.n}: restored ${outcome.restored.length}, removed ${outcome.removed.length}${kept.length > 0 ? `, left ${kept.length} alone` : ""}${failed.length > 0 ? `, failed on ${failed.length}, which may be cut short or missing now (${named.join("; ")})` : ""}. Snapshot #${outcome.preRewind.n} holds the files from before the rewind.${refs}`,
 	};
 }

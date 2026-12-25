@@ -28,6 +28,7 @@ import {
 } from "../core/session-control-machine.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/telemetry/live-events.js";
+import { WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
 import type { SessionControlView } from "../core/views/session-control.js";
 import { type AttachBriefLastTurn, composeAttachBrief } from "../domains/attach/brief.js";
 import { createCommsManager } from "../domains/attach/comms.js";
@@ -63,6 +64,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
+import { userRowOrigin } from "../domains/session/listing-scan.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import { transcriptBlocks } from "../domains/session/transcript-export.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
@@ -276,16 +278,25 @@ function attachJoinCommand(id: string, role: AttachRole): string {
 
 function readKeyedSessionBlocks(session: AttachControllerDeps["session"], id: string | null): AttachKeyedBlock[] {
 	if (id === null || session === undefined || !session.current()) return [];
+	const entries = session.readEntries();
 	const { blocks, keys } = transcriptBlocks({
 		sessionId: id,
 		exportedAt: "",
-		entries: session.readEntries(),
+		entries,
 		leafTurnId: session.leafId(),
 	});
+	const results = new Set(
+		entries.flatMap((entry) =>
+			entry.kind === "message" && userRowOrigin(entry.payload) === WORKER_RESULT_ORIGIN ? [`${entry.turnId}:request`] : [],
+		),
+	);
 	const kept: AttachKeyedBlock[] = [];
 	for (let i = 0; i < blocks.length; i += 1) {
 		const block = blocks[i] as AttachBlock;
 		if (block.kind === "response" && block.text.trim().length === 0 && !block.reasoning) continue;
+		// The person passed a worker's result on, and the words are the worker's.
+		if (block.kind === "request" && results.has(keys[i] as string))
+			block.heading = "Worker result, shared by the operator";
 		kept.push({ key: keys[i] as string, block });
 	}
 	return kept;
@@ -437,7 +448,7 @@ function createHostControlFacade(input: {
 	readFacts: () => SessionControlRuntimeFacts;
 	getOpenHost: () => AttachHost | null;
 }): AttachControlSurface & {
-	ensure: (explicitSessionId?: string) => SessionControlMachine;
+	ensure: () => SessionControlMachine;
 	closeSession: (reason?: string) => void;
 	notifyChanged: () => void;
 	dispose: () => void;
@@ -480,8 +491,8 @@ function createHostControlFacade(input: {
 		}
 	};
 
-	const ensure = (explicitSessionId?: string): SessionControlMachine => {
-		const id = explicitSessionId ?? input.sessionId() ?? "pending";
+	const ensure = (): SessionControlMachine => {
+		const id = input.sessionId() ?? "pending";
 		if (machine !== null && machine.sessionId === id) return machine;
 		// The first submit of a fresh session captures the pending machine's link and grant before the session exists;
 		// rebuilding here made that grant stale and the first prompt was recorded but never sent.
@@ -1163,7 +1174,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		}
 		const host = createAttachHost({
 			session: port,
-			control: controlFacade.ensure(id),
+			// Never the reserved id: until the session exists the next `ensure` would end that machine under the open host.
+			control: controlFacade.ensure(),
 			onSessionStopped: (reason?: string) => {
 				const stopReason = reason ?? "stopped by attach";
 				if (screen.cancelTurn !== undefined) screen.cancelTurn(stopReason);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, relative, resolve } from "node:path";
 import { scrubbedCommandEnv } from "../core/bash-exec.js";
 import { sha256Hex } from "../core/hash.js";
@@ -34,12 +34,27 @@ export function canonicalJobCwd(cwd: string, requested?: string): string {
 	return root;
 }
 
+/** The hash of each executable a job names, good while the file is the same one: any change moves its ctime. */
+const executableHashes = new Map<string, { readonly stamp: string; readonly sha256: string }>();
+
 function executableHash(file: string): string {
-	const stat = statSync(file);
-	if (!stat.isFile() || stat.size > EXECUTABLE_HASH_LIMIT)
-		throw new Error("Job executable must be a regular file at most 128 MiB so its identity can be pinned.");
-	accessSync(file, constants.X_OK);
-	return sha256Hex(readFileSync(file));
+	// Opening first makes a network file system ask its server, which a bare stat may answer from its cache.
+	const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+	try {
+		const stat = fstatSync(fd, { bigint: true });
+		if (!stat.isFile() || stat.size > EXECUTABLE_HASH_LIMIT)
+			throw new Error("Job executable must be a regular file at most 128 MiB so its identity can be pinned.");
+		accessSync(file, constants.X_OK);
+		const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+		const known = executableHashes.get(file);
+		if (known?.stamp === stamp) return known.sha256;
+		const sha256 = sha256Hex(readFileSync(fd));
+		// A second change within one clock step keeps the ctime, so a file changed just now is read again next time.
+		if (Date.now() - Number(stat.ctimeMs) > 1_000) executableHashes.set(file, { stamp, sha256 });
+		return sha256;
+	} finally {
+		closeSync(fd);
+	}
 }
 
 /** Resolve once for admission; the immutable spec records the executable that runs (#411). */
@@ -257,6 +272,7 @@ async function pollCommand(
 		baseEnv: scrubbedCommandEnv(envPolicy),
 		env: jobCommandEnv(autonomy),
 		maxOutputBytes: JOB_COMMAND_CAPTURE_BYTES,
+		projectCommand: true,
 		signal: context.signal,
 		// Admission ran the command contained when only its sandboxed bash form is admitted (XR-12).
 		...(shellSandbox === undefined ? {} : { shellSandbox }),

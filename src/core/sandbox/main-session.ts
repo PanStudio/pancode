@@ -143,9 +143,9 @@ export function mainShellContained(mode: SandboxMode, availability: SandboxAvail
  * whatever `safety.sandbox` says. Doctor reads this so its row matches what a
  * yolo run records and does (TC-1 Q2).
  */
-export type YoloShellState = "contained-sandbox" | "contained-rails" | "unsandboxed";
+type YoloShellState = "contained-sandbox" | "contained-rails" | "unsandboxed";
 
-export function yoloShellState(
+function yoloShellState(
 	confinement: YoloConfinement,
 	mode: SandboxMode,
 	availability: SandboxAvailability,

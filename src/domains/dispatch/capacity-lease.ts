@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
@@ -354,6 +354,20 @@ export function readCapacityStateRepairUnsafe(nowMs = Date.now()): { state: Capa
 
 export function readCapacityStateUnsafe(): CapacityStateFile {
 	return readCapacityStateRepairUnsafe().state;
+}
+
+let lastUsageRead: { file: string; state: CapacityStateFile } | null = null;
+
+/**
+ * The state for a reader that counts its records and changes none. Every step of a turn counts them, and a write
+ * replaces the file whole, so the same file is not parsed and judged again.
+ */
+function readCapacityUsageUnsafe(): CapacityStateFile {
+	const stat = statSync(capacityStatePath(), { bigint: true, throwIfNoEntry: false });
+	const file = stat && [capacityStatePath(), stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(" ");
+	if (file === undefined) return readCapacityStateUnsafe();
+	if (lastUsageRead?.file !== file) lastUsageRead = { file, state: readCapacityStateUnsafe() };
+	return { ...lastUsageRead.state };
 }
 
 export interface DispatchAdmissionStoreAudit {
@@ -900,7 +914,7 @@ export interface EndpointCapacityHolders {
 /** Who holds slots on one endpoint now, by kind, for a surface explaining a wait. */
 export function endpointCapacityHolders(endpointKey: string): EndpointCapacityHolders {
 	return withStateFileLockSync(capacityStateLockPath(), () => {
-		const file = readCapacityStateUnsafe();
+		const file = readCapacityUsageUnsafe();
 		reclaim(file, Date.now(), defaultProbe);
 		return {
 			leases: file.leases.filter((lease) => leaseOnEndpoint(lease, endpointKey)).length,
@@ -1214,7 +1228,7 @@ export function capacityLeaseUsageUnsafe(options?: {
 	nowMs?: number;
 	probe?: LeaseOwnerProbe;
 }): ReturnType<typeof capacityLeaseUsage> {
-	const file = readCapacityStateUnsafe();
+	const file = readCapacityUsageUnsafe();
 	const before = file.leases.length;
 	reclaim(file, options?.nowMs ?? Date.now(), options?.probe ?? defaultProbe);
 	if (before !== file.leases.length) writeCapacityStateUnsafe(file);
@@ -1289,27 +1303,8 @@ function leaseUsage(leases: ReadonlyArray<CapacityLease>): ReturnType<typeof cap
 /** Coherent current endpoint occupancy, including held reservation waves.
  * The caller still owns admission; process-local streams are not global leases.
  */
-export function endpointCapacityUsage(options?: {
-	nowMs?: number;
-	timeoutMs?: number;
-}): Readonly<Record<string, number>> {
-	const lock = options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {};
-	return withStateFileLockSync(
-		capacityStateLockPath(),
-		() => {
-			const file = readCapacityStateUnsafe();
-			reclaim(file, options?.nowMs ?? Date.now(), defaultProbe);
-			const held = heldReservationUsage(file.reservations);
-			const usage: Record<string, number> = { ...foregroundStreamUsage() };
-			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
-			for (const lease of file.leases) {
-				if (lease.endpointKey !== undefined && leaseOnEndpoint(lease, lease.endpointKey))
-					usage[lease.endpointKey] = (usage[lease.endpointKey] ?? 0) + 1;
-			}
-			return usage;
-		},
-		lock,
-	);
+export function endpointCapacityUsage(options: { nowMs?: number; timeoutMs?: number } = {}) {
+	return readEndpointAdvisoryUsage(options).usage;
 }
 
 /**
@@ -1324,7 +1319,7 @@ export function readEndpointAdvisoryUsage(options: { nowMs?: number; timeoutMs?:
 	return withStateFileLockSync(
 		capacityStateLockPath(),
 		() => {
-			const file = readCapacityStateUnsafe();
+			const file = readCapacityUsageUnsafe();
 			reclaim(file, options.nowMs ?? Date.now(), defaultProbe);
 			const held = heldReservationUsage(file.reservations);
 			const usage: Record<string, number> = { ...foregroundStreamUsage() };

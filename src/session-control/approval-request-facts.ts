@@ -26,7 +26,7 @@ import { asksToLeaveSandbox, sandboxEscapeLongRunningWarning } from "../domains/
 import { unsandboxedReason } from "../domains/safety/unsandboxed-reason.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { SessionEntry } from "../domains/session/entries.js";
-import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "../domains/session/listing-scan.js";
+import { isOperatorTypedUserPayload, operatorTypedText } from "../domains/session/listing-scan.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { describeCallTarget, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
@@ -238,8 +238,8 @@ function approvalTaskFact(
 	}
 	let text: string | null = null;
 	for (const entry of path) {
-		if (entry.kind !== "message" || entry.role !== "user" || !isOperatorTypedUserPayload(entry.payload)) continue;
-		const typed = operatorTextOfUserPayload(entry.payload);
+		if (entry.kind !== "message" || entry.role !== "user") continue;
+		const typed = operatorTypedText(entry.payload);
 		if (typed !== null && typed.trim().length > 0) text = typed;
 	}
 	if (text === null) return undefined;

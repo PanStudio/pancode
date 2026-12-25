@@ -2,6 +2,102 @@
 
 ## Unreleased
 
+## 0.9.16 - 2026-12-25
+
+### What's new
+
+- **A new look in the terminal.** PanCode opens on its name in light, over the folder you are in and the session where you stopped. With your first message it rises into a header that stays: folder and branch on the left, the session's title on the right. The input box is one line between two thin rules and grows with your text. The footer says what runs, who needs you, the model, whether it asks first, and how full the context is.
+- **One key for everything that runs.** `Alt+U` opens the footer. With an empty input box, `Up` and `Down` choose a worker, a command or a loop, `x` stops it, `Enter` opens it and `Esc` closes the footer.
+- **Faster from the first key.** On our Linux test machine a new session is ready in 0.85 s instead of 1.1 s and a resumed one in 1.5 s instead of 2.0 s. The slowest key press while tools run took 138 ms instead of 267. After 300 turns, a message leaves 0.03 s after `Enter` instead of 0.9 s. Workers start in about half the time, and memory in long sessions grows more slowly.
+- **Windows, much closer to Linux.** Coding CLIs, MCP servers and checks that npm installed as `.cmd` start. No stray console windows open. What a command started ends with it, `/rewind` keeps line endings and Git LFS files, and output with umlauts stays readable.
+- **Does this rule help?** `pancode arena "<task>" --without PANCODE.md#tests --gate tests` runs the same coder with and without one section, rule file or skill, for 8 rounds by default, and compares passes, tokens, time and cost. `--pick none` compares models the same way without choosing a winner.
+- **Climbs that learn.** From round 2 on, `pancode climb` tells each coder what earlier rounds tried and gained. `resume --hint` adds your own words, and `--holdout <check>` measures the result once more on a check no coder was told about.
+- **See the prompt before you pay for it.** `pancode run --dry-run` lists every part of the system prompt with its source and estimated tokens. `--show-system-prompt` prints the whole text.
+- **The web app wakes up.** When a worker or a background command ends after its turn, Panos goes on by itself, and the page says that PanCode started the turn.
+- **First prompts from your skills and plugins.** A package can offer up to three starter prompts. They stand on the home screen and on a new task in the web app; choosing one fills the box and sends nothing. The packages in PanHub get theirs in a later release, because 0.9.15 cannot install a package that has them.
+
+**Changed, look here first**
+
+- The terminal's rows changed. The key hints, the tips, the voice row, the row of past decisions and the loop countdown are gone from the footer. `YOLO` always stands in the footer, and the input box no longer changes color with it.
+- The old `Alt+U` drawer and its pages are gone. `/context`, `/decisions` and `/usage` open those pages. `Alt+U` needs a terminal of at least 60 columns and 23 rows.
+- The header, the footer and the input box take no clicks, so a click no longer moves the cursor. In full screen, a right click pastes into the input box. The header's actions for the goal, the folder and the links are one card, `Thread header` in the actions menu.
+- In terminals with 256 or fewer colors, with `NO_COLOR` and with `PANCODE_ASCII`, the welcome and the header are plain lines.
+- The tour no longer opens by itself. The welcome names `/tour`. `PANCODE_NERD_FONT` has no effect any more.
+- On a question card, `+` opens your note. Typing words opens the typed answer.
+- `pancode run` now exits 1 with the cause `no_answer` in every output format when the answer ends on tool calls the model only wrote out as text. The text format used to print a warning and exit 0.
+- `--allow-tools`, `--deny-tools` and `--delegate-tools` refuse a name no tool has, instead of ignoring it.
+- A run has one word for its state everywhere. `pancode fleet list --json` says `stopped` where it said `aborted`, and stopped work reads `canceled`. Scripts that compare these words need the new ones.
+- `pancode doctor --fix` no longer changes an unknown key under `safety`. It names the key and leaves it to you.
+- PanCode saves through a `settings.yaml` that is a link, instead of replacing the link. A link to a file outside your home is refused.
+- After you remove a plugin and install it again, PanCode asks once more before it starts the plugin's MCP server.
+- On Linux, performance baselines are now measured in the sandbox the check runs in. Record yours again: `pancode verifiers baseline <check>`.
+- A package that offers starter prompts does not install on 0.9.15 or older.
+- We did not try this version on a Mac before the release. If something breaks there, `/report` reaches us.
+
+### Terminal
+
+- `/tree` opens on sessions with thousands of messages. It used to crash.
+- One background command can be stopped without ending the session: `x` on its row, or Panos stops it for you.
+- `Esc` stops `/council`, `/oracle` and `/poll`, and stops a turn that is still being prepared.
+- An approval that waits shows over whatever the main turn is doing, and the card says how many more wait.
+- A failed or stopped worker is named in the turn's receipt, and a stopped worker's kept work is named with its folder and the command that shows it.
+- The footer says what the chat route is missing: the address that did not answer, the key that is unset, or the model the server does not list.
+- `/routes` shows a route whose account is out of quota.
+- The keys that change a model's thinking level are drawn with signs every terminal has.
+
+### Command line and headless runs
+
+- A run is told its own limits: time, requests, tool calls and cost. Workers of a run with `--timeout` stop early enough for their reports to be used.
+- `pancode run --agent` says where a worker's change is kept when it is not in your checkout, and how to preview and land it.
+- `pancode run` says when it waits on a provider, names the calls and writes that failed, and no longer claims a change when a check failed.
+- Commands end once their output is written, even when a server they asked never answers.
+- `--output-schema` refuses a schema that is not valid, and checks the answer against the draft the schema names.
+- `config set` and `config unset` can repair the very key that keeps `settings.yaml` from loading. A project file that keeps a session from starting is named with its line and key.
+
+### Workers, fleet and checks
+
+- `pancode fleet land` names the uncommitted and ignored files a kept worktree holds, says as which commit a task already landed, and puts your checkout back when a landing stops halfway. Two landings at once no longer collide.
+- When admission refuses some tasks of a batch, the others run and each refusal is named.
+- A silent network loss reconnects to a remote worker instead of stopping it. A lost read-only run moves to another host.
+- `fleet cancel` stops a whole fleet run, and a stopped worker reads as stopped only once its commands are.
+- A council wider than the worker slots waits instead of being refused.
+- A check that could not run, or that a stop cut short, no longer counts as failed.
+
+### Sessions and `/rewind`
+
+- Sessions start again after a power cut that left an empty or damaged lock or state file (#112).
+- `/rewind` takes back what a worker wrote in the shared folder. It no longer deletes a file it had left out, such as an ignored `.env`, keeps permissions, and names files it could not write.
+- A branch that starts at a tool call takes the call's result along.
+- A compaction summary says who wrote each message.
+
+### Editors (ACP)
+
+- Edits and writes arrive as diffs an editor can draw.
+- A failed turn says why and what to do. A message reaches a prompt that was just accepted, and one that is refused names the session.
+- PanCode passes acpx's `acp-core-v1` suite, 14 of 14 with a mock model behind PanCode (#113).
+
+### Web app
+
+- Several clients agree on who holds a task. A task whose owner has gone can be claimed, and one whose commands still run is not parked.
+- A scheduled loop, mail and other turns PanCode starts are marked as such, also in exports.
+- An interrupt stops a message from the moment it was accepted.
+
+### Models and prompts
+
+- Opus 5.6 and Fable 5.2 get working notes of their own.
+- PanHub validation reports instruction wording that costs tokens on current models.
+
+### Security
+
+- Secrets that a call writes into a file, or that its result repeats, are hidden in diffs, exports, ACP and JSON output. The pieces of a streamed tool call in `run --agent` no longer spell one out.
+- PanCode asks about Git hooks and Git settings that would run a program outside the sandbox, in more places than before, and refuses when it cannot verify them.
+- A plugin's MCP server loses its trust when the plugin is removed.
+- A worker's shared result is never read as your own words.
+
+### Thanks
+
+- @ikourkouta-svg reported the sessions that would not start after a hard reboot (#112).
+
 ## 0.9.15 - 2026-12-23
 
 ### What's new

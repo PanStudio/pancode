@@ -548,6 +548,7 @@ async function runBootFoundation(
 	extensionsBoot.extensionReload.applyBoot();
 	middlewareRegistrar.registerHook(guards.protectedArtifactsGuard);
 	extensionsBoot.extensionsState.bootHookNotices = false;
+	await bootPhaseBoundary?.();
 	// The interactive graph loads while Stage 0 takes keys, before the chat loop starts producers whose notices reach
 	// only the built application, so the import that starts the application finds it loaded. Fleet history loads later.
 	if (lease) await seams.loadInteractiveIndex();
@@ -1084,6 +1085,7 @@ async function runBootRuntime(
 		taskBoard: registry.taskBoard,
 		taskMemoryBank: memory.taskMemoryBank,
 		taskMemoryTier: chatBoot.taskMemoryTier,
+		stopCommands: chatBoot.stopCommands,
 		telemetry,
 		telemetryRunReaders: sessionStart.telemetryRunReaders,
 		terminalHost: tools.terminalHost,

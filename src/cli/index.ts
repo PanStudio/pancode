@@ -51,6 +51,7 @@ function installHumanStdoutHandler(command: string, subArgs: ReadonlyArray<strin
 import { dropInheritedTerminalHandles, markPancodeAgentProcess } from "../core/agent-environment.js";
 import { redirectNestedAgentScratchDirs } from "../core/agent-scratch-dirs.js";
 import { pancodeProcessTitle } from "../core/build-info.js";
+import { folderAsOnDisk } from "../core/path-canonical.js";
 
 // Pi and other agent-aware developer tools use this generic marker to
 // attribute subprocess activity without knowing PanCode-specific variables.
@@ -61,6 +62,7 @@ markPancodeAgentProcess();
 redirectNestedAgentScratchDirs();
 // Before anything spawns: no child may sign a terminal resume record for this tab.
 dropInheritedTerminalHandles();
+if (process.platform === "win32") process.chdir(folderAsOnDisk(process.cwd()));
 
 // Only argument parsing, boot tracing and the compile cache switch load statically. Every subcommand is
 // imported dynamically through the command registry (see `dispatch`), so a bare `pancode`
@@ -74,6 +76,7 @@ import { fileURLToPath } from "node:url";
 import { traceBoot } from "../core/boot-trace.js";
 import { enablePancodeCompileCache } from "../core/compile-cache.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
+import { openStartFilesAhead } from "../core/open-ahead.js";
 import { installProxyFromEnv } from "../core/proxy-env.js";
 import { extractGlobalFlags, parseFlags, printError } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
@@ -454,7 +457,8 @@ function enableCompileCache(command?: string, subArgs: ReadonlyArray<string> = [
 	// `fleet help` and `fleet hosts help` answer help too; for `run` the word is the task.
 	if (command !== "run" && options.includes("help")) return;
 	if (command === "acp" && subArgs.includes("--guardian")) return;
-	enablePancodeCompileCache();
+	const compileCache = enablePancodeCompileCache();
+	if (command === undefined || command === "run" || command === "acp") openStartFilesAhead(compileCache);
 }
 
 /**

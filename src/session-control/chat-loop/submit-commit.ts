@@ -3,6 +3,7 @@
 
 import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
+import { selfSentHeading, WORKER_RESULT_ORIGIN } from "../../core/turn-origin.js";
 import type { CompiledSessionPrompt } from "../../domains/prompts/compiler.js";
 import {
 	modelEndpointKey,
@@ -144,6 +145,7 @@ function appendSubmittedTurn(
 ): { userTurnId: string | null; turnIndex: number } {
 	const { context, deps, emit, middlewareToolChoice, operatorTurnIndex, persistence, queues } = loop;
 	const { options, agentRuntime, interrupted, reservedUserTurnId, operatorText, referencedPaths, submittedText } = input;
+	const origin = options.workerResult === true ? WORKER_RESULT_ORIGIN : options.origin;
 	// 5. Append the user turn, then stamp and persist the snapshot.
 	// PendingSkillRequest is intent only; SkillActivation ledger entries
 	// are recorded on skill-load success.
@@ -155,7 +157,7 @@ function appendSubmittedTurn(
 		operatorText,
 		options.display?.text,
 		reservedUserTurnId,
-		options.origin,
+		origin,
 		options.operatorAuthored === true,
 		options.queuedBatch?.members,
 		input.turnControl?.delivery,
@@ -175,8 +177,10 @@ function appendSubmittedTurn(
 	if (options.requestContinuation !== true) {
 		state.operatorTurnsBefore = turnIndex + 1;
 		try {
-			// A mail turn with nothing to title (a receipt, a host notice) leaves the title and any call in flight alone.
-			if (options.titleText !== "") loop.semanticTitle.onOperatorTurn(options.titleText ?? operatorText);
+			// A person's words or a mail's subject title the session. Any other turn PanCode sent (a loop, a receipt, ended
+			// background work) leaves the title and any call in flight alone.
+			const title = options.titleText ?? (selfSentHeading(options.origin) === undefined ? operatorText : undefined);
+			if (title !== undefined && options.titleText !== "") loop.semanticTitle.onOperatorTurn(title);
 		} catch {
 			// Best-effort semantic titler never costs the submit.
 		}
@@ -211,6 +215,7 @@ function appendSubmittedTurn(
 				text: operatorText,
 				kind: interrupted ? "interrupt" : options.queued.kind,
 				...(display !== undefined ? { display } : {}),
+				...(origin !== undefined ? { origin } : {}),
 				clientOwnedPrompt: false,
 			});
 		} else if (interrupted || (options.steering === "interrupt" && options.continuesMessage !== undefined)) {
@@ -219,7 +224,7 @@ function appendSubmittedTurn(
 				text: operatorText,
 				kind: "interrupt",
 				...(options.display ? { display: options.display } : {}),
-				...(options.origin !== undefined ? { origin: options.origin } : {}),
+				...(origin !== undefined ? { origin } : {}),
 				// A server-assembled replacement (a send-now or a triage interrupt continuing a queued message) is mail the
 				// client never held; only a prompt the client submitted itself is already on its side.
 				clientOwnedPrompt: options.queued === undefined && options.continuesMessage === undefined,

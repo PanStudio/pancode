@@ -3,6 +3,7 @@
 /** The ACP server's turn controls: cancel, steer, queue, and interrupt. */
 
 import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { isRecord } from "../core/type-guards.js";
 import { runsInBackground } from "../core/views/context-work.js";
 import type { SessionLinkSurface, SessionPrincipalKind } from "../core/views/session-control.js";
@@ -12,7 +13,7 @@ import { ACP_QUEUE_EDIT_OPS, ACP_STEERING_MODES } from "./handshake-constants.js
 import type { AcpAttachObserverHandle } from "./server-attach.js";
 import { boundString, requireBoundedClientString } from "./server-bounds.js";
 import { ACP_MAX_DISPATCH_ID_BYTES } from "./server-event-frames.js";
-import { assertParamKeys, extractControlMeta, sessionIdOf } from "./server-guards.js";
+import { assertParamKeys, sessionIdOf } from "./server-guards.js";
 import type { AcpQueuedEntryKind, PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpQueueEditOp, AcpSteeringMode } from "./server-session-input.js";
@@ -73,6 +74,26 @@ function contextCancellationId(params: unknown): string | undefined {
 	return requireBoundedClientString(context.operationId, "operationId", 128);
 }
 
+/** The longest a message waits for its run to start: shorter than the 15 s the desktop app gives a request. */
+const STEER_START_WAIT_MS = 10_000;
+
+/**
+ * A prompt runs for the person who sent it from the moment it was accepted, but the engine takes a message only once
+ * the run streams. A message sent in between waits for that instead of being refused. A command runs no such turn.
+ */
+async function promptStarted(scope: AcpServerScope, active: AcpServerSession["activePrompt"]): Promise<void> {
+	const { chat } = scope.options;
+	if (!active?.acceptsContinuation || active.cancelled || active.sawTurnEnd || active.commandNoticeLines) return;
+	if (chat.isStreaming() || chat.onTurnPhase === undefined) return;
+	const waited = new AbortController();
+	const unsubscribe = chat.onTurnPhase(() => {
+		if (chat.isStreaming()) waited.abort();
+	});
+	await Promise.race([setTimeout(STEER_START_WAIT_MS, undefined, waited).catch(() => {}), scope.promptSettled]);
+	waited.abort();
+	unsubscribe();
+}
+
 /**
  * Windows in which a steer must not be queued, or null when it may be.
  *
@@ -83,15 +104,21 @@ function contextCancellationId(params: unknown): string | undefined {
  * knowable from the session, so the server refuses in them and says why,
  * rather than accepting a steer that would come back as an unrequested turn.
  */
-function steerRefusal(options: PancodeAcpServerOptions, session: AcpServerSession): string | null {
+function steerRefusal(
+	options: PancodeAcpServerOptions,
+	session: AcpServerSession,
+	meant: AcpServerSession["activePrompt"],
+): string | null {
 	if (session.activePrompt === null) {
 		return "no prompt is active on this session; send session/prompt instead of steering";
 	}
+	if (session.activePrompt !== meant)
+		return "the prompt this message was for has ended; send it again to steer this one";
 	if (session.activePrompt.cancelled) {
 		return "this prompt is cancelled and its queues are being cleared; prompt again once it returns";
 	}
 	// A steer the engine never drains is resubmitted as a fresh turn, and a scheduled turn has no request to carry that one home.
-	if (session.activePrompt.scheduled !== undefined) {
+	if (session.activePrompt.scheduled !== undefined && !session.activePrompt.acceptsContinuation) {
 		return "a scheduled job turn is running; cancel it, or prompt once it finishes";
 	}
 	if (!options.chat.isStreaming()) {
@@ -468,19 +495,12 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 			},
 		});
 	};
-	const checkRequestCancelGrant = (params: unknown): { ok: true } | { ok: false; reason: string } => {
-		const attach = options.chat.attach;
-		if (attach === undefined) return { ok: true };
-		const meta = extractControlMeta(params);
-		const check = meta === null ? attach.checkLocalInputGrant() : attach.checkInputGrant(meta.linkId, meta.grantId);
-		return check.ok ? { ok: true } : { ok: false, reason: check.reason };
-	};
 
 	const cancel = (params: unknown): Record<string, unknown> => {
 		scope.guards.requireInitialized();
 		const operationId = contextCancellationId(params);
 		const session = scope.guards.getSession(params);
-		scope.guards.requireInputGrant(params, extractControlMeta(params) !== null ? "interrupt" : "control");
+		scope.guards.requireInputGrant(params, "interrupt");
 		const cancelled = cancelSession(session, "prompt cancelled", operationId);
 		return operationId === undefined ? {} : { _meta: { [ACP_CONTEXT_META_KEY]: { operationId, cancelled } } };
 	};
@@ -493,8 +513,8 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 			if (!scope.handshake.initialized || !isRecord(params) || typeof params.sessionId !== "string") return false;
 			const session = scope.sessions.get(params.sessionId);
 			if (session === undefined || session.activePrompt === null) return false;
-			const grant = checkRequestCancelGrant(params);
-			if (!grant.ok) {
+			const grant = scope.guards.checkInput(params, "control");
+			if (grant?.ok === false) {
 				notifyIgnoredCancel(session.id, grant.reason);
 				return true;
 			}
@@ -507,8 +527,8 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		options.transport.onRequestCancel?.(ACP_SESSION_SHELL_METHOD, (params) => {
 			if (!scope.handshake.initialized || !isRecord(params) || typeof params.sessionId !== "string") return false;
 			if (scope.activeShell === null || scope.activeShell.sessionId !== params.sessionId) return false;
-			const grant = checkRequestCancelGrant(params);
-			if (!grant.ok) {
+			const grant = scope.guards.checkInput(params, "control");
+			if (grant?.ok === false) {
 				notifyIgnoredCancel(params.sessionId, grant.reason);
 				return true;
 			}
@@ -524,17 +544,10 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		if (session) {
 			try {
 				const operationId = contextCancellationId(params);
-				const meta = extractControlMeta(params);
-				const attach = options.chat.attach;
-				if (attach !== undefined) {
-					const check =
-						meta === null
-							? attach.checkLocalInputGrant()
-							: attach.authorizeInput({ linkId: meta.linkId, grantId: meta.grantId, kind: "interrupt" });
-					if (!check.ok) {
-						notifyIgnoredCancel(session.id, check.reason);
-						return;
-					}
+				const check = scope.guards.checkInput(params, "interrupt");
+				if (check?.ok === false) {
+					notifyIgnoredCancel(session.id, check.reason);
+					return;
 				}
 				cancelSession(session, "prompt cancelled", operationId);
 			} catch {
@@ -547,7 +560,6 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "text", "mode"]));
 		const session = scope.guards.getSession(request);
-		const capturedGrant = scope.guards.requireInputGrant(request, "steer");
 		const text = requireSteerText(request.text, "text", ACP_MAX_STEER_TEXT_BYTES);
 		if (
 			request.mode !== undefined &&
@@ -561,7 +573,10 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		if (enqueue === undefined) {
 			return { accepted: false, queue, refusal: "this agent build does not expose the engine steering queues" };
 		}
-		const refusal = steerRefusal(options, session);
+		const meant = session.activePrompt;
+		await promptStarted(scope, meant);
+		const capturedGrant = scope.guards.requireInputGrant(request, "steer");
+		const refusal = steerRefusal(options, session, meant);
 		if (refusal !== null) return { accepted: false, queue, refusal };
 		if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(text)))
 			return { accepted: true, queue };
@@ -725,7 +740,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 			request.reason === undefined
 				? null
 				: requireBoundedClientString(request.reason, "reason", ACP_MAX_INTERRUPT_REASON_BYTES);
-		if (session.activePrompt === null) {
+		if (session.activePrompt === null && scope.activeShell?.sessionId !== session.id) {
 			return { cancelled: false, refusal: "no prompt is active on this session" };
 		}
 		// An attached dispatch or a parked permission ask refuses the interrupt in

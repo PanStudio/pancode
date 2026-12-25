@@ -17,6 +17,7 @@ import { isHarnessExtensionToolName, isMcpToolName, ToolNames } from "../core/to
 import { displayImageMimeType, toolResultImages, toolResultShotPaths } from "../core/tool-result-images.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
+import { selfSentHeading } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { TOOL_TITLE_MAX_BYTES } from "../core/views/tool-words.js";
@@ -38,6 +39,7 @@ import {
 	turnNoAnswerSentence,
 } from "../session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../session-control/compaction-lines.js";
+import { hideEchoedSecrets } from "../tools/diff-engine/keyed-secrets.js";
 import { gatewayChainPlan } from "../tools/gateway-display.js";
 import { builtinToolClass, type ToolClass } from "../tools/presentation.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
@@ -75,6 +77,7 @@ import {
 	ACP_MEMORY_CAPTURE_META_KEY,
 	ACP_MIN_TOOL_PROGRESS_INTERVAL_MS,
 	ACP_NOTICE_META_KEY,
+	ACP_SELF_SENT_META_KEY,
 	ACP_TOOL_TIMING_META_KEY,
 	type AcpAdmissionReason,
 } from "./types.js";
@@ -116,6 +119,8 @@ export interface ActivePrompt {
 	messageAssistantChars: number;
 	/** An assistant message ended after text went out, so the next message's text opens on a blank line (bt-41). */
 	textBreakPending: boolean;
+	/** A reply broke off after text went out and its request goes out again: the next text opens under a line saying so. */
+	replyRestarts: boolean;
 	/**
 	 * Lines a slash command run inside this prompt already sent as reply notices. Its result repeats what its host
 	 * heard, so those lines are not sent a second time (bt-session-res J10). Null outside such a command.
@@ -199,10 +204,10 @@ export interface ActivePrompt {
 	/** Set while the prompt's `@path` attachments expand; session/cancel aborts a slow PDF read through it. */
 	expansionAbort?: AbortController;
 	/**
-	 * Set on a scheduled main turn, which no `session/prompt` brackets. The first frame it sends, or the
-	 * first message it refuses, opens the client's turn through `job.changed`; releasing the lease closes it (#411).
+	 * Set on a turn no `session/prompt` brackets: a scheduled one, or one a person started otherwise. The first frame it
+	 * sends, or the first message it refuses, opens the client's turn; its end closes it (#411).
 	 */
-	scheduled?: { readonly jobId: string; opened: boolean; open(): void };
+	scheduled?: { opened: boolean; open(): void };
 }
 
 /**
@@ -543,6 +548,7 @@ export function createActivePromptState(toolProgress?: { enabled: boolean; now: 
 		sentAssistantChars: 0,
 		messageAssistantChars: 0,
 		textBreakPending: false,
+		replyRestarts: false,
 		sentThinkingChars: 0,
 		textCredentials: new UrlCredentialStreamFilter(),
 		thinkingCredentials: new UrlCredentialStreamFilter(),
@@ -766,8 +772,8 @@ export function outputText(value: unknown): string {
 	if (typeof value === "string") return value;
 	if (!isRecord(value)) return "";
 	const presentationText = toolResultPresentationText(value);
-	if (presentationText !== null) return presentationText;
-	if (Array.isArray(value.content)) return contentText(value.content);
+	if (presentationText !== null) return hideEchoedSecrets(presentationText);
+	if (Array.isArray(value.content)) return hideEchoedSecrets(contentText(value.content));
 	if (typeof value.output === "string") return value.output;
 	if (typeof value.text === "string") return value.text;
 	try {
@@ -961,6 +967,12 @@ export function sendUpdate(
 	transport.notify("session/update", params);
 }
 
+/** Who sent a user message, when that was PanCode itself; the ledger's `origin` decides, never the text. */
+export function selfSentMeta(origin: unknown): Record<string, unknown> {
+	const heading = selfSentHeading(typeof origin === "string" ? origin : undefined);
+	return heading === undefined ? {} : { [ACP_SELF_SENT_META_KEY]: safeStoredString(heading, 256) };
+}
+
 export function sendTextChunks(
 	transport: AcpJsonRpcPeerTransport,
 	sessionId: string,
@@ -980,8 +992,9 @@ function sendSafeChunks(
 	active: ActivePrompt,
 	sessionUpdate: "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk",
 	text: string,
+	meta?: Record<string, unknown>,
 ): void {
-	if (text.length > 0) sendTextChunks(transport, sessionId, active, sessionUpdate, text);
+	if (text.length > 0) sendTextChunks(transport, sessionId, active, sessionUpdate, text, meta);
 }
 
 /** Agent text for the wire only: the separator between two messages never enters the model's history. */
@@ -991,6 +1004,12 @@ function sendAssistantText(
 	active: ActivePrompt,
 	text: string,
 ): void {
+	if (active.replyRestarts) {
+		active.replyRestarts = false;
+		const content = textContent("\n\n[PanCode] The reply above broke off, so it starts again:");
+		const meta = { ...ORCHESTRATOR_UPDATE_META, [ACP_NOTICE_META_KEY]: { level: "info" } };
+		sendUpdate(transport, sessionId, active, { sessionUpdate: "agent_message_chunk", content }, meta);
+	}
 	const lead = active.textBreakPending ? "\n\n" : "";
 	active.textBreakPending = false;
 	sendSafeChunks(transport, sessionId, active, "agent_message_chunk", active.textCredentials.push(lead + text));
@@ -1316,14 +1335,15 @@ export function handleChatEvent(
 		);
 		return;
 	}
-	// Mail PanCode delivered (an in-run injection, or a server-assembled opening prompt) is sent once, live, as replay
-	// sends it: the words a person reads, never the frame or instructions the model got in their place. A prompt the
-	// client submitted itself (clientOwnedPrompt) is already held by the client.
+	// A message PanCode delivered (an in-run injection, a server-assembled opening prompt, or the prompt of a turn it
+	// started) is sent once, live, as replay sends it: the words a person reads, never the frame or instructions the
+	// model got in their place. A prompt the client submitted itself (clientOwnedPrompt) is already held by the client.
 	if (event.type === "queued_user_turn") {
 		if (event.clientOwnedPrompt === false && typeof event.text === "string") {
 			const display = isRecord(event.display) ? event.display.text : undefined;
 			const shown = typeof display === "string" ? display : event.text;
-			sendSafeChunks(transport, sessionId, active, "user_message_chunk", shown);
+			const meta = { ...ORCHESTRATOR_UPDATE_META, ...selfSentMeta(event.origin) };
+			sendSafeChunks(transport, sessionId, active, "user_message_chunk", shown, meta);
 		}
 		return;
 	}
@@ -1378,6 +1398,9 @@ export function handleChatEvent(
 			active,
 			messageStopCompleted((message as { stopReason?: unknown })?.stopReason),
 		);
+		// A recovery answers a new prompt; only the same request sent again writes this reply anew.
+		const again = isRecord(event.retryPending) && event.retryPending.recovery !== true;
+		active.replyRestarts = again && (active.replyRestarts || active.messageAssistantChars + tail.length > 0);
 		if (isRecord(message) && message.role === "assistant") {
 			// A runtime that emits no message_start still opens the next message at offset zero.
 			active.messageAssistantChars = 0;

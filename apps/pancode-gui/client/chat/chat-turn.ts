@@ -55,8 +55,11 @@ export function reasoningPreview(text: string, latest = false): string {
 }
 
 export interface RequestView {
+	/** Who sent it: the person, or PanCode by itself, in the words the engine gave. */
 	readonly heading: string;
 	readonly text: string;
+	/** True when PanCode sent it by itself, so it is nobody's request and its heading is printed. */
+	readonly selfSent: boolean;
 	/** True when the text is a stated absence rather than something the operator typed. */
 	readonly missing: boolean;
 	readonly replay: boolean;
@@ -70,21 +73,22 @@ export interface RequestView {
  */
 export function requestView(turn: ChatTurn, row?: Pick<Turn, "startedAt">): RequestView {
 	const replay = turn.origin === "replay" && !row?.startedAt;
-	const heading = replay ? "Earlier request" : "You";
+	const selfSent = turn.request?.heading !== undefined;
+	const heading = turn.request?.heading ?? (replay ? "Earlier request" : "You");
 	if (turn.request === null) {
 		// A live turn always writes its user item first, so an absent request here is history.
-		return { heading, text: REPLAY_PROMPT_MISSING, missing: true, replay };
+		return { heading, selfSent, text: REPLAY_PROMPT_MISSING, missing: true, replay };
 	}
 	const text = turn.request.text;
-	if (text.trim().length === 0) return { heading, text: EMPTY_PROMPT, missing: true, replay };
-	return { heading, text, missing: false, replay };
+	if (text.trim().length === 0) return { heading, selfSent, text: EMPTY_PROMPT, missing: true, replay };
+	return { heading, selfSent, text, missing: false, replay };
 }
 
 /** The accessible name of the whole turn, so a screen reader can skip between exchanges. */
 export function turnAriaLabel(turn: ChatTurn, row?: Pick<Turn, "startedAt">): string {
 	const request = requestView(turn, row);
 	if (request.missing) return request.replay ? "Earlier turn" : "Turn";
-	return `Request: ${request.text.slice(0, 80)}`;
+	return request.selfSent ? `${request.heading}. ${request.text.slice(0, 80)}` : `Request: ${request.text.slice(0, 80)}`;
 }
 
 export interface ResponseAuthor {

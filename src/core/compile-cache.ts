@@ -9,13 +9,20 @@
  * NODE_COMPILE_CACHE, which the worker entry deletes from its own env so no descendant writes into PanCode's cache.
  */
 
-import { readdirSync } from "node:fs";
+import { readdirSync, rmdirSync, unlinkSync, utimesSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { enableCompileCache, flushCompileCache } from "node:module";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runningBuildId } from "./build-id.js";
 import { resolvePancodeDirs } from "./xdg.js";
 
 /** Its value is the injected directory, which tells PanCode's injection from an operator NODE_COMPILE_CACHE. */
 const INJECTED_COMPILE_CACHE_ENV = "PANCODE_INJECTED_COMPILE_CACHE";
+
+/** The installed version, the one a rollback returns to and the last builds of a checkout, about 10 MB each. */
+const KEPT_BUILDS = 4;
 
 let settled: string | null | undefined;
 
@@ -26,6 +33,9 @@ let settled: string | null | undefined;
  */
 export function enablePancodeCompileCache(): string | null {
 	if (settled !== undefined) return settled;
+	// The installed launcher's young-generation limit has been read by now. Back at its default, the flag no longer
+	// marks the cache as another V8's, so a process started with it and one started without share the same files.
+	setFlagsFromString("--max-semi-space-size=0");
 	const env = process.env;
 	// Settling null also keeps the cache out of dispatched workers, since the spawn path injects only what this returns.
 	if (env.NODE_DISABLE_COMPILE_CACHE !== undefined) {
@@ -45,11 +55,61 @@ export function enablePancodeCompileCache(): string | null {
 			settled = null;
 			return settled;
 		}
-		settled = enableCompileCache(join(root, "v8-compile-cache")).directory ?? null;
+		// Node names an entry after the file's path and never removes one, and every build has new paths. A folder for each
+		// build keeps a start from reading the entries of the others, and lets the ones out of use go.
+		const caches = join(root, "v8-compile-cache");
+		settled = enableCompileCache(join(caches, runningBuildId ?? "source")).directory ?? null;
+		if (settled !== null) {
+			// Using an entry leaves no trace of its own.
+			const now = new Date();
+			utimesSync(settled, now, now);
+			void removeUnusedCaches(caches);
+		}
 	} catch {
-		settled = null;
+		settled ??= null;
 	}
 	return settled;
+}
+
+/**
+ * Remove all but the caches used last. A process that loses its cache compiles again and fails nothing. Neither the
+ * timers nor the removal hold a process that is done: what is left, or held open on Windows, goes at a later start.
+ */
+async function removeUnusedCaches(caches: string): Promise<void> {
+	try {
+		// After the first screen, or while a headless run waits for its model.
+		await pause(5000, undefined, { ref: false });
+		const builds: Array<{ path: string; usedAt: number }> = [];
+		for (const entry of await readdir(caches, { withFileTypes: true })) {
+			const path = join(caches, entry.name);
+			if (entry.isDirectory()) builds.push({ path, usedAt: (await stat(path)).mtimeMs });
+		}
+		const unused = builds.sort((a, b) => b.usedAt - a.usedAt).slice(KEPT_BUILDS);
+		await Promise.allSettled(unused.map(({ path }) => removeInTurns(path)));
+	} catch {
+		// Another PanCode removes the same folders; a later start looks again.
+	}
+}
+
+/** `rm` starts on every file at once, and Node's recursive readdir holds the event loop for half a second at 54,000. */
+async function removeInTurns(folder: string): Promise<void> {
+	const { mtime } = await stat(folder);
+	const entries = await readdir(folder, { withFileTypes: true });
+	while (entries.length > 0) {
+		for (const entry of entries.splice(-16)) {
+			const path = join(folder, entry.name);
+			try {
+				if (entry.isDirectory()) await removeInTurns(path);
+				else unlinkSync(path);
+			} catch {
+				// In use on Windows, or removed by another PanCode.
+			}
+		}
+		// Losing an entry makes a folder look used just now. Set back in the same turn, since the process may end after it.
+		utimesSync(folder, mtime, mtime);
+		await pause(1, undefined, { ref: false });
+	}
+	rmdirSync(folder);
 }
 
 /**

@@ -72,10 +72,10 @@ function useAnchored(id: string | null): boolean {
 }
 const anchorId = (permissionId: string) => `approval-${permissionId}`;
 
-/** Bring the anchored card into view and give it focus, as the strip's Review button does. */
+/** Bring the start of the anchored card into view and give it focus: a card taller than the screen is read from its top. */
 function revealCard(permissionId: string): void {
 	const card = document.getElementById(anchorId(permissionId));
-	card?.scrollIntoView({ block: "center" });
+	card?.scrollIntoView({ block: "start" });
 	card?.focus({ preventScroll: true });
 }
 

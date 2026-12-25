@@ -34,7 +34,7 @@ import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { parseEgressAllowEntry } from "../../core/sandbox/egress/policy.js";
 import { errorText, isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { bundledPluginCatalog, listInstalledPlugins, pluginDataDir } from "../plugins/index.js";
+import { bundledPluginCatalog, listInstalledPlugins, passDerived, pluginDataDir } from "../plugins/index.js";
 import { isLoopbackHost } from "./files.js";
 import { parsePassedVariables } from "./passed-environment.js";
 import { mcpCredentialKeyRefusal, mcpDeclaredHeaderRefusal, mcpRemoteEndpoint, mcpWellKnownIssuer } from "./remote.js";
@@ -492,12 +492,15 @@ function validateId(value: unknown, location: string): string | Error {
 function validateCommand(value: unknown, location: string): string | Error {
 	if (typeof value !== "string" || value.length === 0) return new Error(`${location} must be a non-empty string`);
 	if (value.includes("\0")) return new Error(`${location} must not contain a NUL byte`);
-	if (/\s/u.test(value)) return new Error(`${location} must be one executable token, not a shell command string`);
 	if (utf8Bytes(value) > MCP_CONFIG_CAPS.commandBytes) {
 		return new Error(`${location} exceeds the ${MCP_CONFIG_CAPS.commandBytes}-byte cap`);
 	}
-	const hasSeparator = value.includes("/") || value.includes("\\");
-	if (hasSeparator && !(path.isAbsolute(value) || path.win32.isAbsolute(value))) {
+	const absolute = path.isAbsolute(value) || path.win32.isAbsolute(value);
+	// A path can hold a space, as C:\Program Files\nodejs\npx.cmd does. It is started as one file either way.
+	if (!absolute && /\s/u.test(value)) {
+		return new Error(`${location} must be one executable token, not a shell command string`);
+	}
+	if (!absolute && /[\\/]/u.test(value)) {
 		return new Error(
 			`${location} must be an executable name resolved on PATH or an absolute path; relative path '${value}' is not allowed`,
 		);
@@ -1504,6 +1507,10 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
  * and is left out with a warning.
  */
 export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoadResult {
+	return passDerived(`mcp-servers\0${options.configDir ?? ""}\0${options.cwd}`, () => readMcpServerConfig(options));
+}
+
+function readMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoadResult {
 	const paths = mcpConfigPaths(options);
 	const user = loadFile(paths.user, "user", options.configDir ?? pancodeConfigDir());
 	const project = loadFile(paths.project, "project", mcpProjectRoot(options.cwd));

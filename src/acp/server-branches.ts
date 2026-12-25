@@ -5,6 +5,8 @@
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import { narrowTurnConstraints, snapshotTurnConstraints } from "../core/turn-constraints.js";
 import type { SessionContract, SessionMeta } from "../domains/session/contract.js";
+import type { TreeSnapshot } from "../domains/session/tree/navigator.js";
+import { branchTurnId } from "../domains/session/tree/navigator.js";
 import { replayCurrentSession } from "../session-control/index.js";
 import type { McpClientServerSpec } from "../tools/gateway/mcp-capability-types.js";
 import { assertNoAdditionalDirectories, parseClientMcpServers } from "./client-mcp-servers.js";
@@ -82,16 +84,17 @@ export function requireBranches(options: PancodeAcpServerOptions) {
 
 function selectableTurn(contract: SessionContract, sessionId: string, value: unknown): string {
 	const turnId = requireBoundedClientString(value, "turnId", ACP_MAX_SESSION_ID_BYTES);
-	let kind: string | undefined;
+	let nodesById: TreeSnapshot["nodesById"];
 	try {
-		kind = contract.tree(sessionId).nodesById[turnId]?.kind;
+		nodesById = contract.tree(sessionId).nodesById;
 	} catch {
 		throw new AcpRequestError(-32603, "session tree could not be read", { code: "internal_error" });
 	}
+	const kind = nodesById[turnId]?.kind;
 	if (kind === undefined || !isSelectableTreeNode(kind)) {
 		throw new AcpRequestError(-32602, "turn is not in this session", { code: "turn_unknown" });
 	}
-	return turnId;
+	return branchTurnId(Object.values(nodesById), turnId);
 }
 
 export function registerAcpServerBranches(scope: AcpServerScope): void {

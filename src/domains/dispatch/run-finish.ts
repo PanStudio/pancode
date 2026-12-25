@@ -9,8 +9,16 @@ import type { DomainContext } from "../../core/domain-loader.js";
 import type { DispatchCompletedPayload } from "../../core/telemetry/live-events.js";
 import { rawDurationMs } from "../../core/timers.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { cleanupAccountedTaskWorktree, snapshotTaskWorktree } from "../../tools/task-worktree.js";
+import {
+	cleanupAccountedTaskWorktree,
+	discardIdleTaskWorktree,
+	settleTaskWorktree,
+	snapshotTaskWorktree,
+} from "../../tools/task-worktree.js";
+import { inspectCommand } from "../../tools/task-worktree-claims.js";
+import { checkTaskWorktreeHead } from "../../tools/task-worktree-ownership.js";
 import { receiptWithDrift, type TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
+import { ignoredAuthoredPaths } from "../../tools/worktree-commit.js";
 import type { AgentAudience } from "../agents/spec.js";
 import type { SafetyContract } from "../safety/contract.js";
 import type { FinishContractAssessment } from "../safety/finish-contract.js";
@@ -288,6 +296,28 @@ export function snapshotUnappliedTaskWorktree(
 }
 
 /**
+ * What a run that never reached its commit records on its claim: the files it wrote that git does not list, which a
+ * later landing must not delete with the worktree. Every untracked file git does list still lands.
+ */
+export function accountUnappliedTaskWorktree(
+	worktree: NonNullable<DispatchRequest["taskWorktree"]>,
+	authoredPaths: Iterable<string> | null,
+): TaskWorktreePreview | undefined {
+	try {
+		const head = checkTaskWorktreeHead(worktree);
+		if (!head.ok) return undefined;
+		return {
+			commit: head.commit,
+			untracked: new Map(),
+			ignored: ignoredAuthoredPaths(worktree.path, authoredPaths),
+		};
+	} catch (error) {
+		reportDispatchDiagnostic(`list what task worktree ${worktree.runId} holds`, error);
+		return undefined;
+	}
+}
+
+/**
  * Finishes an applied worktree's cleanup before its preservation paths are sealed, puts the worktree on the
  * receipt draft, and tells the operator's transcript that a merge landed. Returns the worktree as sealed.
  */
@@ -317,4 +347,36 @@ export function sealTaskWorktreeReceipt(
 	const mergedNotice = workerMergedNotice(req.agentId, req.taskWorktree?.runId ?? runId, sealed);
 	if (mergedNotice !== null) context.bus.emit("run.scope_notice_raised", mergedNotice);
 	return sealed;
+}
+
+/**
+ * Settles the claim of a task worktree that did not land, so restart recovery does not read it as a crash. A canceled
+ * run's tree without work goes at once, and so does an `idleBuilder`'s; a canceled run's work is named to the operator.
+ */
+export function settleUnappliedTaskWorktree(
+	{ context }: Pick<RunFinishScope, "context">,
+	{ agentId, taskWorktree }: DispatchRequest,
+	outcome: RunOutcome,
+	accounted: TaskWorktreePreview | undefined,
+	idleBuilder = false,
+): void {
+	if (taskWorktree === undefined) return;
+	const { runId } = taskWorktree;
+	const canceled = outcome === "canceled";
+	try {
+		const holdsUnlisted = (accounted?.ignored?.length ?? 0) > 0;
+		if ((canceled || idleBuilder) && !holdsUnlisted && discardIdleTaskWorktree(taskWorktree)) return;
+		settleTaskWorktree(taskWorktree, accounted);
+	} catch (settleError) {
+		reportDispatchDiagnostic(`settle task worktree ${runId}`, settleError);
+		return;
+	}
+	if (!canceled) return;
+	context.bus.emit("run.scope_notice_raised", {
+		code: "worker_kept",
+		level: "warning",
+		agentId,
+		runId,
+		message: `${agentId} ${runId} was stopped and its work is kept: inspect with ${inspectCommand(taskWorktree)}, land or drop it with pancode fleet land ${runId}`,
+	});
 }

@@ -228,7 +228,9 @@ export async function submitFromSeat(
 	const runId = seat.run ?? seat.attempt;
 	// Capture exposure cursor before snapshotting/measuring so entries posted during measurement cannot count as exposed.
 	const seen = seat.confirmedCursor?.();
-	const snapshot = await captureCommitSnapshot(worktree.path, `pancode mid-run submission ${runId}`);
+	const snapshot = await captureCommitSnapshot(worktree.path, `pancode mid-run submission ${runId}`, {
+		ownWorktree: true,
+	});
 	const facts = await submissionGitFacts(worktree.path, worktree.base, snapshot.commit);
 	if (facts === null) {
 		return { refusal: "invalid", reason: "worktree has no changes relative to base; edit files before submitting" };

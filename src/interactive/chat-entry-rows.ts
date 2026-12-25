@@ -8,6 +8,7 @@ import { AssistantProseProjection } from "../core/assistant-prose.js";
  * and receipt blocks under the prose gutter.
  */
 import { UNICODE_GLYPH } from "../core/glyphs.js";
+import { selfSentHeading, WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
 import {
 	COPY_TIGHT_MARK,
 	copyMark,
@@ -19,7 +20,6 @@ import {
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
-import { isWorkerShareNote } from "../session-control/worker-share.js";
 import {
 	dimLine,
 	dimText,
@@ -31,6 +31,7 @@ import {
 	PROSE_GUTTER_WIDTH,
 	RED_CRIT,
 	RESET,
+	readingWidth,
 	SECONDARY,
 	USER_BAR,
 } from "./chat-ink.js";
@@ -454,9 +455,9 @@ export interface QueuedUserRenderOptions {
  * fullscreen copy marks so body selection copies the typed words without chrome (#453).
  */
 export function renderQueuedUserLines(options: QueuedUserRenderOptions): string[] {
-	const width = Math.floor(options.width);
-	if (width <= 0) return [];
+	if (Math.floor(options.width) <= 0) return [];
 	const marks = options.marks === true;
+	const width = readingWidth(Math.floor(options.width), marks);
 	const kind = options.kind ?? "steer";
 	const held = options.held === true;
 	const { gutterWidth, contentWidth, prefix } = pendingGutter(width);
@@ -515,29 +516,24 @@ export function renderQueuedUserCompactRow(options: QueuedUserRenderOptions): st
 	return marks && gutterWidth > 0 ? `${copyMark("row", gutterWidth)}${line}` : line;
 }
 
-/**
- * Whose words a user-role row carries. An origin names a turn PanCode started (a settled background job, agent mail),
- * except where a person sent it from another terminal: attached there, or handing over an operator task. A shared
- * worker result records no origin, so its header tells it from typed text.
- */
-export function userRowSpeaker(text: string, origin: string | undefined): "You" | "PanCode" {
-	const typed = origin === undefined ? !isWorkerShareNote(text) : /^(?:attach|operator task) /u.test(origin);
-	return typed ? "You" : "PanCode";
+/** Whose words a user-role row carries: a worker's result is not the person's, though they sent it. */
+export function userRowSpeaker(origin: string | undefined): "You" | "PanCode" {
+	return origin === WORKER_RESULT_ORIGIN || selfSentHeading(origin) !== undefined ? "PanCode" : "You";
 }
 
 export function renderUserLines(
 	text: string,
-	width: number,
+	chatWidth: number,
 	status: UserTurnStatus,
 	origin?: string,
 	marks = false,
 ): string[] {
+	const width = readingWidth(chatWidth, marks);
 	// A pending row whose submit joined the active run's queue hides here:
 	// the live queue preview tail shows it until delivery commits the turn.
 	if (status === "queued") return [];
 	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
-	const scheduled = /^job (\S+) (\S+)$/u.exec(origin ?? "");
-	if (scheduled !== null) {
+	if (origin?.startsWith("job ")) {
 		const task = sanitizeMultilineDisplayText(text).text;
 		const flat = task.replace(/\s+/gu, " ").trim();
 		const label =
@@ -556,7 +552,7 @@ export function renderUserLines(
 			...(label === flat ? [] : hangProseLines(wrapTextWithAnsi(ink(task), contentWidth))),
 		];
 	}
-	const speaker = userRowSpeaker(text, origin);
+	const speaker = userRowSpeaker(origin);
 	const committed = status === "committed";
 	const typed = committed && speaker === "You";
 	const prefix = typed ? USER_PREFIX() : USER_PREFIX_PENDING();
@@ -580,7 +576,8 @@ export function renderUserLines(
 					: USER_REFUSED_TAIL;
 		appendUserRowTail(rendered, tail, width, marks);
 	}
-	if (origin)
+	// A worker's result names itself in its first line.
+	if (origin && origin !== WORKER_RESULT_ORIGIN)
 		rendered.push(...wrapTextWithAnsi(`  ${pancodeTheme().fg("annotation", sanitizeCallTargetText(origin))}`, width));
 	return rendered;
 }
@@ -861,7 +858,7 @@ export function renderEntryLines(
 		return renderUserLines(entry.text, width, entry.status?.() ?? "committed", entry.origin, copyMarks);
 	}
 	if (entry.role === "retryStatus") {
-		return renderRetryStatus(entry.status, width, detail, unboundedToolBodies, terminalRows);
+		return renderRetryStatus(entry.status, readingWidth(width, copyMarks), detail, unboundedToolBodies, terminalRows);
 	}
 	if (entry.role === "worker") {
 		const rows = renderWorkerEntryLines(entry.state, width, {
@@ -896,7 +893,8 @@ export function renderEntryLines(
 				width,
 			),
 		});
-	const proseWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
+	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
+	const wordsWidth = readingWidth(width, copyMarks);
 	// One model answered the whole turn, so its shell rows need not each name it;
 	// after a failover the row says which of the turn's models asked for it.
 	const nameRequester = (entry.models?.length ?? 0) > 1;
@@ -962,8 +960,8 @@ export function renderEntryLines(
 						headTail: [],
 						retryAt: 0,
 					};
-					lines = streamThinkingRail(cached.stream, text, width, limit);
-				} else lines = renderThinkingRail(text, width, limit, unboundedToolBodies, reasoningOpen);
+					lines = streamThinkingRail(cached.stream, text, wordsWidth, limit);
+				} else lines = renderThinkingRail(text, wordsWidth, limit, unboundedToolBodies, reasoningOpen);
 				cached.layouts.set(key, lines);
 				if (cached.layouts.size > 3) {
 					const oldest = cached.layouts.keys().next().value;
@@ -978,7 +976,7 @@ export function renderEntryLines(
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
 		if (split !== undefined && entry.pending && !target.finalized) {
-			const parts = renderTextSegmentParts(target, proseWidth, bareFences, copyMarks);
+			const parts = renderTextSegmentParts(target, contentWidth, bareFences, copyMarks);
 			if (parts.chunks.length === 0 && (parts.tail.length === 0 || parts.tail.every(isBlankRow))) return null;
 			const firstProse = !panosHeaderEmitted;
 			panosHeaderEmitted = true;
@@ -997,7 +995,7 @@ export function renderEntryLines(
 				lines: hung.tail,
 			};
 		}
-		const rendered = renderTextSegmentLines(target, proseWidth, bareFences, copyMarks);
+		const rendered = renderTextSegmentLines(target, contentWidth, bareFences, copyMarks);
 		if (rendered.length === 0 || rendered.every(isBlankRow)) return null;
 		const firstProse = !panosHeaderEmitted;
 		panosHeaderEmitted = true;
@@ -1109,9 +1107,10 @@ export function renderEntryLines(
 			flushReasoning("words");
 			blocks.push(block);
 		} else {
-			let rendered = renderErrorSegmentLines(seg, proseWidth, unboundedToolBodies);
+			const errorWidth = Math.max(1, wordsWidth - PROSE_GUTTER_WIDTH);
+			let rendered = renderErrorSegmentLines(seg, errorWidth, unboundedToolBodies);
 			if (!unboundedToolBodies) {
-				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), proseWidth);
+				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), errorWidth);
 			}
 			if (rendered.length === 0) continue;
 			flushReasoning("words");

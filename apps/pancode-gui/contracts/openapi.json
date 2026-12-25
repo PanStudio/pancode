@@ -1529,6 +1529,10 @@
 										"message": {
 											"type": "string",
 											"maxLength": 4096
+										},
+										"untested": {
+											"type": "boolean",
+											"const": true
 										}
 									},
 									"additionalProperties": false
@@ -8532,7 +8536,13 @@
 														"type": "string"
 													},
 													"pick": {
-														"enum": ["vote", "judge", "score"]
+														"enum": ["vote", "judge", "score", "none"]
+													},
+													"without": {
+														"type": "string"
+													},
+													"answer": {
+														"$ref": "#/components/schemas/Object_table_verdict_dcb5d9c2"
 													},
 													"score": {
 														"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
@@ -8899,7 +8909,13 @@
 											"type": "string"
 										},
 										"pick": {
-											"enum": ["vote", "judge", "score"]
+											"enum": ["vote", "judge", "score", "none"]
+										},
+										"without": {
+											"type": "string"
+										},
+										"answer": {
+											"$ref": "#/components/schemas/Object_table_verdict_dcb5d9c2"
 										},
 										"score": {
 											"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
@@ -8932,7 +8948,7 @@
 														"maximum": 100
 													},
 													"state": {
-														"enum": ["vote", "kept", "tie", "none", "running"]
+														"enum": ["vote", "kept", "tie", "none", "compared", "running"]
 													},
 													"coders": {
 														"type": "array",
@@ -8941,7 +8957,7 @@
 															"required": ["name", "state"],
 															"properties": {
 																"name": {
-																	"enum": ["A", "B", "C", "D"]
+																	"enum": ["A", "B", "C", "D", "with", "without"]
 																},
 																"route": {
 																	"type": "string"
@@ -8986,7 +9002,7 @@
 														"maxItems": 4
 													},
 													"winner": {
-														"enum": ["A", "B", "C", "D"]
+														"enum": ["A", "B", "C", "D", "with", "without"]
 													},
 													"branch": {
 														"type": "string"
@@ -9089,7 +9105,7 @@
 						"in": "path",
 						"required": true,
 						"schema": {
-							"enum": ["A", "B", "C", "D"]
+							"enum": ["A", "B", "C", "D", "with", "without"]
 						}
 					}
 				],
@@ -9363,7 +9379,13 @@
 											"type": "string"
 										},
 										"pick": {
-											"enum": ["vote", "judge", "score"]
+											"enum": ["vote", "judge", "score", "none"]
+										},
+										"without": {
+											"type": "string"
+										},
+										"answer": {
+											"$ref": "#/components/schemas/Object_table_verdict_dcb5d9c2"
 										},
 										"score": {
 											"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
@@ -9396,7 +9418,7 @@
 														"maximum": 100
 													},
 													"state": {
-														"enum": ["vote", "kept", "tie", "none", "running"]
+														"enum": ["vote", "kept", "tie", "none", "compared", "running"]
 													},
 													"coders": {
 														"type": "array",
@@ -9405,7 +9427,7 @@
 															"required": ["name", "state"],
 															"properties": {
 																"name": {
-																	"enum": ["A", "B", "C", "D"]
+																	"enum": ["A", "B", "C", "D", "with", "without"]
 																},
 																"route": {
 																	"type": "string"
@@ -9450,7 +9472,7 @@
 														"maxItems": 4
 													},
 													"winner": {
-														"enum": ["A", "B", "C", "D"]
+														"enum": ["A", "B", "C", "D", "with", "without"]
 													},
 													"branch": {
 														"type": "string"
@@ -25034,7 +25056,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
 								}
 							}
 						},
@@ -26130,7 +26152,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
 								}
 							}
 						},
@@ -26399,7 +26421,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
 								}
 							}
 						},
@@ -27167,7 +27189,7 @@
 								"schema": {
 									"type": "array",
 									"items": {
-										"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
+										"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
 									}
 								}
 							}
@@ -27743,7 +27765,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_696a1c70"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_785462d9"
 								}
 							}
 						},
@@ -32579,6 +32601,12 @@
 					"$ref": "#/components/schemas/Object_cacheShare_calls_compactions_9c3dc61b"
 				}
 			},
+			"Array_1f8b282d": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_admission_durationMs_heading_6dd452a0"
+				}
+			},
 			"Array_271ea871": {
 				"type": "array",
 				"items": {
@@ -32647,12 +32675,6 @@
 					"$ref": "#/components/schemas/Object_agent_apply_connection_12c2200e"
 				},
 				"maxItems": 32
-			},
-			"Array_3884a116": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_admission_durationMs_id_a51cba0f"
-				}
 			},
 			"Array_38ab0338": {
 				"type": "array",
@@ -33265,6 +33287,15 @@
 					"maxLength": 4096
 				},
 				"maxItems": 16
+			},
+			"Array_ecd86b2c": {
+				"type": "array",
+				"items": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
 			},
 			"Array_ed09336c": {
 				"type": "array",
@@ -34289,7 +34320,7 @@
 										"minimum": 1
 									},
 									"telemetry": {
-										"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
+										"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_af403351"
 									}
 								},
 								"additionalProperties": false
@@ -34928,7 +34959,7 @@
 								"const": "turn.text"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_origin_provenance_resource_2fe44bdf"
+								"$ref": "#/components/schemas/Object_heading_origin_provenance_cfe41a6a"
 							}
 						}
 					},
@@ -34956,7 +34987,7 @@
 								"const": "turn.thought"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_origin_provenance_resource_2fe44bdf"
+								"$ref": "#/components/schemas/Object_heading_origin_provenance_cfe41a6a"
 							}
 						}
 					},
@@ -34984,7 +35015,7 @@
 								"const": "turn.user"
 							},
 							"payload": {
-								"$ref": "#/components/schemas/Object_origin_provenance_resource_2fe44bdf"
+								"$ref": "#/components/schemas/Object_heading_origin_provenance_cfe41a6a"
 							}
 						}
 					},
@@ -35024,7 +35055,7 @@
 										"minimum": 1
 									},
 									"item": {
-										"$ref": "#/components/schemas/Object_admission_durationMs_id_a51cba0f"
+										"$ref": "#/components/schemas/Object_admission_durationMs_heading_6dd452a0"
 									}
 								},
 								"additionalProperties": false
@@ -36888,7 +36919,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_admission_durationMs_id_a51cba0f": {
+			"Object_admission_durationMs_heading_6dd452a0": {
 				"type": "object",
 				"required": ["id", "turnId", "sequence", "kind", "text", "status", "origin"],
 				"properties": {
@@ -36915,6 +36946,9 @@
 						"$ref": "#/components/schemas/Union_e60bfcab"
 					},
 					"title": {
+						"type": "string"
+					},
+					"heading": {
 						"type": "string"
 					},
 					"toolName": {
@@ -39460,7 +39494,30 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_autonomy_budget_commandsRevision_892a19a9": {
+			"Object_autonomy_backgroundWork_retry_9b4f6675": {
+				"type": "object",
+				"required": ["autonomy", "throughput", "skills", "retry"],
+				"properties": {
+					"autonomy": {
+						"$ref": "#/components/schemas/Union_19fa529e"
+					},
+					"throughput": {
+						"$ref": "#/components/schemas/Union_47a6c9b5"
+					},
+					"skills": {
+						"$ref": "#/components/schemas/Union_7b11f398"
+					},
+					"retry": {
+						"$ref": "#/components/schemas/Union_4bf0a9b3"
+					},
+					"backgroundWork": {
+						"type": "boolean",
+						"const": true
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_autonomy_budget_commandsRevision_af403351": {
 				"type": "object",
 				"properties": {
 					"autonomy": {
@@ -39498,26 +39555,7 @@
 						"minimum": 0
 					},
 					"readouts": {
-						"$ref": "#/components/schemas/Object_autonomy_retry_skills_c940d2cd"
-					}
-				},
-				"additionalProperties": false
-			},
-			"Object_autonomy_retry_skills_c940d2cd": {
-				"type": "object",
-				"required": ["autonomy", "throughput", "skills", "retry"],
-				"properties": {
-					"autonomy": {
-						"$ref": "#/components/schemas/Union_19fa529e"
-					},
-					"throughput": {
-						"$ref": "#/components/schemas/Union_47a6c9b5"
-					},
-					"skills": {
-						"$ref": "#/components/schemas/Union_7b11f398"
-					},
-					"retry": {
-						"$ref": "#/components/schemas/Union_4bf0a9b3"
+						"$ref": "#/components/schemas/Object_autonomy_backgroundWork_retry_9b4f6675"
 					}
 				},
 				"additionalProperties": false
@@ -42307,7 +42345,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_config_contextWork_fleet_696a1c70": {
+			"Object_config_contextWork_fleet_785462d9": {
 				"type": "object",
 				"required": [
 					"id",
@@ -42340,7 +42378,7 @@
 						"minimum": 0
 					},
 					"timeline": {
-						"$ref": "#/components/schemas/Array_3884a116"
+						"$ref": "#/components/schemas/Array_1f8b282d"
 					},
 					"timelineTruncated": {
 						"type": "boolean"
@@ -42365,7 +42403,7 @@
 						"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
 					},
 					"telemetry": {
-						"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
+						"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_af403351"
 					},
 					"contextWork": {
 						"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
@@ -44581,6 +44619,37 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_heading_origin_provenance_cfe41a6a": {
+				"type": "object",
+				"required": ["resource", "revision", "turnId", "text", "origin"],
+				"properties": {
+					"resource": {
+						"type": "string",
+						"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+					},
+					"revision": {
+						"type": "integer",
+						"minimum": 1
+					},
+					"turnId": {
+						"type": "string",
+						"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+					},
+					"text": {
+						"type": "string"
+					},
+					"origin": {
+						"$ref": "#/components/schemas/Union_e60bfcab"
+					},
+					"provenance": {
+						"$ref": "#/components/schemas/Array_bcad48bc"
+					},
+					"heading": {
+						"type": "string"
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_high_low_median_46b57504": {
 				"type": "object",
 				"required": ["median", "low", "high"],
@@ -45900,34 +45969,6 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_origin_provenance_resource_2fe44bdf": {
-				"type": "object",
-				"required": ["resource", "revision", "turnId", "text", "origin"],
-				"properties": {
-					"resource": {
-						"type": "string",
-						"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-					},
-					"revision": {
-						"type": "integer",
-						"minimum": 1
-					},
-					"turnId": {
-						"type": "string",
-						"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-					},
-					"text": {
-						"type": "string"
-					},
-					"origin": {
-						"$ref": "#/components/schemas/Union_e60bfcab"
-					},
-					"provenance": {
-						"$ref": "#/components/schemas/Array_bcad48bc"
-					}
-				},
-				"additionalProperties": false
-			},
 			"Object_outcome_summary_truncated_392c6a41": {
 				"type": "object",
 				"required": ["outcome", "summary", "truncated"],
@@ -46692,6 +46733,19 @@
 					},
 					"sum": {
 						"$ref": "#/components/schemas/Object_absentCount_coverage_estimated_ae225c75"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_table_verdict_dcb5d9c2": {
+				"type": "object",
+				"required": ["table"],
+				"properties": {
+					"verdict": {
+						"type": "string"
+					},
+					"table": {
+						"$ref": "#/components/schemas/Array_ecd86b2c"
 					}
 				},
 				"additionalProperties": false

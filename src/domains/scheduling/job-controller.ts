@@ -72,6 +72,13 @@ export function createJobController(options: JobControllerOptions): JobControlle
 	function isCommandCleanupBlocked(): boolean {
 		return cleanupBlocked || [...records.values()].some((row) => owned(row) && jobHasUnresolvedCleanup(row));
 	}
+	/** An edit that waits for the next commit to reach the store and the observers. */
+	function amend(job: JobRecord, edit: (draft: JobRecord) => void): JobRecord {
+		const draft = copy(job);
+		edit(draft);
+		records.set(job.id, draft);
+		return draft;
+	}
 	function commit(job: JobRecord, edit: (draft: JobRecord) => void): JobRecord {
 		const draft = copy(job);
 		edit(draft);
@@ -287,6 +294,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 		terminal,
 		spanNow,
 		abortLive,
+		amend,
 		commit,
 		dropDelivery,
 		failAdmission,

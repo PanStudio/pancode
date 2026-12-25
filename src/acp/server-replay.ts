@@ -14,6 +14,7 @@ import type { BashExecutionEntry, MessageEntry, SessionEntry } from "../domains/
 import { IN_RUN_CONTINUATION_ENTRY } from "../domains/session/entries.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
+import { UNRECORDED_TOOL_RESULT } from "../engine/unrecorded-tool-call.js";
 import { type AutonomyLevel, mapAutonomy } from "../lib/autonomy/autonomy.js";
 import { messageStopCompleted, redactFinalUrlCredentials, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { COMPACTION_LINE_LEAD } from "../session-control/compaction-lines.js";
@@ -37,6 +38,7 @@ import {
 	endToolCallId,
 	mapAcpStopReason,
 	outputText,
+	selfSentMeta,
 	separatedTextBlocks,
 	startToolCallId,
 	textContent,
@@ -135,12 +137,13 @@ function replayMessageChunks(
 	sessionUpdate: "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk",
 	texts: ReadonlyArray<string>,
 	completed = true,
+	meta?: Record<string, unknown>,
 ): void {
 	for (const text of texts) {
 		const shown = sessionUpdate === "user_message_chunk" ? text : redactFinalUrlCredentials(text, completed);
 		for (const chunk of chunkText(shown, ACP_MAX_CHUNK_BYTES)) {
 			if (chunk.length === 0) continue;
-			frames.push({ update: { sessionUpdate, content: textContent(chunk) } });
+			frames.push({ update: { sessionUpdate, content: textContent(chunk) }, ...(meta === undefined ? {} : { meta }) });
 		}
 	}
 }
@@ -164,7 +167,7 @@ function closeUnrecordedReplayCalls(active: ActivePrompt, frames: AcpReplayFrame
 				sessionUpdate: "tool_call_update",
 				toolCallId,
 				status: "failed" satisfies AcpToolCallStatus,
-				content: toolCallContent("unrecorded"),
+				content: toolCallContent(UNRECORDED_TOOL_RESULT),
 			},
 		});
 		active.terminalToolCalls.add(toolCallId);
@@ -338,7 +341,13 @@ export function prepareAcpReplay(
 				current.stopReason = "error";
 				delete current.noAnswer;
 				if (stamp !== undefined) current.finishedAt = stamp;
-				replayMessageChunks(current.frames, "user_message_chunk", shownUserText(entry));
+				replayMessageChunks(
+					current.frames,
+					"user_message_chunk",
+					shownUserText(entry),
+					true,
+					selfSentMeta(payload?.origin),
+				);
 				continue;
 			}
 			if (current !== null) closeUnrecordedReplayCalls(ids, current.frames);
@@ -351,7 +360,7 @@ export function prepareAcpReplay(
 				...(stamp !== undefined ? { startedAt: stamp, finishedAt: stamp } : {}),
 			};
 			turns.push(current);
-			replayMessageChunks(current.frames, "user_message_chunk", shownUserText(entry));
+			replayMessageChunks(current.frames, "user_message_chunk", shownUserText(entry), true, selfSentMeta(payload?.origin));
 			continue;
 		}
 		if (current === null) continue;

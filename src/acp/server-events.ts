@@ -52,7 +52,7 @@ import {
 	sendUpdate,
 	toolCallUpdateMeta,
 } from "./server-tool-updates.js";
-import type { AcpToolCallStatus } from "./types.js";
+import type { AcpSelfTurn, AcpToolCallStatus } from "./types.js";
 import {
 	ACP_EGGS_META_KEY,
 	ACP_EVENT_NOTIFICATION,
@@ -60,6 +60,7 @@ import {
 	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MEMORY_META_KEY,
 	ACP_NOTICE_META_KEY,
+	ACP_SELF_TURN_META_KEY,
 } from "./types.js";
 
 /** Display-safe, bounded unsolicited notice text for ACP clients (never raw command stdout/stderr/cwd/argv). */
@@ -416,19 +417,26 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		if (projected === null) return;
 		forwardEvent("job.changed", null, complete, projected);
 	};
-	/** Re-sends the held record to open or close the turn bracket; the controller's own change follows when it commits. */
+	/**
+	 * Re-sends the held record to open or close the turn bracket; the controller's own change follows when it commits.
+	 * Mail starts a turn with no job record, so its bracket crosses as session metadata instead.
+	 */
 	const forwardJobTurn = (jobId: string): void => {
-		if (
-			eventStreamDisposed ||
-			options.transport.closed ||
-			!scope.handshake.initialized ||
-			!scope.handshake.enabledEventKinds.has("job.changed") ||
-			currentSessionId() === null
-		) {
+		if (eventStreamDisposed || options.transport.closed || noticeSession() === null) return;
+		const job = lastJobs.get(jobId) ?? options.commands?.jobs?.().find((candidate) => candidate.id === jobId);
+		if (job !== undefined) {
+			if (scope.handshake.enabledEventKinds.has("job.changed")) forwardJob(job, jobIsComplete(job));
 			return;
 		}
-		const job = lastJobs.get(jobId) ?? options.commands?.jobs?.().find((candidate) => candidate.id === jobId);
-		if (job !== undefined) forwardJob(job, jobIsComplete(job));
+		forwardSelfTurn({ open: jobTurnOpen(jobId) });
+	};
+	const forwardSelfTurn = (turn: AcpSelfTurn): void => {
+		const sessionId = noticeSession();
+		if (options.transport.closed || sessionId === null) return;
+		options.transport.notify("session/update", {
+			sessionId,
+			update: { sessionUpdate: "session_info_update", _meta: { [ACP_SELF_TURN_META_KEY]: turn } },
+		});
 	};
 	if (options.mcpCapabilities?.onPromptsChanged !== undefined) {
 		unsubscribeEvents.push(
@@ -756,6 +764,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		cancelQueuedJobNotices,
 		forwardEvent,
 		forwardJobTurn,
+		forwardSelfTurn,
 		jobTurnOpen,
 		resetForSession,
 		resetJobNotices,

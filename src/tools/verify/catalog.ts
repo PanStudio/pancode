@@ -485,7 +485,8 @@ function validateCommand(value: unknown, location: string): string[] | Error {
 		command.push(entry);
 	}
 	const executable = command[0] ?? "";
-	if (/\s/u.test(executable)) {
+	// Windows keeps programs in folders with a space, as C:\Program Files\nodejs\npm.cmd.
+	if (/\s/u.test(executable) && !(process.platform === "win32" && path.isAbsolute(executable))) {
 		return new Error(`${location}[0] must be one executable token, not a shell command string`);
 	}
 	const executableName = path

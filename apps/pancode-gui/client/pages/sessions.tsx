@@ -871,6 +871,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 								sessionState={snapshot.state}
 								initialFocus={snapshot.timeline.length === 0}
 								runningTurnId={turn?.status === "running" ? turn.id : null}
+								turnQueued={turn?.queued === true}
 								contextRunning={contextRunning && holdsSession(contextActivity)}
 								contextOperation={contextOperationRef}
 								route={route}

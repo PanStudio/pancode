@@ -42,7 +42,6 @@ import { flushRawStdout, handleRunStdoutErrors, restoreStdout, takeOverStdout } 
 import { missingRouteConnectionError, unknownRouteSetError } from "./route-validators.js";
 import { loadScriptedAnswers } from "./run-answers.js";
 import {
-	completionExitCode,
 	noteAgentAnswer,
 	noteAgentRunCompletion,
 	noteMainRunV2,
@@ -242,10 +241,8 @@ async function assemblePrompt(parsed: RunCliArgs): Promise<
 		writeRunDiagnostic("pancode run: interrupted while reading file attachments; nothing was sent\n");
 		return RUN_INTERRUPTED_EXIT;
 	}
-	for (const diagnostic of fileRefs.diagnostics) {
-		writeRunDiagnostic(`${diagnostic.type}: ${diagnostic.message}\n`);
-	}
-	if (fileRefs.diagnostics.some((diagnostic) => diagnostic.type === "error")) return 2;
+	for (const { type, message } of fileRefs.diagnostics) writeRunDiagnostic(`${type}: ${message}\n`);
+	if (fileRefs.diagnostics.some(({ type }) => type === "error")) return 2;
 	const fileText =
 		parsed.agentId === undefined
 			? fileRefs.text
@@ -421,21 +418,18 @@ export async function runPancodeRun(
 				...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
 				...(parsed.timeoutSeconds !== undefined ? { timeoutSeconds: parsed.timeoutSeconds } : {}),
 				limits: requestedRunLimits(parsed),
-				...(parsed.exitCodeVerdict === true ? { exitCode: true as const } : {}),
 				...(parsed.fullUsage === true ? { fullUsage: true as const } : {}),
 				...(keyed !== undefined ? { keyed } : {}),
 			},
 			execute,
 		);
 	}
-	// Text output: the v2 writer is the only JSON writer, so this wrapper adds only text mode's `-o`. `-o` is written
-	// only on exit 0, so `--exit-code` maps the run's exit before the wrapper settles it.
+	// Text output: the v2 writer is the only JSON writer, so this wrapper adds only text mode's `-o`.
 	return withRunFailureReporting(
-		async () => completionExitCode(await execute(), parsed.exitCodeVerdict === true),
+		execute,
 		parsed.outputLastMessage !== undefined
 			? { path: parsed.outputLastMessage, ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}) }
 			: undefined,
-		parsed.exitCodeVerdict === true,
 	);
 }
 
@@ -748,6 +742,7 @@ async function executeRunCommand(
 								...(parsed.steerChannel !== undefined ? { steerChannel: parsed.steerChannel } : {}),
 								...(parsed.failOnNoop ? { failOnNoop: true } : {}),
 								...(parsed.failOnVerify === true ? { failOnVerify: true } : {}),
+								...(parsed.exitCodeVerdict === true ? { exitCodeVerdict: true } : {}),
 								...(parsed.onPermission === "fail" ? { onPermission: "fail" as const } : {}),
 								...(parsed.maxCostUsd !== undefined ? { maxCostUsd: parsed.maxCostUsd } : {}),
 								...(parsed.verify.length > 0
@@ -1128,7 +1123,8 @@ async function runDispatch(
 		if (parsed.json) {
 			writeJsonHeader();
 			writeAgentFrame({ type: "dispatch_scope_notice", ...notice });
-		} else process.stderr.write(`pancode run: ${notice.message}\n`);
+			// The line under the result says where every run's kept work is, a stopped one's included.
+		} else if (notice.code !== "worker_kept") process.stderr.write(`pancode run: ${notice.message}\n`);
 	});
 	try {
 		// Started after every early exit, so a refused run never starts a runtime it
@@ -1225,6 +1221,8 @@ async function runDispatch(
 		// pulled into the pre-boot closure (1,745,013 > 1,300,000 bytes, instant-shell-import-graph).
 		const { assignmentNotRetried } = await import("../domains/dispatch/assignment.js");
 		const notRetried = assignmentNotRetried(dispatch.assignments?.get(receipt.runId), receipt);
+		const { runKeptWorktree, runKeptWorktreeLine } = await import("../domains/dispatch/fleet-task-worktree.js");
+		const kept = runKeptWorktree(receipt);
 		// SPEC 6.8 (review H02): the host validates the sealed receipt's final answer once. A worker that already failed
 		// keeps its own cause; a mismatch is exit 1 schema_mismatch and the receipt stays the one attempt.
 		const sealedText = receipt.output?.state === "final" ? receipt.output.text : "";
@@ -1254,6 +1252,7 @@ async function runDispatch(
 				result: receipt,
 				...(verifier !== null ? { verdict: verifier.verdict, failedChecks: verifier.failedChecks } : {}),
 				...(notRetried !== null ? { notRetried: redactUrlCredentials(notRetried) } : {}),
+				...(kept !== null ? { worktree: kept } : {}),
 				...(recording !== undefined ? { recording } : {}),
 			}))
 				writeAgentFrame(frame);
@@ -1264,6 +1263,7 @@ async function runDispatch(
 			else if (schemaCheck !== undefined && structuredVerdict !== null && !structuredVerdict.ok)
 				process.stderr.write(`${schemaCheck.finish.schemaMismatchMessage(structuredVerdict.errors)}\n`);
 			else process.stdout.write(formatDispatchHumanOutput(answer, receipt, notRetried));
+			if (kept !== null) process.stderr.write(`pancode run: ${runKeptWorktreeLine(kept, receipt)}\n`);
 			if (recording) process.stderr.write(`Recording manifest (relative to PanCode state): ${recording.manifestPath}\n`);
 		}
 

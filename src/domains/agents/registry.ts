@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { brokenLink } from "../../core/broken-link.js";
 import { canonicalJson } from "../../core/canonical-json.js";
 import { writeDiagnostic, writeHeadlessDiagnostic } from "../../core/diagnostics.js";
 import { sha256Hex } from "../../core/hash.js";
@@ -162,8 +163,10 @@ export function loadRecipesFromDir(
 		entries = readdirSync(source.dir, { withFileTypes: true });
 	} catch (err) {
 		const error = err as NodeJS.ErrnoException;
-		if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
-		throw err;
+		const link = brokenLink(source.dir);
+		if (link !== null) writeDiagnostic(`[pancode:agents] recipes not loaded: ${link.message}\n`);
+		else if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw err;
+		return [];
 	}
 
 	const recipes: AgentRecipe[] = [];

@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The request guards and session lookups every ACP server method shares. */
 
-import { realpathSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
+import { realFolder } from "../core/path-canonical.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import { isRecord } from "../core/type-guards.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
@@ -105,7 +105,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		if (typeof requested !== "string" || requested.trim().length === 0 || !isAbsolute(requested)) throw mismatch();
 		let sessionCwd: string;
 		try {
-			sessionCwd = realpathSync(resolvePath(requested));
+			sessionCwd = realFolder(resolvePath(requested));
 		} catch {
 			throw mismatch();
 		}
@@ -116,7 +116,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 	const matchesWorkspace = (id: string, cwd: string): boolean => {
 		if (!listableSessionId(id)) return false;
 		try {
-			return realpathSync(resolvePath(cwd)) === scope.canonicalCwd;
+			return realFolder(resolvePath(cwd)) === scope.canonicalCwd;
 		} catch {
 			return false;
 		}
@@ -203,19 +203,27 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		}
 		requireIdle(session, action);
 	};
+	/**
+	 * Whether the link that sent `params` may give this input. The chat's phase reads idle until a message has been
+	 * expanded, and all through a shell line, so what this server runs decides first whether there is work to stop.
+	 */
+	const checkInput = (params: unknown, kind: "message" | "steer" | "interrupt" | "control") => {
+		const attach = options.chat.attach;
+		if (attach === undefined) return null;
+		const meta = extractControlMeta(params);
+		if (meta === null) return attach.checkLocalInputGrant();
+		const works = (id: string) =>
+			scope.sessions.get(id)?.activePrompt?.acceptsContinuation === true || scope.activeShell?.sessionId === id;
+		return kind === "control" || (kind === "interrupt" && works(sessionIdOf(params)))
+			? attach.checkInputGrant(meta.linkId, meta.grantId)
+			: attach.authorizeInput({ linkId: meta.linkId, grantId: meta.grantId, kind });
+	};
 	const requireInputGrant = (
 		params: unknown,
 		kind: "message" | "steer" | "interrupt" | "control",
 	): { readonly linkId: string; readonly grantId: string } | null => {
-		const attach = options.chat.attach;
-		if (attach === undefined) return null;
-		const meta = extractControlMeta(params);
-		const check =
-			meta === null
-				? attach.checkLocalInputGrant()
-				: kind === "control"
-					? attach.checkInputGrant(meta.linkId, meta.grantId)
-					: attach.authorizeInput({ linkId: meta.linkId, grantId: meta.grantId, kind });
+		const check = checkInput(params, kind);
+		if (check === null) return null;
 		if (!check.ok) {
 			throw new AcpRequestError(-32002, check.reason, { code: check.code });
 		}
@@ -244,6 +252,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		applySessionCeiling,
 		assertCommandWithinCeiling,
 		canonicalSessionCwd,
+		checkInput,
 		getSession,
 		isInputGrantCurrent,
 		liveSessionView,

@@ -59,7 +59,6 @@ import {
 	createCandidateWorktree,
 	isGitRepository,
 	loadCompeteGroup,
-	markCompeteGroupCleanupReady,
 	markCompeteGroupWinnerPreserved,
 	mergeWinnerBranch,
 	parseCompeteBranch,
@@ -68,6 +67,7 @@ import {
 	removeCandidateWorktree,
 	settleCompeteGroupRun,
 } from "./compete-worktrees.js";
+import type { ContestUnit } from "./contest-unit.js";
 import { COMPETE_MAX_CANDIDATES } from "./dispatch-admission/settings.js";
 import { isAdmissionCancellation, newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import {
@@ -104,7 +104,7 @@ import {
 	worktreeBranchDiff,
 	worktreeBranchDiffStat,
 } from "./worktree-branch-diff.js";
-import { git } from "./worktree-git.js";
+import { git, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
 
 /**
  * Candidates may run on different routes, so the judge is correlated on a
@@ -167,6 +167,8 @@ interface CompeteOutcome {
 	scoreboard?: CompeteScoreboard;
 	needsDecision?: string;
 	preservedDiffs?: PreservedCandidateDiff[];
+	/** Why a candidate's folder is still there, one line each. */
+	foldersLeft?: string[];
 	/** The round was canceled or timed out before it could pick. */
 	stopped?: true;
 	/** A contest's winner: its commit, and in a climb its measured gain over the round's start. */
@@ -496,8 +498,10 @@ export interface ContestRound {
 	tooling: string;
 	/** Files no change may touch, beside the ones the session protects. */
 	protectedPaths: ReadonlyArray<string>;
-	/** `improve` is a score that must beat `start` in paired trials; `vote` ends the round unjudged. */
-	pick: "judge" | "score" | "improve" | "vote";
+	/** `improve` is a score that must beat `start` in paired trials; `vote` and `none` end the round unjudged. */
+	pick: "judge" | "score" | "improve" | "vote" | "none";
+	/** What one candidate does without: its own copy loses it, or it is not offered that skill. */
+	without?: (Pick<ContestUnit, "skill" | "removeFrom"> & { candidate: number }) | undefined;
 	/** What earlier rounds tried, which ends each coder's task. */
 	record?: string | undefined;
 	/** What `improve` asks of a gain, when it is not the usual. */
@@ -539,7 +543,11 @@ interface CompeteStop {
 }
 
 export function competeErrorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
+	const message = err instanceof Error ? err.message : String(err);
+	// A failed git command's message opens with the command, which alone can fill what a contest keeps of it.
+	return gitErrorOutput(err, "stderr").trim() === ""
+		? message
+		: `${gitFailureReason(err, message)} (${message.split("\n", 1)[0]})`;
 }
 
 function rejectedReasons(results: ReadonlyArray<PromiseSettledResult<unknown>>): unknown[] {
@@ -603,14 +611,15 @@ async function releaseCompeteWorktrees(
 	winnerAtFinalization: CompeteOutcome["winner"],
 	worktrees: ReadonlyArray<CandidateWorktree>,
 	finalizationErrors: unknown[],
-): Promise<void> {
+): Promise<string[]> {
+	const left: Array<string | null> = [];
 	if (winnerAtFinalization !== null && !winnerAtFinalization.applied) {
 		try {
 			ownership = markCompeteGroupWinnerPreserved(ownership, winnerAtFinalization.index, winnerAtFinalization.member);
 			for (const worktree of worktrees) {
 				if (worktree.index === winnerAtFinalization.index && worktree.member === winnerAtFinalization.member) continue;
 				try {
-					await removeCandidateWorktree(ownership, worktree, true);
+					left.push(await removeCandidateWorktree(ownership, worktree, true));
 				} catch (err) {
 					finalizationErrors.push(err);
 				}
@@ -622,16 +631,12 @@ async function releaseCompeteWorktrees(
 		}
 	} else {
 		try {
-			ownership = markCompeteGroupCleanupReady(ownership);
-		} catch (err) {
-			finalizationErrors.push(err);
-		}
-		try {
-			await cleanupCompeteGroup(ownership);
+			left.push(await cleanupCompeteGroup(ownership));
 		} catch (err) {
 			finalizationErrors.push(err);
 		}
 	}
+	return left.filter((why) => why !== null);
 }
 
 interface CompeteJudgeDecisionRef {
@@ -672,7 +677,11 @@ function buildCompeteCandidateRequests(input: {
 						...(contest?.pick === "vote" ? { blind: true as const } : {}),
 						...(worktree.provenance ? { worktree: worktree.provenance } : {}),
 					},
-					competeStance: competeStanceFor(group, worktree.index),
+					// Coders that are compared get the same words; a stance of its own would count as a difference.
+					...(contest?.pick === "none" ? {} : { competeStance: competeStanceFor(group, worktree.index) }),
+					...(contest?.without?.skill !== undefined && contest.without.candidate === worktree.index
+						? { withoutSkill: contest.without.skill }
+						: {}),
 					...competeMemberLedger(board, worktree),
 				},
 				dispatchRoleFacts(deps),
@@ -1086,7 +1095,7 @@ async function pickCompeteWinner(
 		return noWinner(
 			contest === undefined ? "every candidate builder failed; nothing to judge" : "no coder finished a change",
 		);
-	if (contest?.pick === "vote") {
+	if (contest?.pick === "vote" || contest?.pick === "none") {
 		const unjudged = finishOutcome(null);
 		round.boardOutcome = "succeeded";
 		return unjudged;
@@ -1384,7 +1393,9 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 			for (let index = 1; index <= compete.candidates; index += 1) {
 				for (const member of members) {
 					throwIfStopped();
-					worktrees.push(createCandidateWorktree(ownership, index, baseline, member));
+					const worktree = createCandidateWorktree(ownership, index, baseline, member);
+					worktrees.push(worktree);
+					if (contest?.without?.candidate === index) contest.without.removeFrom?.(worktree.path);
 				}
 			}
 			throwIfStopped();
@@ -1501,8 +1512,15 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 	// only while an operator decision is pending (supervised pick or a
 	// failed merge). Every removed candidate is archived under a durable recovery ref. The durable state transition happens after the worker
 	// barrier and before deletion, defining the safe restart boundary.
-	if (ownership !== null)
-		await releaseCompeteWorktrees(ownership, contest === undefined ? round.winner : null, worktrees, finalizationErrors);
+	const foldersLeft =
+		ownership === null
+			? []
+			: await releaseCompeteWorktrees(
+					ownership,
+					contest === undefined ? round.winner : null,
+					worktrees,
+					finalizationErrors,
+				);
 	await board?.close(round.boardOutcome, group).catch((err) => {
 		finalizationErrors.push(err);
 	});
@@ -1517,7 +1535,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 	}
 	if (primaryError !== null) throw primaryError;
 	if (outcome === null) throw new Error("compete lifecycle produced no outcome");
-	return outcome;
+	return { ...outcome, foldersLeft };
 }
 
 /**
@@ -1662,9 +1680,9 @@ export async function runApplyWinner(
 	if (confirmation === null) {
 		return { kind: "error", message: `dispatch: winner branch ${branch} was merged without confirmation evidence` };
 	}
+	let left: string | null;
 	try {
-		const cleanupOwnership = markCompeteGroupCleanupReady(ownership);
-		await cleanupCompeteGroup(cleanupOwnership);
+		left = await cleanupCompeteGroup(ownership);
 	} catch (err) {
 		return {
 			kind: "error",
@@ -1682,7 +1700,7 @@ export async function runApplyWinner(
 	}
 	return {
 		kind: "ok",
-		output: `winner ${branch} merged into the current branch; compete group ${group} scratch cleaned up; candidate states remain under refs/pancode/compete/ (list with git for-each-ref)`,
+		output: `winner ${branch} merged into the current branch; compete group ${group} scratch cleaned up; candidate states remain under refs/pancode/compete/ (list with git for-each-ref)${left !== null ? `\n${left}` : ""}`,
 		details: {
 			mode: "apply_winner",
 			branch,
@@ -1730,7 +1748,12 @@ export function competeResult(
 	};
 	const isolationNotice =
 		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
-	const scoreboardNote = outcome.scoreboard !== undefined ? `\n${formatScoreboard(outcome.scoreboard)}` : "";
+	const scoreboardNote = [
+		...(outcome.scoreboard !== undefined ? [formatScoreboard(outcome.scoreboard)] : []),
+		...(outcome.foldersLeft ?? []),
+	]
+		.map((note) => `\n${note}`)
+		.join("");
 	const winnerLabel = (w: NonNullable<CompeteOutcome["winner"]>): string =>
 		`candidate ${competeCandidateTag(w.index, w.member)}${w.member !== undefined ? ` (team ${w.index}, member ${w.member})` : ""}`;
 	if (outcome.winner?.applied === true) {

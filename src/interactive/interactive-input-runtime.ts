@@ -57,6 +57,8 @@ export interface InteractiveInputRuntimeDeps {
 	cancelSteerDraft?: () => boolean;
 	/** Dismiss a visible inline ghost suggestion on closed-composer Esc (#55). */
 	dismissSuggestion?: () => boolean;
+	closeFooter?: () => boolean;
+	footerKey?: (data: string) => boolean;
 	hasStoppableCommand?: () => boolean;
 	explainSearchUnavailable?: () => void;
 	explainThinkingUnavailable?: () => void;
@@ -217,10 +219,7 @@ export interface InteractiveInputRuntimeDeps {
 		markSteerTarget?(run: { runId: string; agentId: string }): void;
 		dropSteerTarget?(): string | null;
 		isShowingAutocomplete?(): boolean;
-		dockLatestAt?(x: number, y: number): boolean;
-		dockCloseAt?(x: number, y: number): boolean;
 		dockRenderedHeight?(): number;
-		cancelMouseInteractions?(): void;
 	};
 	/** Exposes menu/help triggers so footer mouse chips invoke the same instances as keyboard triggers (#56). */
 	onChromeControlsReady?: (controls: {
@@ -453,72 +452,38 @@ const BLOCKING_MODAL_STATES: ReadonlySet<OverlayState> = new Set([
 ]);
 
 /**
- * Allow unmodified clicks on the footer status line / expanded footer,
- * open leader menu, dock return marker, and non-blocking dock `[×]` close target
- * through internal panel overlays while keeping drag-selection over the panel body
- * and blocking modals (`approval`, `ask-user`, decision islands) strictly protected.
+ * An open panel shields the screen from the pointer, except where its own rows are choices: the leader menu and the
+ * panes manager take an unmodified left click and the wheel. Everything else stays a text selection.
  */
 function createChromePointerGate(
 	tui: ApplicationInputTui | undefined,
-	isBlockingModal: () => boolean,
-	isLeaderOpen: () => boolean,
-	isDockMouseOverlayOpen: () => boolean,
-	dockLatestAt: (x: number, y: number) => boolean,
-	dockCloseAt: (x: number, y: number) => boolean,
-	getDockHeight?: () => number,
+	offersChoices: () => boolean,
+	getDockHeight: () => number,
 	getFooterHeight?: () => number,
 ): { track(data: string): void; allowOverlay(data: string): boolean } {
 	let active = false;
+	const onDock = (match: RegExpExecArray): boolean => {
+		if (!(tui instanceof TuiAltScreen) || !offersChoices()) return false;
+		const row = Number(match[3]);
+		const bottom = tui.terminal.rows - (getFooterHeight?.() ?? 0);
+		return row > bottom - getDockHeight() && row <= bottom;
+	};
 	return {
 		track(data: string): void {
-			if (!(tui instanceof TuiAltScreen)) return;
 			const match = SGR_POINTER.exec(data);
 			if (!match) return;
 			const button = Number(match[1]);
 			if ((button & 64) !== 0 || match[4] === "m" || (button & 32) !== 0) return;
-			if ((button & 28) !== 0) {
-				active = false;
-				return;
-			}
-			const col = Number(match[2]);
-			const row = Number(match[3]);
-			const buttonKind = button & 3;
-			const blocking = isBlockingModal();
-			const termRows = tui.terminal.rows;
-			const footerRows = !blocking ? (getFooterHeight?.() ?? 0) : 0;
-			const inFooter = buttonKind === 0 && footerRows > 0 && row > termRows - footerRows;
-			const inDockClose = buttonKind === 0 && !blocking && dockCloseAt(col - 1, row - 1);
-			const dockInteractive = isLeaderOpen() || isDockMouseOverlayOpen();
-			const dockRows = !blocking && dockInteractive ? (getDockHeight?.() ?? 0) : 0;
-			const dockTopRow = termRows - footerRows - dockRows + 1;
-			const inDockInteractive =
-				buttonKind === 0 &&
-				!blocking &&
-				dockInteractive &&
-				dockRows > 0 &&
-				row >= dockTopRow &&
-				row <= termRows - footerRows;
-			active = (buttonKind === 0 && dockLatestAt(col - 1, row - 1)) || inFooter || inDockClose || inDockInteractive;
+			active = (button & 31) === 0 && onDock(match);
 		},
 		allowOverlay(data: string): boolean {
-			if (!(tui instanceof TuiAltScreen)) return false;
 			const match = SGR_POINTER.exec(data);
 			if (!match) return false;
 			const button = Number(match[1]);
-			if ((button & 64) !== 0) {
-				if ((button & 28) !== 0 || isBlockingModal() || !(isLeaderOpen() || isDockMouseOverlayOpen())) return false;
-				const row = Number(match[3]);
-				const termRows = tui.terminal.rows;
-				const footerRows = getFooterHeight?.() ?? 0;
-				const dockRows = getDockHeight?.() ?? 0;
-				return dockRows > 0 && row >= termRows - footerRows - dockRows + 1 && row <= termRows - footerRows;
-			}
-			if (match[4] === "m") {
-				if (!active) return false;
-				active = false;
-				return true;
-			}
-			return active;
+			if ((button & 64) !== 0) return (button & 28) === 0 && onDock(match);
+			const allowed = active;
+			if (match[4] === "m") active = false;
+			return allowed;
 		},
 	};
 }
@@ -891,11 +856,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	const isBlockingModal = (): boolean => BLOCKING_MODAL_STATES.has(deps.overlay.getState());
 	const chromePointer = createChromePointerGate(
 		deps.tui,
-		isBlockingModal,
-		() => leaderKeys.isPending(),
-		() => deps.overlay.getState() === "panes-manager",
-		(x, y) => deps.editor.dockLatestAt?.(x, y) ?? false,
-		(x, y) => deps.editor.dockCloseAt?.(x, y) ?? false,
+		() => !isBlockingModal() && (leaderKeys.isPending() || deps.overlay.getState() === "panes-manager"),
 		() => deps.editor.dockRenderedHeight?.() ?? 0,
 		deps.actions.getFooterHeight,
 	);
@@ -947,6 +908,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		explainEscapeGuard: () => deps.explainEscapeGuard?.(),
 		...(deps.cancelSteerDraft ? { cancelSteerDraft: deps.cancelSteerDraft } : {}),
 		...(deps.dismissSuggestion ? { dismissSuggestion: deps.dismissSuggestion } : {}),
+		...(deps.closeFooter ? { closeFooter: deps.closeFooter } : {}),
+		...(deps.footerKey ? { footerKey: deps.footerKey } : {}),
 		closeGlance: () => {
 			if (!quickHelp?.isOpen()) return false;
 			quickHelp.close();
@@ -1079,7 +1042,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		if (focus !== undefined) {
 			if (deps.tui) motionClockFor(deps.tui).setFocused(focus);
 			if (focus) deps.onFocusIn?.();
-			else deps.editor.cancelMouseInteractions?.();
 		}
 		chromePointer.track(data);
 		deps.onInputIngress?.(classifyInputAction(data, deps), data);

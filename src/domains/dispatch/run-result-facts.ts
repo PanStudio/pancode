@@ -13,9 +13,11 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ownerState } from "../../core/process-identity.js";
 import type { RunEvidenceV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
+import type { LandingReceipt } from "../../core/telemetry/run-schemas.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
 import { runRecordWord } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -27,7 +29,9 @@ import { TELEMETRY_FOLD_VERSION } from "../telemetry/folds.js";
 import { readRunRecord } from "../telemetry/run-record.js";
 import { reviewFindingsWords } from "./failure-headline.js";
 import { hostCheckNotRunNote } from "./host-verification-note.js";
+import { readRunLanding } from "./run-directory-records.js";
 import { readRunFeed } from "./run-feed.js";
+import { openRunRegistry } from "./state.js";
 import type { RunEnvelope } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
 import { landedMergeText } from "./workspace-mutation.js";
@@ -401,14 +405,16 @@ export interface RunResultRead {
  * Reads many runs for one listing. Each run's scope is read once for its record and its facts, and one gate index serves
  * every run, so the coordinator and session scopes the runs share are read once per reader rather than once per run.
  * The reader caches those scopes for its own lifetime only: a listing takes a fresh reader, which sees a scope that
- * sealed or gained a gate since.
+ * sealed or gained a gate since. A caller that read the run's record in turns hands it over as `held`.
  */
-export function runResultReader(stateDir = pancodeStateDir()): (runId: string) => RunResultRead {
+export function runResultReader(
+	stateDir = pancodeStateDir(),
+): (runId: string, held?: RunTelemetryV1 | null) => RunResultRead {
 	const gates = readRunGateIndex(stateDir);
-	return (runId) => {
+	return (runId, held) => {
 		let record: RunTelemetryV1 | null = null;
 		try {
-			record = readRunRecord(stateDir, runId);
+			record = held === undefined ? readRunRecord(stateDir, runId) : held;
 			const facts = runResultFactsOf(record, gates(runId));
 			if (facts === null) return { record, facts: null };
 			if (facts.checkerVerdict === true) {
@@ -466,6 +472,14 @@ export function keptTaskRun(runs: ReadonlyArray<LineageRow>, runId: string) {
 	return { runRecord, runResult: runRecord?.result?.state === "resolved" ? runRecord.result.value : undefined };
 }
 
+/** How the task branch `runId` names landed: recorded since the run sealed, or by the run itself. Null when it did not. */
+export function taskLanding(runId: string): LandingReceipt | null {
+	const recorded = readRunLanding(pancodeStateDir(), runId);
+	if (recorded !== null) return recorded;
+	const sealed = keptTaskRun(openRunRegistry().list(), runId).runResult?.worktree?.landing;
+	return sealed?.changed === true ? sealed : null;
+}
+
 /**
  * The subset of a `runs.json` row replay needs once a run has not settled: whether the run is still open, and, if
  * the ledger closed it early, the closing row's own explanation.
@@ -489,6 +503,9 @@ function findRunRow(runId: string, stateDir: string): RunEnvelope | null {
 const optionalString = (value: unknown): string | undefined =>
 	typeof value === "string" && value.length > 0 ? value : undefined;
 
+/** How startup recovery words a run whose PanCode died before it settled. */
+export const ABANDONED_RUN_DETAIL = "abandoned: orchestrator exited before the run finalized";
+
 /**
  * Replay-only reader: falls back to the run's own `runs.json` row when the run never settled, so a resumed
  * transcript can tell a run still going in another process, one the ledger closed as dead or stalled before it could
@@ -500,7 +517,13 @@ export function readRunResultFactsForReplay(runId: string, stateDir = pancodeSta
 	if (settled !== null) return settled;
 	const row = findRunRow(runId, stateDir);
 	if (row === null) return null;
-	if (row.endedAt === null || row.endedAt === undefined) return { outcome: "running", stillRunning: true };
+	if (row.endedAt === null || row.endedAt === undefined) {
+		// A resumed transcript is drawn before startup recovery closes this row, and nothing redraws it afterwards. An SSH
+		// run may be delivered again, so only recovery can say how that one ended.
+		if (row.host?.kind !== "ssh" && row.owner !== undefined && ownerState(row.owner) === "gone")
+			return { outcome: "stalled", abandonedDetail: ABANDONED_RUN_DETAIL };
+		return { outcome: "running", stillRunning: true };
+	}
 	const abandonedDetail = optionalString(row.outcomeDetail);
 	return { outcome: runRecordWord(row), ...(abandonedDetail !== undefined ? { abandonedDetail } : {}) };
 }

@@ -133,7 +133,8 @@ export function attachRoleCommands(role: AttachRole): AttachCommandType[] {
 
 /** One transcript block as a client sees it, the shape the session's transcript export lays out. */
 export type AttachBlock =
-	| { kind: "request"; text: string }
+	/** `heading` says where a message came from that is not the person's own request; absent, it is theirs. */
+	| { kind: "request"; text: string; heading?: string }
 	| { kind: "response"; text: string; reasoning: boolean; model: string | null }
 	| { kind: "tool"; name: string; args: string; viaGateway: boolean }
 	| { kind: "result"; name: string; text: string; failed: boolean; viaGateway: boolean }
@@ -645,7 +646,11 @@ export function attachBlock(block: AttachBlock): AttachBlock {
 		case "tool":
 			return { kind: "tool", name: block.name, args: clip(block.args), viaGateway: block.viaGateway };
 		case "request":
-			return { kind: "request", text: clip(block.text.replace(LEADING_REMINDERS, "")) };
+			return {
+				kind: "request",
+				text: clip(block.text.replace(LEADING_REMINDERS, "")),
+				...(block.heading === undefined ? {} : { heading: clip(block.heading) }),
+			};
 		case "response":
 			return { kind: "response", text: clip(block.text), reasoning: block.reasoning, model: block.model };
 		case "result":

@@ -8,6 +8,7 @@ import { mainRoute } from "../../core/route-layers.js";
 import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
 import { skillActivationFromToolDetails, withModelSkillActivation } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
+import { yieldToInput } from "../../core/timers.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
 	narrowTurnConstraints,
@@ -34,7 +35,6 @@ import type { TurnControlResult } from "../turn-control-runner.js";
 import type { AwaitedTurnStart } from "../turn-middleware.js";
 import { TurnAdmissionError } from "../turn-runtime.js";
 import { type AgentRuntime, beginSubmit, type ChatLoopRunSnapshot, type ChatLoopSubmitState } from "../turn-state.js";
-import { isWorkerShareNote } from "../worker-share.js";
 import {
 	createAskUserToolPolicy,
 	createPendingSkillToolPolicy,
@@ -255,6 +255,7 @@ export async function prepareSubmittedTurn(
 	let agentRuntime: AgentRuntime | null;
 	try {
 		await turnRuntime.ensureLiveCapabilitiesForSelectedModel();
+		await yieldToInput();
 		if (!admissionCurrent()) return null;
 		agentRuntime = turnRuntime.ensureRuntime();
 	} catch (err) {
@@ -414,7 +415,7 @@ export async function prepareSubmittedTurn(
 	// surface, fire turn_start, and assemble the submitted text.
 	const operatorPrompt = options.requestContinuation !== true && options.yoloContinuation !== true;
 	beginSubmit(state, operatorPrompt ? "prompt" : "continuation");
-	state.turnSharedWorkerNote = isWorkerShareNote(text);
+	state.turnSharedWorkerNote = options.workerResult === true;
 	if (operatorPrompt) {
 		// Per operator prompt: a later submit of the same host run (an --output-schema repair) keeps the pool's fact.
 		if (options.machineTurn === undefined) headlessObservation?.reset(options.hostRun?.runId);
@@ -519,6 +520,7 @@ export async function prepareSubmittedTurn(
 		turnId: reservedUserTurnId,
 		signal: owner.signal,
 	});
+	await yieldToInput();
 	if (!admissionCurrent()) return null;
 	// turn_start: the prompt is accepted; registrations may inject
 	// context for this request. Accumulated reminders (turn_end

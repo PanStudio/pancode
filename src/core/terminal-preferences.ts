@@ -43,8 +43,3 @@ export function screenReaderMode(env: NodeJS.ProcessEnv = process.env): boolean 
 export function motionEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return env.PANCODE_REDUCE_MOTION !== "1" && !screenReaderMode(env) && !asciiOnly(env) && !colorDisabled(env);
 }
-
-/** Font coverage cannot be inferred from TERM, SSH, or color support. */
-export function nerdFontEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env.PANCODE_NERD_FONT === "1" && !screenReaderMode(env) && !asciiOnly(env);
-}

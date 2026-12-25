@@ -19,6 +19,8 @@ export const SetupStatus = Type.Object(
 		/** The thinking level a new task starts with, from the same settings layers as the model. */
 		thinkingLevel: Type.Optional(text),
 		message: text,
+		/** `message` says that nothing has answered yet, not that something is wrong. */
+		untested: Type.Optional(Type.Literal(true)),
 	},
 	closed,
 );

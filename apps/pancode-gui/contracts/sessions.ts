@@ -214,6 +214,8 @@ export const TimelineItem = Type.Object(
 		status: string,
 		origin: Origin,
 		title: Type.Optional(string),
+		/** On a user item PanCode sent by itself: who sent it and what woke it. Such an item is nobody's request. */
+		heading: Type.Optional(string),
 		/**
 		 * The PanCode tool the call ran (the ACP frame's `name`). The title is display words, such as a shell command or
 		 * `read: app.py`, so the card and the group digest key on this; present on tool items.
@@ -278,6 +280,7 @@ export const TurnDetails = AcpTurnMetaSchema;
 export const Turn = Type.Object(
 	{
 		id: Id,
+		/** What the person asked; empty on a turn PanCode started by itself, whose user item carries a `heading`. */
 		prompt: string,
 		origin: Origin,
 		status: Type.Union([
@@ -342,7 +345,14 @@ export const SessionSnapshot = Type.Object(
 export type SessionSnapshot = Static<typeof SessionSnapshot>;
 const base = { resource: Id, revision: Type.Integer({ minimum: 1 }) };
 const textPayload = Type.Object(
-	{ ...base, turnId: Id, text: string, origin: Origin, provenance: Type.Optional(Provenance) },
+	{
+		...base,
+		turnId: Id,
+		text: string,
+		origin: Origin,
+		provenance: Type.Optional(Provenance),
+		heading: Type.Optional(string),
+	},
 	closed,
 );
 const permissionPayload = Type.Object({ ...base, permission: Permission }, closed);

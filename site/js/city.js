@@ -91,7 +91,7 @@ function planes() {
 	line(32, 51.87, 19.93, 27.5, 32, 35);
 	return new Float32Array(out);
 }
-const OUTLINES = [0, 1, 2, 3].map(outline);
+export const OUTLINES = [0, 1, 2, 3].map(outline);
 // `from[b]` is the first vertex of block b. Every triangle turns the same way seen from outside.
 function blocksMesh() {
 	const v = [],
@@ -157,17 +157,18 @@ const wall = (x0, y0, x1, y1, from, h, w, ratio, tex, out, own) => {
 	if (u[0] * n[2] - u[2] * n[0] < 0) return wall(x1, y1, x0, y0, l - from - w, h, w, ratio, tex, out, own);
 	return { o: [x0 - 32 + u[0] * from, h, y0 - 32 + u[2] * from], u, n, w, h: w * ratio, tex, own };
 };
-const R = 1000 / 1680,
-	F = 1160 / 1680,
+export const R = 1000 / 1680,
+	V = 588 / 1408;
+const F = 1160 / 1680,
 	T = 1060 / 940;
-const FRONT = [18, 60, 30.45, 60],
+export const FRONT = [18, 60, 30.45, 60],
 	FRONT2 = [33.55, 60, 46, 60],
-	TOWER_W = [19.93, 27.5, 32, 51.87],
-	TOWER_N = [44.07, 27.5, 19.93, 27.5],
-	TOWER_E = [32, 51.87, 44.07, 27.5],
 	WEST = [4, 18, 4, 46],
 	NORTH = [46, 4, 18, 4],
 	EAST = [60, 46, 60, 18];
+const TOWER_W = [19.93, 27.5, 32, 51.87],
+	TOWER_N = [44.07, 27.5, 19.93, 27.5],
+	TOWER_E = [32, 51.87, 44.07, 27.5];
 const OUT_ = new Map([
 	[FRONT, [0, 1, 0]],
 	[FRONT2, [0, 1, 2]],
@@ -178,7 +179,7 @@ const OUT_ = new Map([
 	[NORTH, [0, -1, 1]],
 	[EAST, [1, 0, 2]],
 ]);
-const on = (w, stop, from, h, width, ratio, tex) => {
+export const on = (w, stop, from, h, width, ratio, tex) => {
 	const [x, y, own] = OUT_.get(w);
 	return { ...wall(...w, from, h, width, ratio, tex, [x, y], own), stop };
 };
@@ -203,12 +204,13 @@ export const WALL_OF = Object.fromEntries(
 export const screensFor = (tall) =>
 	tall
 		? [
+				{ ...on(TOWER_E, "hero", 1.1, 13.55, 25, V, "verify"), from: -90 }, // a finished fix in the opening
 				on(FRONT, "ask", 3.45, 2.3, 5.9, T, "ask-t"),
 				on(FRONT2, "steer", 3.2, 2.3, 5.9, T, "steer-t"),
 				on(TOWER_W, "switch", 17.35, 15.2, 5.9, T, "switch-t"),
 				on(TOWER_W, "routes", 3.95, 15.2, 5.9, T, "routes-t"),
 				on(TOWER_N, "checks", 9.12, 17.75, 5.9, T, "checks-t"),
-				on(TOWER_E, "arena", 16.45, 15.2, 5.9, T, "arena-t"),
+				{ ...on(TOWER_E, "arena", 16.45, 15.2, 5.9, T, "arena-t"), to: -90 }, // and an arena from then on
 				on(WEST, "memory", 11.05, 2.3, 5.9, T, "memory-t"),
 				on(EAST, "climb", 17.55, 2.3, 5.9, T, "climb-t"),
 				on(EAST, "resume", 4.55, 2.3, 5.9, T, "resume-t"),
@@ -216,12 +218,13 @@ export const screensFor = (tall) =>
 				wall(6.04, 10.72, 30.45, 60, 34, 2.4, 5.6, T, "limits-t", [1, -0.4], 0),
 			]
 		: [
+				{ ...on(TOWER_E, "hero", 1.1, 13.55, 25, V, "verify"), from: -90 }, // a finished fix in the opening
 				on(FRONT, "ask", 0.75, 3.1, 11, R, "ask"),
 				on(FRONT2, "steer", 0.8, 3.1, 11, R, "steer"),
 				on(TOWER_W, "switch", 15, 15.65, 10.6, R, "switch"),
 				on(TOWER_W, "routes", 1.6, 17.95, 10.6, R, "routes"),
 				on(TOWER_N, "checks", 1.2, 17.75, 11.3, R, "checks"),
-				on(TOWER_E, "arena", 12, 14.5, 13.4, F, "arena"),
+				{ ...on(TOWER_E, "arena", 12, 14.5, 13.4, F, "arena"), to: -90 },
 				on(WEST, "memory", 1.6, 1.75, 13.4, R, "memory"),
 				on(EAST, "climb", 15, 5.85, 11, R, "climb"),
 				on(EAST, "resume", 2, 3.1, 11, R, "resume"),
@@ -789,7 +792,11 @@ export async function createCity(canvas, base, first) {
 		// Nearest first, and each screen before its wall, so what they hide costs nothing.
 		const away = OUTLINES.map((o) => Math.min(...o.map(([x, z]) => Math.hypot(x - eye[0], z - eye[2])))),
 			order = [0, 1, 2, 3].sort((a, b) => away[a] - away[b]);
-		const faces = screens.filter((s) => s.n[0] * (eye[0] - s.o[0]) + s.n[2] * (eye[2] - s.o[2]) > 0);
+		// A wall that is passed twice changes its picture while nobody sees it: `from` and `to` are the camera's way round.
+		const faces = screens.filter(
+			(s) =>
+				cam.az > (s.from ?? -9e9) && cam.az <= (s.to ?? 9e9) && s.n[0] * (eye[0] - s.o[0]) + s.n[2] * (eye[2] - s.o[2]) > 0,
+		);
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, light);
 		gl.activeTexture(gl.TEXTURE1);
@@ -850,7 +857,14 @@ export async function createCity(canvas, base, first) {
 			let first = true;
 			for (const [name, ink] of Object.entries(letters)) {
 				const P = paints.get(name);
-				if (!P || ink[3] <= 0 || (P.n && P.n[0] * (eye[0] - P.c[0]) + P.n[2] * (eye[2] - P.c[2]) < 0)) continue;
+				// The heading in the sky would be mirrored right behind the paragraph under it.
+				if (
+					!P ||
+					ink[3] <= 0 ||
+					(mirror < 0 && !P.n) ||
+					(P.n && P.n[0] * (eye[0] - P.c[0]) + P.n[2] * (eye[2] - P.c[2]) < 0)
+				)
+					continue;
 				if (first) {
 					first = false;
 					gl.useProgram(p);
@@ -879,7 +893,7 @@ export async function createCity(canvas, base, first) {
 		}
 		gl.enable(gl.DEPTH_TEST);
 		gl.disable(gl.BLEND);
-		gl.polygonOffset(-2, -4);
+		gl.polygonOffset(0, -4); // no slope: a wall seen edge on would come out through the block before it
 		if (env.flat < 1) {
 			gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
 			gl.viewport(0, 0, rw, rh);

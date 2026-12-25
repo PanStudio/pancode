@@ -17,7 +17,7 @@ import { parse as parseYaml } from "yaml";
 import { readSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocations.js";
-import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
+import { fsyncDirectory, retryRefusedSync, safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { validateHubCatalog } from "../plugins/catalog.js";
@@ -496,7 +496,8 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			);
 		if (committedPending) {
 			// Committed generation is immutable: promote directly, refresh hub-trust.json, then clean up .pending.
-			for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
+			for (const [name] of generationFiles)
+				retryRefusedSync(() => renameSync(path.join(pendingGen, name), path.join(dir, name)));
 			fsyncDirectory(dir);
 			safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
 			removePendingGen(pendingGen, pendingRoot);
@@ -512,7 +513,8 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			if (ownedPending) rmSync(pendingGen, { recursive: true, force: true });
 			throw err;
 		}
-		for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
+		for (const [name] of generationFiles)
+			retryRefusedSync(() => renameSync(path.join(pendingGen, name), path.join(dir, name)));
 		fsyncDirectory(dir);
 		removePendingGen(pendingGen, pendingRoot);
 		if (kept && pendingGenerationKey(kept) !== genKey)
@@ -598,6 +600,9 @@ export async function autoRefreshRemoteIndex(options: HubTrustOptions = {}): Pro
 	return result.ok ? undefined : describeRefusal(result);
 }
 
+/** The kept index as last parsed, under the digest its bytes matched: 20 ms of YAML for every catalog listing. */
+let parsedIndex: { sha256: string; value: unknown } | undefined;
+
 type RemoteIndexStatus = "off" | "none" | "expired" | "damaged" | "current";
 
 /**
@@ -641,7 +646,9 @@ export function remoteIndexRows(
 		return { rows: [], status: "damaged", state };
 	}
 	try {
-		const validated = validateHubCatalog(parseYaml(bytes.toString("utf8")), file, {
+		if (parsedIndex?.sha256 !== state.indexSha256)
+			parsedIndex = { sha256: state.indexSha256, value: parseYaml(bytes.toString("utf8")) };
+		const validated = validateHubCatalog(parsedIndex.value, file, {
 			mode: "remote",
 			packsRoot: options.packsRoot,
 			bytes,
