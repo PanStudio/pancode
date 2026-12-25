@@ -269,10 +269,10 @@ export function startCodexCliWorkerRun(
 					(outcome.incomplete ? "Codex CLI process group cleanup incomplete" : "") ||
 					(outcome.pipeDrainIncomplete ? "Codex CLI output pipe draining incomplete" : "") ||
 					state.error ||
+					(exitCode !== 0 ? stderr || `Codex CLI exited with status ${exitCode}` : "") ||
 					(state.terminal === "failed" ? "Codex turn failed" : "") ||
 					(state.terminal === null ? "Codex CLI ended without a terminal JSONL turn" : "") ||
-					(!state.text.trim() ? "Codex CLI ended without an assistant response" : "") ||
-					(exitCode !== 0 ? stderr || `Codex CLI exited with status ${exitCode}` : "");
+					(!state.text.trim() ? "Codex CLI ended without an assistant response" : "");
 			const finalMessage = assistantMessage(state, exitCode, aborted, diagnostic);
 			finalMessage.model = input.wireModelId;
 			if (!state.started) emit({ type: "message_start", message: finalMessage } as AgentEvent);

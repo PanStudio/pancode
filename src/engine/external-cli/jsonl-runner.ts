@@ -226,11 +226,11 @@ export function startJsonlCliRun(
 					(outcome.incomplete ? `${connector.label} process group cleanup incomplete` : "") ||
 					(outcome.pipeDrainIncomplete ? `${connector.label} output pipe draining incomplete` : "") ||
 					state.error ||
+					(exitCode !== 0 ? stderr || `${connector.label} exited with status ${exitCode}` : "") ||
 					(connector.requireTerminalEvent && !state.terminal
 						? `${connector.label} ended without a terminal JSONL event`
 						: "") ||
-					(!state.text.trim() ? `${connector.label} ended without an assistant response` : "") ||
-					(exitCode !== 0 ? stderr || `${connector.label} exited with status ${exitCode}` : "");
+					(!state.text.trim() ? `${connector.label} ended without an assistant response` : "");
 			const finalMessage = message(exitCode, diagnostic);
 			if (
 				usageParts === 0 ||
