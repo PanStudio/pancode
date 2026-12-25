@@ -50,8 +50,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 			if (dockTop(deps.tui) !== null || scope.composerEditor?.isShowingAutocomplete()) return "surface";
 			if ((deps.getOverlayState?.() ?? "closed") === "closed" && deps.focusedRailHint?.()) return "focus";
 			const submitted = scope.composerEditor?.getTextForSubmit() ?? "";
-			const streaming = deps.chat.isStreaming();
-			const holding = deps.chat.turnPreparation().phase !== "idle";
 			const localShell = scope.localBashStartedAt !== null;
 			// The rail under a draft addressed to a worker already names its Enter and Esc.
 			if (scope.composerEditor?.steerTarget(submitted)) return "surface";
@@ -60,8 +58,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 				return "stopping";
 			const context = draftKeyContext(
 				submitted,
-				streaming,
-				holding,
+				deps.chat.turnPhase().kind,
 				localShell,
 				(token) => deps.extensionCommands?.().some((row) => row.available && row.invocation === token) ?? false,
 			);

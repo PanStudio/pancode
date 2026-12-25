@@ -24,12 +24,12 @@ export function createChatLoopContextCommands(
 		| "continuity"
 		| "deps"
 		| "emit"
-		| "endPreparationCompaction"
-		| "enterPreparation"
-		| "keepalive"
-		| "leavePreparation"
+		| "emitNotice"
+		| "holdPrompt"
+		| "moveTurn"
 		| "prepareCompactionPaint"
-		| "setTurnPreparation"
+		| "queues"
+		| "trackSubmit"
 		| "turnRuntime"
 	>,
 	state: ChatLoopContextCommandsState,
@@ -39,20 +39,19 @@ export function createChatLoopContextCommands(
 		continuity,
 		deps,
 		emit,
-		endPreparationCompaction,
-		enterPreparation,
-		leavePreparation,
+		emitNotice,
+		holdPrompt,
+		moveTurn,
 		prepareCompactionPaint,
-		setTurnPreparation,
+		queues,
+		trackSubmit,
 		turnRuntime,
 	} = loop;
 	/** An operator `/context compact` is between its start and its settled card. */
 	let operatorCompactionRunning = false;
 	return {
 		async recoverHandoff(handoffId, action) {
-			// A tracked submit still preparing (an internal queue resubmit skips the preparation gate) owns the next run.
-			if (state.streaming || state.turnPreparation !== "idle" || state.turnActive)
-				throw new Error("Wait for the current turn to settle before recovery.");
+			if (state.phase.kind !== "idle") throw new Error("Wait for the current turn to settle before recovery.");
 			const runtime = turnRuntime.ensureRuntime();
 			if (!runtime) throw new Error("No native runtime is configured.");
 			clearActiveInterrupt(state);
@@ -86,36 +85,48 @@ export function createChatLoopContextCommands(
 				},
 			);
 			const generation = state.submitGeneration;
-			state.streaming = true;
-			operation.start("state", "Recovering paused handoff");
-			try {
-				await new Promise<void>((resolve) => setImmediate(resolve));
-				if (
-					state.activeInterruptReason ||
-					operationSession !== (deps.session?.current()?.id ?? null) ||
-					operationCwd !== process.cwd()
-				)
-					throw new DOMException("Handoff recovery cancelled", "AbortError");
-				await continuity.recover(handoffId, action);
-				await runtime.agent.continue();
-				operation.finish(state.activeInterruptReason ? "cancelled" : "completed", "Handoff recovery settled");
-			} catch (error) {
-				operation.finish(
-					error instanceof Error && error.name === "AbortError" ? "cancelled" : "failed",
-					error instanceof Error ? error.message : String(error),
-				);
-				throw error;
-			} finally {
-				// Recovery runs outside a tracked submit, so nothing else ends the run, clears an interrupt raised during it,
-				// or stops the keepalive its requests armed. A reset during recovery already handled them, and the stream
-				// and keepalive now belong to whatever ran since.
-				if (state.submitGeneration === generation) {
-					state.streaming = false;
-					clearActiveInterrupt(state);
-					loop.keepalive.cancel();
+			const owner = state.submitOwner;
+			// A reset during the recovery already ended its run, and a prompt that took over since owns the next one.
+			const ownsLiveState = (): boolean => state.submitGeneration === generation && state.submitOwner === owner;
+			// The recovery is a submit like any other: an interrupt and a session switch wait for it.
+			await trackSubmit(async () => {
+				moveTurn("run_started");
+				operation.start("state", "Recovering paused handoff");
+				try {
+					await new Promise<void>((resolve) => setImmediate(resolve));
+					if (
+						state.activeInterruptReason ||
+						operationSession !== (deps.session?.current()?.id ?? null) ||
+						operationCwd !== process.cwd()
+					)
+						throw new DOMException("Handoff recovery cancelled", "AbortError");
+					await continuity.recover(handoffId, action);
+					await runtime.agent.continue();
+					operation.finish(state.activeInterruptReason ? "cancelled" : "completed", "Handoff recovery settled");
+				} catch (error) {
+					operation.finish(
+						error instanceof Error && error.name === "AbortError" ? "cancelled" : "failed",
+						error instanceof Error ? error.message : String(error),
+					);
+					throw error;
+				} finally {
+					if (ownsLiveState()) {
+						moveTurn("run_ended");
+						clearActiveInterrupt(state);
+						state.activeUserTurnId = null;
+					}
+					await continuity.pause();
+					// What was queued behind it goes out however it ended, as a turn of its own: that submit opens before this one
+					// closes, and neither its length nor its failure reaches whoever asked for the recovery.
+					if (ownsLiveState())
+						void queues
+							.resubmitStranded()
+							.then((submitted) => {
+								if (!submitted) queues.settleSubmit(true);
+							})
+							.catch((error: unknown) => emitNotice(error instanceof Error ? error.message : String(error), "error"));
 				}
-				await continuity.pause();
-			}
+			});
 		},
 		async compact(instructions?: string): Promise<void> {
 			const reply = (text: string, level: ChatNoticeEvent["level"] = "info"): void =>
@@ -131,7 +142,7 @@ export function createChatLoopContextCommands(
 			// A replay during an active turn can answer running calls as interrupted,
 			// then append the actual results beside those answers when the tools finish.
 			const busy = (): boolean => {
-				if (!state.streaming && !state.turnActive) return false;
+				if (state.phase.submits === 0) return false;
 				reply("[/context compact] Wait for the current turn to finish before compacting.", "error");
 				return true;
 			};
@@ -162,8 +173,8 @@ export function createChatLoopContextCommands(
 			operatorCompactionRunning = true;
 			let compacted = false;
 			const paintCompaction = prepareCompactionPaint();
-			enterPreparation();
-			setTurnPreparation("compacting");
+			const release = holdPrompt();
+			moveTurn("compaction_started");
 			try {
 				await paintCompaction();
 				// A prompt can start preparing or reach the stream while capability discovery or the paint yields.
@@ -189,8 +200,8 @@ export function createChatLoopContextCommands(
 				return;
 			} finally {
 				operatorCompactionRunning = false;
-				leavePreparation();
-				endPreparationCompaction();
+				release();
+				moveTurn("compaction_ended");
 			}
 			if (!compacted && !context.lastCompactionWasNoGain()) {
 				const entries = deps.readSessionEntries?.() ?? [];

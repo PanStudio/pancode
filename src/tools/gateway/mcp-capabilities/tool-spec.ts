@@ -66,8 +66,6 @@ export type BuildMcpToolSpecScope = Pick<
 	| "launchPlacement"
 	| "storeBackend"
 	| "fileTransfersPermitted"
-	| "failWith"
-	| "closeClient"
 	| "discover"
 	| "installListing"
 >;
@@ -111,7 +109,7 @@ export function buildMcpToolSpec(
 	const presentation = toolFilePresentation(
 		declaration,
 		tool,
-		state.client?.filesOffered() != null,
+		state.connection.client()?.filesOffered() != null,
 		scope.launches.decide(declaration),
 	);
 	const { fileArguments } = presentation;
@@ -182,11 +180,12 @@ export function buildMcpToolSpec(
 			});
 			if (fileStoreRefusal !== null) return refusedReference(fileStoreRefusal);
 			await scope.discover(state, invokeOptions?.signal);
-			const client = state.client;
-			if (client === null || client.state().status !== "ready") {
+			const client = state.connection.client();
+			if (client === null) {
+				const failure = state.connection.failure();
 				return {
 					kind: "error",
-					message: `${name}: mcp server ${declaration.id} is not connected${state.failure ? `: ${state.failure}` : ""}; the next call starts it again${declaration.scope === "client" ? "" : `, and pancode mcp test ${declaration.id} starts it outside the session to show why it fails`}`,
+					message: `${name}: mcp server ${declaration.id} is not connected${failure !== null ? `: ${failure}` : ""}; the next call starts it again${declaration.scope === "client" ? "" : `, and pancode mcp test ${declaration.id} starts it outside the session to show why it fails`}`,
 				};
 			}
 			const currentTool = state.tools.find((entry) => entry.name === tool.name);
@@ -268,8 +267,6 @@ export function buildMcpToolSpec(
 				files = ready;
 			}
 			const progress = invokeOptions?.onUpdate === undefined ? null : mcpProgressReporter(name, invokeOptions.onUpdate);
-			state.inflight = (state.inflight ?? 0) + 1;
-			state.lastUsed = performance.now();
 			let headerMismatchResult: ToolResult | null = null;
 			let deferredObservation: ToolResult | null = null;
 			try {
@@ -483,11 +480,6 @@ export function buildMcpToolSpec(
 				}
 				if (headerMismatchResult !== null) return headerMismatchResult;
 				const stopped = client.state().status === "failed" || client.state().status === "closed";
-				if (stopped) {
-					state.failure = null;
-					scope.failWith(state, error);
-					await scope.closeClient(state);
-				}
 				// Server-written text (an error answer's detail, a crashed server's stderr) cannot open or close a host frame.
 				const message = `${name}: ${neutralizeFraming(mcpCallFailureText(declaration, error, stopped))}`;
 				// A JSON-RPC error answer (invalid params, unknown tool) came from the
@@ -501,8 +493,6 @@ export function buildMcpToolSpec(
 					});
 				return { kind: "error", message };
 			} finally {
-				state.inflight = (state.inflight ?? 1) - 1;
-				state.lastUsed = performance.now();
 				progress?.stop();
 				if (prepared !== null) {
 					// Release any held mixed-media reservation before a cleanup failure propagates, so the pool never leaks (#66).

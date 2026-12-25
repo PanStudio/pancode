@@ -156,7 +156,7 @@ export function createTurnContextSession(shared: TurnContextAfterCache) {
 	 */
 	const liveStreamingOutputTokens = (): number => {
 		if (!shared.state.runtime) return 0;
-		if (shared.state.streaming) {
+		if (shared.state.phase.kind === "streaming") {
 			const partial = shared.state.runtime.agent.state.streamingMessage;
 			if (partial?.role === "assistant") {
 				return ceilChars(assistantOutputChars(partial));

@@ -277,13 +277,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 				deps.chat.resetForSession(null);
 			};
 			try {
-				// A busy /new cancels the run first. Say so, and give back any message typed
-				// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-				if (deps.chat.isStreaming()) {
-					notify("info", "/new: canceling the active run before starting a new session", "session:new");
-					unsent.push(...deps.chat.clearQueuedFollowUps());
-				}
-				const settlement = settleChatBeforeSessionSwitch(deps.chat);
+				// A busy /new cancels the run first. Give back any message typed meanwhile:
+				// resetForSession drops the queues, so it vanished silently (p7/A2).
+				unsent.push(...deps.chat.clearQueuedFollowUps());
+				const settlement = settleChatBeforeSessionSwitch(deps.chat, notify, "new");
 				if (settlement) await settlement;
 				unsent.push(...deps.chat.clearQueuedFollowUps());
 				await session.createAsync({

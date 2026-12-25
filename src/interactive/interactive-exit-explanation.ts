@@ -40,7 +40,7 @@ export const explainProtectedExit = (
 		reasons.push("a shell command is running");
 		actions.push("Esc stops it");
 	}
-	if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle") {
+	if (deps.chat.turnPhase().kind !== "idle") {
 		reasons.push("a turn is running");
 		actions.push("Esc cancels it");
 	}

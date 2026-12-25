@@ -108,7 +108,7 @@ export function createTurnContextUsage(shared: TurnContextAfterMemory) {
 			const tokens =
 				view.inputTokens === null
 					? null
-					: view.inputTokens + (shared.state.streaming ? shared.liveStreamingOutputTokens() : 0);
+					: view.inputTokens + (shared.state.phase.kind === "streaming" ? shared.liveStreamingOutputTokens() : 0);
 			const window = shared.routeSuperseded(view.connectionId, view.modelId)
 				? shared.windowWithoutRuntime().contextWindow
 				: view.effectiveWindow;
@@ -139,7 +139,7 @@ export function createTurnContextUsage(shared: TurnContextAfterMemory) {
 				: shared.windowWithoutRuntime();
 			// Single authoritative total and window shared with `contextUsage()` so board, footer, HUD, and /context agree.
 			const view = shared.budgetProducer.current() ?? shared.refreshLiveBudget();
-			const liveStreaming = shared.state.streaming ? shared.liveStreamingOutputTokens() : 0;
+			const liveStreaming = shared.state.phase.kind === "streaming" ? shared.liveStreamingOutputTokens() : 0;
 			// Settled output is already history in the view, so only a response in flight is added, as the footer does.
 			const totalUsed = view.inputTokens === null ? 0 : view.inputTokens + liveStreaming;
 			const effectiveWindow =

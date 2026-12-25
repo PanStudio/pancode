@@ -839,7 +839,6 @@ export function createAppInput(scope: ApplicationScope) {
 		if (editor.getText().length > 0) return "editor";
 		const queue = deps.chat.queuedMessages();
 		if (
-			deps.chat.turnPreparation().phase !== "idle" ||
 			deps.dispatch.snapshot().running.length > 0 ||
 			editorSubmit.hasActiveEditorBash() ||
 			operatorExtensions?.busy ||
@@ -847,8 +846,9 @@ export function createAppInput(scope: ApplicationScope) {
 			queue.steer.length + queue.followUp.length > 0
 		)
 			return "work";
-		if (deps.chat.isStreaming()) return scope.agentRunEnded ? "settling" : "work";
-		return null;
+		const { kind } = deps.chat.turnPhase();
+		if (kind === "idle") return null;
+		return kind === "settling" || (kind === "streaming" && scope.agentRunEnded) ? "settling" : "work";
 	};
 	// A Ctrl+D in the settle tail exits once the turn settles instead of being
 	// refused with nothing visible left. The bound keeps a stuck settle from
@@ -1095,8 +1095,9 @@ export function createAppInput(scope: ApplicationScope) {
 		handleInlineSteerInput,
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
+		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
 		isStreaming: () =>
-			deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle" || (operatorExtensions?.busy ?? false),
+			!["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,
 		editor,
 		editorSubmit,
