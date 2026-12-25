@@ -21,7 +21,9 @@
  * Only a batch this session watched while it was still running can wake it,
  * and each settled batch and each decision wakes it at most once. A decision
  * whose turn the session refused was not put to anyone, so it is raised again
- * while it stays pending. A batch that finished before it was ever seen open (a
+ * while it stays pending, four times in all: a refusal can cost a compaction
+ * and leaves an error, and the worker's card goes on saying whom it waits for.
+ * A batch that finished before it was ever seen open (a
  * resumed session, a batch that settled inside the turn that dispatched it) is
  * left to the turn-end nudge and the next turn's collection, as before.
  */
@@ -41,8 +43,9 @@ import { grantRequestLines, requestsAwaitingMain } from "../tools/grant-request-
  * cannot say the batch is done; a later look does.
  */
 const DETACHED_BATCH_WAKE_POLL_MS = 2_000;
-/** How long a refused wake leaves the session alone: Esc on it means not now, and the worker still waits. */
+/** How long the first refused wake leaves the session alone; each further refusal doubles it. */
 const REFUSED_WAKE_RETRY_MS = 30_000;
+const WAKES_PER_DECISION = 4;
 export const DETACHED_BATCH_WAKE_ORIGIN = "detached batch update";
 
 /** A request from a worker in an open batch that waits on the main agent. */
@@ -55,23 +58,33 @@ export interface DetachedBatchDecision {
 }
 
 /**
- * What became of one pending decision; none yet has no entry, and an answered one loses its entry. A decision nobody
- * was told of is never dropped while it is pending, and one the main agent was told of never wakes it again.
+ * What became of one pending decision; none yet has no entry, and an answered one loses its entry. One the main agent
+ * was told of never wakes it again.
  */
 type DecisionWake =
-	| { readonly kind: "waking" }
+	| { readonly kind: "waking"; readonly refusals: number }
 	| { readonly kind: "told" }
-	| { readonly kind: "refused"; readonly retryAt: number };
+	| { readonly kind: "refused"; readonly refusals: number; readonly retryAt: number }
+	/** A person stopped the wake, so it waits until a turn of theirs has ended past this count. */
+	| { readonly kind: "stopped"; readonly turnsEnded: number };
 
-/** `returned` is the submit settling, which says nothing about a decision that was admitted or queued. */
+type DecisionWakeEvent = "look" | "admitted" | "refused" | "stopped";
+
+/** The submit settling as refused or stopped says nothing about a decision that was admitted or queued. */
 function nextDecisionWake(
 	state: DecisionWake | undefined,
-	event: "look" | "admitted" | "returned",
+	event: DecisionWakeEvent,
 	at: number,
+	turnsEnded: number,
 ): DecisionWake {
 	if (event === "admitted" || state?.kind === "told") return { kind: "told" };
-	if (event === "returned") return { kind: "refused", retryAt: at + REFUSED_WAKE_RETRY_MS };
-	return state?.kind === "refused" && at < state.retryAt ? state : { kind: "waking" };
+	if (event === "stopped") return { kind: "stopped", turnsEnded };
+	const refusals = state === undefined || state.kind === "stopped" ? 0 : state.refusals;
+	if (event === "refused")
+		return { kind: "refused", refusals: refusals + 1, retryAt: at + REFUSED_WAKE_RETRY_MS * 2 ** refusals };
+	if (state?.kind === "stopped" && turnsEnded <= state.turnsEnded) return state;
+	if (state?.kind === "refused" && (refusals >= WAKES_PER_DECISION || at < state.retryAt)) return state;
+	return { kind: "waking", refusals };
 }
 
 export interface DetachedBatchWakeDeps {
@@ -79,7 +92,8 @@ export interface DetachedBatchWakeDeps {
 	openBatches(): ReadonlyArray<DetachedBatchNudgeView>;
 	/** Requests from workers in this session's open batches that the main agent must answer. */
 	pendingDecisions(): ReadonlyArray<DetachedBatchDecision>;
-	chat: Pick<ChatLoop, "submit" | "isStreaming" | "turnPreparation" | "queuedMessages" | "getSessionId">;
+	chat: Pick<ChatLoop, "submit" | "isStreaming" | "turnPreparation" | "queuedMessages" | "getSessionId"> &
+		Partial<Pick<ChatLoop, "personActivity">>;
 	/** True while the operator has nothing in progress: an empty composer and no dialog open. */
 	operatorIdle(): boolean;
 	/** Paint the wake turn into the transcript once it is admitted, as the composer does for typed text. */
@@ -187,13 +201,17 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		}
 	};
 
-	const moveDecisions = (ids: ReadonlyArray<string>, event: "look" | "admitted" | "returned"): void => {
-		for (const id of ids) decisionWakes.set(id, nextDecisionWake(decisionWakes.get(id), event, now()));
+	const personActivity = () => deps.chat.personActivity?.() ?? { stops: 0, turnsEnded: 0 };
+	const nextWake = (id: string, event: DecisionWakeEvent): DecisionWake =>
+		nextDecisionWake(decisionWakes.get(id), event, now(), personActivity().turnsEnded);
+	const moveDecisions = (ids: ReadonlyArray<string>, event: DecisionWakeEvent): void => {
+		for (const id of ids) decisionWakes.set(id, nextWake(id, event));
 	};
 
 	const wake = (text: string, unsavedIds: ReadonlyArray<string>, decisionIds: ReadonlyArray<string>): void => {
 		const origin = DETACHED_BATCH_WAKE_ORIGIN;
 		const sessionId = deps.chat.getSessionId();
+		const { stops } = personActivity();
 		waking = true;
 		// A settled batch the session declines to hear about is not raised again: it stays open
 		// and the next turn, whoever starts it, collects it before its model call.
@@ -212,7 +230,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 			.catch(() => {})
 			.finally(() => {
 				waking = false;
-				moveDecisions(decisionIds, "returned");
+				moveDecisions(decisionIds, personActivity().stops > stops ? "stopped" : "refused");
 				syncTimer();
 			});
 	};
@@ -235,10 +253,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		for (const view of views) if (view.resultNotSaved === undefined && !finished(view)) watching.add(view.id);
 		const ready = views.filter((view) => view.resultNotSaved === undefined && finished(view) && watching.has(view.id));
 		const unsaved = views.filter((view) => view.resultNotSaved !== undefined && watching.has(view.id));
-		const fresh = decisions.filter(
-			({ id, batchId }) =>
-				watching.has(batchId) && nextDecisionWake(decisionWakes.get(id), "look", now()).kind === "waking",
-		);
+		const fresh = decisions.filter(({ id, batchId }) => watching.has(batchId) && nextWake(id, "look").kind === "waking");
 		const freshIds = fresh.map((decision) => decision.id);
 		if ((ready.length > 0 || unsaved.length > 0 || fresh.length > 0) && sessionIdle() && deps.operatorIdle()) {
 			for (const view of ready) watching.delete(view.id);
