@@ -69,11 +69,9 @@ export async function resolveContestUnit(
 		const selection = select(source);
 		const { rules } = loadProjectRules(cwd);
 		const active = selectActiveRules(rules, workingContextPaths);
-		const onRead = packWorkerScopedRules({
-			cwd,
-			projectRules: rules.filter((rule) => !active.includes(rule)),
-			handbookUnits: selection?.omittedScopedUnits ?? [],
-		}).map(({ id }) => id);
+		const projectRules = rules.filter((rule) => !active.includes(rule));
+		const handbookUnits = selection?.omittedScopedUnits ?? [];
+		const onRead = packWorkerScopedRules({ cwd, projectRules, handbookUnits }).map(({ id }) => id);
 		const ruleName = ({ id }: { id: string }): string => `.pancode/rules/${id}`;
 		/** `paths` are the files the unit is for, if a coder is given it only once it reads one; `rest` is `at` without it. */
 		const found = (unit: string, at: string, rest?: string, paths?: string[], notes: string[] = []): ContestUnit => ({
@@ -104,12 +102,8 @@ export async function resolveContestUnit(
 		);
 		const [section] = named;
 		if (section === undefined) {
-			const names = [
-				...sections.map(({ slug }) => `${file}#${slug}`),
-				...rules.map(ruleName),
-				...skills.map((skill) => `skill:${skill}`),
-			];
-			const has = [...new Set(names)].join(", ");
+			const files = [...sections.map(({ slug }) => `${file}#${slug}`), ...rules.map(ruleName)];
+			const has = [...new Set([...files, ...skills.map((skill) => `skill:${skill}`)])].join(", ");
 			throw new Error(
 				`there is no ${name} in the commit the coders start from${has ? `; it has ${has}` : ", which has no section, rule file or skill to leave out"}`,
 			);
