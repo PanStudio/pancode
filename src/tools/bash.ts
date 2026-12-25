@@ -574,8 +574,11 @@ function backgroundedBashResult(id: string, command: string): ToolResult {
 	};
 }
 
-/** `kill sh-2`: a background command has no pid a sandboxed shell could see, so its id takes the place of one. */
-const KILL_BACKGROUND = /^\s*kill(?:\s+-\w+)?((?:\s+sh-\d+)+)\s*$/u;
+/**
+ * `kill sh-2`: a background command has no pid a sandboxed shell could see, so its id takes the place of one. Only with
+ * a signal that ends it: `kill -0` asks whether it runs, and bash answers any other form.
+ */
+const KILL_BACKGROUND = /^\s*kill(?:\s+-(?:9|15|KILL|TERM|INT))?((?:\s+sh-\d+)+)\s*$/u;
 const KILL_BACKGROUND_WAIT_MS = 10_000;
 
 async function killBackground(ids: ReadonlyArray<string>, options: ToolInvokeOptions): Promise<ToolResult> {
