@@ -60,6 +60,7 @@ import {
 	turnEndAfterCitationCheck,
 } from "./headless-run-events.js";
 import {
+	closeForcedMainAgentRow,
 	countToolStats,
 	type HeadlessStoredAnswer,
 	type HeadlessTerminalOutcome,
@@ -314,6 +315,8 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		},
 		{ timeoutMs: SEAL_SHUTDOWN_MS },
 	);
+	// A second signal exits before that hook has settled the run.
+	termination.onForceExit?.(() => closeForcedMainAgentRow(runId, interruptedTerminal(), runStats.calls));
 
 	if (mode === "json" && options.routeNotice) {
 		writeMainFrame({ type: "notice", level: "info", surface: "transcript", text: options.routeNotice });

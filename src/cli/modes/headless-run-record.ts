@@ -20,7 +20,7 @@ import {
 } from "../../domains/dispatch/run-findings.js";
 import { finishRunResult } from "../../domains/dispatch/run-settlement.js";
 import { openRunTelemetry } from "../../domains/dispatch/run-telemetry.js";
-import { type CreateRunInput, openRunRegistry } from "../../domains/dispatch/state.js";
+import { type CreateRunInput, closeRunRowNow, openRunRegistry } from "../../domains/dispatch/state.js";
 import type {
 	RunEnvelope,
 	RunKind,
@@ -173,6 +173,20 @@ export async function openRunningMainAgentRow(
 	ledger.create(mainAgentRow(runId, task, snapshot, snapshot.sessionId ?? chat.getSessionId()));
 	ledger.update(runId, { status: "running", startedAt, pid: process.pid, heartbeatAt: new Date().toISOString() });
 	await ledger.persist();
+}
+
+/**
+ * A forced exit skips the settlement below, so it closes the running row with what the run knows; left open, the next
+ * run would report it abandoned.
+ */
+export function closeForcedMainAgentRow(
+	runId: string,
+	{ exitCode, outcome, status, failureMessage }: HeadlessTerminalOutcome,
+	calls: HeadlessMainAgentRunStats["calls"],
+): void {
+	const { facts: spend, sums: spendSums } = runUsageFromCalls(calls);
+	const endedAt = new Date().toISOString();
+	closeRunRowNow(runId, { endedAt, status, outcome, outcomeDetail: failureMessage, exitCode, spend, spendSums });
 }
 
 /**
