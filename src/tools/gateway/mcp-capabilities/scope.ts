@@ -257,8 +257,8 @@ export function freshServerState(declaration: GatewayMcpServer): ServerState {
  * The swap `/reload mcp` makes: the session's declared servers against a fresh resolve. A removed or changed
  * server closes and its tools unregister; an added or changed one enters unlaunched, with the trust its
  * declaration holds now. Every declared server left untrusted is named, changed or not. Nothing is swapped while
- * a server it would close has a request in flight; an open event stream never ends by itself, and its job
- * subscribes again to the server that replaces it.
+ * a server it would close has a tool call in flight. Nothing else holds it back: polls and listings can overlap for
+ * ever, which would keep a server running that was just untrusted. An event job subscribes again after the swap.
  */
 async function swapMcpDeclarations(
 	states: Map<string, ServerState>,
@@ -293,17 +293,17 @@ async function swapMcpDeclarations(
 			entering.push(next);
 		}
 	}
-	const requested = ({ connection }: ServerState): boolean => {
+	const called = ({ connection }: ServerState): boolean => {
 		const now = connection.now();
-		return now.kind === "up" && now.requests > 0;
+		return now.kind === "up" && now.calls > 0;
 	};
-	if (retired.some(requested)) return null;
+	if (retired.some(called)) return null;
 	for (const declaration of resolved) {
 		if (states.has(declaration.id)) continue;
 		reload.added.push(declaration.id);
 		entering.push(declaration);
 	}
-	await Promise.all(retired.map((state) => state.connection.close()));
+	await Promise.all(retired.map((state) => state.connection.retire()));
 	for (const state of retired) {
 		for (const name of state.registered) host.unregister(name);
 		states.delete(state.declaration.id);

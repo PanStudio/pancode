@@ -17,8 +17,8 @@ export interface McpLaunch {
 	killOnExit(): void;
 }
 
-/** A request ends by itself; an event stream ends only when its job does, so a reload waits for the first alone. */
-type McpUse = "requests" | "streams";
+/** A reload waits for tool calls alone; the idle sweep waits for every use, an open event stream included. */
+type McpUse = "calls" | "others";
 
 export type McpConnection =
 	| { kind: "down" }
@@ -28,10 +28,12 @@ export type McpConnection =
 			McpUse,
 			number
 	  >)
-	/** PanCode is ending it, which is not a failure; the next use waits for the teardown and starts it again. */
+	/** Ending without a failure; the next use waits for the teardown and starts it again. */
 	| { kind: "closing"; launch: McpLaunch }
 	/** Shown with its reason until the next use starts it again. */
-	| { kind: "failed"; launch: McpLaunch | null; reason: string; needsAuth: boolean };
+	| { kind: "failed"; launch: McpLaunch | null; reason: string; needsAuth: boolean }
+	/** Its session no longer has this server, so it never starts again, whoever still holds it. */
+	| { kind: "retired"; launch: McpLaunch | null };
 
 type McpConnectionEvent =
 	| { type: "start"; launch: McpLaunch }
@@ -44,17 +46,18 @@ type McpConnectionEvent =
 	| { type: "idle"; at: number }
 	| { type: "fail"; launch: McpLaunch; error: unknown }
 	| { type: "revoke"; reason: string }
-	| { type: "close" }
+	| { type: "retire" }
 	| { type: "closed"; launch: McpLaunch };
 
 /**
  * Fold one event into a server's connection. No caller that stops waiting, and no idle timer, may ever end a
- * connection another caller waits on or uses. Entering `closing` or `failed` ends the launch; nothing else does.
+ * connection another caller waits on or uses. Entering `closing`, `failed` or `retired` ends the launch; nothing else does.
  *
  * A refused event returns `prev` itself and is ignored without a notice, because whoever it concerns hears it
  * elsewhere: the caller that cancelled gets its abort, and a caller whose server is not up reads that from the state.
  */
 function stepMcpConnection(prev: McpConnection, event: McpConnectionEvent): McpConnection {
+	if (prev.kind === "retired") return prev;
 	// The late word of an earlier launch says nothing about this one.
 	if ("launch" in event && event.type !== "start" && (prev.kind === "down" || prev.launch !== event.launch)) return prev;
 	switch (event.type) {
@@ -74,7 +77,7 @@ function stepMcpConnection(prev: McpConnection, event: McpConnectionEvent): McpC
 			// Refused once closing or failed: a server that answers after its end is not served.
 			if (prev.kind !== "connecting") return prev;
 			const { launch, client, at } = event;
-			return { kind: "up", launch, client, requests: 0, streams: 0, lastUsed: at, relist: null };
+			return { kind: "up", launch, client, calls: 0, others: 0, lastUsed: at, relist: null };
 		}
 		case "use":
 			return prev.kind === "up" ? { ...prev, [event.use]: prev[event.use] + 1 } : prev;
@@ -85,7 +88,7 @@ function stepMcpConnection(prev: McpConnection, event: McpConnectionEvent): McpC
 		case "relist":
 			return prev.kind === "up" ? { ...prev, relist: event.relist } : prev;
 		case "idle":
-			return prev.kind === "up" && prev.requests + prev.streams === 0 && event.at - prev.lastUsed >= MCP_REMOTE_IDLE_MS
+			return prev.kind === "up" && prev.calls + prev.others === 0 && event.at - prev.lastUsed >= MCP_REMOTE_IDLE_MS
 				? { kind: "closing", launch: prev.launch }
 				: prev;
 		case "fail":
@@ -104,8 +107,8 @@ function stepMcpConnection(prev: McpConnection, event: McpConnectionEvent): McpC
 				reason: event.reason,
 				needsAuth: false,
 			};
-		case "close":
-			return prev.kind === "connecting" || prev.kind === "up" ? { kind: "closing", launch: prev.launch } : prev;
+		case "retire":
+			return { kind: "retired", launch: prev.kind === "down" ? null : prev.launch };
 		case "closed":
 			return prev.kind === "failed" ? prev : { kind: "down" };
 	}
@@ -118,11 +121,13 @@ export interface McpConnectionOwner {
 	started(): boolean;
 	/** The client of a server that is up. */
 	client(): McpClient | null;
-	/** Why the server failed, until its next start. */
+	/** Why the server failed, until its next start, or that it is retired. */
 	failure(): string | null;
 	send(event: McpConnectionEvent): void;
-	/** End the connection, or join its end, and wait until its processes are gone. */
-	close(): Promise<void>;
+	/** Wait until the processes of a connection that has ended are gone; one in use is left alone. */
+	ended(): Promise<void>;
+	/** End the connection for good and wait until its processes are gone. */
+	retire(): Promise<void>;
 }
 
 export function createMcpConnectionOwner(): McpConnectionOwner {
@@ -130,19 +135,28 @@ export function createMcpConnectionOwner(): McpConnectionOwner {
 	const send = (event: McpConnectionEvent): void => {
 		const prev = now;
 		now = stepMcpConnection(prev, event);
-		if (now !== prev && (now.kind === "closing" || now.kind === "failed")) void now.launch?.close();
+		if (now !== prev) void endedLaunch()?.close();
+	};
+	const endedLaunch = (): McpLaunch | null =>
+		now.kind === "closing" || now.kind === "failed" || now.kind === "retired" ? now.launch : null;
+	const ended = async (): Promise<void> => {
+		const launch = endedLaunch();
+		await launch?.close();
+		await launch?.ready;
 	};
 	return {
 		now: () => now,
 		started: () => now.kind === "connecting" || now.kind === "up",
 		client: () => (now.kind === "up" ? now.client : null),
-		failure: () => (now.kind === "failed" ? now.reason : null),
+		failure() {
+			if (now.kind === "retired") return "a reload or the end of its session closed it";
+			return now.kind === "failed" ? now.reason : null;
+		},
 		send,
-		async close() {
-			const launch = now.kind === "down" ? null : now.launch;
-			send({ type: "close" });
-			await launch?.close();
-			await launch?.ready;
+		ended,
+		retire() {
+			send({ type: "retire" });
+			return ended();
 		},
 	};
 }
@@ -166,14 +180,14 @@ export function countedMcpClient(client: McpClient, owner: McpConnectionOwner, l
 	const request =
 		<A extends unknown[], T>(run: (...args: A) => Promise<T>) =>
 		(...args: A): Promise<T> =>
-			using("requests", run(...args));
+			using("others", run(...args));
 	return {
 		...client,
 		get pid() {
 			return client.pid;
 		},
 		listTools: request(client.listTools),
-		callTool: request(client.callTool),
+		callTool: (...args) => using("calls", client.callTool(...args)),
 		listResources: request(client.listResources),
 		readResource: request(client.readResource),
 		listPrompts: request(client.listPrompts),
@@ -183,7 +197,7 @@ export function countedMcpClient(client: McpClient, owner: McpConnectionOwner, l
 		pollEvents: request(client.pollEvents),
 		streamEvents(...args) {
 			const stream = client.streamEvents(...args);
-			void using("streams", stream.ended);
+			void using("others", stream.ended);
 			return stream;
 		},
 		skills() {

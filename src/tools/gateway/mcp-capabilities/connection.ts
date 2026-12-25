@@ -263,7 +263,9 @@ function startMcpConnection(scope: ConnectionScope, state: ServerState): void {
 	};
 	const serve = async (): Promise<void> => {
 		try {
-			if (controller.signal.aborted) return;
+			// A launch the connection refused, or has already ended, never gets a client.
+			const held = connection.now();
+			if (held.kind !== "connecting" || held.launch !== launch) return;
 			const client = acquire();
 			acquired = client;
 			scope.installExitHook();
@@ -363,12 +365,11 @@ export async function discoverMcpServer(
 	if (revoked !== null) {
 		connection.send({ type: "revoke", reason: revoked });
 		forgetListing(scope, state);
-		return waitForShared(connection.close(), signal);
+		return waitForShared(connection.ended(), signal);
 	}
 	const found = connection.now();
 	// Never two process groups of one server: the last launch is gone before the next one starts.
-	if (found.kind === "closing" || found.kind === "failed") await waitForShared(connection.close(), signal);
-	if (scope.isClosed()) return;
+	if (found.kind === "closing" || found.kind === "failed") await waitForShared(connection.ended(), signal);
 	const settled = connection.now();
 	if (settled.kind === "down" || (settled.kind === "failed" && settled === found)) {
 		forgetListing(scope, state);

@@ -297,7 +297,8 @@ export interface McpCapabilitySource {
 	/**
 	 * Read the declarations again and swap what changed. A removed or changed server closes and its tools
 	 * unregister, an added or changed one enters with the trust its declaration holds now, and an unchanged one
-	 * keeps its connection. Null, with nothing swapped, while a removed or changed server has a request in flight; an event job resubscribes after the swap.
+	 * keeps its connection. Null, with nothing swapped, while a removed or changed server has a tool call in flight;
+	 * an event job resubscribes after the swap.
 	 */
 	reloadDeclarations(): Promise<McpDeclarationReload | null>;
 	/** Launch every trusted server not yet launched, register its tools, and describe every declared server. */

@@ -77,7 +77,7 @@ export async function detachMcpClientServers(scope: Pick<McpCapabilityScope, "ge
 	const all = scope.getStates();
 	if (all === null) return;
 	const clients = [...all.values()].filter((state) => state.declaration.scope === "client");
-	await Promise.all(clients.map((state) => state.connection.close()));
+	await Promise.all(clients.map((state) => state.connection.retire()));
 	for (const state of clients) {
 		for (const name of state.registered) scope.registry.unregister?.(name);
 		all.delete(state.declaration.id);

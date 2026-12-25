@@ -445,7 +445,7 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 			promptListeners.clear();
 			if (idleSweep !== null) clearInterval(idleSweep);
 			closePromise = (async () => {
-				await Promise.all([...(states?.values() ?? [])].map((state) => state.connection.close()));
+				await Promise.all([...(states?.values() ?? [])].map((state) => state.connection.retire()));
 				const report = closeReport(teardowns);
 				if (exitHookInstalled) {
 					process.removeListener("exit", killLaunchedOnExit);
