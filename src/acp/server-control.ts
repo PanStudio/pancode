@@ -118,7 +118,7 @@ function steerRefusal(
 		return "this prompt is cancelled and its queues are being cleared; prompt again once it returns";
 	}
 	// A steer the engine never drains is resubmitted as a fresh turn, and a scheduled turn has no request to carry that one home.
-	if (session.activePrompt.scheduled !== undefined) {
+	if (session.activePrompt.scheduled !== undefined && !session.activePrompt.acceptsContinuation) {
 		return "a scheduled job turn is running; cancel it, or prompt once it finishes";
 	}
 	if (!options.chat.isStreaming()) {

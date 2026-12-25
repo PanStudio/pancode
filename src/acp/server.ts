@@ -24,7 +24,7 @@ import { createAcpServerOpen } from "./server-open.js";
 import type { AcpHandshake, PancodeAcpServerOptions } from "./server-options.js";
 import { branchesWired, handoffWired, queueEditWired, shellWired } from "./server-options.js";
 import { installPermissionBridge } from "./server-permissions.js";
-import { registerAcpServerPrompt } from "./server-prompt.js";
+import { registerAcpServerPrompt, showUnaskedTurn } from "./server-prompt.js";
 import { createAcpServerReadouts } from "./server-readouts.js";
 import type { AcpServerScope } from "./server-scope.js";
 import { registerAcpServerShell } from "./server-shell.js";
@@ -285,6 +285,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	const questions = options.interviews?.questions;
 	const unbindScreen = options.chat.bindAttachScreen?.({
 		runPairTurn,
+		showTurn: (text, origin) => showUnaskedTurn(scope, text, origin),
 		cancelTurn: (reason) => {
 			const id = scope.activeSessionId ?? scope.boundSessionId;
 			const session = id === null ? undefined : scope.sessions.get(id);
