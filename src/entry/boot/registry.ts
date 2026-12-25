@@ -256,7 +256,11 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 			}
 			return outcome;
 		},
-		prepareWorkspaceSnapshot: ({ sessionId, ...request }) => void sessionSnapshots(sessionId)?.prepare(request),
+		prepareWorkspaceSnapshot: (sessionId, likely) => {
+			const prepare = (): void => void sessionSnapshots(sessionId)?.prepare(likely);
+			if (likely) setTimeout(prepare, AFTER_REQUEST_MS).unref();
+			else prepare();
+		},
 		// `acp --read-only` arrives as the server's standing tool limits; otherwise only a client ceiling makes its turns read-only.
 		...(acpMode ? { hostReadOnlySource: acpHostReadOnlySource(options.toolLimits?.readOnly === true) } : {}),
 	});
