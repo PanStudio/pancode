@@ -158,6 +158,19 @@ export interface DiffDocument {
 	readonly truncationNote?: string;
 }
 
+const ownDiffs = new WeakMap<DiffDocument, DiffDocument>();
+
+/** `shared`, which hides secret values, with the document that shows them kept beside it in this process only. */
+export function keepOwnDiff(shared: DiffDocument, own: DiffDocument): DiffDocument {
+	ownDiffs.set(shared, own);
+	return shared;
+}
+
+/** The document for the terminal of the person whose file it is. Nothing that leaves the process may read it. */
+export function ownDiff(doc: DiffDocument): DiffDocument {
+	return ownDiffs.get(doc) ?? doc;
+}
+
 export type DiffViewRowKind =
 	| "context"
 	| "add"

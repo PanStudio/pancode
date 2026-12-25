@@ -13,6 +13,7 @@ import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import type { DiffDocument, DiffStructuredEntry, DiffSummary } from "../../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../../core/views/diff-rows.js";
+import { isSecretName } from "../../lib/secrets/redact.js";
 import { computeWordSpans, createSpanBudget, redactLinePreserving, type SpanBudget } from "./budget.js";
 
 export type StructuredFormat = "json" | "jsonc" | "yaml" | "toml";
@@ -209,22 +210,7 @@ function extractLeafKey(path: string): string | undefined {
 }
 
 function isSecretLeafKey(leafKey: string): boolean {
-	if (leafKey.length === 0) return false;
-	return redactLinePreserving(`${leafKey}: "x"`).mutated;
-}
-
-/**
- * Whether `text` holds a word {@link isSecretLeafKey} hides the value of, be it a key, a CSV header or a Terraform label.
- * A plural (`tokens`) counts too, unless a number follows it, as in `maxTokens: 4096`.
- */
-export function holdsSecretName(text: string): boolean {
-	const names = new Set<string>();
-	for (const [, name = "", count] of text.matchAll(/([\w.-]+)(["']?\s*[:=]\s*\d+(?![\w.-]))?/gu)) {
-		names.add(name);
-		if (count === undefined) names.add(name.replace(/s$/u, ""));
-	}
-	// One pass over every name: a large lockfile holds many thousands.
-	return redactLinePreserving([...names].map((name) => `${name}: "x"`).join("\n")).mutated;
+	return isSecretName(/[\w.-]+$/u.exec(leafKey)?.[0] ?? "");
 }
 
 function formatLeafValue(value: unknown, leafKey?: string): { text: string; safeForSpans: boolean } {

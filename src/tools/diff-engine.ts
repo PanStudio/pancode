@@ -9,7 +9,7 @@
  * enforces the 18 KiB serialized `DiffDocument` byte budget.
  */
 
-import type { DiffDocument } from "../core/views/diff-model.js";
+import { type DiffDocument, keepOwnDiff } from "../core/views/diff-model.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
 import {
 	createSpanBudget,
@@ -20,6 +20,7 @@ import {
 	redactMultilinePemBlocks,
 } from "./diff-engine/budget.js";
 import { diffCode } from "./diff-engine/code.js";
+import { hideKeyedSecrets } from "./diff-engine/keyed-secrets.js";
 import { diffProse } from "./diff-engine/prose.js";
 import { diffStructured, type StructuredFormat } from "./diff-engine/structured.js";
 import { diffTable } from "./diff-engine/table.js";
@@ -128,7 +129,8 @@ function withNewFile(doc: DiffDocument, isNewFile: boolean): DiffDocument {
 
 /**
  * Generate a bounded, redacted `DiffDocument` from in-memory `before` and `after` strings.
- * Never includes raw original file contents in the returned document.
+ * Never includes raw original file contents in the returned document. It goes to clients, streams and the ledger, so it
+ * hides the values of secret names; `ownDiff` gives the terminal of the person who ran the edit the one that shows them.
  */
 export function generateDiffDocument(input: DiffEngineInput): DiffDocument {
 	const filePath = input.filePath;
@@ -213,7 +215,12 @@ export function generateDiffDocument(input: DiffEngineInput): DiffDocument {
 		...(language !== undefined ? { language } : {}),
 		spanBudget,
 	};
-	const finalize = (doc: DiffDocument): DiffDocument => enforceDiffDocumentBudget(withNewFile(doc, isNewFile));
+	const asCode = (): DiffDocument => diffCode(safeBefore, safeAfter, { ...commonOpts, spanBudget: createSpanBudget() });
+	const finalize = (doc: DiffDocument): DiffDocument => {
+		const own = enforceDiffDocumentBudget(withNewFile(doc, isNewFile));
+		const shared = hideKeyedSecrets(own, safeBefore, safeAfter, asCode);
+		return shared === own ? own : keepOwnDiff(enforceDiffDocumentBudget(withNewFile(shared, isNewFile)), own);
+	};
 
 	// Fast-path huge single lines (e.g. 500 KiB minified bundle) directly to bounded code diff.
 	if (exceedsSingleLineFastPath(safeBefore) || exceedsSingleLineFastPath(safeAfter)) {
