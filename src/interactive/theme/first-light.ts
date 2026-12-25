@@ -501,7 +501,8 @@ class Cells {
 			let fgNow = -1;
 			let bgNow = -1;
 			let boldNow = false;
-			const strengths = [0, 1, 2, 3].map((quarter) => this.behind.strength(y + (quarter + 0.5) / 4)) as Quarters;
+			const { strength } = this.behind;
+			const strengths: Quarters = [strength(y + 0.125), strength(y + 0.375), strength(y + 0.625), strength(y + 0.875)];
 			const upper = (strengths[0] + strengths[1]) / 2;
 			const lower = (strengths[2] + strengths[3]) / 2;
 			const range = Math.abs(strengths[0] - strengths[3]);
