@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants, type Dirent, existsSync, readdirSync, type Stats, statSync } from "node:fs";
 import { join } from "node:path";
+import { brokenLink } from "../../../core/broken-link.js";
 import { readPackagedChangelog } from "../../../core/changelog.js";
 import { readLayeredSettings } from "../../../core/settings-layers.js";
 import { shellQuote } from "../../../core/shell-quote.js";
@@ -64,6 +65,8 @@ export function directoryFinding(name: string, path: string): DoctorFinding {
 	try {
 		stats = statSync(path);
 	} catch (error) {
+		const link = brokenLink(path);
+		if (link !== null) return { ok: false, name, detail: link.message };
 		const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
 		if (code === "ENOENT") return { ok: false, name, detail: `${path} missing (run \`pancode doctor --fix\`)` };
 		const message = error instanceof Error ? error.message : String(error);

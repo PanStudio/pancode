@@ -22,6 +22,8 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 interface HeadlessObserved {
 	toolCalls: number;
 	refused: number;
+	/** The files a write or edit failed on that nothing wrote since. */
+	failedWrites?: ReadonlyArray<string>;
 	writes: number;
 	checks: Array<{ name: string; passed: boolean }>;
 	noChecksDeclared?: boolean;
@@ -57,6 +59,8 @@ export function observeHeadlessRun(input: {
 	>;
 	toolCalls: number;
 	refused: number;
+	/** The files a write or edit failed on that nothing wrote since. */
+	failedWrites?: ReadonlyArray<string>;
 	writes: number;
 	/** The run's workspace and `safety.scratchRoots`, for the dispatch run records; absent, none is read. */
 	workspaceRoot?: string;
@@ -96,6 +100,7 @@ export function observeHeadlessRun(input: {
 	return {
 		toolCalls: input.toolCalls,
 		refused: input.refused,
+		...(input.failedWrites !== undefined ? { failedWrites: input.failedWrites } : {}),
 		writes: input.writes,
 		checks,
 		...(unclassified > 0 ? { unclassifiedAfterLastCheck: unclassified } : {}),
@@ -117,6 +122,7 @@ export function formatHeadlessObservedLine(observed: HeadlessObserved): string |
 	if (observed.toolCalls === 0 && observed.completion === undefined) return null;
 	const parts = [`${observed.toolCalls} tool call${observed.toolCalls === 1 ? "" : "s"}, ${observed.refused} refused`];
 	if (observed.writes > 0) parts.push(`${observed.writes} write${observed.writes === 1 ? "" : "s"}`);
+	if (observed.failedWrites?.length) parts.push(`write failed: ${names(observed.failedWrites)}`);
 	const passed = observed.checks.filter((check) => check.passed).map((check) => check.name);
 	const failed = observed.checks.filter((check) => !check.passed).map((check) => check.name);
 	if (passed.length > 0) parts.push(`check${passed.length === 1 ? "" : "s"} passed: ${names(passed)}`);

@@ -14,6 +14,9 @@ import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { callSettlementFromMessage, type InterruptedUsageEstimate } from "../../domains/telemetry/call-facts.js";
 import { addCallTotals, type CallTotals, emptyCallTotals } from "../../domains/telemetry/folds.js";
 import type { TurnFailureRecord } from "../../lib/turn-control/outcome.js";
+
+export { isStreamStallMessage } from "../../engine/stream-idle.js";
+
 /**
  * Pure helpers over agent messages, tool policies, and session payload
  * shaping for the chat loop. Everything here is stateless: functions take

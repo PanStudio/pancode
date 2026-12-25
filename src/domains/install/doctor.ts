@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, chmodSync, constants, existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { brokenLink } from "../../core/broken-link.js";
 import { isDevVersion, readPancodeVersionLabel } from "../../core/build-info.js";
 import { readSettings, validateSettingsFile } from "../../core/config.js";
 import { initializePancodeHome } from "../../core/init.js";
@@ -124,7 +125,7 @@ export function isUninitializedHome(dirs: ReturnType<typeof resolvePancodeDirs> 
 			return readdirSync(root).length === 0;
 		} catch (error) {
 			// Missing is untouched; a file or an unreadable root is a home the per-row report must describe.
-			return (error as NodeJS.ErrnoException).code === "ENOENT";
+			return (error as NodeJS.ErrnoException).code === "ENOENT" && brokenLink(root) === null;
 		}
 	});
 }
@@ -354,7 +355,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 
 	// Validate via the loader's own reader so doctor matches what startup would refuse.
 	const settings = join(config, "settings.yaml");
-	if (!existsSync(settings)) {
+	if (!existsSync(settings) && brokenLink(settings) === null) {
 		findings.push({
 			ok: false,
 			name: "settings.yaml",
@@ -372,7 +373,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 		} else {
 			findings.push({ ok: false, name: "settings.yaml", detail: formatSettingsIssues(validation.issues) });
 		}
-		const settingsMode = process.platform === "win32" ? null : statSync(settings).mode & 0o777;
+		const settingsMode = process.platform === "win32" || !existsSync(settings) ? null : statSync(settings).mode & 0o777;
 		if (settingsTightenedFrom !== null) {
 			findings.push({
 				ok: true,
@@ -457,7 +458,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 			findings.push({
 				ok: false,
 				name: "credentials",
-				detail: foldDetail(`${creds} cannot be read: ${message} (run \`pancode doctor --fix\`)`),
+				detail:
+					brokenLink(creds)?.message ?? foldDetail(`${creds} cannot be read: ${message} (run \`pancode doctor --fix\`)`),
 			});
 		}
 	}
@@ -537,8 +539,8 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 			finding.detail,
 		) ||
 		// The setup-status sentence names its command as plain "Run: pancode ...", and a project trust notice as
-		// "Review with pancode config trust <surface>".
-		/\b(?:Run:|Review with) pancode /.test(finding.detail) ||
+		// "Review with pancode config trust <surface>". No command brings back what a broken link points to.
+		/\b(?:Run:|Review with) pancode |; put it back or remove the link/.test(finding.detail) ||
 		finding.detail.includes(REDECLARED_CONNECTION_FIX_LEAD)
 	)
 		return finding;
