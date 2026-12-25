@@ -4,6 +4,7 @@ import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
 import type { DispatchTakeoverScroll } from "./dispatch-feed-stream.js";
 import { backOutOneLayer } from "./escape-layers.js";
+import { isTypedText } from "./keyboard-owner.js";
 import { pageVerb, SCROLL_PAGE } from "./overlay-frame.js";
 import {
 	MUTATION_PREVIEW_KEY,
@@ -161,12 +162,6 @@ export function isEscapeKey(data: string): boolean {
 	return matchesKey(data, "escape") && !isKeyRelease(data);
 }
 
-function isPrintableInput(data: string): boolean {
-	return (
-		decodePrintableKey(data) !== undefined ||
-		(data.length > 0 && [...data].every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127))
-	);
-}
 /** How far a key scrolls the open mutation or card, or 0 when the key is not a scroll key. A page is the pane's own window. */
 function mutationScrollDelta(data: string): number {
 	if (matchesKey(data, "up")) return -1;
@@ -294,7 +289,7 @@ function routePermissionOverlayKey(
 		deps.stopTurnFromPermission();
 		return true;
 	}
-	if (isPrintableInput(data)) {
+	if (isTypedText(data)) {
 		deps.openApprovalSteer?.(data);
 		return true;
 	}
@@ -477,10 +472,7 @@ export function routeOverlayKey(
 		return true;
 	}
 	// Both open by themselves at startup, so text typed over them is a message for the composer: the page leaves, the key goes on.
-	if (
-		(overlayState === "tour" || overlayState === "whats-new") &&
-		(data.includes("\x1b[200~") || isPrintableInput(data))
-	) {
+	if ((overlayState === "tour" || overlayState === "whats-new") && isTypedText(data)) {
 		deps.closeOverlay();
 		return false;
 	}
