@@ -420,9 +420,9 @@ const NESTED_ARGS: ReadonlySet<string> = new Set(["args", "edits", "cells", "ste
 
 /**
  * The arguments of a call with the secrets of the text it writes into a file hidden, by the rule of that write's diff. The
- * file is the one `path` names; an artifact that names none is Markdown. A reader that shows no more than `limit`
- * characters of a text gets its start alone, and `other` maps every string that is no such text. The tool runs with the
- * arguments themselves, which stay as they are.
+ * file is the one `path` names; an artifact, which has a `kind`, is Markdown without one, and any other text that names no
+ * file is data. A reader that shows no more than `limit` characters of a text gets its start alone, and `other` maps every
+ * string that is no such text. The tool runs with the arguments themselves, which stay as they are.
  */
 export function hideFileSecrets(
 	args: unknown,
@@ -445,10 +445,67 @@ export function hideFileSecrets(
 		}
 		if (Array.isArray(value)) return value.map((item) => hide(item, key, filePath, depth + 1));
 		if (!isRecord(value)) return value;
-		const file = typeof value.path === "string" ? value.path : filePath;
+		const unnamed = typeof value.kind === "string" ? ".md" : filePath;
+		const file = typeof value.path === "string" ? value.path : unnamed;
 		return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, hide(item, name, file, depth + 1)]));
 	};
-	return hide(args, "", ".md", 0);
+	return hide(args, "", "", 0);
+}
+
+const ECHO = "\n\nReceived arguments:\n";
+/** The piece of broken arguments a refusal shows around the fault. */
+const EXCERPT_RE =
+	/( of the arguments:\n)[\s\S]*<<<HERE>>>[\s\S]*?(?=\n(?:A string value|The name just|How to send it:))/u;
+const GATEWAY_ECHO_RE = /( own arguments as args: )(\{.*\})(?=\. No capability was invoked)/gu;
+const EDIT_QUOTE_RE = /((?:First missing line|closest: line \d+): )("(?:[^"\\]|\\.)*")/gu;
+const EDITED_FILE_RE = / in (.+)\. The old ?[tT]ext must match/u;
+
+/**
+ * The text of a failed call with the secrets hidden that it repeats: the arguments a refusal echoes, by their own rule, and
+ * the lines an `edit` did not find, where a lone `value: x` counts as a secret because the line that names it is not there.
+ * Arguments that are no JSON cannot be judged, so their length alone stays. This is for a person or a program that reads the
+ * result; the model and the session keep all of it, because the model has to repair its call.
+ */
+export function hideEchoedSecrets(text: string): string {
+	let rest = text;
+	if (rest.includes(" own arguments as args: ")) {
+		rest = rest.replace(GATEWAY_ECHO_RE, (all, lead: string, json: string) => {
+			const safe = mapJson(json, hideFileSecrets);
+			return safe === null ? all : lead + safe;
+		});
+	}
+	if (rest.includes("First missing line: ")) {
+		const file = EDITED_FILE_RE.exec(rest)?.[1] ?? "";
+		const hide = (line: unknown) => maskKeyedLines(`- name: PASSWORD\n  ${line}`, file).line(1).slice(2);
+		rest = rest.replace(EDIT_QUOTE_RE, (_all, lead: string, quote: string) => lead + (mapJson(quote, hide) ?? quote));
+	}
+	let shown = "";
+	for (let at = rest.indexOf(ECHO); at !== -1; at = rest.indexOf(ECHO)) {
+		const head = rest.slice(0, at + ECHO.length);
+		rest = rest.slice(head.length);
+		const refused = head.lastIndexOf('Validation failed for tool "');
+		const broken = head.lastIndexOf('Invalid arguments for tool "');
+		if (refused !== broken) {
+			const echo = refused > broken ? (/^\{(?:\n[\s\S]*?\n)?\}/u.exec(rest)?.[0] ?? "") : "";
+			const safe = mapJson(echo, hideFileSecrets, 2);
+			if (safe === null)
+				return `${shown}${head.replace(EXCERPT_RE, "$1(not shown)")}(${rest.length} characters, not shown)`;
+			shown += head + safe;
+			rest = rest.slice(echo.length);
+		} else shown += head;
+	}
+	return shown + rest;
+}
+
+/** JSON text with its value mapped, the same text when that changes nothing, or null for a text that is no JSON. */
+function mapJson(json: string, map: (value: unknown) => unknown, indent?: number): string | null {
+	try {
+		const value: unknown = JSON.parse(json);
+		const mapped = JSON.stringify(map(value), null, indent);
+		return mapped === JSON.stringify(value, null, indent) ? json : mapped;
+	} catch {
+		return null;
+	}
 }
 
 function hideTextSecrets(text: string, filePath: string, limit: number): string {

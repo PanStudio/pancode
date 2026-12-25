@@ -49,7 +49,8 @@ import {
  *     rule could know a secret, stays out with its length: a worker's
  *     `toolcall_delta` carries `deltaLength`, and the `toolcall_end` after it
  *     has the arguments whole; a call whose arguments never parsed carries
- *     `argumentsErrorLength`, because `argumentsError` repeats them.
+ *     `argumentsErrorLength`, because `argumentsError` repeats them. The
+ *     arguments that a refused call's result repeats read as the call's do.
  *   - No frame carries `details.textHunks`, which only an ACP client draws.
  *   - Every other event passes through unchanged.
  *
@@ -62,7 +63,7 @@ import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { sumRunUsage } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
-import { hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
+import { hideEchoedSecrets, hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
 import {
 	chainStepToolCallId,
 	displayToolCall,
@@ -127,7 +128,7 @@ const mappedArgs = new WeakMap<MapText, WeakMap<object, unknown>>();
  * nothing to rewrite comes back as itself.
  */
 function mapStrings(value: unknown, map: MapText, depth = 0): unknown {
-	if (typeof value === "string") return map(value);
+	if (typeof value === "string") return map(hideEchoedSecrets(value));
 	if (depth > 32) return value;
 	if (Array.isArray(value)) {
 		const items = value.map((item) => mapStrings(item, map, depth + 1));
