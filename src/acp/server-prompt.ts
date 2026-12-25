@@ -275,10 +275,6 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 						"agent_message_chunk",
 						`${active.sentAssistantChars > 0 ? "\n\n" : ""}${unsent.join("\n")}`,
 					);
-				if (result?.level === "error" && options.commands?.injectsUserTurn(command, argv)) {
-					active.errored = true;
-					active.errorMessage = result.lines.join("\n");
-				}
 				active.sawTurnEnd = true;
 			} else if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(plainText))) {
 				active.sawTurnEnd = true;
