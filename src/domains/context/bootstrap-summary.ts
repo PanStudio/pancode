@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { parse } from "node:path";
+import { instructionFindings } from "../../core/instruction-lint.js";
 import type { AdoptionScanResult } from "./adoption.js";
 import { proposalId } from "./bootstrap-proposals.js";
 import type {
@@ -73,18 +74,32 @@ function basenameList(paths: ReadonlyArray<string>): string {
 	return `${names.slice(0, 3).join(", ")} +${names.length - 3}`;
 }
 
-function formatAdoptionLine(summary: RunBootstrapSummary): string | null {
+const WORDING_LINE_CAP = 12;
+
+function formatAdoptionLines(summary: RunBootstrapSummary): string[] {
 	const adoption = summary.adoption;
-	const shouldRender =
+	const lines: string[] = [];
+	if (
 		summary.action === "previewed" ||
 		adoption.mode === "adopt" ||
 		adoption.globalSourceCount > 0 ||
 		adoption.conflictCount > 0 ||
-		adoption.rejectedCount > 0;
-	if (!shouldRender) return null;
-	const global = adoption.includeGlobal ? `${adoption.globalSourceCount} global` : "global off";
-	const verb = adoption.mode === "adopt" ? "imported" : "scanned";
-	return `  adoption ${verb} ${adoption.sourceCount} source${adoption.sourceCount === 1 ? "" : "s"} (${adoption.projectSourceCount} project, ${global}); ${adoption.importedRuleCount} candidate rule${adoption.importedRuleCount === 1 ? "" : "s"}; ${adoption.conflictCount} conflict${adoption.conflictCount === 1 ? "" : "s"}; ${adoption.rejectedCount} rejected`;
+		adoption.rejectedCount > 0
+	) {
+		const global = adoption.includeGlobal ? `${adoption.globalSourceCount} global` : "global off";
+		const verb = adoption.mode === "adopt" ? "imported" : "scanned";
+		lines.push(
+			`  adoption ${verb} ${adoption.sourceCount} source${adoption.sourceCount === 1 ? "" : "s"} (${adoption.projectSourceCount} project, ${global}); ${adoption.importedRuleCount} candidate rule${adoption.importedRuleCount === 1 ? "" : "s"}; ${adoption.conflictCount} conflict${adoption.conflictCount === 1 ? "" : "s"}; ${adoption.rejectedCount} rejected`,
+		);
+	}
+	const wording = adoption.wording ?? [];
+	if (wording.length > 0)
+		lines.push(
+			`  wording that costs tokens on current models (${wording.length}); reported only, what is adopted does not change`,
+			...wording.slice(0, WORDING_LINE_CAP).map((finding) => `    ${finding}`),
+		);
+	if (wording.length > WORDING_LINE_CAP) lines.push(`    and ${wording.length - WORDING_LINE_CAP} more under --json`);
+	return lines;
 }
 
 function formatCompileLines(summary: RunBootstrapSummary): string[] {
@@ -115,24 +130,22 @@ export function formatBootstrapSummary(summary: RunBootstrapSummary): string {
 			? "workspace clean"
 			: `workspace has ${summary.dirtyFiles} dirty file${summary.dirtyFiles === 1 ? "" : "s"}`;
 	if (summary.action === "previewed") {
-		const adoptionLine = formatAdoptionLine(summary);
 		return [
 			"pancode context init preview",
 			`  ${contextLine}; codemap would index ${summary.codewikiEntries} entr${summary.codewikiEntries === 1 ? "y" : "ies"}; ${dirtyLine}; no files written`,
-			...(adoptionLine ? [adoptionLine] : []),
+			...formatAdoptionLines(summary),
 			...formatCompileLines(summary),
 			...formatAbsorbLines(summary),
 			"",
 		].join("\n");
 	}
-	const adoptionLine = formatAdoptionLine(summary);
 	const proposalLine = summary.proposalPath ? `  proposal written ${summary.proposalPath}` : null;
 	if (summary.action === "preserved") {
 		return [
 			"pancode context init preserved PANCODE.md",
 			`  ${contextLine}; codemap reconciled ${summary.codewikiEntries} entr${summary.codewikiEntries === 1 ? "y" : "ies"}; state refreshed; ${dirtyLine}`,
 			"  PANCODE.md is treated as human-owned. Use --apply to replace it with a generated draft, --propose to write an ignored proposal, or --adopt to refresh only imported agent context.",
-			...(adoptionLine ? [adoptionLine] : []),
+			...formatAdoptionLines(summary),
 			"",
 		].join("\n");
 	}
@@ -144,7 +157,7 @@ export function formatBootstrapSummary(summary: RunBootstrapSummary): string {
 			summary.proposalPath
 				? `  PANCODE.md was not changed. After reviewing the proposal, write it with pancode context init --accept ${proposalId(summary.proposalPath)}`
 				: "  PANCODE.md was not changed.",
-			...(adoptionLine ? [adoptionLine] : []),
+			...formatAdoptionLines(summary),
 			...formatCompileLines(summary),
 			...formatAbsorbLines(summary),
 			"",
@@ -155,7 +168,7 @@ export function formatBootstrapSummary(summary: RunBootstrapSummary): string {
 		`  ${contextLine}; codemap reconciled ${summary.codewikiEntries} entr${summary.codewikiEntries === 1 ? "y" : "ies"}; state refreshed; ${dirtyLine}`,
 		"  git policy: PANCODE.md and what you author under .pancode/ can be committed; .pancode/.gitignore keeps generated files and *.local.yaml out of Git.",
 		...(proposalLine ? [proposalLine] : []),
-		...(adoptionLine ? [adoptionLine] : []),
+		...formatAdoptionLines(summary),
 		...formatCompileLines(summary),
 		...formatAbsorbLines(summary),
 		"",
@@ -172,6 +185,9 @@ export function summarizeAdoption(
 		if (source.scope === "global") globalSourceCount += 1;
 		else projectSourceCount += 1;
 	}
+	const wording = adoption.sources
+		.filter((source) => (source.kind === "instructions" || source.kind === "rule") && !source.path.endsWith(".json"))
+		.flatMap((source) => instructionFindings(source.content).map((finding) => `${source.displayPath} ${finding}`));
 	return {
 		mode,
 		sourceCount: adoption.sources.length,
@@ -181,5 +197,6 @@ export function summarizeAdoption(
 		conflictCount: adoption.conflicts.length,
 		rejectedCount: adoption.rejected.length,
 		includeGlobal: adoption.includeGlobal,
+		...(wording.length > 0 ? { wording } : {}),
 	};
 }
