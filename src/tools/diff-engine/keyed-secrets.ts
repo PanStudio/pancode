@@ -11,7 +11,7 @@ import { capDiffLine } from "../../core/views/diff-rows.js";
 import { isSecretName, redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import { isEnvReference, redactSecretString } from "../../lib/secrets/redaction.js";
 
-const HIDDEN = "[redacted:assignment]";
+export const HIDDEN = "[redacted:assignment]";
 
 /** Files whose secret names are mostly variables and words. Every file that is neither, `.env` and `.tfvars` included, is data. */
 const CODE = new RegExp(
@@ -25,7 +25,7 @@ export function isDataFile(filePath: string): boolean {
 }
 
 /** A plural (`tokens`) counts too, unless its value is a number, as in `maxTokens: 4096`. */
-function hidesValue(name: string, value: string): boolean {
+export function hidesValue(name: string, value: string): boolean {
 	return isSecretName(name) || (!/^\d+(?![\w.-])/u.test(value) && isSecretName(name.replace(/s$/u, "")));
 }
 
@@ -66,7 +66,7 @@ const indentOf = (line: string): number => /^\s*(?:-\s+)*/u.exec(line)?.[0].leng
 const depthOf = (text: string): number => (text.match(/[[{(]/gu)?.length ?? 0) - (text.match(/[\])}]/gu)?.length ?? 0);
 
 /** The last word of `text`, which is the name in `the DB_PASSWORD`. */
-const lastWord = (text: string): string => /(?<![\w.-])[\w.-]+$/u.exec(text.trimEnd())?.[0] ?? "";
+export const lastWord = (text: string): string => /(?<![\w.-])[\w.-]+$/u.exec(text.trimEnd())?.[0] ?? "";
 
 /** A line that hides something: the column it hides from, and what it shows. */
 interface HiddenLine {
