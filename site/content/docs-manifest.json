@@ -4,8 +4,8 @@
   "corpusPolicy": "site/public-docs.json",
   "source": {
     "version": "0.9.16",
-    "ref": "93d59530364af2dd9a7d5b80321aa7b383db279e",
-    "commit": "93d59530364af2dd9a7d5b80321aa7b383db279e",
+    "ref": "5330516576f2a3edaee49166a7c26e7739e0b1ec",
+    "commit": "5330516576f2a3edaee49166a7c26e7739e0b1ec",
     "mode": "repository"
   },
   "files": [
@@ -37,7 +37,7 @@
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
       "sha256": "439f4b7af8af9f41156f6b4a4d20121cddf9b6000daade1ee2a4afd08d444d2a",
-      "sourceSha256": "53c46bc73999b6b5b047b7e6cb30418c856364df24f4fb1723add24800640833"
+      "sourceSha256": "bff4a521487911e7c2b9bbe7590d739a630f4f270d3106a7f13b0f9822742044"
     },
     {
       "path": "guide/tool-usage.md",
