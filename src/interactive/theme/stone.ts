@@ -12,9 +12,9 @@ import { hexRgb, rgbXterm } from "../../core/theme-sgr.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "./glyphs.js";
 
-type Ink = readonly [number, number, number];
+export type Ink = readonly [number, number, number];
 /** Words in one ink; the third part is bold. */
-type Run = readonly [text: string, ink: Ink, bold?: boolean];
+export type Run = readonly [text: string, ink: Ink, bold?: boolean];
 
 /** From this width on the words stand in their long forms. */
 const WIDE = 118;
@@ -90,9 +90,9 @@ const tonesOf = (light: boolean) => {
 		Ink
 	>;
 };
-const TONES = { light: tonesOf(true), dark: tonesOf(false) };
+export const TONES = { light: tonesOf(true), dark: tonesOf(false) };
 
-function mixInk(from: Ink, to: Ink, share: number): Ink {
+export function mixInk(from: Ink, to: Ink, share: number): Ink {
 	const t = Math.max(0, Math.min(1, share));
 	const at = (i: 0 | 1 | 2) => Math.round(from[i] + (to[i] - from[i]) * t);
 	return [at(0), at(1), at(2)];
@@ -116,7 +116,7 @@ const QUARTERS = [
 const graphemes = new Intl.Segmenter();
 
 /** Cells to draw on: shapes in quarter cells first, then words that keep the ground they land on. */
-class Sheet {
+export class Sheet {
 	private readonly rows: Cell[][];
 
 	constructor(
@@ -129,14 +129,20 @@ class Sheet {
 		);
 	}
 
-	/** `where` names the piece under a point, null for none; `tone` colours a piece in one cell. */
+	groundAt(x: number, y: number): Ink | null {
+		return this.rows[y]?.[x]?.ground ?? null;
+	}
+
+	/** `where` names the piece under a point, null for none; `tone` colours a piece in one cell. Rows `from` up to `to`. */
 	shape<Piece extends string>(
 		where: (x: number, y: number) => Piece | null,
 		tone: (piece: Piece, x: number, y: number) => Ink,
+		from = 0,
+		to = this.rows.length,
 	): void {
 		if (!this.colours.shape) return;
-		for (const [y, row] of this.rows.entries()) {
-			for (const [x, cell] of row.entries()) {
+		for (let y = from; y < to; y++) {
+			for (const [x, cell] of (this.rows[y] ?? []).entries()) {
 				const under = QUARTERS.map(([dx, dy]) => where(x + dx, y + dy));
 				const count = (piece: Piece | null) => under.filter((other) => other === piece).length;
 				// A cell holds two colours, so the two pieces that cover most of it.
@@ -192,12 +198,23 @@ class Sheet {
 	}
 }
 
-const wide = (runs: readonly Run[]): number => runs.reduce((sum, [text]) => sum + visibleWidth(text), 0);
-const cut = (text: string, room: number): string =>
+export const wide = (runs: readonly Run[]): number => runs.reduce((sum, [text]) => sum + visibleWidth(text), 0);
+export const cut = (text: string, room: number): string =>
 	room < 1 ? "" : stripTerminalSequences(truncateToWidth(text, room, GLYPH.ellipsis, false)).trimEnd();
 /** The first form that fits. */
-const fitting = (forms: ReadonlyArray<readonly Run[]>, room: number): readonly Run[] =>
+export const fitting = (forms: ReadonlyArray<readonly Run[]>, room: number): readonly Run[] =>
 	forms.find((form) => wide(form) <= room) ?? [];
+
+/** A notice in its longest form that fits, or its shortest one cut. */
+export function noticeRuns(
+	{ forms, alarm }: NonNullable<StoneFacts["notice"]>,
+	room: number,
+	k: (typeof TONES)["dark"],
+): readonly Run[] {
+	const says = (text: string): Run[] => [[text, alarm ? k.hot : k.ink, alarm]];
+	const form = fitting(forms.map(says), room);
+	return form.length > 0 || room < LEAST_NOTICE ? form : says(cut(forms.at(-1) ?? "", room));
+}
 
 /** The three rows. `glint` is where the light stands on the finished part, 0 at its left end and 1 at its right. */
 export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours, glint = STILL): string[] {
@@ -279,20 +296,15 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 
 	const near = middle - open - 2;
 	const far = middle + open + 2;
-	const noticed = (text: string): Run[] => [[text, notice?.alarm ? k.hot : k.ink, notice?.alarm === true]];
 	const counted: Run = [`${tasks?.done} of ${tasks?.total}`, k.ink, true];
-	const ends: ReadonlyArray<readonly Run[]> = notice
-		? notice.forms.map(noticed)
-		: tasks !== null && ask === null
-			? [[counted, [small ? " done" : " tasks done", k.ink]], [counted]]
-			: [];
+	const ends: Run[][] =
+		tasks !== null && ask === null ? [[counted, [small ? " done" : " tasks done", k.ink]], [counted]] : [];
 	const shortest = notice?.forms.at(-1) ?? "";
 	let room = near - wide(beside) - 2 - 3;
 	// The lit point says whose turn it is, so its words make room for a notice; the clock does where nothing else helps.
 	if (ask === null && visibleWidth(shortest) > room && (clock === null || room < LEAST_NOTICE)) room = near - 3;
 	else word(beside, near - wide(beside));
-	const end = fitting(ends, room);
-	word(end.length === 0 && room >= LEAST_NOTICE ? noticed(cut(shortest, room)) : end, 3);
+	word(notice ? noticeRuns(notice, room, k) : fitting(ends, room), 3);
 
 	const ink = yolo ? k.dark : k.ink;
 	const percentAt = right - 1.5 - visibleWidth(percent);
