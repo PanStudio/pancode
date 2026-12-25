@@ -34,6 +34,7 @@ import { type TurnConstraints, turnAllowsTool } from "../core/turn-constraints.j
 import { NOTICE_LEVELS, type NoticeLevel } from "../core/views/notice-words.js";
 import type { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
 import { consentText } from "../domains/report/index.js";
+import type { ChatLoop, ChatSubmitOptions } from "../session-control/chat-loop.js";
 import {
 	type ExtensionLineAnswer,
 	extensionLineCommands,
@@ -364,7 +365,6 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 			| "runDoctor"
 			| "runLocalOperation"
 			| "seedTaskMemory"
-			| "submitOperatorNote"
 			| "userTasks"
 		>
 	> & {
@@ -382,11 +382,10 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 		/** `/reload`: the reply is the reload report. */
 		reloadClasses?: AcpHostOperation<[target: ReloadTarget]>;
 		cwd?: string;
-		/**
-		 * Submit a user turn. `pendingSkillRequests` arrives already expanded, so
-		 * this is `chat.submit(text, {pendingSkillRequests})` and nothing more.
-		 */
-		submitTurn?: (text: string, options: { pendingSkillRequests?: ReadonlyArray<PendingSkillRequest> }) => void;
+		/** `chat.submit`. `pendingSkillRequests` arrives already expanded. */
+		submitTurn?: ChatLoop["submit"];
+		/** `chat.submit` of a worker's answer the operator passed on. */
+		submitOperatorNote?: (text: string, admission: TurnAdmission) => unknown;
 		/**
 		 * `resources.parsePendingSkillRequests`. Skill expansion happens here, in
 		 * the caller of submit, exactly as `interactive-slash-runtime.ts` does it:
@@ -558,7 +557,13 @@ function parsedBelongsTo(parsed: SlashCommand, name: string, kinds: ReadonlyArra
 }
 
 function invokeAcpCommandWithJobs(
-	request: { command: unknown; argv: unknown; rawArgs?: string; askConsent?: AcpConsentAsk },
+	request: {
+		command: unknown;
+		argv: unknown;
+		rawArgs?: string;
+		askConsent?: AcpConsentAsk;
+		runTurn?: AcpCommandTurnRunner;
+	},
 	host: AcpCommandHost,
 	jobsOverride?: AcpCommandHost["jobs"],
 ): Promise<AcpCommandResult> {
@@ -658,6 +663,7 @@ function invokeAcpCommandWithJobs(
 		(next) => {
 			report = next;
 		},
+		request.runTurn ?? ((_text, submit) => submit({})),
 		request.askConsent,
 		jobsOverride,
 	);
@@ -686,6 +692,10 @@ function invokeAcpCommandWithJobs(
  * explicit allow; a decline, a cancel, or a client that cannot answer resolves false.
  */
 export type AcpConsentAsk = (title: string, consent: ReadonlyArray<string>) => Promise<boolean>;
+
+type TurnAdmission = Pick<ChatSubmitOptions, "onAdmitted">;
+/** Runs `submit` as a turn of the session, `text` being what it says; it settles when that turn does. */
+export type AcpCommandTurnRunner = (text: string, submit: (admission: TurnAdmission) => Promise<void>) => Promise<void>;
 
 /** The consent sentences a bundle request grants, from the shipped consent text. */
 function bundleConsentSentences(bundle: NonNullable<Parameters<ReportHost["plan"]>[0]["bundle"]>): string[] {
@@ -760,10 +770,16 @@ function sessionCommandContext(
 	pending: Promise<void>[],
 	commandName: string,
 	onReport: (report: AcpCommandReportMeta) => void,
+	runTurn: AcpCommandTurnRunner,
 	askConsent?: AcpConsentAsk,
 	jobsOverride?: AcpCommandHost["jobs"],
 ): SlashCommandContext {
-	const submitTurn = host.submitTurn;
+	const { submitTurn, submitOperatorNote } = host;
+	const asTurn = (text: string, submit: (admission: TurnAdmission) => unknown): void => {
+		void runTurn(text, async (admission) => {
+			await submit(admission);
+		}).catch(() => undefined);
+	};
 	// A context operation the operator stopped settles its own canonical
 	// `cancelled` operation, so the reply says the same instead of a failure.
 	// Only the error's own name counts; other operations keep failed/error.
@@ -814,7 +830,9 @@ function sessionCommandContext(
 		...(host.attach ? { attach: host.attach } : {}),
 		...(host.getDecisionBoard ? { getDecisionBoard: host.getDecisionBoard } : {}),
 		...(host.getAgentRoleFacts ? { getAgentRoleFacts: host.getAgentRoleFacts } : {}),
-		...(host.submitOperatorNote ? { submitOperatorNote: host.submitOperatorNote } : {}),
+		...(submitOperatorNote
+			? { submitOperatorNote: (text: string) => asTurn(text, (admission) => submitOperatorNote(text, admission)) }
+			: {}),
 		...(host.listWorkerRuns ? { listWorkerRuns: host.listWorkerRuns } : {}),
 		...(host.exportShareArchive ? { exportShareArchive: host.exportShareArchive } : {}),
 		...(host.importShareArchive ? { importShareArchive: host.importShareArchive } : {}),
@@ -926,12 +944,12 @@ function sessionCommandContext(
 			}
 			const expansion = host.parsePendingSkillRequests?.(text, host.cwd);
 			if (expansion === undefined) {
-				submitTurn(text, {});
+				asTurn(text, (admission) => submitTurn(text, admission));
 				return;
 			}
-			submitTurn(
-				expansion.text,
-				expansion.pendingSkillRequests.length > 0 ? { pendingSkillRequests: expansion.pendingSkillRequests } : {},
+			const { text: expanded, pendingSkillRequests } = expansion;
+			asTurn(expanded, (admission) =>
+				submitTurn(expanded, { ...(pendingSkillRequests.length > 0 ? { pendingSkillRequests } : {}), ...admission }),
 			);
 		},
 	};
@@ -963,6 +981,8 @@ export interface AcpCommandControl {
 		rawArgs?: string;
 		/** Asks the client before a diagnostic bundle is attached; absent means nothing is attached. */
 		askConsent?: AcpConsentAsk;
+		/** Runs a turn the command submits, which can come long after its reply (`/run --share`); absent submits it bare. */
+		runTurn?: AcpCommandTurnRunner;
 	}): AcpCommandResult | Promise<AcpCommandResult>;
 	/** True when this command name submits a user turn, which a live prompt owns. */
 	injectsUserTurn(command: unknown, argv?: unknown): boolean;

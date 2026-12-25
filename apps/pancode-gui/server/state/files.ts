@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { readdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { readdir, realpath, unlink } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import {
@@ -12,6 +12,7 @@ import {
 	processBirthToken,
 	redactCommandOutputSecrets,
 	relativePathEscapes,
+	safeResourceWrite,
 } from "../pancode/http-shims.js";
 import { AppProblem } from "../services/problem.js";
 
@@ -154,7 +155,9 @@ export class AppFiles {
 				part = relative(root, file);
 			if (relativePathEscapes(part))
 				throw new AppProblem("validation", `Web state file ${target} escapes its directory ${root}.`);
-			return JSON.parse(await readFile(file, "utf8")) as unknown;
+			// Here and for the claims below one synchronous call: Windows refuses to replace a file while it is open, and an
+			// asynchronous read keeps it open for several turns of a busy event loop.
+			return JSON.parse(readFileSync(file, "utf8")) as unknown;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
 			if (error instanceof AppProblem) throw error;
@@ -187,21 +190,24 @@ export class AppFiles {
 			bootId,
 		};
 		const candidate = join(lockDirectory, `${token.id}.json`),
-			staging = join(lockDirectory, `.${token.id}.tmp`);
-		const publish = async () => {
-			await writeFile(staging, JSON.stringify(token), { mode: 0o600 });
-			await rename(staging, candidate);
-		};
-		const peers = async () => {
+			publish = () => safeResourceWrite(candidate, JSON.stringify(token), { mode: 0o600, durable: false }),
+			deadline = Date.now() + 5000;
+		const peers = async (): Promise<Owner[]> => {
 			const result: Owner[] = [];
 			for (const file of await readdir(lockDirectory)) {
 				if (!/^[a-f0-9-]+\.json$/.test(file)) continue;
 				const lockPath = join(lockDirectory, file);
 				let value: unknown;
 				try {
-					value = JSON.parse(await readFile(lockPath, "utf8"));
+					value = JSON.parse(readFileSync(lockPath, "utf8"));
 				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+					const { code } = error as NodeJS.ErrnoException;
+					if (code === "ENOENT") continue;
+					// Windows refuses to open a claim its owner is just removing: look at all of them again.
+					if (process.platform === "win32" && code === "EPERM" && Date.now() < deadline) {
+						await setTimeout(10);
+						return peers();
+					}
 					throw new AppProblem(
 						"unavailable",
 						`Web state lock ${lockPath} cannot be read. Stop any running PanCode desktop app, delete ${lockPath}, then start PanCode again.`,
@@ -221,12 +227,11 @@ export class AppFiles {
 		try {
 			// Lamport bakery admission: publish choosing before reading tickets, then
 			// wait for every earlier (ticket,id). Atomic renames expose whole records.
-			await publish();
+			publish();
 			token.ticket = Math.max(0, ...(await peers()).map((row) => row.ticket)) + 1;
 			if (!Number.isSafeInteger(token.ticket)) throw new AppProblem("unavailable", "Web state ticket limit reached.");
 			token.choosing = false;
-			await publish();
-			const deadline = Date.now() + 5000;
+			publish();
 			while (
 				(await peers()).some(
 					(row) =>
@@ -237,18 +242,11 @@ export class AppFiles {
 				if (Date.now() >= deadline) throw new AppProblem("unavailable", "Web state is busy; retry shortly.");
 				await setTimeout(10);
 			}
-			const changed = change(await this.read(name), target),
-				temporary = join(root, `.${token.id}.json`);
-			try {
-				await writeFile(temporary, JSON.stringify(changed.value), { mode: 0o600, flag: "wx" });
-				await rename(temporary, target);
-			} finally {
-				await unlink(temporary).catch(() => undefined);
-			}
+			const changed = change(await this.read(name), target);
+			safeResourceWrite(target, JSON.stringify(changed.value), { mode: 0o600, durable: false });
 			return changed.result;
 		} finally {
 			await unlink(candidate).catch(() => undefined);
-			await unlink(staging).catch(() => undefined);
 		}
 	}
 }

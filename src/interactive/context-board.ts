@@ -698,10 +698,11 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			if (ledger === null || ledgerKey(next) !== ledgerKey(ledger)) revision += 1;
 			ledger = next;
 		}
-		// The first frame after a resize lays out at the old viewport height; the next one sees the new.
+		// The first frame after a resize lays out at the old viewport height, and one that opens the board on the welcome
+		// at none; the next one sees the new.
 		const size = `${options.terminal.columns}x${options.terminal.rows ?? 0}`;
 		if (size !== terminalSize) {
-			if (terminalSize !== "") options.requestRender();
+			if (terminalSize !== "" || viewportRows === 0) options.requestRender();
 			terminalSize = size;
 		}
 		const cells = wellWidth(options.terminal.columns);

@@ -140,12 +140,24 @@ export function modelNickname(modelId: string | null | undefined): string {
 		.replaceAll("_", "-")
 		// Publisher names in a wire id are redundant in the narrow activity rail.
 		.replace(/^(?:nvidia|openai|google|meta)-/iu, "");
+	const claude = /^claude-([a-z]+)-(\d+)(?:[-.](\d{1,2}))?(?:-\d{8})?$/iu.exec(name);
+	if (claude) {
+		const [, family = "", major = "", minor] = claude;
+		return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? "" : `.${minor}`}`;
+	}
 	if (/^gpt(?:-|\d)/iu.test(name)) return name.replace(/^gpt/iu, "GPT");
 	if (name !== leaf && /^[a-z]+-\d+(?:\.\d+)?(?:-[a-z]+)+$/iu.test(name))
 		return name
 			.replaceAll("-", " ")
 			.replace(/(^| )([a-z])/gu, (_match, gap: string, first: string) => gap + first.toUpperCase());
 	return name ? name.charAt(0).toUpperCase() + name.slice(1) : "No model";
+}
+
+/** The nickname behind the form that keeps the size, which tells two models of a family apart: `Qwen4-35B`, `Qwen4`. */
+export function modelNames(modelId: string | null | undefined): string[] {
+	const name = modelNickname(modelId);
+	const size = /[-_](\d+(?:\.\d+)?[bm])(?:[-_@].*)?$/iu.exec(modelId ?? "")?.[1];
+	return size ? [`${name}-${size.toUpperCase()}`, name] : [name];
 }
 
 function fitIdentityPrefix(value: string, width: number): string {

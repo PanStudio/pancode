@@ -81,17 +81,17 @@ import { createEngineAgent } from "../../src/engine/agent.js";
 import { CURRENT_SESSION_FORMAT_VERSION, cwdHash } from "../../src/engine/session.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import {
-	createDetachedBatchWake,
-	DETACHED_BATCH_WAKE_ORIGIN,
-	type DetachedBatchDecision,
-	detachedBatchDecisions,
-} from "../../src/interactive/detached-batch-wake.js";
 import { planRouteSources, readDispatchPlan } from "../../src/interactive/dispatch-plan-summary.js";
 import { createOverlayPermissionLifecycle } from "../../src/interactive/overlay-permission-lifecycle.js";
 import { islandParts } from "../../src/interactive/permission-card-rows.js";
 import { liveRecordPath, liveSessionsDir } from "../../src/lib/heartbeat/heartbeat.js";
 import { type ChatSubmitOptions, createChatLoop } from "../../src/session-control/chat-loop.js";
+import {
+	createDetachedBatchWake,
+	DETACHED_BATCH_WAKE_ORIGIN,
+	type DetachedBatchDecision,
+	detachedBatchDecisions,
+} from "../../src/session-control/detached-batch-wake.js";
 import { createTurnControlRunner } from "../../src/session-control/turn-control-runner.js";
 import { DispatchArtifactProvider } from "../../src/session-control/view-artifacts/dispatch-results.js";
 import { verifyRunRecordReport } from "../../src/session-control/view-artifacts/run-verification.js";

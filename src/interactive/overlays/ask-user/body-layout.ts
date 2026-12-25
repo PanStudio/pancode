@@ -22,7 +22,6 @@ import type { BodyFit, QuestionState } from "../ask-user-model.js";
 import {
 	answerText,
 	BARE_FIT,
-	BODY_FITS,
 	compactTitle,
 	FULL_FIT,
 	formatAskUserQuestion,
@@ -36,22 +35,13 @@ import {
 	windowOptionRows,
 	wrapLabeledValue,
 } from "../ask-user-model.js";
-import {
-	keysOnScreen,
-	ledgerEntries,
-	MOVE_KEY,
-	moveKey,
-	OTHER_POINTER_ALL_KEYS,
-	OTHER_ROW_ALL_KEYS_MIN_WIDTH,
-	renderKeyLegend,
-	scrollIndicator,
-} from "./hints.js";
+import { ledgerEntries, OTHER_POINTER_ALL_KEYS, OTHER_ROW_ALL_KEYS_MIN_WIDTH, scrollIndicator } from "./hints.js";
 import { renderDecisionContext } from "./presentation.js";
 import type { TextControl } from "./text-controls.js";
 
 /** The question region keeps at least this many rows before the options window shrinks. */
 const MIN_QUESTION_ROWS = 3;
-/** At or under this many body rows a card that cannot list every option gives up its legend too, so the window is larger. */
+/** At or under this many body rows a card that cannot list every option gives up its header rows too, so the window is larger. */
 const COMPACT_BODY_ROWS = 12;
 
 const OTHER_CAPTION = `Other${SEP}recorded exactly as typed`;
@@ -73,7 +63,6 @@ interface AskUserBodyLayoutState {
 	questionOverflows: boolean;
 	questionTotalRows: number;
 	questionRegionRows: number;
-	readonly railRoom: number;
 	readonly ledgerExpanded: boolean;
 	readonly detailsToggled: boolean;
 	readonly presentation: DecisionPresentation;
@@ -113,70 +102,38 @@ function textPreview(
 	).slice(0, 2);
 }
 
-export function renderBody(ctx: AskUserBodyLayoutState, width: number, hasMenu: boolean, maxRows: number): string[] {
-	const safeWidth = Math.max(1, width);
-	if (ctx.phase !== "asking") return renderWaiting(ctx, safeWidth, maxRows);
+/** The rows between the verdict and the row of keys, whose text (`keys`) says which keys still need a place of their own. */
+export function renderBody(ctx: AskUserBodyLayoutState, width: number, maxRows: number, keys: string): string[] {
+	if (ctx.phase !== "asking") return renderWaiting(ctx, width, maxRows);
 	const question = ctx.currentQuestion();
-	if (!question) return emptyState(pancodeTheme(), "No questions.", safeWidth);
+	if (!question) return emptyState(pancodeTheme(), "No questions.", width);
 	const theme = pancodeTheme();
-	const questionRows: readonly string[] = formatAskUserQuestion(question.question, safeWidth).map((line) =>
+	const questionRows: readonly string[] = formatAskUserQuestion(question.question, width).map((line) =>
 		theme.fg("decisionQuestion", line),
 	);
-	const compact = maxRows <= COMPACT_BODY_ROWS;
-	for (const fit of BODY_FITS) {
-		const attempt = composeSettled(ctx, questionRows, safeWidth, hasMenu, maxRows, fit);
+	for (const fit of [FULL_FIT, TIGHT_FIT, BARE_FIT]) {
+		const attempt = composeBody(ctx, questionRows, width, maxRows, fit, keys);
 		if (attempt.fits) return attempt.rows;
 	}
 	// Nothing lists every choice whole, so the list windows around the focused one; a short card gives the window
-	// its header and legend rows too.
-	return composeSettled(ctx, questionRows, safeWidth, hasMenu, maxRows, compact ? BARE_FIT : TIGHT_FIT).rows;
-}
-
-/**
- * The legend and the rail name the scroll keys only while the question
- * overflows, which the layout itself decides; a layout that changed the answer
- * is composed again, so a key the rail drops for PgUp/PgDn still has a row.
- * When the second layout flips the answer back (the scroll key's legend row
- * cost a windowed option list more rows than it took, so the question fit
- * again), no layout agrees with itself, and the third holds the question
- * scrolling so the legend, the rail and the region describe the same card.
- */
-function composeSettled(
-	ctx: AskUserBodyLayoutState,
-	questionRows: readonly string[],
-	width: number,
-	hasMenu: boolean,
-	maxRows: number,
-	fit: BodyFit,
-): { rows: string[]; fits: boolean } {
-	const overflowed = ctx.questionOverflows;
-	const attempt = composeBody(ctx, questionRows, width, hasMenu, maxRows, fit);
-	if (ctx.questionOverflows === overflowed) return attempt;
-	const settled = composeBody(ctx, questionRows, width, hasMenu, maxRows, fit);
-	if (ctx.questionOverflows !== overflowed) return settled;
-	ctx.questionOverflows = true;
-	return composeBody(ctx, questionRows, width, hasMenu, maxRows, fit, true);
+	// its header rows too.
+	const fit = maxRows <= COMPACT_BODY_ROWS ? BARE_FIT : TIGHT_FIT;
+	return composeBody(ctx, questionRows, width, maxRows, fit, keys).rows;
 }
 
 function composeBody(
 	ctx: AskUserBodyLayoutState,
 	questionRows: readonly string[],
 	width: number,
-	hasMenu: boolean,
 	maxRows: number,
 	fit: BodyFit,
-	holdScroll = false,
+	keys: string,
 ): { rows: string[]; fits: boolean } {
 	const theme = pancodeTheme();
 	const gap = fit.spacing ? [""] : [];
-	const legend = fit.legend ? renderKeyLegend(ctx, width, fit.headers ? 2 : 1) : [];
-	// A key neither the rail nor the legend could keep is named where it acts.
-	const named = keysOnScreen(ctx, legend);
-	const move = moveKey(ctx);
-	const pointToMove = move !== null && !named.includes(move);
-	const otherPointer = named.includes("[t]")
+	const otherPointer = keys.includes("t other")
 		? null
-		: !named.includes("[+]") && !named.includes("[?]") && ctx.countdown === null && width >= OTHER_ROW_ALL_KEYS_MIN_WIDTH
+		: !keys.includes("+ note") && width >= OTHER_ROW_ALL_KEYS_MIN_WIDTH
 			? OTHER_POINTER_ALL_KEYS
 			: OTHER_POINTER;
 	const position = ctx.harnessInterview
@@ -188,17 +145,10 @@ function composeBody(
 	const strip = fit.headers
 		? [
 				...(position.length === 0 ? [] : [fitRow(theme.style("positionCount", position, { bold: true }), width), ...gap]),
-				...(hasMenu ? [] : renderQuestionStrip(ctx, width, fit.spacing)),
+				...renderQuestionStrip(ctx, width, fit.spacing),
 			]
-		: [
-				// In a text field `a` types a letter, so the ledger key is not offered there.
-				...renderCompactPosition(
-					ctx,
-					width,
-					pointToMove ? move : null,
-					!named.includes("[a]") && ctx.currentState()?.mode !== "text",
-				),
-			];
+		: // In a text field `a` types a letter, so the ledger key is not offered there.
+			renderCompactPosition(ctx, width, !keys.includes("a answers") && ctx.currentState()?.mode !== "text");
 	const details = renderDecisionContext(ctx, width);
 	const status = ctx.status.length > 0 ? wrapTextWithAnsi(statusChip(theme, "warning", ctx.status), width) : [];
 	const body = [...(ctx.harnessInterview?.intro?.(width) ?? []), ...questionRows];
@@ -206,7 +156,7 @@ function composeBody(
 	// The question is what the options answer, so it is sized first: it keeps up
 	// to three fifths of the rows the chrome leaves before the options are laid
 	// out, and a short option list hands back what it does not use.
-	const freeRows = maxRows - fixedTop.length - gap.length - legend.length - status.length;
+	const freeRows = maxRows - fixedTop.length - gap.length - status.length;
 	const questionFloor = Math.min(body.length, Math.max(MIN_QUESTION_ROWS, Math.floor((freeRows * 3) / 5)));
 	// The control is sized after the question has claimed its share, so a
 	// long option list cannot push the question off the box.
@@ -226,12 +176,11 @@ function composeBody(
 			fixedTop.length -
 			gap.length -
 			control.length -
-			legend.length -
 			status.length -
 			Math.max(questionFloor, Math.min(body.length, MIN_QUESTION_ROWS)),
 	);
 	const ledger = renderAnswerLedger(ctx, width, ledgerBudget, fit);
-	let fixed = fixedTop.length + gap.length + control.length + legend.length + status.length + ledger.length;
+	let fixed = fixedTop.length + gap.length + control.length + status.length + ledger.length;
 	// Keep the decision tier pinned. On a short card, page the remaining details with the question
 	// before they can push the focused option below the last visible row.
 	if (details.length > 1 && fixed + MIN_QUESTION_ROWS > maxRows) {
@@ -241,7 +190,7 @@ function composeBody(
 	}
 
 	const regionRows = Math.max(1, Math.min(body.length, maxRows - fixed));
-	const overflows = holdScroll || body.length > regionRows;
+	const overflows = body.length > regionRows;
 	ctx.questionOverflows = overflows;
 	ctx.questionTotalRows = body.length;
 	const viewRows = overflows ? Math.max(1, regionRows - 1) : regionRows;
@@ -253,7 +202,7 @@ function composeBody(
 	if (overflows) visible.push(fitRow(theme.fg("annotation", scrollIndicator(scroll, body.length, viewRows)), width));
 
 	return {
-		rows: [...fixedTop, ...visible, ...gap, ...control, ...legend, ...status, ...ledger].slice(0, maxRows),
+		rows: [...fixedTop, ...visible, ...gap, ...control, ...status, ...ledger].slice(0, maxRows),
 		fits: !ctx.controlWindowed && !movedDetails && fixed + Math.min(body.length, MIN_QUESTION_ROWS) <= maxRows,
 	};
 }
@@ -265,22 +214,16 @@ function harnessPosition(ctx: AskUserBodyLayoutState): string {
 }
 
 /** Where the round stands on one row, for a body that has given up its header rows. */
-function renderCompactPosition(
-	ctx: AskUserBodyLayoutState,
-	width: number,
-	moveKey: string | null = null,
-	pointToLedger = false,
-): string[] {
+function renderCompactPosition(ctx: AskUserBodyLayoutState, width: number, pointToLedger = false): string[] {
 	const theme = pancodeTheme();
 	const answered = ctx.states.filter((state) => state.answer.trim().length > 0).length;
 	const earlier = ledgerEntries(ctx).length;
-	// The count stands in for the legend's `[a]`, so it holds its key and outlasts
+	// The count stands in for the `a` the row of keys could not hold, so it holds its key and outlasts
 	// the header, which the question under it already explains.
 	const count =
 		ctx.questions.length > 1 && answered > 0 ? `${answered} answered` : earlier > 0 ? `${earlier} earlier` : null;
 	const pointer = pointToLedger && earlier > 0 ? " [a]" : "";
 	const ledger = count === null ? null : `${count}${pointer}`;
-	const move = moveKey === null ? [] : [moveKey];
 	// Esc ends the turn and keeps what is recorded. A box too short for the ledger row says so here.
 	const kept = ctx.history.length + (ctx.questions.length > 1 ? answered : 0);
 	const escKeeps = kept > 0 && ctx.escapeAtRoot() ? kept : 0;
@@ -291,14 +234,14 @@ function renderCompactPosition(
 	const shortPosition = ctx.questions.length > 1 ? [`Q${ctx.index + 1}/${ctx.questions.length}`] : [];
 	let parts: string[];
 	if (ctx.harnessInterview) {
-		parts = [harnessPosition(ctx), ...move];
+		parts = [harnessPosition(ctx)];
 		if (escKeeps > 0 && fits([...parts, keepsNamed])) parts.push(keepsNamed);
 	} else {
-		const full = [...(position === null ? [] : [position]), ...move, ...(ledger === null ? [] : [ledger])];
+		const full = [...(position === null ? [] : [position]), ...(ledger === null ? [] : [ledger])];
 		if (escKeeps > 0) full.push(keepsWhole);
 		// Narrowest, the count stands for the answers: `1 kept on cancel` still says what Esc keeps.
 		const keepsCounted = `${escKeeps} kept on cancel${pointer}`;
-		const narrow = [...shortPosition, ...move];
+		const narrow = [...shortPosition];
 		// A consequence cut after `kept on` would not say when (B06): with no room beside the position, it takes its own row.
 		if (escKeeps > 0 && !fits(full) && !fits([...narrow, keepsCounted]) && narrow.length > 0) {
 			const counted = `${escKeeps} ${keepsNamed}`;
@@ -332,16 +275,12 @@ function renderWaiting(ctx: AskUserBodyLayoutState, width: number, maxRows: numb
 	return [...lines, ...ledger].slice(0, maxRows);
 }
 
-/**
- * What the island's verdict says after who asks: the question's header, and the round for a phased interview.
- * `Question 1/1` was a counter over a set of one, printed on every confirmation; a round of several questions names
- * them in the strip instead, which already carries the active question's name with the cursor on it.
- */
-export function verdictFacts(ctx: AskUserBodyLayoutState, stripNamesIt: boolean): string[] {
+/** What the verdict says after who asks: the question's header, and the round for a phased interview. */
+export function verdictFacts(ctx: AskUserBodyLayoutState): string[] {
 	const theme = pancodeTheme();
 	const header = ctx.currentQuestion()?.header;
 	const parts: string[] = [];
-	if (header && !stripNamesIt) parts.push(screenTitle(theme, escapeTerminalControls(header)));
+	if (header) parts.push(screenTitle(theme, escapeTerminalControls(header)));
 	if (ctx.questions.length <= 1 && ctx.roundsAnswered > 0) {
 		parts.push(theme.fg("annotation", `Round ${ctx.roundsAnswered + 1}`));
 	}
@@ -588,17 +527,14 @@ function renderAnswerLedger(
 		);
 	}
 	// Earlier rounds are settled, so only this round's answers can still be changed.
-	const canGoBack = ctx.questions.length > 1 && entries.some((entry) => entry.label.startsWith("Q"));
+	const changeable = ctx.questions.length > 1 && entries.some((entry) => entry.label.startsWith("Q"));
 	// A body that has given up its header rows keeps the answers themselves rather than a heading over none.
 	const head =
 		fit.headers || rowBudget >= rows.length + 2
 			? [
 					"",
 					sectionRule(theme, width, "Answers", {
-						meta:
-							canGoBack && visibleWidth(`Answers ${count}${SEP}[${MOVE_KEY}] change one`) + 8 <= width
-								? `${count}${SEP}[${MOVE_KEY}] change one`
-								: count,
+						meta: changeable ? `${count}${SEP}Tab changes one` : count,
 					}),
 				]
 			: [];
@@ -631,8 +567,9 @@ function renderSelectControl(
 	const layout = layoutOptionRows(items, focusedIndex, width, -1, otherPointer);
 	const totalRows = layout.rows.reduce((sum, rows) => sum + rows.length, 0);
 	ctx.controlWindowed = totalRows > rowBudget;
+	// Between the options only: the row under the last one belongs to what follows, and is counted here so that it stays free.
 	if (totalRows + items.length <= Math.min(rowBudget, spacingRoom)) {
-		for (const rows of layout.rows) rows.push("");
+		for (const rows of layout.rows.slice(0, -1)) rows.push("");
 	}
 	if ((layout.rows[focusedIndex]?.length ?? 0) >= rowBudget) {
 		ctx.optionDetailRows = [

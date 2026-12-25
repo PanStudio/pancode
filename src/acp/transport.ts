@@ -506,7 +506,11 @@ function jsonRpcError(id: string | number | null, code: number, message: string,
  * host text plus the `internal_error` code, the original goes to `diagnostics`,
  * and neither form ever carries a stack, an echoed frame, or unbounded data.
  */
-function handlerErrorFrame(id: string | number, err: unknown, diagnostics?: (line: string) => void): AcpJsonRpcFailure {
+export function handlerErrorFrame(
+	id: string | number,
+	err: unknown,
+	diagnostics?: (line: string) => void,
+): AcpJsonRpcFailure {
 	if (err instanceof AcpRequestError) {
 		const message = err.detail.code === "internal_error" ? ACP_INTERNAL_ERROR_MESSAGE : acpErrorMessage(err.message);
 		return jsonRpcError(id, err.rpcCode, message, acpErrorData(err.detail));

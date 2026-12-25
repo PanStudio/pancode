@@ -427,11 +427,12 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.transitions.state = "tree";
 		deps.transitions.handle = openTreeSelector(deps.tui, {
 			session,
-			onSwitchTurn: async (turnId) => {
+			onSwitchTurn: async (chosenTurnId) => {
 				const settlement = settleChatBeforeSessionSwitch(deps.chat, deps.notify, "tree");
 				if (settlement) await settlement;
 				try {
-					session.switchTurn(turnId);
+					session.switchTurn(chosenTurnId);
+					const turnId = session.leafId() ?? chosenTurnId;
 					const sessionId = session.current()?.id ?? null;
 					if (!sessionId) throw new Error("no current session after turn switch");
 					const turns = deps.readStructuredEntries(sessionId);

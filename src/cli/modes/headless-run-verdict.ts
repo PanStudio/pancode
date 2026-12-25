@@ -25,7 +25,6 @@ import type { ChatLoop, ChatLoopEvent } from "../../session-control/chat-loop.js
 import { type SealedCompletion, sealCompletion } from "../../tools/finish.js";
 import { toolResultText } from "../../tools/result-disposition.js";
 import { UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from "../run-answers.js";
-import { runResultV2Active } from "../run-failure.js";
 import { boundedOutcomeDetail, type DispatchedRunsSettlement, describeRuns } from "./headless-dispatched-runs.js";
 import { printedAnswer } from "./headless-run-events.js";
 import type { HeadlessTerminalOutcome } from "./headless-run-record.js";
@@ -395,10 +394,9 @@ export function resolveHeadlessTerminalVerdict(params: {
 			terminal = failed(failureMessage, limited ? "limitation" : "noop");
 			stderrMessage = failureMessage;
 		}
-		// CLI-13, schema v2 only: an answer that ends on calls it only wrote out did not finish (the turn-ending reading
-		// `call_not_run`), so it fails as `no_answer`, which outranks noop and limitation (SPEC 6.5). v1 keeps exit 0.
-		const callsNotRunFail = result.callsNotRun !== null && !result.sawTerminatingToolResult && runResultV2Active();
-		if (callsNotRunFail) {
+		// CLI-13: an answer that ends on calls it only wrote out did not finish (the turn-ending reading `call_not_run`), so
+		// it fails as `no_answer` in every output format, which outranks noop and limitation (SPEC 6.5).
+		if (result.callsNotRun !== null && !result.sawTerminatingToolResult) {
 			const failureMessage = `pancode run: ${result.callsNotRun}`;
 			terminal = failed(failureMessage, "no_answer");
 			stderrMessage = failureMessage;
@@ -444,10 +442,6 @@ export function resolveHeadlessTerminalVerdict(params: {
 			answerMessage = structuredVerdict.json;
 		}
 		if (terminal.exitCode === 0 && !runStats.changeAsked) appendStderr(blockedCallsNotice(runStats));
-		// The answer stands, so the run still succeeds; the caller still learns that its last calls never ran.
-		if (result.callsNotRun !== null && !result.sawTerminatingToolResult && !callsNotRunFail) {
-			appendStderr(`pancode run: ${result.callsNotRun}`);
-		}
 		// ns:61: a worker the run canceled through steer did not fail it, but stderr still names it.
 		if (settlement.canceled.length > 0) {
 			appendStderr(

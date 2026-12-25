@@ -1466,7 +1466,7 @@ names the paths. When the dispatch came from a main session that answers worker
 requests, the assignment stays open on a main-authority request whose `tool` is
 `write_roots`. The request is pushed like any worker ask (the `approval.requested` event
 and the `grants.onPending` listeners), the dispatch call yields with the exact `steer`
-line, and `monitor` lists it. In a detached batch in the interactive terminal, the
+line, and `monitor` lists it. In a detached batch in the interactive terminal or on the web page, the
 request wakes an idle main agent once, like a permission request (see below). At
 autonomy `yolo` the main agent's `steer(action="approve", request_id=...)` stands; below
 `yolo` the request goes to the operator's approval card, and with nobody to ask it is
@@ -1700,22 +1700,22 @@ Collecting marks the batch so the turn-end nudge stops firing. `wait` observes
 without collecting; `collect` is the authoritative terminal batch operation.
 Collect every detached batch before final synthesis.
 
-The main agent does not have to poll for a batch. In the interactive terminal, a
+The main agent does not have to poll for a batch. In the interactive terminal and on the web page, a
 detached batch that settles after the turn that dispatched it has ended wakes the agent
 with a turn of its own. The same happens when a worker in a running batch stops for a
 permission decision the main agent must make, or asks for wider write roots. The wake
-turn appears in the transcript as a prompt marked `detached batch update`. It names the
+turn appears in the transcript as a prompt marked `background work`. It names the
 settled batches or the waiting requests and how to answer them. The turn controller
 collects the settled batches into it before the model call, as it does at the start of
 any turn. The turn starts at once when the session is idle. It waits while a turn is
-running, a message is queued, a dialog is open or the composer holds a draft, and starts
-within about two seconds of those clearing
-([detached-batch-wake.ts](../../src/interactive/detached-batch-wake.ts)). It is an
+running, a message is queued, a dialog is open or the terminal's composer holds a draft, and starts
+within about two seconds of those clearing. A draft on the web page stays where it is and does not hold the turn
+([detached-batch-wake.ts](../../src/session-control/detached-batch-wake.ts)). It is an
 ordinary turn under the session's permissions, budgets, cost caps and yolo pause. Each
 batch and each request wakes the agent at most once, and only a batch the session saw
 while it was still running can wake it. A batch that settles while its turn is still
-running is handled by the turn-end nudge instead. ACP sessions and headless `run` do not
-wake: the client or the next prompt collects there.
+running is handled by the turn-end nudge instead. An ACP client that did not opt in to
+`job.changed`, and headless `run`, do not wake: the next prompt collects there.
 
 ### Review gate
 
@@ -2318,7 +2318,7 @@ fleet root's run journal) in the fleet's event journal, and the run writes its
 outcome once at the end as the journal's `fleet_sealed` line
 ([Follow a fleet event journal](#follow-a-fleet-event-journal)). The outcome is
 `succeeded` only when every required step succeeded, no step was skipped, every
-loop resolved and the final root record was written; a canceled run is `aborted`,
+loop resolved and the final root record was written; a canceled run is `aborted` there and `stopped` in `fleet list`,
 and any other end, including an unhandled error, is `failed`
 ([fleet-run.ts](../../src/domains/dispatch/fleet-run.ts)). A root whose process
 died before it sealed never inherits a green step's success: `fleet list` shows it

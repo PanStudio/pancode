@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Permission card view model: risk scale, decision presentation, choice consequences, and rail title/hint formatting.
+ * Permission card view model: risk scale, decision presentation, and choice consequences.
  */
 
 import {
@@ -19,26 +19,17 @@ import {
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
 import { ESCAPE_SCOPE_OPTION_PREFIX } from "../domains/safety/escape-scope.js";
-import { visibleWidth } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { approvalRisk, approvalRiskInputs } from "../session-control/permission-history.js";
-import { type IslandRisk, RISK_MARK } from "./decision-island.js";
+import type { IslandRisk } from "./decision-island.js";
 import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
-import { fitHintEntries } from "./overlay-frame.js";
 import {
-	MUTATION_PREVIEW_KEY,
 	PERMISSION_STOP_KEY,
-	PERMISSION_TERMS_KEY,
-	type PermissionChoicesHint,
-	type PermissionInspectionHint,
-	type PermissionTermsHint,
-	permissionCopyKeyLabel,
-	permissionHintEntries,
 	permissionKeyLabel,
 	permissionSessionMenuLabel,
 	REVIEW_CONFIRM_KEY,
 } from "./permission-hint.js";
-import { type choiceRows, GLYPH, pancodeTheme, toneRole } from "./theme/index.js";
+import { type choiceRows, GLYPH } from "./theme/index.js";
 
 /** Milliseconds before an unanswered card denies itself (#421), `held` once present, null without a window. */
 export type PermissionCountdown = number | "held" | null;
@@ -84,125 +75,6 @@ export function permissionDecisionPresentation(view: ApprovalRequestView): Decis
 				: {}),
 			workers: approvedWorkers(view),
 		}),
-	);
-}
-
-/** Who a waiting decision is from and, unless `short`, what kind it is. */
-function chipWords(view: ApprovalRequestView, short: boolean): string {
-	const origin = view.origin.kind === "worker" ? view.origin.agentId : "main";
-	const kind = view.escapeReason !== undefined ? "shell escape" : view.tool === "bash" ? "shell" : view.tool;
-	return short ? origin : `${origin} ${GLYPH.sep} ${kind}`;
-}
-
-/**
- * The rail's decision dock while more than one decision waits: one chip per waiting decision, its risk mark and hue,
- * the card on screen inverse, then the rest. The chips give up their kind words before any chip goes, and what does
- * not fit is counted as `+N`. One waiting decision is the island itself, so the rail then says nothing.
- */
-export function permissionRailTitle(
-	view: ApprovalRequestView,
-	context: { room: number; waiting?: ReadonlyArray<ApprovalRequestView> },
-): string {
-	const waiting = context.waiting ?? [view];
-	if (waiting.length <= 1) return "";
-	const theme = pancodeTheme();
-	const row = (texts: string[], shown: number): string => {
-		const chips = waiting.slice(0, shown).map((entry, index) => {
-			const risk = permissionRiskTone(entry);
-			const text = texts[index] ?? "";
-			if (entry.requestId !== view.requestId) return theme.fg(toneRole(risk), text);
-			// Without color an inverse cell reads as nothing, so the card on screen carries the cursor, as the answer bar does.
-			return theme.depth === "none"
-				? theme.style("body", `[${GLYPH.cursor}${text}]`, { bold: true })
-				: theme.paint(` ${text} `, { fg: toneRole(risk), inverse: true, bold: true });
-		});
-		const more = waiting.length - shown;
-		return [...chips, ...(more > 0 ? [theme.fg("annotation", `+${more}`)] : [])].join("  ");
-	};
-	for (const short of [false, true]) {
-		// Twin chips are numbered in queue order so each names one decision.
-		const plain = waiting.map((entry) => `${RISK_MARK[permissionRiskTone(entry)].glyph} ${chipWords(entry, short)}`);
-		const texts = plain.map((text, i) =>
-			plain.indexOf(text) === plain.lastIndexOf(text)
-				? text
-				: `${text} ${plain.slice(0, i + 1).filter((t) => t === text).length}`,
-		);
-		for (let shown = waiting.length; shown >= (short ? 1 : waiting.length); shown -= 1) {
-			const candidate = row(texts, shown);
-			if (visibleWidth(candidate) <= context.room) return candidate;
-		}
-	}
-	// The card's keys always win the rail: when not even one chip fits, the queue shrinks to its count, then to nothing.
-	const count = `1/${waiting.length}`;
-	return visibleWidth(count) <= context.room ? theme.fg("annotation", count) : "";
-}
-
-/** While the island's buttons are on screen they are the keys; with a view open or buttons scrolled away the rail carries them. */
-export function permissionOverlayHint(
-	innerWidth: number,
-	inspection: PermissionInspectionHint = "none",
-	terms: PermissionTermsHint = "closed",
-	scrollable = false,
-	choicesShown = true,
-	stopVerb?: string | null,
-	readingKeysShown = false,
-	commandUnread = false,
-	copyable = false,
-	reviewed = false,
-): string {
-	const layer = inspection === "open" || terms === "open";
-	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
-	// Terms hold Enter until the whole command has been on screen, so the rail offers the way down instead.
-	const unread = inspection !== "open" && terms === "open" && commandUnread;
-	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
-	const entries = permissionHintEntries(
-		inspection,
-		terms,
-		scrollable,
-		stopVerb ?? undefined,
-		choices,
-		copyable,
-		reviewed,
-	).flatMap((entry) =>
-		stopVerb === null && entry.key === permissionKeyLabel(PERMISSION_STOP_KEY)
-			? []
-			: commandUnread && entry.key === "Enter" && layer
-				? unread
-					? [{ key: GLYPH.down, verb: "read command", critical: true }]
-					: []
-				: unread && entry.key === GLYPH.upDown
-					? []
-					: [entry],
-	);
-	const copyKey = copyable ? permissionCopyKeyLabel() : null;
-	const onCard = new Set<string>([
-		// The island's bottom edge names the terms key on the card face in every form, the reading form included.
-		...(layer ? [] : [permissionKeyLabel(PERMISSION_TERMS_KEY)]),
-		...(choices === "on-card"
-			? [
-					"Enter",
-					"Esc",
-					permissionKeyLabel(PERMISSION_STOP_KEY),
-					GLYPH.upDown,
-					...(readingKeysShown ? [permissionKeyLabel(MUTATION_PREVIEW_KEY), ...(copyKey !== null ? [copyKey] : [])] : []),
-				]
-			: []),
-	]);
-	return fitHintEntries(
-		entries.filter((entry) => !onCard.has(entry.key)),
-		innerWidth - 3,
-	);
-}
-
-/** The rail under an open review: only `y` commits the standing grant, Esc returns to the intact card. */
-export function permissionReviewHint(innerWidth: number, stopVerb?: string | null): string {
-	return fitHintEntries(
-		[
-			{ key: REVIEW_CONFIRM_KEY, verb: "allow", critical: true },
-			{ key: "Esc", verb: "back to the card", short: "back", critical: true },
-			...(stopVerb === null ? [] : [{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: stopVerb ?? STOP_VERB }]),
-		],
-		innerWidth - 3,
 	);
 }
 
@@ -304,7 +176,7 @@ function answerChoices(
 		const count = view.egressOriginCount ?? 1;
 		const target = count > 1 ? `these ${count} origins` : "it";
 		return choiceList(
-			`sandboxed commands reach ${target} until this session ends or restarts`,
+			`lets sandboxed commands reach ${target} until this session ends or restarts`,
 			`refuses ${target} until this session ends or restarts`,
 		);
 	}

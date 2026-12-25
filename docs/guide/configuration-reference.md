@@ -274,7 +274,7 @@ settings file; see [Coding Agent Interoperability](interop.md).
 
 ## Strict settings validation
 
-A key outside the current schema is an unknown key and fails validation. `pancode doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo. `doctor --fix` also rewrites YAML 1.1 `on` and `off` booleans written where a field takes the strings `on` or `off`.
+A key outside the current schema is an unknown key and fails validation. `pancode doctor --fix` shows unknown keys and, after confirmation, removes them or renames a suggested typo. A key under `safety`, or one that belongs there, is only named: you repair it yourself. `doctor --fix` also rewrites YAML 1.1 `on` and `off` booleans written where a field takes the strings `on` or `off`.
 
 ## Project files
 

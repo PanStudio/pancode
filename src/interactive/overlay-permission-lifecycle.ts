@@ -71,8 +71,6 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		}
 	};
 	const announcedRequestIds = new Set<string>();
-	/** The card each main ask was given as it parked, read back while the registry still holds the ask. */
-	const mainViews = new Map<string, ApprovalRequestView>();
 	const onScreenRequestId = (): string | undefined => state.pendingPermission?.meta?.requestId;
 	const scope: PermissionLifecycleScope = { deps, state, cardShown, onScreenRequestId };
 	const mainCountdowns = createMainCountdowns(scope);
@@ -98,9 +96,6 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				deps.toolRegistry?.parkedCount(),
 				approvalRequestTask(meta, (turnId) => deps.getApprovalTask?.(turnId)),
 			);
-			// The registry has no settle event, so asks settled elsewhere (an abort, a cancelled turn) leave at the next park.
-			for (const id of mainViews.keys()) if (deps.toolRegistry?.isParked(id) !== true) mainViews.delete(id);
-			mainViews.set(view.requestId, view);
 			// The window runs from the park whether or not a card can show yet: an
 			// operator who left a picker open is as absent as one who left the card.
 			mainCountdowns.arm(meta, call.tool, decision.classification.actionClass);
@@ -185,7 +180,6 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 			return;
 		}
 		mainCountdowns.drop(permission?.meta?.requestId);
-		if (permission !== null) mainViews.delete(permission.view.requestId);
 		if (wasTimedOut !== null && permission?.meta !== undefined) {
 			mainCountdowns.denyUnattended(permission.meta.requestId, wasTimedOut);
 		} else if (worker !== null && workers.refusalOf(worker) !== null) {
@@ -352,17 +346,8 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				state.pendingPermission !== null || state.pendingWorker !== null ? workers.notePresence() : false;
 			if (mainChanged || workerChanged) deps.requestRender();
 		},
-		waitingViews: () => {
-			const onScreen = cardOnScreen();
-			const main = [...mainViews.values()].filter(
-				(view) => view.requestId !== onScreen?.requestId && deps.toolRegistry?.isParked(view.requestId) === true,
-			);
-			return [...(onScreen === null ? [] : [onScreen]), ...main, ...workers.queuedViews()];
-		},
-		isWaiting: () =>
-			cardOnScreen() !== null ||
-			workers.hasQueued() ||
-			[...mainViews.keys()].some((id) => deps.toolRegistry?.isParked(id) === true),
+		// A main call stays parked while its card is on screen; a worker's ask leaves the queue for its card.
+		waiting: () => (deps.toolRegistry?.parkedCount() ?? 0) + workers.queued() + (state.pendingWorker === null ? 0 : 1),
 		cardOnScreen,
 		answerOnScreen: (requestId, decision, by) => {
 			const onScreen = state.pendingPermission?.meta?.requestId ?? state.pendingWorker?.requestId;

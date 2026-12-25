@@ -52,7 +52,7 @@ import {
 	sendUpdate,
 	toolCallUpdateMeta,
 } from "./server-tool-updates.js";
-import type { AcpToolCallStatus } from "./types.js";
+import type { AcpSelfTurn, AcpToolCallStatus } from "./types.js";
 import {
 	ACP_EGGS_META_KEY,
 	ACP_EVENT_NOTIFICATION,
@@ -422,16 +422,20 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 	 * Mail starts a turn with no job record, so its bracket crosses as session metadata instead.
 	 */
 	const forwardJobTurn = (jobId: string): void => {
-		const sessionId = currentSessionId();
-		if (eventStreamDisposed || options.transport.closed || !scope.handshake.initialized || sessionId === null) return;
+		if (eventStreamDisposed || options.transport.closed || noticeSession() === null) return;
 		const job = lastJobs.get(jobId) ?? options.commands?.jobs?.().find((candidate) => candidate.id === jobId);
 		if (job !== undefined) {
 			if (scope.handshake.enabledEventKinds.has("job.changed")) forwardJob(job, jobIsComplete(job));
 			return;
 		}
+		forwardSelfTurn({ open: jobTurnOpen(jobId) });
+	};
+	const forwardSelfTurn = (turn: AcpSelfTurn): void => {
+		const sessionId = noticeSession();
+		if (options.transport.closed || sessionId === null) return;
 		options.transport.notify("session/update", {
 			sessionId,
-			update: { sessionUpdate: "session_info_update", _meta: { [ACP_SELF_TURN_META_KEY]: { open: jobTurnOpen(jobId) } } },
+			update: { sessionUpdate: "session_info_update", _meta: { [ACP_SELF_TURN_META_KEY]: turn } },
 		});
 	};
 	if (options.mcpCapabilities?.onPromptsChanged !== undefined) {
@@ -760,6 +764,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 		cancelQueuedJobNotices,
 		forwardEvent,
 		forwardJobTurn,
+		forwardSelfTurn,
 		jobTurnOpen,
 		resetForSession,
 		resetJobNotices,

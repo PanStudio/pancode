@@ -458,9 +458,46 @@ try {
 		"The Menu lists PanHub without JavaScript",
 	);
 	await plain.close();
+	// The turn off the city's walk: a closed fold without the scene, and with it a way down that leads back to its link.
+	for (const [width, theme] of [
+		[390, "light"],
+		[1440, "dark"],
+	]) {
+		const foldContext = await browser.newContext({
+			viewport: { width, height: 900 },
+			colorScheme: theme,
+			reducedMotion: "reduce",
+		});
+		const fold = await foldContext.newPage();
+		await fold.goto(`${values.url}/?__static=1`);
+		assert.equal(await fold.locator(".turn").evaluate((el) => el.open), false, "The turn is closed until asked for");
+		await fold.goto(`${values.url}/?__static=1#engineering`);
+		await fold.reload();
+		assert.equal(await fold.locator(".turn").evaluate((el) => el.open), true, "Its link opens the turn");
+		const axe = await new AxeBuilder({ page: fold }).include(".turn").withTags(["wcag2a", "wcag2aa"]).analyze();
+		assert.deepEqual(axe.violations, [], `Accessible turn at ${width}px`);
+		await foldContext.close();
+	}
+	const drawn = await chromium.launch({
+		executablePath: values.chrome ?? process.env.PANCODE_CHROME,
+		headless: true,
+		args: ["--enable-unsafe-swiftshader"],
+	});
+	try {
+		const city = await drawn.newPage({ viewport: { width: 640, height: 600 }, reducedMotion: "no-preference" });
+		await city.goto(`${values.url}/#engineering`);
+		await city.waitForFunction(() => +document.querySelector('[data-stop="verify"]').style.opacity > 0.9);
+		assert.equal(await city.locator("#tour").isVisible(), true, "The turn shows its way back");
+		await city.keyboard.press("Escape");
+		await city.waitForFunction(() => document.activeElement?.matches(".fork a"));
+		assert.equal(await city.locator(".city").evaluate((el) => el.classList.contains("off")), false, "Back on the walk");
+		assert.equal(new URL(city.url()).hash, "", "The walk has no fragment");
+	} finally {
+		await drawn.close();
+	}
 	console.log(`Recorded captures checked: ${recordings} recordings on ${pages / 2} pages.`);
 	console.log(
-		"Interactions passed: navigation keyboard at every width, PanHub search, filter and copy, menu keyboard, theme persistence, repeated copying, screenshot viewer, search keyboard, active contents, redirects, runtime reduced motion, touch tablet rotation, 404, no-JavaScript navigation, and recordings.",
+		"Interactions passed: navigation keyboard at every width, PanHub search, filter and copy, menu keyboard, theme persistence, repeated copying, screenshot viewer, search keyboard, active contents, redirects, the turn off the city, runtime reduced motion, touch tablet rotation, 404, no-JavaScript navigation, and recordings.",
 	);
 } finally {
 	await browser.close();
