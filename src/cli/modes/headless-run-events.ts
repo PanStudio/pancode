@@ -36,6 +36,7 @@ import {
 	CONTEXT_OVERFLOW_STOP_NOTICE_KEY,
 	classifyTurnEnding,
 	isContextGuardStop,
+	isStreamStallMessage,
 	isThinkingOnlyLengthStop,
 	turnCallsNotRunSentence,
 	turnNoAnswerSentence,
@@ -303,14 +304,16 @@ function recordedLimitationReason(result: unknown): unknown {
 
 /**
  * A provider wait as its stderr line, or null for one too short to tell. Every output format gets it: `json` writes
- * nothing to stdout until the run ends, so an hour's wait there read as a hang.
+ * nothing to stdout until the run ends, so an hour's wait there read as a hang. A stall is told however short the wait
+ * after it, because the silence it ended was minutes long.
  */
 export function retryStatusLine(status: Extract<ChatLoopEvent, { type: "retry_status" }>["status"]): string | null {
 	const { attempt, delayMs = 0, retryAfterMs, waitBudgetMs, waitedMs = 0 } = status;
 	if (status.phase === "exhausted" && retryAfterMs !== undefined && waitedMs + retryAfterMs > (waitBudgetMs ?? Infinity))
 		return `provider asked to wait ${formatStatedWait(retryAfterMs)}, until ${stampLocal(Date.now() + retryAfterMs)}, longer than a run waits, so it stopped`;
-	if (status.phase !== "scheduled" || (delayMs < 5000 && attempt % 5 !== 0)) return null;
-	const what = `${retryAfterMs !== undefined ? "provider asked to wait" : "waiting"} ${formatStatedWait(delayMs)}`;
+	const stall = isStreamStallMessage(status.errorMessage) ? `${status.errorMessage?.split(", aborting")[0]}; ` : "";
+	if (status.phase !== "scheduled" || (delayMs < 5000 && attempt % 5 !== 0 && stall === "")) return null;
+	const what = `${stall}${retryAfterMs !== undefined ? "provider asked to wait" : "waiting"} ${formatStatedWait(delayMs)}`;
 	return `${what}, retrying (${attempt}) at ${stampLocal(Date.now() + delayMs)}`;
 }
 
