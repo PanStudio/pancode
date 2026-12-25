@@ -70,13 +70,13 @@ const JDBC_ORACLE_USERINFO_RE = new RegExp(String.raw`(${JDBC_ORACLE_PREFIX})("[
 // A token can be the whole username, as in `https://<token>@github.com`. `alice` and `first.last` are ordinary names, while
 // a long opaque run holding a digit is not one worth keeping. A known git host token also counts ahead of a colon, where a
 // long opaque name would more often be a host and its port (#446). Every opener the userinfo pattern reads opens one, and a
-// percent-encoded URL ends it at `%40` (#448).
+// percent-encoded URL ends it at `%40` (#448). The one character ahead is tested first: 2 MB took 22 ms on the openers alone.
 const GIT_TOKEN_PREFIX = "(?:gh[pousr]_|github_pat_|glpat-)";
 const OPAQUE_NAME = String.raw`(?=[a-z0-9_-]*\d)[a-z0-9_-]{20,}`;
 const PERCENT_OPENER_BEHIND = "(?<=[a-z0-9+.-]%3a%2f%2f)";
 export const URL_USERNAME_TOKEN_RE = new RegExp(
-	String.raw`(?<=${AUTHORITY_OPENER})(?:${OPAQUE_NAME}(?=@)|${GIT_TOKEN_PREFIX}[a-z0-9_-]{8,}(?=:[^\s/@]*@))` +
-		`|${PERCENT_OPENER_BEHIND}(?:${OPAQUE_NAME}(?=%40)|${GIT_TOKEN_PREFIX}[a-z0-9_-]{8,}(?=%3a${PERCENT_PASSWORD_RUN}%40))`,
+	String.raw`(?<=[/f])(?:(?<=${AUTHORITY_OPENER})(?:${OPAQUE_NAME}(?=@)|${GIT_TOKEN_PREFIX}[a-z0-9_-]{8,}(?=:[^\s/@]*@))` +
+		`|${PERCENT_OPENER_BEHIND}(?:${OPAQUE_NAME}(?=%40)|${GIT_TOKEN_PREFIX}[a-z0-9_-]{8,}(?=%3a${PERCENT_PASSWORD_RUN}%40)))`,
 	"giu",
 );
 const GIT_TOKEN_NAME_RE = new RegExp(`^${GIT_TOKEN_PREFIX}`, "iu");
@@ -100,9 +100,9 @@ const SECRET_URL_SEMICOLON_VALUE_RE = new RegExp(`"?${stringRun(String.raw`[^;\s
 // The words are evidence redaction's SECRET_KEY_WORDS, so a bundle never shows a key the screen hides by name, plus
 // display's broader ones, which only hide more. Like SECRET_KEY_WORDS the pattern has no `i` flag: its glued `PASS` is
 // case-sensitive, so `pass=0`, `compass` and `bypass` keep their values. A name run takes `-` as evidence's does, so the
-// `-` of `db-pass` stays in the run its `pass` word needs.
+// `-` of `db-pass` stays in the run its `pass` word needs. A run without a `=` behind it is not searched for a word.
 const SECRET_ASSIGNMENT_RE = new RegExp(
-	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)([^\s;&|]+)`,
+	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+=)(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)([^\s;&|]+)`,
 	"gu",
 );
 
@@ -287,7 +287,7 @@ function redactAssignment(match: string, prefix: string, secret: string): string
 }
 // Display hides Authorization, git host tokens, live Stripe/provider keys and command/header shapes. Other value shapes
 // (AWS key ids, Slack tokens/webhooks, Stripe test keys) stay with evidence redaction so docs examples remain readable.
-const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
+export const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
 	AUTHORIZATION_SHAPE,
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
@@ -322,8 +322,8 @@ function secretFlagStart(word: string): number | null {
 }
 
 function redactSecretFlags(value: string): string {
-	// Consume each word once so repeated --token suffixes cannot restart a failing flag match.
-	const words = /[a-z0-9_-]+/giu;
+	// Consume each word once so repeated --token suffixes cannot restart a failing flag match. A word without a dash is no flag.
+	const words = /(?<![a-z0-9_-])[a-z0-9_]*-[a-z0-9_-]*/giu;
 	const ws = /\s+/uy;
 	const arg = /[^\s;&|]+/uy;
 	const out: string[] = [];

@@ -18,8 +18,10 @@ import {
 	SK_KEY_SHAPE,
 } from "../../core/secret-shapes.js";
 import {
+	DISPLAY_TOKEN_SHAPES,
 	isSecretUrlParamName,
 	redactQuotedSecrets,
+	redactSecretString,
 	redactSubshellAssignments,
 	replaceSecretUrlParams,
 	secretUrlParamValues,
@@ -214,6 +216,24 @@ export function redactCommandOutputSecrets(text: string, tally?: RedactionTally)
 		if (tally) tally.count += 1;
 		return "[redacted:url-param]";
 	});
+}
+
+const OUTPUT_ONLY_PATTERNS = COMMAND_OUTPUT_SECRET_PATTERNS.filter(
+	(pattern) =>
+		!DISPLAY_TOKEN_SHAPES.includes(pattern) &&
+		!URL_USERINFO_PATTERNS.includes(pattern.re) &&
+		pattern.re !== URL_USERNAME_TOKEN_RE,
+);
+
+/** Mask what either `redactSecretString` or {@link redactCommandOutputSecrets} does. The rules they share run once. */
+export function redactAllSecrets(text: string): string {
+	const shown = redactSecretString(text);
+	// Between terminal escapes the first pass reads only the visible text.
+	if (text.includes("\u001b")) return redactCommandOutputSecrets(shown);
+	return OUTPUT_ONLY_PATTERNS.reduce(
+		(out, { kind, re }) => out.replace(re, (...m) => replaceSecretMatch(kind, m)),
+		shown,
+	);
 }
 
 /** Whether a name gives its value away as a secret, as `DB_PASSWORD` and `apiKey` do and `maxTokens` does not. */

@@ -24,8 +24,8 @@ import type {
 	PackedInlineSpans,
 } from "../core/views/diff-model.js";
 import { WIRE_TRUNCATION_SUFFIX as ACP_TRUNCATION_SUFFIX } from "../core/views/diff-rows.js";
-import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
-import { redactSecretString, redactToolArgs, redactUrlCredentials } from "../lib/secrets/redaction.js";
+import { redactAllSecrets, redactCommandOutputSecrets } from "../lib/secrets/redact.js";
+import { redactToolArgs, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { hideFileSecrets } from "../tools/diff-engine/keyed-secrets.js";
 import { AcpRequestError } from "./errors.js";
 import { ACP_MAX_RAW_DIFF_BYTES, ACP_MAX_RAW_RECORD_BYTES, ACP_MAX_STRING_BYTES } from "./types.js";
@@ -835,7 +835,7 @@ export function boundRawOutput(value: unknown): Record<string, unknown> {
 
 /** The title's scrub for one string: the call's own credentials, in any shape the title would hide (M-53). */
 export function redactCallText(value: string): string {
-	return redactCommandOutputSecrets(redactSecretString(value));
+	return redactAllSecrets(value);
 }
 
 /**
