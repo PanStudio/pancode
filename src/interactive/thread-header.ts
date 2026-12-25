@@ -39,7 +39,7 @@ import { askGoalLink, askOne, type GoalEntry, openElsewhereNotice, openGoalMembe
 import { headerBand } from "./header-band.js";
 import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import { type PancodeToken, pancodeTheme, RAIL_MARKS } from "./theme/index.js";
-import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
+import { collapseHomePath, fitPathLabel, shortSessionId } from "./theme/labels.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 const SESSION_CHIPS = 3;
@@ -111,8 +111,6 @@ interface ThreadHeader extends RailFocusOwner {
 	refresh(): void;
 	dispose(): void;
 }
-
-const short = (id: string): string => id.replace(/^t_/u, "").slice(0, 4);
 
 function modelWord(route: string | null | undefined): string | null {
 	if (!route) return null;
@@ -339,7 +337,7 @@ function renderCompactHeaderRow(input: CompactHeaderRowInput): string {
 		rightSegments.push({
 			text: banded(
 				sessionStopKey,
-				theme.fg(primarySession.id === currentId ? "selectedOption" : "metadata", `#${short(primarySession.id)}`),
+				theme.fg(primarySession.id === currentId ? "selectedOption" : "metadata", `#${shortSessionId(primarySession.id)}`),
 			),
 			stop: { key: sessionStopKey, action: { kind: "session", sessionId: primarySession.id } },
 		});
@@ -538,7 +536,7 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 			: [];
 	for (const [index, meta] of shownMembers.entries()) {
 		const isLive = meta.id === currentId || live.has(meta.id);
-		const idToken = detailed ? meta.id : short(meta.id);
+		const idToken = detailed ? meta.id : shortSessionId(meta.id);
 		const word = compact ? `#${idToken}` : `#${idToken}${isLive ? " live" : ""}`;
 		const key = `session:${meta.id}`;
 		if (index > 0) sessionSegments.push({ text: theme.fg("separator", ` ${GLYPH.sep} `) });
@@ -806,7 +804,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (!member || member.id === deps.current()?.id) return;
 		if (sessionLiveOwner(member) !== null) {
 			const tab = threadTabsAvailable() ? await openGoalMemberTab(thread.row, member) : null;
-			if (!tab?.ok) deps.notify(`Session ${short(member.id)} is open in another terminal; switch to it there.`);
+			if (!tab?.ok) deps.notify(`Session ${shortSessionId(member.id)} is open in another terminal; switch to it there.`);
 			return;
 		}
 		const elsewhere = openElsewhereNotice(member);

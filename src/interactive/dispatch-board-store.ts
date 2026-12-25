@@ -157,7 +157,16 @@ export function planWithWorkerRows(plan: FleetPlanRunView, rows: ReadonlyArray<D
 	return planWithWorkers(plan, new Map(rows.map((row) => [row.runId, row])));
 }
 
-function fleetPlanRow(plan: FleetPlanRunView, now: number): DispatchBoardRow {
+/** Marks a run another session owns, so no surface words it as this session's own. */
+function ownerMark(
+	run: Pick<DispatchBoardRow, "sessionId" | "foreign">,
+	activeSession: string | null,
+): Pick<DispatchBoardRow, "otherSession"> {
+	const elsewhere = typeof run.sessionId === "string" ? run.sessionId !== activeSession : run.foreign === true;
+	return elsewhere ? { otherSession: run.sessionId ?? null } : {};
+}
+
+function fleetPlanRow(plan: FleetPlanRunView, now: number, activeSession: string | null): DispatchBoardRow {
 	return {
 		runId: plan.rootId,
 		agentId: `plan ${plan.name}`,
@@ -170,7 +179,7 @@ function fleetPlanRow(plan: FleetPlanRunView, now: number): DispatchBoardRow {
 		status: FLEET_PLAN_ROW_STATUS[plan.state],
 		elapsedMs: (plan.finishedAtMs ?? now) - plan.startedAtMs,
 		settledAtMs: plan.finishedAtMs ?? plan.startedAtMs,
-		...(plan.earlier === true ? { earlier: true as const } : {}),
+		...(plan.earlier === true ? { earlier: true as const } : ownerMark(plan, activeSession)),
 		usage: UNAVAILABLE,
 		ttft: null,
 		lastContextTokens: null,
@@ -345,7 +354,7 @@ export function createDispatchBoardStore(
 					row.sessionId !== activeSession;
 				return {
 					...row,
-					...(fromEarlierSession ? { earlier: true as const } : {}),
+					...(fromEarlierSession ? { earlier: true as const } : ownerMark(row, activeSession)),
 					telemetry: view?.run(run.runId) ?? null,
 					...(row.status === "running"
 						? { routeFirstOutput: routeFirstOutput(view, row.connectionId, row.wireModelId, "worker") }
@@ -417,7 +426,9 @@ export function createDispatchBoardStore(
 			const target = ensureProjection(true);
 			if (target.rows !== undefined) return target.rows;
 			const now = Date.now();
-			const planRows = plans.runs().map((plan) => fleetPlanRow(planWithWorkers(plan, target.byRun), now));
+			const planRows = plans
+				.runs()
+				.map((plan) => fleetPlanRow(planWithWorkers(plan, target.byRun), now, target.activeSession));
 			target.plansRevision = plans.revision;
 			// This session's runs (including resumed runs from the same session) lead; runs from earlier sessions follow.
 			target.rows = orderedBySession([...target.all, ...planRows, ...historyRows(target)]);
@@ -446,7 +457,10 @@ export function createDispatchBoardStore(
 			}
 			const bySessionRun = new Map(all.map((row) => [row.runId, row]));
 			const now = Date.now();
-			target.liveRows = [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, bySessionRun), now)), ...sessionWorkers];
+			target.liveRows = [
+				...live.map((plan) => fleetPlanRow(planWithWorkers(plan, bySessionRun), now, activeSession)),
+				...sessionWorkers,
+			];
 			return target.liveRows;
 		},
 		allLiveRows: () => {
@@ -459,7 +473,7 @@ export function createDispatchBoardStore(
 			const out: DispatchBoardRow[] = [];
 			const now = Date.now();
 			for (const plan of livePlans) {
-				const row = fleetPlanRow(planWithWorkers(plan, target.byRun), now);
+				const row = fleetPlanRow(planWithWorkers(plan, target.byRun), now, target.activeSession);
 				seen.add(row.runId);
 				out.push(row);
 			}
