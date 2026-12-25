@@ -6,8 +6,9 @@
  */
 
 import { readFileSync } from "node:fs";
-import { createServer, type RequestListener, type Server } from "node:http";
+import type { RequestListener, Server } from "node:http";
 import { join } from "node:path";
+import { createServer } from "./node-http.js";
 import { resolvePackageRoot } from "./package-root.js";
 import { pageColorVars } from "./page-palette.js";
 

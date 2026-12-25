@@ -10,12 +10,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { open, rm } from "node:fs/promises";
-import { request as httpRequest, type IncomingMessage } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { makeDirectory } from "../../core/make-directory.js";
+import { request as httpRequest } from "../../core/node-http.js";
 import { proxyForUrl } from "../../core/proxy-env.js";
 import {
 	MCP_FILE_LIMITS,

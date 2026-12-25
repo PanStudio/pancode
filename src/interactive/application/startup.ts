@@ -15,6 +15,7 @@ import { mainRoute } from "../../core/route-layers.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { immediateSequence } from "../../core/timers.js";
+import { keepVerifiedPackages } from "../../core/verified-tree.js";
 import { welcomeSeen } from "../../core/welcome-seen.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
@@ -217,6 +218,7 @@ export function createAppStartup(scope: ApplicationScope) {
 				if (!startupAbort.signal.aborted) scope.overlayLifecycle.probeBootResumeCwdState();
 			});
 		if (frame === null) return;
+		afterPaint(keepVerifiedPackages);
 		// Project agents and playbooks load without trust; a copy that replaces
 		// the operator's or a built-in one by name is said once, after paint.
 		afterPaint(() => {
