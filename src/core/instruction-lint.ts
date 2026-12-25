@@ -23,7 +23,7 @@ const NEGATED = /(?:\b(?:not|never|avoid|stop|no)\b|n't\b)(?:(?!\b(?:before|unti
  * most one line break, since prose wraps.
  */
 function anyOf(...phrases: string[]): RegExp {
-	return new RegExp(phrases.join("|").replaceAll(" ", "(?:[ \\t]+|[ \\t]*\\r?\\n[ \\t]*)"), "gimu");
+	return new RegExp(phrases.join("|").replaceAll(" ", "(?:[ \\t]+|[ \\t]*\\n[ \\t]*)"), "gimu");
 }
 
 const HABITS: readonly InstructionHabit[] = [
@@ -62,22 +62,22 @@ const HABITS: readonly InstructionHabit[] = [
 const MAX_LINES_SHOWN = 8;
 const MAX_PHRASES_SHOWN = 3;
 
-const NOT_PROSE = /^ {0,3}#{1,6}\s|^\s*\||\b(?:all[- ]caps|capitali[sz]ed|in capitals)\b/iu;
+const NOT_PROSE = /^\s{0,3}#{1,6}\s|^\s*\||\b(?:all[- ]caps|capitali[sz]ed|in capitals)\b/iu;
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/gu;
 /** Code, with a reasoning tag told apart: a prompt that asks for one usually writes it as code. */
 const INLINE_CODE = new RegExp(`(\`${REASONING_TAG}\`)|\`[^\`\\n]+\``, "giu");
 /** A quotation names the phrase. A quoted YAML value (`description: "..."`) is the text itself. */
-const QUOTATION = /(?<!^[\w-]+:[ \t]*)"(?:[^"\n]|\n(?![ \t]*\r?\n)){1,200}"|“[^”]{1,200}”/gmu;
+const QUOTATION = /(?<!^[\w-]+:[ \t]*)"(?:[^"\n]|\n(?![ \t]*\n)){1,200}"|“[^”]{1,200}”/gmu;
 /** "MUST, NEVER or ALWAYS" lists the words, which is how a file forbids them. */
 const WORD_LIST = new RegExp(`\\b${EMPHASIS}(?:(?:,|/|,? (?:or|and|nor)) *${EMPHASIS}\\b)+`, "gu");
 
 const blank = (text: string): string => text.replace(/[^\n]/gu, " ");
 
-/** The running prose of a markdown file, every other character blanked so offsets still give the file's lines. */
+/** The running prose of a markdown file, every other character blanked so offsets still count the file's lines. */
 function runningProse(text: string): string {
 	const fenced = fenceTracker();
 	return text
-		.split("\n")
+		.split(/\r?\n/u)
 		.map((line) => (fenced(line) || NOT_PROSE.test(line) ? blank(line) : line))
 		.join("\n")
 		.replace(INLINE_CODE, (code, tag?: string) => tag ?? blank(code))
