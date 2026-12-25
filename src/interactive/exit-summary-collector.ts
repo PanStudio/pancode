@@ -238,11 +238,11 @@ export type ExitSpend =
 			callTime: string | null;
 			/** `4 calls had no timing data`, said once after the time rather than inside it (F4). */
 			callTimeCoverage: string | null;
-			/** Cumulative tool execution time from the session overhead fold; absent when unmeasured or zero. */
+			/** Tool execution time of the visit's main-loop calls; absent when unmeasured or zero. */
 			toolTime?: string;
-			/** Cumulative harness work time before sending from the session overhead fold; absent when unmeasured or zero. */
+			/** Harness work before sending the visit's main-loop calls; absent when unmeasured or zero. */
 			harnessTime?: string;
-			/** Cumulative admission hold time across session calls; absent when unmeasured or zero. */
+			/** Admission hold across the visit's calls; absent when unmeasured or zero. */
 			admissionWait?: string;
 			models: ReadonlyArray<{ key: string; calls: string; cost: string; breakdown: string }>;
 			/** The session's verified outcomes and its tokens and cost per outcome, as /usage words them. */
@@ -310,11 +310,15 @@ function exitSpend(
 	// calls are in it as they are in `visitCalls`; parallel calls add up, so it is model-call time, not wall time.
 	const callTime = sentCallTime(view, visitFrom);
 	const cacheRead = view.quantity(factRef({ scope: "session", owner: view.sessionId, metric: "cacheRead" }));
-	const toolTime = positiveDuration(session.overhead.tool);
-	const harnessTime = positiveDuration(session.overhead.harness);
-	const admissionWait = positiveDuration(
-		view.quantity(factRef({ scope: "session", owner: view.sessionId, metric: "admissionWait" })),
-	);
+	// The visit's own calls, as in the time these sit beside: a resumed card once read `1.8s · 26.2s in tools`.
+	const visitTime = (metric: FactMetric, filter: { roles?: ["main"] }) => {
+		const { calls } = view.calls({ ...filter, from: visitFrom });
+		const attemptIds = calls.map((call) => call.attemptId);
+		return positiveDuration(view.attempts(attemptIds, metric));
+	};
+	const toolTime = visitTime("toolTime", { roles: ["main"] });
+	const harnessTime = visitTime("harnessTime", { roles: ["main"] });
+	const admissionWait = visitTime("admissionWait", {});
 	return {
 		kind: "ready",
 		// The total's own gap counts a call that reported in and out but no cache read as a call with no usage data, so
