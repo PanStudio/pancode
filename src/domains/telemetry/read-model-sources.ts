@@ -14,6 +14,8 @@ export interface JournalSource {
 	/** False when the owner has no journal file at all. */
 	present: boolean;
 	records: readonly TelemetryRecord[];
+	/** What every record of a live journal added up to, where `records` holds only those a reader goes back to. */
+	span?: RecordSpan;
 	modes: readonly Mode[];
 	skipped: number;
 	damaged: number;
@@ -54,25 +56,28 @@ export interface SessionSource {
 	accountQuota?: readonly TelemetryRecord[];
 }
 /** The account window a cold or live session reads, bounded by its own journal lifecycle (#434). */
-export function sessionAccountQuotaWindow(
-	records: readonly TelemetryRecord[],
-	scan: QuotaWindowScan = { scanned: 0, from: Number.POSITIVE_INFINITY, last: undefined },
-): { from: number; to: number } | null {
-	for (; scan.scanned < records.length; scan.scanned += 1) {
-		const record = records[scan.scanned] as TelemetryRecord;
-		const at = Date.parse(record.t);
-		if (Number.isFinite(at) && at < scan.from) scan.from = at;
-		if (!scan.last || record.t >= scan.last.t) scan.last = record;
-	}
-	if (!Number.isFinite(scan.from)) return null;
-	return { from: scan.from, to: scan.last?.k === "session.closed" ? Date.parse(scan.last.t) : Number.POSITIVE_INFINITY };
+export function sessionAccountQuotaWindow({ first, last }: RecordSpan): { from: number; to: number } | null {
+	if (!first || !last) return null;
+	return { from: Date.parse(first.t), to: last.k === "session.closed" ? Date.parse(last.t) : Number.POSITIVE_INFINITY };
 }
-/** How far a window read has scanned a journal that only grows by appending, so the next read resumes there. */
-export interface QuotaWindowScan {
-	scanned: number;
-	from: number;
+/** How many records a journal holds, and its earliest and latest. */
+export interface RecordSpan {
+	count: number;
+	first: TelemetryRecord | undefined;
 	last: TelemetryRecord | undefined;
 }
+/** The span of `a`'s records followed by `b`'s. */
+export const joinSpans = (a: RecordSpan, b: RecordSpan): RecordSpan => ({
+	count: a.count + b.count,
+	first: a.first && (!b.first || a.first.t <= b.first.t) ? a.first : b.first,
+	last: b.last && (!a.last || b.last.t >= a.last.t) ? b.last : a.last,
+});
+export const spanRecords = (records: readonly TelemetryRecord[]): RecordSpan =>
+	records.reduce<RecordSpan>((span, record) => joinSpans(span, { count: 1, first: record, last: record }), {
+		count: 0,
+		first: undefined,
+		last: undefined,
+	});
 
 /** Several sessions read as one scope: a repository's sessions over a window, already windowed by the loader (#434). */
 export interface RepoSource {

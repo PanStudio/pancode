@@ -32,7 +32,12 @@ import type { CallJournalRead, JournalPosition } from "./call-journal.js";
 import { readCallJournal, readCallJournalSync } from "./call-journal.js";
 import { readTelemetryObjectSync } from "./objects.js";
 import type { JournalSource, ProcessIdentity, SessionSource } from "./read-model-sources.js";
-import { journalSourceFromRead, sessionAccountQuotaWindow, withSettledCalls } from "./read-model-sources.js";
+import {
+	journalSourceFromRead,
+	sessionAccountQuotaWindow,
+	spanRecords,
+	withSettledCalls,
+} from "./read-model-sources.js";
 import type { TelemetryScopeFiles } from "./seal.js";
 import { readTelemetryScopeFiles, readTelemetryScopeFilesSync } from "./seal.js";
 
@@ -370,7 +375,7 @@ function* hostQuotaRecords(stateDir: string, since: number | null): Load<Telemet
 function* withAccountQuota(stateDir: string, load: Load<SessionSource | null>): Load<SessionSource | null> {
 	const source = yield* load;
 	if (!source) return source;
-	const window = sessionAccountQuotaWindow(source.journal.records);
+	const window = sessionAccountQuotaWindow(spanRecords(source.journal.records));
 	if (!window) return source;
 	const { from, to } = window;
 	const accountQuota = (yield* hostQuotaRecords(stateDir, from)).filter((record) => {

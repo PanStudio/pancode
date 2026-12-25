@@ -1076,6 +1076,13 @@ export function carryDispositionProjection(from: ToolResult, to: ToolResult): vo
 	if (nextMeta !== null) dispositionProjectionRecords.set(nextMeta, record);
 }
 
+/** Let go of the record of a call that has ended: nothing refits its result again, but the transcript keeps the metadata. */
+export function releaseDispositionProjection(result: ToolResult): void {
+	dispositionProjectionRecords.delete(result);
+	const metadata = detailsRecord(result.details, "resultDisposition");
+	if (metadata !== null) dispositionProjectionRecords.delete(metadata);
+}
+
 function collectHostPrefixLines(input: {
 	approvalNote?: string;
 	hasWarning: boolean;

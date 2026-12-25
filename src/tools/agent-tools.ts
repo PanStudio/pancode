@@ -58,6 +58,7 @@ import {
 	isRefusalToolResultError,
 	toolResultContextText,
 } from "./result-disposition.js";
+import { releaseDispositionProjection } from "./result-shaping.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
@@ -371,6 +372,7 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 			formatModelRejection(verdict.reason, rejection, denial !== undefined ? denialLines(denial) : undefined),
 		);
 	}
+	releaseDispositionProjection(verdict.result);
 	const resultFacts = toolCallFacts(spec.name, args, verdict.result);
 	const withResultFacts = {
 		...withCallId,
