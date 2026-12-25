@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
 import {
+	accessSync,
 	chmodSync,
+	constants,
 	type Dirent,
 	existsSync,
 	lstatSync,
@@ -11,6 +13,7 @@ import {
 	realpathSync,
 	rmSync,
 	type Stats,
+	statSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -324,11 +327,14 @@ interface MainSandboxGitLayout {
 	hooksDirs?: ReadonlyArray<string>;
 	/**
 	 * The files whose change can change the configuration git reads for the
-	 * work tree: {@link gitConfigScopeFiles} and the git dir's `HEAD`, which an
-	 * `includeIf "onbranch:"` section depends on. The hook drift guard
-	 * re-reads executable config only after one of them moves.
+	 * work tree: {@link gitConfigScopeFiles}, what they include, and the git
+	 * dir's `commondir` and `HEAD`, which an `includeIf "onbranch:"` section
+	 * depends on. The hook drift guard re-reads executable config only after
+	 * one of them moves.
 	 */
 	configFiles?: ReadonlyArray<string>;
+	/** What git may follow or search here and PanCode cannot read, so what it holds is unknown. */
+	unread?: ReadonlyArray<string>;
 	/**
 	 * Linked worktree admin dirs left writable so `git worktree remove` and
 	 * `prune` work inside the sandbox (#78). The spawn plan repairs their
@@ -367,24 +373,57 @@ function realDir(entry: string): string | null {
 	}
 }
 
-/** The git dir a `.git` file names, relative to the file's directory. */
-function gitFileTarget(dotGit: string): string | null {
+/** Whether git could open what lies below `entry`, by the access check git makes itself. */
+export function searchable(entry: string): boolean {
 	try {
-		const match = /^gitdir:\s*(.+?)\s*$/mu.exec(readFileSync(dotGit, "utf8"));
-		return match?.[1] === undefined ? null : realDir(path.resolve(path.dirname(dotGit), match[1]));
+		accessSync(entry, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** What git would read at `file`, a link followed. Null for anything but a readable regular file: a pipe would block. */
+function readFollowedFile(file: string): string | null {
+	try {
+		return statSync(file).isFile() ? readFileSync(file, "utf8") : null;
 	} catch {
 		return null;
 	}
 }
 
-/** A submodule git dir's `core.worktree`, resolved against the git dir. */
-function moduleWorktree(gitDir: string): string | null {
+/**
+ * The folder a `.git` or `commondir` file names. Git drops the line ends and nothing else, stops at a NUL, and leaves
+ * the path to the kernel, which takes a `..` after the links before it where path.resolve would drop both.
+ */
+function pointedDir(base: string, text: string): string | null {
+	const name = text.replace(/[\r\n]+$/u, "").split("\0", 1)[0] ?? "";
+	if (name === "") return null;
 	try {
-		const match = /^\s*worktree\s*=\s*(.+?)\s*$/mu.exec(readFileSync(path.join(gitDir, "config"), "utf8"));
-		return match?.[1] === undefined ? null : path.resolve(gitDir, match[1]);
+		return realDir(realpathSync.native(path.isAbsolute(name) ? name : `${base}/${name}`));
 	} catch {
 		return null;
 	}
+}
+
+/** Whether `file`, a `.git` or a `commondir`, may point git somewhere PanCode cannot tell: unreadable, or not UTF-8. */
+export function unreadGitPointer(file: string): boolean {
+	const text = readFollowedFile(file);
+	return text === null ? existsSync(file) : text.includes("\uFFFD");
+}
+
+/** The git dir `dotGit` is, links to it, or names in a `gitdir: ` line. */
+function dotGitTarget(dotGit: string): string | null {
+	const dir = realDir(dotGit);
+	if (dir !== null) return dir;
+	const text = readFollowedFile(dotGit);
+	return text?.startsWith("gitdir: ") === true ? pointedDir(path.dirname(dotGit), text.slice("gitdir: ".length)) : null;
+}
+
+/** A submodule git dir's `core.worktree`, resolved against the git dir. */
+function moduleWorktree(gitDir: string): string | null {
+	const match = /^\s*worktree\s*=\s*(.+?)\s*$/mu.exec(readFollowedFile(path.join(gitDir, "config")) ?? "");
+	return match?.[1] === undefined ? null : path.resolve(gitDir, match[1]);
 }
 
 /** Includes followed while reading a core value. */
@@ -425,12 +464,7 @@ function configCoreValues(
 	watched?: Set<string>,
 ): string[] {
 	watched?.add(file);
-	let text: string;
-	try {
-		text = readFileSync(file, "utf8");
-	} catch {
-		return [];
-	}
+	const text = readFollowedFile(file) ?? "";
 	const values: string[] = [];
 	let section = "";
 	for (const raw of text.split(/\r?\n/u)) {
@@ -497,29 +531,40 @@ function configuredHooksDirs(top: string, commonDir: string, gitDir: string, wat
 
 /** Impure: the dir `gitDir` shares hooks, config and objects from: the one its `commondir` names, or itself. */
 function gitCommonDir(gitDir: string): string {
-	const file = path.join(gitDir, "commondir");
-	// Git drops the line end and nothing else, so a name that ends in a space stays one.
-	return existsSync(file) ? path.resolve(gitDir, readFileSync(file, "utf8").replace(/[\r\n]+$/u, "")) : gitDir;
+	const text = readFollowedFile(path.join(gitDir, "commondir"));
+	return (text === null ? null : pointedDir(gitDir, text)) ?? gitDir;
+}
+
+type GitGuardLayout = Required<Pick<MainSandboxGitLayout, "hooksDirs" | "configFiles" | "unread">>;
+
+/**
+ * Impure: the hooks directories core.hooksPath names for the git dir `gitDir`
+ * with its work tree at `top`, and what decides the config git lists there.
+ * The files include what git reads before it takes the folder, so one that
+ * becomes a git dir is seen to.
+ */
+function gitDirGuardLayout(top: string, commonDir: string, gitDir: string, watched?: Set<string>): GitGuardLayout {
+	const files = new Set([path.join(gitDir, "HEAD"), path.join(gitDir, "commondir")]);
+	for (const file of gitConfigScopeFiles(commonDir, gitDir)) files.add(file);
+	const hooksDirs = configuredHooksDirs(top, commonDir, gitDir, files);
+	for (const file of files) watched?.add(file);
+	return {
+		hooksDirs,
+		configFiles: [...files, path.join(commonDir, "objects"), path.join(commonDir, "refs")],
+		unread: [path.join(gitDir, "commondir")].filter(unreadGitPointer),
+	};
 }
 
 /**
  * Impure: the hooks directories and config files of a git dir no `.git`
  * names, a bare repository or a linked worktree's admin dir. Git takes such a
- * folder when a command runs in it or below it. The files include what git
- * checks before it does, so a folder that becomes a git dir is seen to.
+ * folder when a command runs in it or below it.
  */
-export function bareGitDirLayout(gitDir: string): Required<Pick<MainSandboxGitLayout, "hooksDirs" | "configFiles">> {
+export function bareGitDirLayout(dir: string): GitGuardLayout {
+	const gitDir = realDir(dir) ?? dir;
 	const commonDir = gitCommonDir(gitDir);
-	return {
-		hooksDirs: [path.join(commonDir, "hooks"), ...configuredHooksDirs(gitDir, commonDir, gitDir)],
-		configFiles: [
-			...gitConfigScopeFiles(commonDir, gitDir),
-			path.join(gitDir, "HEAD"),
-			path.join(gitDir, "commondir"),
-			path.join(commonDir, "objects"),
-			path.join(commonDir, "refs"),
-		],
-	};
+	const layout = gitDirGuardLayout(gitDir, commonDir, gitDir);
+	return { ...layout, hooksDirs: [path.join(commonDir, "hooks"), ...layout.hooksDirs] };
 }
 
 /** Impure: the directory holding the nearest `.git` at or above `workspace`, or null outside a repository. */
@@ -558,26 +603,27 @@ function watchedStatsHold(watched: ReadonlyArray<WatchedStat>): boolean {
 interface CachedGitLayout {
 	layout: MainSandboxGitLayout;
 	watched: ReadonlyArray<WatchedStat>;
+	/** The repository's `.git` and the dirs it led to, found again on each use: a link on the way moves unwatched. */
+	dotGit: string;
+	gitDir: string;
+	commonDir: string;
+}
+
+function cachedLayoutHolds(cached: CachedGitLayout): boolean {
+	return (
+		watchedStatsHold(cached.watched) &&
+		dotGitTarget(cached.dotGit) === cached.gitDir &&
+		gitCommonDir(cached.gitDir) === cached.commonDir
+	);
 }
 
 const MAX_GIT_LAYOUT_CACHE_ENTRIES = 32;
 const gitLayoutCache = new Map<string, CachedGitLayout>();
 
-function cloneGitLayout(layout: MainSandboxGitLayout): MainSandboxGitLayout {
-	return {
-		mountDirs: [...layout.mountDirs],
-		readOnlyPaths: [...layout.readOnlyPaths],
-		absentHooks: [...layout.absentHooks],
-		absentFiles: [...layout.absentFiles],
-		...(layout.hooksDirs !== undefined ? { hooksDirs: [...layout.hooksDirs] } : {}),
-		...(layout.configFiles !== undefined ? { configFiles: [...layout.configFiles] } : {}),
-		...(layout.removableWorktrees !== undefined ? { removableWorktrees: [...layout.removableWorktrees] } : {}),
-	};
-}
-
-function gitLayoutCacheKey(root: string, scratchRoots: ReadonlyArray<string>): string {
+function gitLayoutCacheKey(root: string, scratchRoots: ReadonlyArray<string>, throughLink: boolean): string {
 	return JSON.stringify([
 		root,
+		throughLink,
 		scratchRoots.map((entry) => path.resolve(entry)),
 		homedir(),
 		process.env.XDG_CONFIG_HOME ?? "",
@@ -586,15 +632,19 @@ function gitLayoutCacheKey(root: string, scratchRoots: ReadonlyArray<string>): s
 	]);
 }
 
-function storeGitLayoutCache(key: string, layout: MainSandboxGitLayout, watchedPaths: ReadonlySet<string>): void {
+function storeGitLayoutCache(
+	key: string,
+	entry: Omit<CachedGitLayout, "watched">,
+	watchedPaths: ReadonlySet<string>,
+): void {
 	if (gitLayoutCache.has(key)) gitLayoutCache.delete(key);
 	else if (gitLayoutCache.size >= MAX_GIT_LAYOUT_CACHE_ENTRIES) {
 		const oldest = gitLayoutCache.keys().next().value;
 		if (oldest !== undefined) gitLayoutCache.delete(oldest);
 	}
 	const watched: WatchedStat[] = [];
-	for (const entry of watchedPaths) watched.push({ path: entry, stamp: lstatStamp(entry) });
-	gitLayoutCache.set(key, { layout: cloneGitLayout(layout), watched });
+	for (const file of watchedPaths) watched.push({ path: file, stamp: lstatStamp(file) });
+	gitLayoutCache.set(key, { ...entry, watched });
 }
 
 /** The checkout directory a linked worktree admin dir (`<common>/worktrees/<id>`) points at, or null. */
@@ -612,18 +662,20 @@ function worktreeCheckoutDir(worktreeGitDir: string): string | null {
  * Impure: the git layout of the repository holding the workspace, or
  * undefined outside one. The nearest `.git` at or above the workspace names
  * the repository; a `.git` file (a linked worktree or a submodule) is
- * followed to its git dir and that dir's `commondir`.
+ * followed to its git dir and that dir's `commondir`. A `.git` that links to
+ * a git dir is one git takes, so the hook drift guard goes `throughLink`. The
+ * sandbox does not: no mount pins a link, so a contained command could point
+ * it at any folder and have the next command mount that writable.
  */
 export function mainSandboxGitLayout(
 	workspace: string,
 	scratchRoots: ReadonlyArray<string> = [],
+	throughLink = false,
 ): MainSandboxGitLayout | undefined {
 	const root = path.resolve(workspace);
-	const cacheKey = gitLayoutCacheKey(root, scratchRoots);
+	const cacheKey = gitLayoutCacheKey(root, scratchRoots, throughLink);
 	const cached = gitLayoutCache.get(cacheKey);
-	if (cached !== undefined && watchedStatsHold(cached.watched)) {
-		return cloneGitLayout(cached.layout);
-	}
+	if (cached !== undefined && cachedLayoutHolds(cached)) return cached.layout;
 	const watched = new Set<string>();
 	for (const entry of scratchRoots) watched.add(path.resolve(entry));
 	const top = gitRepositoryTop(root, watched);
@@ -639,14 +691,27 @@ export function mainSandboxGitLayout(
 	const absentFiles: string[] = [];
 	const hooksDirs: string[] = [];
 	const removableWorktrees: string[] = [];
+	const unread: string[] = [];
+	const foldersIn = (dir: string): string[] => {
+		try {
+			return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+				entry.isDirectory() ? [path.join(dir, entry.name)] : [],
+			);
+		} catch {
+			// Git works in a folder it can search and not list; one it cannot search holds nothing it could run.
+			if (searchable(dir)) unread.push(dir);
+			return [];
+		}
+	};
 	const dotGit = path.join(top, ".git");
 	watched.add(dotGit);
-	const gitDir = isDirectory(dotGit) ? realDir(dotGit) : gitFileTarget(dotGit);
+	const linked = !isDirectory(dotGit) && realDir(dotGit) !== null;
+	const gitDir = linked && !throughLink ? null : dotGitTarget(dotGit);
 	if (gitDir === null) {
 		gitLayoutCache.delete(cacheKey);
 		return undefined;
 	}
-	if (!isDirectory(dotGit)) readOnlyPaths.push(dotGit);
+	if (!isDirectory(dotGit) && !linked) readOnlyPaths.push(dotGit);
 	watched.add(gitDir);
 
 	const addGitDir = (dir: string): void => {
@@ -694,11 +759,13 @@ export function mainSandboxGitLayout(
 	};
 	const addModules = (dir: string, depth: number): void => {
 		watched.add(dir);
-		if (depth > GIT_MODULES_DEPTH || !isDirectory(dir)) return;
+		if (!isDirectory(dir)) return;
+		if (depth > GIT_MODULES_DEPTH) {
+			unread.push(dir);
+			return;
+		}
 		mountDirs.push(dir);
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			if (!entry.isDirectory()) continue;
-			const child = path.join(dir, entry.name);
+		for (const child of foldersIn(dir)) {
 			watched.add(child);
 			if (!pathExists(path.join(child, "HEAD"))) {
 				addModules(child, depth + 1);
@@ -731,9 +798,7 @@ export function mainSandboxGitLayout(
 		watched.add(worktrees);
 		if (isDirectory(worktrees)) {
 			mountDirs.push(worktrees);
-			for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
-				if (!entry.isDirectory()) continue;
-				const child = path.join(worktrees, entry.name);
+			for (const child of foldersIn(worktrees)) {
 				watched.add(child);
 				// Only the current workspace's own linked-worktree admin dir needs write access (HEAD/index).
 				// Sibling and `.pancode` worktrees stay read-only as whole directories so absent config.worktree
@@ -746,12 +811,7 @@ export function mainSandboxGitLayout(
 		addModules(path.join(commonDir, "modules"), depth);
 	};
 
-	watched.add(path.join(gitDir, "commondir"));
-	const commonDir = realDir(gitCommonDir(gitDir));
-	if (commonDir === null) {
-		gitLayoutCache.delete(cacheKey);
-		return undefined;
-	}
+	const commonDir = gitCommonDir(gitDir);
 	watched.add(commonDir);
 	addRepository(commonDir, 0);
 	// A linked worktree's own git dir lies under the common dir's worktrees and is already covered.
@@ -760,7 +820,8 @@ export function mainSandboxGitLayout(
 	// directory) out of the git dir, so the directory it names stays read-only
 	// too. One at or above the workspace is skipped: keeping it read-only would
 	// freeze the whole workspace.
-	for (const hooks of configuredHooksDirs(top, commonDir, gitDir, watched)) {
+	const guard = gitDirGuardLayout(top, commonDir, gitDir, watched);
+	for (const hooks of guard.hooksDirs) {
 		watched.add(hooks);
 		hooksDirs.push(hooks);
 		if (isSameOrDescendant(root, hooks)) continue;
@@ -775,11 +836,12 @@ export function mainSandboxGitLayout(
 		readOnlyPaths: unique(readOnlyPaths),
 		absentHooks: unique(absentHooks),
 		absentFiles: unique(absentFiles),
+		...guard,
 		hooksDirs: unique(hooksDirs),
-		configFiles: [...gitConfigScopeFiles(commonDir, gitDir), path.join(gitDir, "HEAD")],
+		unread: unique([...unread, ...guard.unread]),
 		removableWorktrees: unique(removableWorktrees),
 	};
-	storeGitLayoutCache(cacheKey, layout, watched);
+	storeGitLayoutCache(cacheKey, { layout, dotGit, gitDir, commonDir }, watched);
 	return layout;
 }
 
