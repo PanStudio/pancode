@@ -10,6 +10,7 @@ import { chmodSync, existsSync, lstatSync, readFileSync, statSync } from "node:f
 import { join } from "node:path";
 import { startedUnderPancodeAgent } from "./agent-environment.js";
 import { isDirectoryReadOnly, redirectNestedAgentScratchDirs } from "./agent-scratch-dirs.js";
+import { brokenLink } from "./broken-link.js";
 import { isDevVersion } from "./build-info.js";
 import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "./defaults.js";
 import { makeDirectorySync } from "./make-directory.js";
@@ -281,7 +282,8 @@ export function initializePancodeHome(options: { force?: boolean } = {}): InitRe
 		if (nestedReadOnly(root)) continue;
 		for (const sub of subs) {
 			const full = join(root, sub);
-			if (!existsSync(full)) {
+			// Recipes behind a link whose target is away are named where they load; they do not stop the start.
+			if (!existsSync(full) && (root !== configDir || brokenLink(full) === null)) {
 				makeDirectorySync(full, 0o700);
 				created.push(full);
 			}
