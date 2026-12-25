@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ContextOperationOutcome } from "../core/context-operation.js";
-import { formatCount, formatElapsed } from "../core/format-time.js";
-import { tierPolicy } from "../core/presentation-tier.js";
+import { formatCount } from "../core/format-time.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type {
 	ContextActivityKind,
@@ -10,18 +9,8 @@ import type {
 	ContextActivityPhase,
 } from "../core/telemetry/live-events.js";
 import { CONTEXT_ACTIVITY_STATUSES, type ContextActivityStatus } from "../core/telemetry/session-vocabulary.js";
-import type { Component } from "../engine/tui.js";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
-import {
-	CONTEXT_KIND_TITLES,
-	outcomeTone,
-	outcomeWord,
-	plain,
-	showsContextResult,
-	unchangedTokenLead,
-} from "./context-operation-view.js";
-import { continuousMotionAllowed, MOTION_FLOW_MS } from "./motion.js";
-import { animationStep, GLYPH, padAnsi, paintBrandShimmer, pancodeTheme, spinnerFrame } from "./theme/index.js";
+import { CONTEXT_KIND_TITLES, showsContextResult } from "./context-operation-view.js";
+import { GLYPH } from "./theme/index.js";
 
 export interface ContextActivitySnapshot {
 	operation?: ContextActivityPayload["operation"];
@@ -71,160 +60,19 @@ function phasesFor(activity: ContextActivitySnapshot): ReadonlyArray<ContextActi
 	return PHASES.slice(0, -1);
 }
 
-export interface ContextRailOptions {
-	/** What Enter does with a message typed right now; shown only while the operation runs. */
-	admission?: string | null;
-	/** Collapse to a single crisp progress row (compact tier or widths below 72 columns). */
-	compact?: boolean;
-	/** Optional 0..1 phase for live brand-spectrum shimmer on the active operation title. */
-	shimmerPhase?: number;
-}
-
-/** A full-width, three-row (or single-row compact) transient context-operation progress instrument. */
-function formatContextActivityRailLines(
-	activity: ContextActivitySnapshot,
-	width: number,
-	now = Date.now(),
-	tick = animationStep(now),
-	options: ContextRailOptions = {},
-): string[] {
-	if (width <= 0) return [];
-	const theme = pancodeTheme();
-	const sep = ` ${GLYPH.sep} `;
-	const outcome = activity.outcome;
-	const settled = activity.completedAtMs !== null;
-	// An operation that changed nothing finished no work: a check mark and a full bar read as done work (CLI-P55).
-	const unchanged = settled && outcome === "unchanged";
-	const done = settled && activity.status === "completed" && !unchanged;
-	const cancelled = outcome === "cancelled";
-	// A stop reports through the failed status but is the operator's choice, so it wears the cancel mark, not an error's.
-	const failed = activity.status === "failed" && !cancelled;
+/** What a running operation is doing, longest form first, for the footer's state row: `Context init · 2/5 index`. */
+export function contextActivityWords(activity: ContextActivitySnapshot): string[] {
 	const stages = phasesFor(activity);
-	const index = done ? stages.length : Math.max(0, stages.indexOf(activity.phase));
-	const elapsed = formatElapsed(Math.max(0, (activity.completedAtMs ?? now) - activity.startedAtMs));
-	const tone = outcome ? outcomeTone(outcome) : failed ? "error" : done ? "success" : "verbKnowledge";
-	const glyph = cancelled
-		? GLYPH.cancelled
-		: failed
-			? GLYPH.error
-			: unchanged
-				? GLYPH.dot
-				: done
-					? GLYPH.ok
-					: spinnerFrame(tick, true);
-	const titleText = CONTEXT_KIND_TITLES[activity.kind];
-	const title =
-		!settled && !failed && !cancelled && options.shimmerPhase !== undefined
-			? `${theme.fg(tone, `${glyph} `)}${paintBrandShimmer(theme, titleText, options.shimmerPhase, tone)}`
-			: theme.fg(tone, `${glyph} ${titleText}`);
-	const step = settled
-		? outcome
-			? outcomeWord(outcome)
-			: failed
-				? "failed"
-				: "complete"
-		: `${Math.min(stages.length, index + 1)}/${stages.length} ${PHASE_LABELS[activity.phase]}`;
-	const measure = !settled ? tokenMeasure(activity) : "";
+	const at = Math.min(stages.length, Math.max(0, stages.indexOf(activity.phase)) + 1);
+	const title = CONTEXT_KIND_TITLES[activity.kind];
+	const step = `${at}/${stages.length} ${PHASE_LABELS[activity.phase]}`;
 	const counts =
 		activity.unit !== "tokens" && activity.current !== null && activity.total !== null
-			? `${sep}${activity.current}/${activity.total}`
-			: "";
-	const clock = theme.fg("toolMetadata", elapsed);
-	if (options.compact === true) {
-		const compactSuffix = [
-			step,
-			...(measure ? [measure] : []),
-			...(counts ? [`${activity.current}/${activity.total}`] : []),
-			...(!settled && activity.otherRunning ? [`+${activity.otherRunning} more`] : []),
-		].join(sep);
-		const compactHeader = `${title}${theme.fg("annotation", `${sep}${compactSuffix}`)}`;
-		return [
-			padAnsi(
-				`${padAnsi(compactHeader, Math.max(0, width - visibleWidth(clock) - 1), GLYPH.ellipsis)} ${clock}`,
-				width,
-				GLYPH.ellipsis,
-			),
-		];
-	}
-	let header = `${title}${theme.fg("annotation", `${sep}${step}`)}`;
-	if (width >= 72 && !settled) {
-		const trail = stages
-			.map((phase, position) =>
-				// The marks say where the run is without colour or weight; only the hue used to.
-				theme.fg(
-					position < index ? "success" : position === index ? "verbKnowledge" : "annotation",
-					`${position < index ? `${GLYPH.ok} ` : position === index ? `${GLYPH.running} ` : ""}${PHASE_LABELS[phase]}`,
-				),
-			)
-			.join(theme.fg("border", ` ${GLYPH.crumb} `));
-		header = `${title}  ${trail}`;
-	}
-	const rows = [
-		padAnsi(
-			`${padAnsi(header, Math.max(0, width - visibleWidth(clock) - 1), GLYPH.ellipsis)} ${clock}`,
-			width,
-			GLYPH.ellipsis,
-		),
-	];
-	// The bar measures the running stage only. Stage position is already in the
-	// trail and the step label; weighting stages equally filled 40% of the bar
-	// before a four-minute draft began (index finishes in under a second).
-	// Known counts fill the bar. Unknown work advances an unfilled marker
-	// monotonically within the stage without claiming a percentage (flywheel r4/1).
-	// A stage that streams tokens names its measure at the bar's end, or says
-	// nothing is measurable yet, so the reading survives a rail too narrow for the message row.
-	const barWidth = measure && width - visibleWidth(measure) - 1 >= 12 ? width - visibleWidth(measure) - 1 : width;
-	const known = unchanged
-		? 0
-		: activity.total !== null && activity.total > 0 && activity.current !== null
-			? Math.max(0, Math.min(1, activity.current / activity.total))
-			: activity.status === "completed"
-				? 1
-				: null;
-	const filled = done ? barWidth : known === null ? 0 : Math.min(barWidth - 1, Math.floor(known * barWidth));
-	const stageElapsed = Math.max(
-		0,
-		(activity.completedAtMs ?? now) - (activity.phaseStartedAtMs ?? activity.startedAtMs),
-	);
-	const marker =
-		known === null && !done && !failed ? Math.floor(((barWidth - 1) * stageElapsed) / (stageElapsed + 30_000)) : filled;
-	const remaining = barWidth - marker;
-	rows.push(
-		theme.fg(tone, GLYPH.barFull.repeat(known === null ? 0 : filled)) +
-			theme.fg("meterFree", GLYPH.barEmpty.repeat(known === null ? marker : 0)) +
-			(!done && !unchanged ? theme.fg(tone, failed ? GLYPH.error : cancelled ? GLYPH.cancelled : GLYPH.toolHeader) : "") +
-			theme.fg("meterFree", GLYPH.barEmpty.repeat(Math.max(0, remaining - (done || unchanged ? 0 : 1)))) +
-			(barWidth < width ? ` ${theme.fg("toolMetadata", measure)}` : ""),
-	);
-	const timing = activity.timing;
-	const runSuffix = timing && tierPolicy().provenance ? `${sep}run ${plain(timing.runId)}` : "";
-	const detail = timing
-		? `${sep}${Math.max(0, Math.floor(((activity.completedAtMs ?? now) - timing.startedAtMs) / 1000))}s / ${Math.round(timing.timeoutMs / 1000)}s limit${runSuffix}`
-		: activity.detail
-			? `${sep}${plain(activity.detail)}`
-			: "";
-	const others = !settled && activity.otherRunning ? `${sep}+${activity.otherRunning} more running` : "";
-	const size = settled ? unchangedTokenLead(activity.operation) : "";
-	const text = `${size}${plain(activity.message)}${counts}${detail}${others}`;
-	const message = theme.fg(failed ? tone : "annotation", text);
-	if (failed) {
-		rows.push(...wrapTextWithAnsi(message, Math.max(1, width)).map((line) => padAnsi(line, width)));
-		return rows;
-	}
-	// The admission hint is the one fact a person typing needs while the harness
-	// is busy, so a narrow rail gives it the row before the progress detail.
-	const hint = !settled && options.admission ? plain(options.admission) : "";
-	const hintRoom = hint ? visibleWidth(hint) + 3 : 0;
-	// A cut detail ends on a whole word: `36.6k tokens of sess…` left a fragment where `session history` was.
-	const fitted = (room: number): string => padAnsi(theme.fg("annotation", wholeWords(text, room)), room);
-	if (hint && width - hintRoom >= 16) {
-		rows.push(`${fitted(width - hintRoom)}${theme.fg("separator", sep)}${theme.fg("harnessAction", hint)}`);
-	} else if (hint) {
-		rows.push(padAnsi(theme.fg("harnessAction", hint), width, GLYPH.ellipsis));
-	} else {
-		rows.push(fitted(width));
-	}
-	return rows;
+			? `${activity.current}/${activity.total}`
+			: tokenMeasure(activity);
+	const others = activity.otherRunning ? `+${activity.otherRunning} more` : "";
+	const join = (...parts: string[]): string => parts.filter(Boolean).join(` ${GLYPH.sep} `);
+	return [join(title, step, counts, others), join(title, step), title];
 }
 
 /**
@@ -244,37 +92,6 @@ function tokenMeasure(activity: ContextActivitySnapshot): string {
 		return `${written.padStart(cap.length)} of ${cap} output cap`;
 	}
 	return `${written} ${activity.current === 1 ? "token" : "tokens"} written`;
-}
-
-/** `text` within `room` cells, cut after a whole word when one ends in the last third of the room. */
-function wholeWords(text: string, room: number): string {
-	if (visibleWidth(text) <= room) return text;
-	const cut = truncateToWidth(text, Math.max(1, room - (visibleWidth(GLYPH.ellipsis) - 1)), "", false);
-	const space = cut.lastIndexOf(" ");
-	if (space < Math.ceil(room * 0.66)) return truncateToWidth(text, Math.max(1, room), GLYPH.ellipsis, false);
-	return `${cut.slice(0, space).replace(/[\s·:;,]+$/u, "")}${GLYPH.ellipsis}`;
-}
-
-export function createContextProgressRail(
-	getActivity: () => ContextActivitySnapshot | null,
-	getAdmission?: (activity: ContextActivitySnapshot) => string | null,
-): Component {
-	return {
-		render(width) {
-			const activity = getActivity();
-			// Fold away immediately once settled; compact tier or widths below 72 cols render a single crisp row.
-			if (!activity || activity.completedAtMs !== null) return [];
-			const admission = getAdmission?.(activity) ?? null;
-			const compact = !tierPolicy().evidence || width < 72;
-			const nowMs = Date.now();
-			return formatContextActivityRailLines(activity, width, nowMs, animationStep(nowMs), {
-				admission,
-				compact,
-				...(continuousMotionAllowed() ? { shimmerPhase: (nowMs % MOTION_FLOW_MS) / MOTION_FLOW_MS } : {}),
-			});
-		},
-		invalidate() {},
-	};
 }
 
 /**

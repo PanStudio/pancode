@@ -13,8 +13,6 @@ import { waitingOperatorTasks } from "../../domains/user-tasks/watch.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { pantermTabTitle } from "../../lib/panterm/thread-tabs.js";
 import { createBackgroundCallTracker } from "../background-calls.js";
-import { createContextProgressRail } from "../context-activity.js";
-import { admissionHint } from "../context-operation-view.js";
 import { dockTop } from "../dock.js";
 import type { FleetBand } from "../footer/fleet-band.js";
 import { createFleetBand } from "../footer/fleet-band.js";
@@ -308,14 +306,9 @@ export function createPresentationFacts(scope: PresentationScope) {
 		unsubscribeSessionRenamed();
 		for (const stop of unsubscribeBadgeEvents) stop();
 	};
-	const contextProgress = createContextProgressRail(
-		() => contextActivityStore.current(),
-		(activity) => admissionHint(activity, deps.chat.turnPhase().kind),
-	);
 	return {
 		announceTaskMemorySeedOffer,
 		backgroundCalls,
-		contextProgress,
 		currentAgentStatus,
 		dismissContextBootstrapNotices,
 		fleetBand,

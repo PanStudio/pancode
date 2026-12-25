@@ -81,7 +81,10 @@ function catalogEntries(ids: ReadonlyArray<keyof typeof PANCODE_APP_KEYBINDINGS>
 	return ids.flatMap((id) => catalogEntry(id) ?? []);
 }
 
-/** The keys that answer this moment. They hold still; only the learning beside them changes. */
+/**
+ * The keys that answer this moment. They hold still; only the learning beside them changes. The key that stops a turn
+ * stands in the state row above, beside what it stops.
+ */
 function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts, narrow: boolean): string[] {
 	const submitKey = actionKeyLabel("tui.input.submit");
 	const cancelKey = actionKeyLabel("tui.select.cancel");
@@ -104,8 +107,7 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts, narr
 	if (colon > 0) {
 		const name = context.slice(colon + 1);
 		if (context.startsWith("command:")) return [...enter(`runs ${name}`), ...clearEntry(), ...undoEntry()];
-		if (context.startsWith("run-command:"))
-			return [...enter(`runs ${name}`), ...esc("stops"), ...clearEntry(), ...undoEntry()];
+		if (context.startsWith("run-command:")) return [...enter(`runs ${name}`), ...clearEntry(), ...undoEntry()];
 		if (context.startsWith("usage:")) return [...enter(`shows what ${name} needs`), ...clearEntry()];
 		return [...enter(`checks ${name}`), ...clearEntry()];
 	}
@@ -126,19 +128,11 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts, narr
 			// The composer's bottom rail owns the `!` shell disclosure and `Enter runs`.
 			return [...clearEntry(), ...undoEntry()];
 		case "steer":
-			return [
-				...enter("steers at the next step"),
-				...esc("stops the run"),
-				...clearEntry(),
-				...undoEntry(),
-				...background(),
-			];
+			return [...enter("steers at the next step"), ...clearEntry(), ...undoEntry(), ...background()];
 		case "steer-empty":
-			return ["Type to steer", ...escOrCtrlC("stops the run"), ...background()];
+			return ["Type to steer", ...background()];
 		case "hold":
-			return [...enter("holds your message"), ...esc("stops"), ...clearEntry(), ...undoEntry()];
-		case "hold-empty":
-			return escOrCtrlC("stops");
+			return [...enter("holds your message"), ...clearEntry(), ...undoEntry()];
 		case "shell":
 			return escOrCtrlC("stops the command");
 		case "shell-refused":

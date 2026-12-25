@@ -59,7 +59,7 @@ function formatMemoryState(count: number | null): string | null {
 	return typeof count === "number" && count > 0 ? `mem ${count}` : null;
 }
 
-function workspaceFactsFrom(snapshot: WorkspaceSnapshot | null, branchFallback: string | null): WorkspaceFacts {
+export function workspaceFactsFrom(snapshot: WorkspaceSnapshot | null, branchFallback: string | null): WorkspaceFacts {
 	if (snapshot) {
 		return {
 			cwd: collapseHomePath(snapshot.cwd),
@@ -143,6 +143,7 @@ export function projectFooterRenderState(
 		outputStyle: snapshot.tier,
 		...(ui.extensionFacts && ui.extensionFacts.length > 0 ? { extensionFacts: ui.extensionFacts } : {}),
 		...(ui.workspaceLine ? { workspaceLine: ui.workspaceLine } : {}),
+		updateHint: snapshot.extensions.lifecycleHint,
 		quota: telemetry.quota,
 		...(route.runtimeId && route.wireModelId
 			? {

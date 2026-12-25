@@ -6,7 +6,6 @@ import type { OutputStyle } from "../../core/defaults.js";
 import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
-import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
 import { asciiOnly } from "../../core/terminal-preferences.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
@@ -31,6 +30,7 @@ import {
 } from "../../engine/tui.js";
 import type { BackgroundShell } from "../../tools/background-work.js";
 import type { BackgroundCall } from "../background-calls.js";
+import type { ContextActivitySnapshot } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, type FooterPanel } from "../footer-panel.js";
 import type {
@@ -43,6 +43,7 @@ import { createHarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusHint, RailFocusOwner } from "../keyboard-owner.js";
 import { continuousMotionAllowed } from "../motion.js";
+import type { ComposerVoice } from "../pancode-editor-model.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
 import { animationStep, GLYPH, onRaisedTheme, paintRaisedSurfaceRow, pancodeTheme } from "../theme/index.js";
@@ -56,13 +57,38 @@ import type { FleetBand } from "./fleet-band.js";
 import type { ComposerKeyContext, KeyHintFacts } from "./key-hints.js";
 import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
-import { type FooterClickAction, type FooterHitSpan, renderStatusLineParts } from "./status-line.js";
+import { renderFooterRows } from "./status-line.js";
 import { COMPACT_KEYS_DOOR_LIFETIME, selectContextualMoment, selectWhisperCue } from "./teaching.js";
 import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot, WorkspaceFacts } from "./widgets.js";
 import { fitDashboardLine } from "./widgets.js";
 
 /** Whether Alt+U has opened the dashboard; never a presentation tier. */
 type FooterDashboardMode = "closed" | "open";
+
+export type FooterClickAction =
+	| { readonly kind: "dismiss-alert" }
+	| { readonly kind: "autonomy" }
+	| { readonly kind: "workers" }
+	| { readonly kind: "context" }
+	| { readonly kind: "thinking" }
+	| { readonly kind: "model" }
+	| { readonly kind: "toggle-deck" }
+	| { readonly kind: "actions-menu" }
+	| { readonly kind: "panel"; readonly panel: "chat" | "agents" | "tasks" | "board" | "views" }
+	| { readonly kind: "hub" }
+	| { readonly kind: "style" }
+	| { readonly kind: "panes" }
+	| { readonly kind: "shell" }
+	| { readonly kind: "help" }
+	| { readonly kind: "deck-tab"; readonly tab: "details" | "fleet" | "context" | "decisions" }
+	| { readonly kind: "deck-promote" }
+	| { readonly kind: "deck-close" };
+interface FooterHitSpan {
+	readonly row: number;
+	readonly start: number;
+	readonly end: number;
+	readonly action: FooterClickAction;
+}
 
 export type ExpandedFooterBoard = "details" | "fleet" | "context" | "decisions";
 
@@ -96,11 +122,7 @@ export interface FooterDashboardDeps {
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	/** Local host worker limit and its binding input; sampled only while workers are listed. */
 	getLocalCapacity?: () => LocalCapacity | null;
-	getContextActivity?: () => {
-		message: string;
-		detail: string | null;
-		status: ContextActivityStatus;
-	} | null;
+	getContextActivity?: () => ContextActivitySnapshot | null;
 	getToolCounts?: () => ToolTallySnapshot;
 	getWorkspaceSnapshot?: () => WorkspaceSnapshot | null;
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
@@ -132,11 +154,13 @@ export interface FooterDashboardDeps {
 	getAutonomyStatus?: () => AutonomyStatus | null;
 	/** Transient Fleet & Loop band mounted between the Alert row and the Deck / Status bar. */
 	fleetBand?: FleetBand;
-	/** Transient context-operation progress band mounted between the Fleet band and the Deck / Status bar. */
-	contextProgress?: Component;
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	isFleetBoardOpen?: () => boolean;
 	isApprovalDocked?: () => boolean;
+	/** What the input box has to say, as of its last render. */
+	getComposerVoice?: () => ComposerVoice | null;
+	/** Whether the fullscreen chat stands above its newest rows. */
+	isScrolledBack?: () => boolean;
 	/** True when local PanTerm quick-shell split (`Alt+~`) is available for Row 2 `Shell` chip. */
 	isPantermShellAvailable?: () => boolean;
 	/** Handler for clickable footer status-line and Expanded Footer actions (#56). */
@@ -157,6 +181,8 @@ export interface FooterDashboardRenderState {
 	extensionFacts?: ReadonlyArray<ExtensionFact>;
 	/** Active extension workspace leave chord, slotted into the bottom bar without adding an extra row. */
 	workspaceLine?: string | null;
+	/** A waiting update and how to take it. */
+	updateHint?: string | null;
 	quota?: QuotaProviders;
 	quotaRoute?: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "host">;
 	/** What a long silence owes the operator, widest form first; the row shows the first that fits. */
@@ -165,6 +191,8 @@ export interface FooterDashboardRenderState {
 	fleetDenied?: boolean;
 	keyContext?: ComposerKeyContext;
 	approvalDocked?: boolean;
+	composer?: ComposerVoice | null;
+	scrolledBack?: boolean;
 	keyHintFacts?: KeyHintFacts;
 	background?: ReadonlyArray<BackgroundCall>;
 	welcomeVisible?: boolean;
@@ -864,8 +892,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	};
 	let lastTimeKind: "none" | "second" | "step" | "frame" = "none";
 	let lastFleetExpiryAt: number | null = null;
-	let activityRow: (now: number) => string = () => "";
-	let activityLines: string[] = [];
 	// Check Fleet failure expiry on the monotonic clock so a wall-clock rollback cannot keep a stale footer
 	// cache entry alive past the transient deadline (#70).
 	const timeBucket = (): string => {
@@ -881,8 +907,10 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const extFacts = deps.getExtensionFacts?.();
 		const ws = deps.getWorkspaceLine?.(width);
 		const history = historySession() !== null && deps.isApprovalDocked?.() !== true;
-		if ((!extFacts || extFacts.length === 0) && !ws && !history) return "";
-		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}\x1d${history}`;
+		const said = deps.getComposerVoice?.() ?? null;
+		const back = deps.isScrolledBack?.() === true;
+		if ((!extFacts || extFacts.length === 0) && !ws && !history && said === null && !back) return "";
+		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}\x1d${history}\x1d${back}\x1d${said?.text}\x1d${said?.place}`;
 	};
 	const view = new FooterView(
 		(width, refreshFacts) => composeFooter(width, refreshFacts),
@@ -1011,6 +1039,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
 		const extensionFacts = deps.getExtensionFacts?.() ?? [];
 		const approvalDocked = deps.isApprovalDocked?.() === true;
+		const composer = deps.getComposerVoice?.() ?? null;
+		const scrolledBack = deps.isScrolledBack?.() === true;
 		const fleetDenied = settings?.fleet.permissions.mode === "deny";
 		const rawKeyHintFacts = deps.getKeyHintFacts?.(snapshot);
 		const effectiveKeyContext: ComposerKeyContext | undefined =
@@ -1021,7 +1051,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				: rawKeyHintFacts;
 		const uiKey =
 			backgroundShells.length === 0
-				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${activeBoard}|${deckFocused ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${pantermShellAvailable ? 1 : 0}|${effectiveKeyContext ?? ""}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ? `${keyHintFacts.focus.owner}:${keyHintFacts.focus.enter ?? ""}` : ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}` : ""}`
+				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${activeBoard}|${deckFocused ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${pantermShellAvailable ? 1 : 0}|${effectiveKeyContext ?? ""}|${workspace ?? ""}|${composer?.text}|${composer?.place}|${scrolledBack}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ? `${keyHintFacts.focus.owner}:${keyHintFacts.focus.enter ?? ""}` : ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}` : ""}`
 				: null;
 		let current: FooterDashboardRenderState;
 		if (
@@ -1051,6 +1081,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			const baseState: FooterDashboardRenderState = {
 				...projected,
 				...(approvalDocked ? { approvalDocked: true } : {}),
+				composer,
+				scrolledBack,
 				...(pantermShellAvailable ? { pantermShellAvailable: true } : {}),
 				...(backgroundShells.length > 0 ? { backgroundShells } : {}),
 				...(stopPick !== undefined ? { stopPick } : {}),
@@ -1075,33 +1107,10 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 					: baseState;
 			cachedProjected = uiKey !== null ? { snapshot, second, uiKey, state: current } : null;
 		}
-		const lifecycleHint = snapshot.extensions.lifecycleHint;
-		const lifecycleLine = lifecycleHint ? [fitDashboardLine(pancodeTheme().fg("annotation", lifecycleHint), width)] : [];
-		// Footer stack order (top to bottom): Alert row -> Pending-approval Fleet band -> Context progress -> Expanded Footer -> Status bar / Row 2.
-		const { alertRows, bodyRows, alertHits, bodyHits, ...parts } = renderStatusLineParts(current, width, rows);
-		activityRow = parts.activityRow;
-		const fleetRows =
-			deps.fleetBand?.renderPendingApprovals !== undefined
-				? deckOpen && activeBoard === "fleet"
-					? []
-					: deps.fleetBand.renderPendingApprovals(width)
-				: deps.fleetBand
-					? deps.fleetBand.render(width)
-					: [];
-		let nextExpiry: number | null = fleetRows.length > 0 ? (deps.fleetBand?.nextExpiryAt?.() ?? null) : null;
-		const contextProgressRows = deps.contextProgress && rows >= 20 ? deps.contextProgress.render(width) : [];
-		if (contextProgressRows.length > 0) lastTimeKind = "frame";
-
+		const bodyRows = renderFooterRows(current, width);
+		let nextExpiry: number | null = null;
 		const nextHits: FooterHitSpan[] = [];
-		const offsetHits = (spans: ReadonlyArray<FooterHitSpan> | undefined, rowOffset: number): void => {
-			if (!spans) return;
-			for (const span of spans) {
-				nextHits.push({ row: span.row + rowOffset, start: span.start, end: span.end, action: span.action });
-			}
-		};
-		offsetHits(alertHits, 0);
-
-		const panelRowStart = alertRows.length + fleetRows.length + contextProgressRows.length;
+		const panelRowStart = 0;
 		let panel: string[];
 		if (deckOpen) {
 			const rendered = renderExpandedFooterPanel({
@@ -1132,18 +1141,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			!deckOpen && historyId !== null && rows >= 20 && width >= 40 && current.approvalDocked !== true
 				? renderDecisionHistory(historyId, width)
 				: [];
-		const bodyRowStart = panelRowStart + panel.length + history.length;
-		offsetHits(bodyHits, bodyRowStart);
 		composedHits = nextHits;
-		const lines = [
-			...alertRows,
-			...fleetRows,
-			...contextProgressRows,
-			...panel,
-			...history,
-			...bodyRows,
-			...lifecycleLine,
-		];
+		const lines = [...panel, ...history, ...bodyRows];
 		lastComposedHeight = Math.max(1, lines.length);
 		// Report combined footer stack height (alert + fleet band + deck + status line) so docks above size accurately.
 		deps.onHeightChange?.(lastComposedHeight);
@@ -1268,9 +1267,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			render(width) {
 				// Both sides of the composer use the same frame, whichever the layout measures first.
 				view.render(width);
-				const row = activityRow(currentNow());
-				if ((activityLines[0] ?? "") !== row) activityLines = row ? [row] : [];
-				return activityLines;
+				return [];
 			},
 			invalidate: () => view.invalidate(),
 		},

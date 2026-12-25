@@ -1,20 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import {
-	type ApplicationInputTui,
-	type TUI,
-	TuiAltScreen,
-	type TuiMouseEvent,
-	type TuiMouseEventResult,
-} from "../engine/tui.js";
-import {
-	MOTION_BASE_MS,
-	type MotionClock,
-	motionClockFor,
-	type SpringState,
-	stepSpring,
-	tuiMotionAllowed,
-} from "./motion.js";
+import type { TUI, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
 
 /**
  * The dock: the composer's own slot, where every modal surface now lives.
@@ -91,13 +77,15 @@ export interface DockEntry {
 	island?: boolean;
 }
 
-/** The fullscreen editor reserves at least the two rails and one input row. */
-export const MIN_EDITOR_ROWS = 3;
+/** The input box at rest. */
+export const MIN_EDITOR_ROWS = 1;
+/** The most lines of a draft the composer shows; a longer one scrolls inside them. */
+export const MAX_DRAFT_ROWS = 6;
 
 /** Every open menu shares this body height while the terminal has room. */
 export const DOCK_BODY_ROWS_MAX = 16;
-/** Two editor rails, the transcript's trailing spacer and two rows of conversation, in addition to the live footer. */
-const DOCK_RESERVED_ROWS = 5;
+/** The band above a dock, the transcript's trailing spacer and two rows of conversation, beside the live footer. */
+const DOCK_RESERVED_ROWS = 4;
 const DOCK_BODY_ROWS_MIN = 3;
 const DEFAULT_TERMINAL_ROWS = 24;
 /** Height breakpoint thresholds matching the unified TUI layout table (#56). */
@@ -288,182 +276,4 @@ export function setDockFooterRows(tui: object, rows: number): boolean {
  */
 export function dockViewportRows(tui: object): number {
 	return dockBodyRows(tui) + 2;
-}
-
-export interface DockClosingSnapshot {
-	readonly topRail: string;
-	readonly body: readonly string[];
-	readonly bottomRail: string;
-	readonly width: number;
-}
-
-export interface DockSpringController {
-	/** Resolve the visible body rows for an open dock frame (fullscreen spring; regular 1-frame snap). */
-	openRows(entry: DockEntry, targetBodyRows: number, closedBodyRows: number): number;
-	/** Record the latest rendered dock frame so closing in fullscreen can spring smoothly back to composer height. */
-	captureFrame(entry: DockEntry, snapshot: DockClosingSnapshot): void;
-	/** Render the collapsing fullscreen dock frame while shrinking back to composer height, or `null` when settled. */
-	closingLines(width: number, closedBodyRows: number): string[] | null;
-	/** True while a fullscreen expand or collapse spring is actively moving. */
-	isAnimating(): boolean;
-	/** Immediately settle any active collapse (for example on keypress in the composer). */
-	cancelCollapse(): void;
-	/** Clear active frame state and stop any running spring (for example when an approval takes the dock). */
-	reset(): void;
-}
-
-export interface DockSpringOptions {
-	readonly isFullscreen: boolean;
-	readonly clock: MotionClock;
-	readonly enabled?: () => boolean;
-}
-
-/**
- * Fullscreen-only critically damped 220 ms height spring every dock frame opens and closes on, pages and rail menus
- * alike, so one motion carries the rails from the composer to whatever they frame.
- *
- * In regular (inline scrollback) mode, `isFullscreen` is false so both expand and collapse snap in one frame,
- * keeping `RegularRoot.noteBottomShrink` to zero extra scrollback wipes. Keyboard input is never blocked:
- * closing uses a visual tail after focus returns to the composer, and any keypress cancels it immediately.
- */
-function createDockSpring(options: DockSpringOptions): DockSpringController {
-	const enabled = options.enabled ?? (() => tuiMotionAllowed() && process.stdout.isTTY === true);
-	const spring: SpringState = { value: 1, velocity: 0 };
-	let activeEntry: DockEntry | null = null;
-	let targetRows = 1;
-	let phase: "idle" | "expanding" | "collapsing" = "idle";
-	let lastSnapshot: DockClosingSnapshot | null = null;
-	let stopTask: (() => void) | null = null;
-
-	const stopSpring = (): void => {
-		stopTask?.();
-		stopTask = null;
-	};
-
-	const driveTo = (nextTarget: number, nextPhase: "expanding" | "collapsing"): void => {
-		targetRows = Math.max(1, Math.floor(nextTarget));
-		phase = nextPhase;
-		stopSpring();
-		stopTask = options.clock.start("dock-rail-spring", {
-			kind: "oneshot",
-			onTick: (_nowMs, dtSeconds) => {
-				const moving = stepSpring(spring, targetRows, dtSeconds, MOTION_BASE_MS / 1_000);
-				if (!moving) {
-					phase = "idle";
-					if (nextPhase === "collapsing") lastSnapshot = null;
-					stopTask = null;
-				}
-				return moving;
-			},
-			onFinish: () => {
-				spring.value = targetRows;
-				spring.velocity = 0;
-				phase = "idle";
-				if (nextPhase === "collapsing") lastSnapshot = null;
-				stopTask = null;
-			},
-		});
-	};
-
-	return {
-		openRows(entry, targetBodyRows, closedBodyRows) {
-			const target = Math.max(1, Math.floor(targetBodyRows));
-			const floor = Math.max(1, Math.floor(closedBodyRows));
-			if (!options.isFullscreen || !enabled()) {
-				stopSpring();
-				activeEntry = entry;
-				phase = "idle";
-				spring.value = target;
-				spring.velocity = 0;
-				return target;
-			}
-			if (activeEntry !== entry) {
-				// A fresh frame starts from the composer's height, from mid-collapse, or from the frame it replaces.
-				if (phase !== "collapsing" && activeEntry === null) {
-					spring.value = floor;
-					spring.velocity = 0;
-				}
-				activeEntry = entry;
-				if (Math.round(spring.value) !== target) {
-					driveTo(target, "expanding");
-				} else {
-					phase = "idle";
-				}
-			} else if (target !== targetRows) {
-				targetRows = target;
-				if (phase === "expanding") {
-					driveTo(target, "expanding");
-				} else {
-					spring.value = target;
-					spring.velocity = 0;
-				}
-			}
-			return phase === "expanding" ? Math.max(1, Math.min(target, Math.round(spring.value))) : target;
-		},
-		captureFrame(entry, snapshot) {
-			if (!options.isFullscreen || activeEntry !== entry) return;
-			lastSnapshot = snapshot;
-		},
-		closingLines(width, closedBodyRows) {
-			const floor = Math.max(1, Math.floor(closedBodyRows));
-			if (!options.isFullscreen || !enabled()) {
-				if (activeEntry !== null || phase !== "idle") {
-					stopSpring();
-					activeEntry = null;
-					lastSnapshot = null;
-					phase = "idle";
-				}
-				return null;
-			}
-			if (activeEntry !== null) {
-				activeEntry = null;
-				if (lastSnapshot !== null && lastSnapshot.width === width && Math.round(spring.value) > floor) {
-					driveTo(floor, "collapsing");
-				} else {
-					stopSpring();
-					lastSnapshot = null;
-					phase = "idle";
-					return null;
-				}
-			}
-			if (phase !== "collapsing" || lastSnapshot === null || lastSnapshot.width !== width) {
-				if (phase === "collapsing") {
-					stopSpring();
-					lastSnapshot = null;
-					phase = "idle";
-				}
-				return null;
-			}
-			const visibleBody = Math.max(floor, Math.min(lastSnapshot.body.length, Math.round(spring.value)));
-			return [lastSnapshot.topRail, ...lastSnapshot.body.slice(0, visibleBody), lastSnapshot.bottomRail];
-		},
-		isAnimating: () => phase !== "idle",
-		cancelCollapse() {
-			if (phase !== "collapsing") return;
-			stopSpring();
-			lastSnapshot = null;
-			phase = "idle";
-			spring.velocity = 0;
-		},
-		reset() {
-			stopSpring();
-			activeEntry = null;
-			lastSnapshot = null;
-			phase = "idle";
-			spring.velocity = 0;
-		},
-	};
-}
-
-/** True when `tui` owns the alternate screen, where dock height springs run without touching scrollback. */
-function isFullscreenDockHost(tui: TUI): boolean {
-	return tui instanceof TuiAltScreen;
-}
-
-/** Shared dock spring factory bound to a TUI host. */
-export function dockSpringFor(tui: ApplicationInputTui): DockSpringController {
-	return createDockSpring({
-		isFullscreen: isFullscreenDockHost(tui),
-		clock: motionClockFor(tui),
-	});
 }

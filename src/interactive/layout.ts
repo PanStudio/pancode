@@ -33,8 +33,8 @@ interface LayoutParts {
 	banner: Component;
 	chat: TranscriptComponent;
 	/**
-	 * The thread header (`thread-header.ts`): above the transcript and the board beside it on the fullscreen screen,
-	 * and heading the dock on the regular screen, whose transcript is the terminal's own scrollback.
+	 * The top edge (`thread-header.ts`): above the transcript and the board beside it on the fullscreen screen, and the
+	 * footer's first row on the regular screen, whose top is the terminal's own scrollback.
 	 */
 	threadHeader?: Component;
 	/** A panel the fullscreen transcript shares its rows with on the right while it is shown. */
@@ -116,17 +116,16 @@ interface DockAwareEditor extends Component {
 	isDocked?(): boolean;
 	isCanvasPage?(): boolean;
 	canvasViewport?(): { previousViewportTop: number; previousLines: readonly string[] } | undefined;
+	/** Rows of the last render that lie over the end of the chat instead of moving it. */
+	coveredRows?(): number;
 	render(width: number, imageRows?: number): string[];
 }
 
 /**
  * The activity line stays next to the upper input rail, below any workspace and pending bands.
  */
-function aboveEditorSlots(parts: LayoutParts, fullscreen = false): BottomRegionSlot[] {
+function aboveEditorSlots(parts: LayoutParts): BottomRegionSlot[] {
 	return [
-		...(parts.threadHeader && !fullscreen
-			? [{ id: "thread-header", component: parts.threadHeader, priority: 1, foldable: false }]
-			: []),
 		...(parts.workspace ? [{ id: "workspace", component: parts.workspace, priority: 1, foldable: false }] : []),
 		...(parts.pending ? [{ id: "pending", component: parts.pending, priority: 0, foldable: false }] : []),
 		...(parts.activity ? [{ id: "activity", component: parts.activity, priority: 0, foldable: false }] : []),
@@ -143,9 +142,9 @@ function footerStackOf(footer: LayoutParts["footer"]): ReadonlyArray<Component> 
 
 function bottomRegionManagerOf(parts: LayoutParts, options: LayoutOptions, fullscreen = false): BottomRegionManager {
 	return createBottomRegionManager({
-		aboveEditor: aboveEditorSlots(parts, fullscreen),
+		aboveEditor: aboveEditorSlots(parts),
 		editor: parts.editor,
-		footerStack: footerStackOf(parts.footer),
+		footerStack: [...(parts.threadHeader && !fullscreen ? [parts.threadHeader] : []), ...footerStackOf(parts.footer)],
 		...(options.getTerminalRows ? { getTerminalRows: options.getTerminalRows } : {}),
 	});
 }
@@ -199,7 +198,7 @@ function transcriptDocument(
 	view: () => TranscriptScrollView | undefined,
 	onOpenLink?: (url: string) => void,
 ): Component {
-	const viewportRows = (): number => view()?.viewportHeight ?? 0;
+	const viewportRows = (): number => view()?.restHeight ?? 0;
 	let lastRendered: readonly string[] = [];
 	let pressedLink: { url: string; screenX: number; screenY: number; moved: boolean } | null = null;
 	let suppressNextClick = false;
@@ -345,6 +344,10 @@ function transcriptDocument(
  */
 class TranscriptScrollView extends ScrollView {
 	requestContentRender: (() => void) | undefined;
+	/** Rows at the view's lower end the composer draws over. */
+	coveredRows: () => number = () => 0;
+	/** The view's height with the composer at rest, which is the height the page is laid out for. */
+	restHeight = 0;
 	/** The content width the layout asked for last, and the width and height of the content last laid out. */
 	private askedWidth: number | undefined;
 	private laidWidth: number | undefined;
@@ -392,7 +395,10 @@ class TranscriptScrollView extends ScrollView {
 	 * marker, or a new prompt.
 	 */
 	override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
-		const before = this.viewportHeight;
+		const before = this.restHeight;
+		const covered = this.coveredRows();
+		const restHeight = viewportHeight + covered;
+		this.restHeight = restHeight;
 		const top = this.scrollTop;
 		const wasFollowing = this.isFollowingEnd;
 		const held = this.heldShift;
@@ -407,7 +413,8 @@ class TranscriptScrollView extends ScrollView {
 		const laidHeight = this.laidHeight;
 		// Scroll frames reuse the dock. Only crossing the live edge changes the composer rail,
 		// so promote that same frame to a content render before the viewport reuses its rows.
-		super.updateLayout(contentHeight, viewportHeight, () => {
+		// The covered rows count as neither content nor viewport, so the top row is the one it would be at rest.
+		super.updateLayout(Math.max(0, contentHeight - covered), viewportHeight, () => {
 			if (this.isFollowingEnd !== wasFollowing && this.requestContentRender) this.requestContentRender();
 			else requestRender();
 		});
@@ -418,7 +425,7 @@ class TranscriptScrollView extends ScrollView {
 		// The clamp above re-engaged following; hold the reader where the clamp left them, at the end but detached.
 		if (!wasFollowing && this.isFollowingEnd) this.scrollTo(this.scrollTop, { disableFollow: true });
 		// The scroll callback reuses the previous document, including its old top padding.
-		if (viewportHeight !== before && contentHeight <= Math.max(before, viewportHeight)) {
+		if (restHeight !== before && contentHeight <= Math.max(before, restHeight)) {
 			(this.requestContentRender ?? requestRender)();
 		}
 	}
@@ -437,8 +444,9 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 		scrollbarThumbStyle: () => theme.fg("scrollMarker", GLYPH.barFull),
 	});
 	transcript.requestContentRender = options.requestContentRender;
+	transcript.coveredRows = () => (parts.editor as DockAwareEditor).coveredRows?.() ?? 0;
 	options.onTranscript?.(transcript);
-	const slots = aboveEditorSlots(parts, true);
+	const slots = aboveEditorSlots(parts);
 	const manager = bottomRegionManagerOf(parts, options, true);
 	const root = new VStack();
 	const row = transcriptRow(transcript, parts.transcriptSide);
@@ -494,6 +502,9 @@ class RegularRoot implements Component {
 	/** A page may cover the viewport, never the transcript rows already in native scrollback. */
 	private canvas: { anchor: number; imageRows: number; top: number; rows: string[] } | undefined;
 
+	/** The chat rows the last frame wrote the composer over; they go back before the next frame, whose pieces count on them. */
+	private under: { at: number; rows: string[] } | undefined;
+
 	private readonly bottomRegion: BottomRegionManager;
 
 	constructor(
@@ -517,7 +528,10 @@ class RegularRoot implements Component {
 		// long session tens of milliseconds a turn. A row already in place at the same width was measured when it was
 		// written; a new width measures every row, since one that fit the old width may not fit this one.
 		const sameWidth = width === this.heldWidth;
-		let firstChanged = sameWidth ? -1 : 0;
+		const under = this.under;
+		this.under = undefined;
+		for (const [index, line] of (under?.rows ?? []).entries()) out[(under?.at ?? 0) + index] = line;
+		let firstChanged = sameWidth ? (under?.at ?? -1) : 0;
 		this.heldWidth = width;
 		let cut = false;
 		const put = (raw: string): void => {
@@ -530,7 +544,7 @@ class RegularRoot implements Component {
 			if (overwide) cut = true;
 			const line = overwide ? truncateToWidth(raw, width, GLYPH.ellipsis) : raw;
 			if (out[row] !== line) {
-				if (firstChanged < 0) firstChanged = row;
+				if (firstChanged < 0 || row < firstChanged) firstChanged = row;
 				out[row] = line;
 			}
 			row += 1;
@@ -553,6 +567,7 @@ class RegularRoot implements Component {
 		let editorRows: readonly string[] = [];
 		let footerRows: readonly string[] = [];
 		let currentBottomRows = 0;
+		let covered = 0;
 		if (!this.dockReleased) {
 			// The footer publishes its height to the editor. A growing live band must not push a page into scrollback
 			// for one frame before its body learns the new budget.
@@ -560,8 +575,9 @@ class RegularRoot implements Component {
 			editorRows = editor.render(width, height === undefined ? 0 : this.canvas?.imageRows);
 			footerRows = pageFooter ?? this.bottomRegion.renderFooterStack(width);
 			aboveLines = this.bottomRegion.budgetAboveEditor(width, editorRows.length, footerRows.length);
+			covered = editor.coveredRows?.() ?? 0;
 			for (const lines of aboveLines) currentBottomRows += lines.length;
-			currentBottomRows += editorRows.length + footerRows.length;
+			currentBottomRows += editorRows.length + footerRows.length - covered;
 		}
 		const belowRows = this.dockReleased ? 0 : currentBottomRows + 1;
 		const terminalRows = this.options.getTerminalRows?.();
@@ -604,6 +620,10 @@ class RegularRoot implements Component {
 				write(chat);
 				put("");
 			}
+		}
+		if (covered > 0) {
+			row = Math.max(0, row - covered);
+			this.under = { at: row, rows: out.slice(row, row + covered) };
 		}
 		const bottomStart = row;
 		if (!this.dockReleased) {

@@ -19,6 +19,7 @@ import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recove
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
+import { dockTop } from "../dock.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { VoiceChromeState } from "../footer/widgets.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
@@ -553,7 +554,7 @@ function wireFooterAndDockChrome(params: {
 }): void {
 	const { scope, rails, runToggleAutonomy, openPantermShell, openPanesManager, getChromeControls } = params;
 	const { deps, tui } = scope;
-	const { footer, editor, notify, settingActions, panelRouter } = scope.appPresentation;
+	const { footer, notify, settingActions, panelRouter } = scope.appPresentation;
 	const { cycleOutputStyle } = scope.appTurnSources;
 	const openContextFromChip = (): void => {
 		const refusal = toggleContextBoard(scope.contextBoard);
@@ -569,7 +570,6 @@ function wireFooterAndDockChrome(params: {
 	footer.setFocusChangedHandler(() => {
 		if (footer.focusOwner.isFocused()) {
 			for (const rail of rails()) if (rail !== footer.focusOwner) rail.blur();
-			editor.cancelMouseInteractions?.();
 		}
 		footer.refresh();
 		tui.requestRender();
@@ -636,10 +636,6 @@ function wireFooterAndDockChrome(params: {
 			case "deck-close":
 				break;
 		}
-	});
-	editor.setDockCloseHandler((markerId) => {
-		if (getChromeControls()?.closeNonCapturingDock(markerId) === true) return;
-		scope.overlayLifecycle.closeOverlay();
 	});
 }
 
@@ -719,6 +715,9 @@ function writeCleanExitSummary(scope: ApplicationScope, trigger: string): void {
 	process.stdout.write(text);
 }
 
+/** Terminals that paste on a right click even while the mouse is reported. */
+const PASTES_ON_RIGHT_CLICK: ReadonlySet<string> = new Set(["vscode", "tabby"]);
+
 function installOwnerPressListener(scope: ApplicationScope, rails: () => RailFocusOwner[]): () => void {
 	const { tui } = scope;
 	const { editor } = scope.appPresentation;
@@ -739,19 +738,23 @@ function installOwnerPressListener(scope: ApplicationScope, rails: () => RailFoc
 		settlePress();
 		if (!isPointerPress(data)) return undefined;
 		pressChecks = rails().flatMap((rail) => (rail.isFocused() && rail.watchPress ? [rail.watchPress()] : []));
-		// Right-click (SGR button 2) never clears editor selection so right-click paste can replace it.
-		// Left-click inside the editor is handled by PancodeEditor.handleMouse (preserving multi-click state);
-		// only a press that misses the editor clears its selection once dispatch settles.
-		if (!isRightPointerPress(data) && editor.hasSelection()) {
-			const watchEditor = editor.watchSelectionPress?.();
-			if (watchEditor) {
-				pressChecks.push(() => {
-					if (watchEditor()) tui.requestRender();
+		// Under mouse reporting the terminal leaves its own right-click paste to us, wherever the pointer stands.
+		if (
+			isRightPointerPress(data) &&
+			dockTop(tui) === null &&
+			!PASTES_ON_RIGHT_CLICK.has(process.env.TERM_PROGRAM ?? "")
+		) {
+			const { draftRevision } = editor;
+			void import("../../engine/clipboard.js")
+				.then(({ readFromSystemClipboard }) => readFromSystemClipboard())
+				.then((text) => {
+					if (!text || editor.draftRevision !== draftRevision) return;
+					editor.insertTextAtCursor(text);
+					tui.requestRender();
+				})
+				.catch(() => {
+					// No clipboard tool here: the terminal's own paste key still works.
 				});
-			} else {
-				editor.clearSelection();
-				tui.requestRender();
-			}
 		}
 		if (pressChecks.length > 0) queueMicrotask(settlePress);
 		return undefined;
@@ -885,17 +888,14 @@ export function createAppInput(scope: ApplicationScope) {
 			.queueEntries()
 			.filter((entry) => entry.origin === undefined)
 			.map((entry) => entry.display?.text ?? entry.text);
-	// One rail, the thread header, or the Expanded Footer holds the keyboard at a time:
+	// One rail or the Expanded Footer holds the keyboard at a time:
 	// focusing one gives the others' focus back first (keys spec row F, #56).
 	const rails = (): RailFocusOwner[] =>
-		[scope.contextBoard, scope.appPresentation.threadHeader, footer.focusOwner].filter(
-			(rail): rail is RailFocusOwner => rail !== null && rail !== undefined,
-		);
+		[scope.contextBoard, footer.focusOwner].filter((rail): rail is RailFocusOwner => rail !== null && rail !== undefined);
 	const focusOwner = (target: RailFocusOwner | null): boolean => {
 		if (!target?.canFocus()) return false;
 		for (const rail of rails()) if (rail !== target) rail.blur();
 		const focused = target.focus();
-		if (focused) editor.cancelMouseInteractions?.();
 		return focused;
 	};
 	const focusRail = (_side: "right"): boolean => focusOwner(scope.contextBoard);
@@ -1042,8 +1042,8 @@ export function createAppInput(scope: ApplicationScope) {
 				focus: focusRail,
 			},
 			headerFocus: {
-				canFocus: () => scope.appPresentation.threadHeader?.canFocus() === true,
-				focus: () => focusOwner(scope.appPresentation.threadHeader),
+				canFocus: () => scope.appPresentation.threadHeader !== null,
+				focus: () => scope.appPresentation.threadHeader?.openCard() === true,
 			},
 			toggleContextBoard: () => {
 				const refusal = toggleContextBoard(scope.contextBoard);
@@ -1162,7 +1162,6 @@ export function createAppInput(scope: ApplicationScope) {
 				interactiveSubscriptions.dispose();
 				exitSummary.dispose();
 				steerReceipts.dispose();
-				editor.dispose?.();
 				flushHarnessProfile();
 			},
 		},

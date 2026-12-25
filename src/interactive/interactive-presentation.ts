@@ -39,7 +39,6 @@ import type { NotificationCenter } from "./footer/notifications.js";
 import { createNotificationCenter } from "./footer/notifications.js";
 import type { ShellSettlement, ToolTallySnapshot } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
-import { createEditorMouseClipboardHooks } from "./interactive-shell.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
 import { createKeybindingManager } from "./keybinding-manager.js";
 import { buildLayout, preserveTranscriptScroll, type TranscriptSide } from "./layout.js";
@@ -348,7 +347,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	const footerStage = createPresentationFooter(scope);
 	const editorStage = createPresentationEditor(scope);
 	const { announceSettingChanges, editor, editorChrome, readSettingState } = editorStage;
-	if (deps.editor === undefined) editor.setMouseClipboardHooks(createEditorMouseClipboardHooks(deps.tui));
 	const autocompleteStage = createPresentationAutocomplete(scope);
 	const { chatRenderer, dispatchBoard, io, root } = createPresentationLayout(scope);
 	const { disposeBeforeStatus, disposeStatus, stopTickers, syncMotion } = createPresentationTickers(scope);

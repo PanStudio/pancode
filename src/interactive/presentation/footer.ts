@@ -7,6 +7,7 @@
  */
 
 import { peekHarnessProfile, subscribeHarnessProfile } from "../../core/harness-profile.js";
+import { TuiAltScreen } from "../../engine/tui.js";
 import { dockTop, setDockFooterRows } from "../dock.js";
 import type { FooterDashboardDeps } from "../footer/dashboard.js";
 import type { KeyHintFacts } from "../footer/key-hints.js";
@@ -22,14 +23,15 @@ export function createPresentationFooter(scope: PresentationScope) {
 		return { ...(focus ? { focus } : {}), ...(edges ? { edges } : {}) };
 	};
 	const { banner, dispatchBoardStore } = scope.panelsStage;
-	const { contextProgress, currentAgentStatus, fleetBand, harnessFacts, notify } = scope.factsStage;
+	const { currentAgentStatus, fleetBand, harnessFacts, notify } = scope.factsStage;
 	const footerDeps: FooterDashboardDeps = {
 		facts: harnessFacts,
 		providers: deps.providers,
 		fleetBand,
-		contextProgress,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
 		isApprovalDocked: () => dockTop(deps.tui)?.approval === true,
+		getComposerVoice: () => scope.composerEditor?.composerVoice?.() ?? null,
+		isScrolledBack: () => deps.tui instanceof TuiAltScreen && !deps.tui.isFollowingOutput,
 		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getWelcomeVisible: () => banner.isLaunchpadVisible?.() === true,
