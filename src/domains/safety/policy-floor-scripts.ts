@@ -81,9 +81,12 @@ export function holdsAtYolo(decision: SafetyPolicyDecision): boolean {
 	);
 }
 
+/** What a shell replaces when the command runs. A `$` before a separator or at the end stays a `$`, as in `//localhost/C$/x.sh`. */
+const RUN_TIME_CHARACTER = /\$(?![\\/]|$)|[`*?[{]/u;
+
 /** A script operand as the shell resolves it; a name it expands at run time stays unplaceable. */
 export function scriptPath(operand: string, callCwd: string): string | null {
-	if (/[$`*?[{]/u.test(operand)) return null;
+	if (RUN_TIME_CHARACTER.test(operand)) return null;
 	const expanded = operand === "~" || operand.startsWith("~/") ? expandPath(operand) : operand;
 	return resolveOperand(callCwd, expanded);
 }
@@ -153,7 +156,7 @@ export function scriptUnplaceableReason(unplaced: ReadonlyArray<UnplacedChild>):
 /** True for an operand the shell names at run time: a variable, substitution, glob, process substitution or `~-`/`~user`. */
 function runTimeName(operand: string): boolean {
 	return (
-		/[$`*?[{]/u.test(operand) ||
+		RUN_TIME_CHARACTER.test(operand) ||
 		/^[<>]\(/u.test(operand) ||
 		(operand.startsWith("~") && operand !== "~" && !operand.startsWith("~/"))
 	);
