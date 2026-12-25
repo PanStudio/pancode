@@ -133,7 +133,7 @@ export interface InteractivePresentationDeps {
 	recordTurnTiming?: (fields: TurnTimingRecord) => void;
 	jobs?: Pick<JobOperations, "list" | "subscribe">;
 	/** Running calls a press can send back, and the background commands the deck lists (#58). */
-	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe">;
+	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe" | "stop">;
 	getSessionId?: () => string | null;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	getLocalCapacity?: () => LocalCapacity | null;

@@ -90,6 +90,8 @@ export interface BackgroundWork {
 	/** Resolve once the shell leaves `running`, the time runs out or the signal aborts; null for an unknown id. */
 	wait(id: string, ms: number, signal?: AbortSignal): Promise<BackgroundShell | null>;
 	subscribe(listener: (shell: BackgroundShell, change: BackgroundShellChange) => void): () => void;
+	/** Stop one running shell. It settles as any other does, with what it printed; false when none by that id runs. */
+	stop(id: string, why: string): boolean;
 	/** Stop a session's running shells and drop all its records; returns the shells that were still running. */
 	retire(sessionId: string, why: string): ReadonlyArray<BackgroundShell>;
 	/** Abort every still-running background shell (for example on process exit, including Windows child trees). */
@@ -347,6 +349,11 @@ export function createBackgroundWork(): BackgroundWork {
 			return () => {
 				listeners.delete(listener);
 			};
+		},
+		stop(id, why) {
+			const abort = aborts.get(id);
+			abort?.(why);
+			return abort !== undefined;
 		},
 		retire(sessionId, why) {
 			const stopped: BackgroundShell[] = [];

@@ -27,7 +27,11 @@ import { readCommand } from "../domains/safety/command-reading.js";
 import { isCheckStep } from "../domains/safety/shell-command-verdict.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
-import { type BackgroundShellLiveOutput, backgroundShellLabel } from "./background-work.js";
+import {
+	type BackgroundShellLiveOutput,
+	backgroundShellLabel,
+	renderBackgroundShellResult,
+} from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { expandPath } from "./path-utils.js";
@@ -565,9 +569,32 @@ function formatElapsedSeconds(ms: number): string {
 function backgroundedBashResult(id: string, command: string): ToolResult {
 	return {
 		kind: "ok",
-		output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output.`,
+		output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output; bash command "kill ${id}" stops it.`,
 		details: { backgroundId: id, outcome: "backgrounded", unresolved: true },
 	};
+}
+
+/** `kill sh-2`: a background command has no pid a sandboxed shell could see, so its id takes the place of one. */
+const KILL_BACKGROUND = /^\s*kill(?:\s+-\w+)?((?:\s+sh-\d+)+)\s*$/u;
+const KILL_BACKGROUND_WAIT_MS = 10_000;
+
+async function killBackground(ids: ReadonlyArray<string>, options: ToolInvokeOptions): Promise<ToolResult> {
+	const work = options.backgroundWork;
+	const known = new Set(work?.list(options.sessionId ?? null).map((shell) => shell.id));
+	const unknown = ids.filter((id) => !known.has(id));
+	if (work === undefined || unknown.length > 0)
+		return { kind: "error", message: `bash: no background command ${unknown.join(", ")} here; monitor lists them` };
+	for (const id of ids) work.stop(id, "stopped by the agent");
+	const ended = await Promise.all(
+		ids.map(async (id) => {
+			const shell = await work.wait(id, KILL_BACKGROUND_WAIT_MS, options.signal);
+			const result = work.collect(id);
+			return shell === null || result === null
+				? `${id} was told to stop and has not ended yet; monitor(mode="collect", batch_id="${id}") waits for it`
+				: renderBackgroundShellResult(shell, result);
+		}),
+	);
+	return { kind: "ok", output: ended.join("\n\n") };
 }
 
 function waitSlicedBashResult(
@@ -848,7 +875,7 @@ export const bashTool: BuiltinToolSurface = {
 		background: Type.Optional(
 			Type.Boolean({
 				description:
-					'Requires a session collector. After the completion notice use monitor(mode="collect", batch_id="<id>"). If still running, wait or collect again with the same id; do not resubmit the command.',
+					'Requires a session collector. After the completion notice use monitor(mode="collect", batch_id="<id>"). If still running, wait or collect again with the same id; do not resubmit the command. Command "kill <id>" stops it.',
 			}),
 		),
 		output_policy: Type.Optional(
@@ -866,6 +893,8 @@ export const bashTool: BuiltinToolSurface = {
 			return { kind: "error", message: "bash: missing command argument" };
 		}
 		const command = args.command;
+		const killed = KILL_BACKGROUND.exec(command)?.[1]?.trim().split(/\s+/u);
+		if (killed !== undefined && options?.backgroundWork !== undefined) return killBackground(killed, options);
 		const outputPolicy = bashOutputPolicy(args);
 		if (outputPolicy === null) {
 			return {
