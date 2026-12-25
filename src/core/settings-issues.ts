@@ -42,21 +42,25 @@ export function issuesKind(issues: ReadonlyArray<SettingsIssue>): SettingsIssueK
 	return issues[0]?.kind ?? "schema";
 }
 
-/**
- * Syntax and access failures need an operator edit before scalar repairs can
- * inspect the document safely.
- */
 function settingsRemedy(kind: SettingsIssueKind, path: string): string {
 	if (kind === "unreadable") return `Restore read access to ${path}, then run \`pancode doctor\` to re-check.`;
 	if (kind === "syntax") return `Fix the YAML in ${path}, then run \`pancode doctor\` to re-check.`;
-	return `Fix the keys above in ${path}, then run \`pancode doctor\` to re-check.`;
+	return `Fix the named keys in ${path}, then run \`pancode doctor\` to re-check.`;
 }
 
-/** The same repair as {@link settingsRemedy}, phrased to sit inside one line's parentheses. */
-function settingsRemedyInline(kind: SettingsIssueKind, path: string): string {
-	if (kind === "unreadable") return `restore read access to ${path}`;
-	if (kind === "syntax") return `fix the YAML in ${path}`;
-	return `edit the named keys in ${path}`;
+/** The commands that repair this file, each named only when it does; a file that does not parse has none. */
+function repairCommands(issues: ReadonlyArray<SettingsIssue>): string {
+	if (issuesKind(issues) !== "schema") return "";
+	const key = issues.find((issue) => issue.unknownKey !== true && !issue.path.includes("["))?.path;
+	const commands = [
+		...(issues.some((issue) => issue.unknownKey === true)
+			? ["Run `pancode doctor --fix --yes` to repair the unknown keys."]
+			: []),
+		...(key !== undefined
+			? [`Run \`pancode config set ${key} <value>\` to replace a value, or \`pancode config unset ${key}\` to drop it.`]
+			: []),
+	];
+	return commands.join(" ");
 }
 
 function formatSchemaIssue(issue: SettingsIssue, fallbackFile: string): string {
@@ -82,12 +86,7 @@ export class SettingsValidationError extends Error {
 				? issues.map((issue) => `  ${formatSchemaIssue(issue, path)}`)
 				: issues.map((issue) => `  ${issue.message}`);
 		const headline = kind === "schema" ? "settings.yaml failed validation:" : "settings.yaml cannot be loaded:";
-		super(
-			`${headline}\n${lines.join("\n")}\n\n` +
-				`${settingsRemedy(kind, path)}\n` +
-				// Unknown keys go only on confirmation, and without a terminal plain --fix cannot ask, so it changed nothing.
-				"Run `pancode doctor --fix --yes` to remove unknown keys and repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration.",
-		);
+		super(`${headline}\n${lines.join("\n")}\n\n${settingsRemedy(kind, path)}\n${repairCommands(issues)}`.trimEnd());
 		this.name = "SettingsValidationError";
 		this.issues = issues;
 	}
@@ -145,9 +144,8 @@ export function formatSettingsIssues(issues: ReadonlyArray<SettingsIssue>): stri
 		kind === "schema"
 			? issues.map((issue) => formatSchemaIssue(issue, path)).join("; ")
 			: issues.map((issue) => issue.message.replace(/^(?:invalid YAML|unreadable): /u, "")).join("; ");
-	const remedy = settingsRemedyInline(kind, path);
 	return foldToOneLine(
-		`${settingsFailureHeadline(kind)}: ${detail.replace(/\.$/u, "")}. ${remedy.charAt(0).toUpperCase()}${remedy.slice(1)}. Run \`pancode doctor --fix\` for safe repairs.`,
+		`${settingsFailureHeadline(kind)}: ${detail.replace(/\.$/u, "")}. ${settingsRemedy(kind, path)} ${repairCommands(issues)}`,
 	);
 }
 

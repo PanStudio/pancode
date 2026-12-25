@@ -180,7 +180,7 @@ class UserSettingsInvalidError extends Error {}
 
 function refuseInvalidUser(file: string, issues: ReadonlyArray<SettingsIssue>): never {
 	const listed = issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");
-	throw new UserSettingsInvalidError(`${file} failed validation, so PanCode reads none of it: ${listed}`);
+	throw new UserSettingsInvalidError(`${file} failed validation, so PanCode reads none of it: ${listed}; run \`pancode doctor\``);
 }
 
 function getEffective(path: string, cwd: string): Reading {

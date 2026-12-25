@@ -71,7 +71,7 @@ import {
 	parseSettingsText,
 	readSettingsText,
 } from "./settings-document.js";
-import { type SettingsIssue, SettingsValidationError } from "./settings-issues.js";
+import { type SettingsIssue, SettingsValidationError, yamlErrorSummary } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
 import { filterKnownAgentRouteTable, knownAgentsCacheKey } from "./settings-validate-sections.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -221,7 +221,7 @@ function readRawLayer(
 				: parseSettingsText(path, textRead.text);
 	}
 	if (read.kind !== "parsed") {
-		const reason = read.error instanceof Error ? read.error.message : String(read.error);
+		const reason = yamlErrorSummary(read.error);
 		issues.push({
 			origin,
 			path: "(root)",

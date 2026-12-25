@@ -45,6 +45,7 @@ import {
 	layeredConfineList,
 	projectSettingsPath,
 	readLayeredSettings,
+	readStrictLayeredSettings,
 	settingsSourceFor,
 } from "../core/settings-layers.js";
 import {
@@ -511,9 +512,11 @@ export function chatReadinessFinding(
 	let layered: LayeredSettings;
 	try {
 		// The chat route a session here runs: a trusted project's route and connections count, an untrusted one's do not.
-		layered = readLayeredSettings(process.cwd());
+		layered = readStrictLayeredSettings(process.cwd());
 	} catch {
-		return warn("cannot run until settings.yaml loads; the settings.yaml row says why");
+		return warn(
+			"cannot run until settings.yaml loads; repair it as the settings.yaml row says, then run `pancode doctor` again",
+		);
 	}
 	const settings = layered.settings;
 	const verdict = classifyDefaultConnection(settings, inspectComponent);
