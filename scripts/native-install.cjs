@@ -232,7 +232,11 @@ function writeLauncher(root, node, launcher) {
 	fs.mkdirSync(path.dirname(launcher), { recursive: true });
 	if (process.platform !== "win32") {
 		const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-		atomic(launcher, `#!/bin/sh\n${MARK}\nexec ${quote(node)} ${quote(bootstrap)} launch ${quote(root)} "$@"\n`, 0o755);
+		// V8 grows the young generation to 128 MB within ten turns and keeps it resident; 16 here limits it to 32 MB.
+		// src/core/agent-environment.ts explains the glibc setting and keeps it from tool commands.
+		const tunables = `GLIBC_TUNABLES="\${GLIBC_TUNABLES:-glibc.malloc.mmap_threshold=131072}"`;
+		const command = `exec ${quote(node)} --max-semi-space-size=16 ${quote(bootstrap)} launch ${quote(root)} "$@"`;
+		atomic(launcher, `#!/bin/sh\n${MARK}\n${tunables} ${command}\n`, 0o755);
 		return launcher;
 	}
 	if (/[%\r\n"]/u.test(node + bootstrap + root + launcher))
@@ -815,7 +819,7 @@ async function main() {
 		if (path.resolve(current.node) === path.resolve(process.execPath)) {
 			await import(pathToFileURL(cli).href);
 		} else {
-			const result = spawnSync(current.node, [cli, ...args], {
+			const result = spawnSync(current.node, [...process.execArgv, cli, ...args], {
 				stdio: "inherit",
 				env: { ...process.env, PANCODE_LAUNCHER_PID: String(process.pid) },
 			});

@@ -579,7 +579,7 @@ export function discardTaskLandResult(plan: TaskLandPlan): DiscardResult {
 	if (d.outcome === "discarded")
 		return {
 			ok: true,
-			summary: `removed ${plan.branch} and its worktree${d.claimReleased ? " and claim" : "; its claim file could not be removed"}`,
+			summary: `removed ${plan.branch} and its worktree${!d.claimReleased ? "; its claim file could not be removed" : d.folderLeft !== undefined ? `; ${d.folderLeft}` : " and claim"}`,
 		};
 	if (d.outcome === "branch_kept")
 		return {

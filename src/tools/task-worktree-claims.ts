@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { shellJoin } from "../core/shell-quote.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
 import type { ProcessLease } from "./process-lease.js";
 import { ownerIsAlive, validProcessLease } from "./process-lease.js";
@@ -92,7 +93,8 @@ function readTaskClaims(canonical: string, allowedParents: ReadonlyArray<string>
 		) {
 			continue;
 		}
-		const state: TaskWorktreeState = marker.state === "settled" || marker.state === "abandoned" ? marker.state : "active";
+		const state: TaskWorktreeState =
+			marker.state === "settled" || marker.state === "abandoned" || marker.state === "removed" ? marker.state : "active";
 		claims.push({
 			runId,
 			path,
@@ -157,6 +159,18 @@ export function workHeldBy(claim: TaskWorktree): string | null {
 	}
 }
 
+/** The command that shows what a kept worktree holds. `git log` shows none of the files a run left uncommitted. */
+export function inspectCommand(kept: Pick<TaskWorktree, "path" | "base" | "branch">): string {
+	try {
+		if (existsSync(kept.path) && git(kept.path, WORKING_TREE_STATUS).length > 0)
+			// Double quotes are the ones cmd, PowerShell and Git Bash all take.
+			return `git -C ${process.platform === "win32" ? `"${kept.path}"` : shellJoin([kept.path])} status`;
+	} catch {
+		// Git cannot read the tree, so only the branch is left to show.
+	}
+	return `git log ${kept.base}..${kept.branch}`;
+}
+
 /**
  * Whether a finished run's worktree holds anything to land: a commit beyond its base, or any modified, staged
  * or untracked file. Fails toward true, so an unreadable tree keeps every gate that would have applied to it.
@@ -208,15 +222,66 @@ function claimIsStale(canonical: string, claim: Pick<TaskClaim, "branch" | "path
 	return !existsSync(claim.path) && branchState(canonical, claim.branch) === "missing";
 }
 
-function removeTaskClaim(
+/**
+ * Removes a worktree and answers why its folder is still there, or null. Windows keeps a folder while a program has a
+ * file of it open or stands in it, and git has dropped the worktree and some of its files before it finds out.
+ */
+export function removeWorktreeFolder(root: string, path: string): string | null {
+	let dropped = true;
+	let left: string | null = null;
+	try {
+		git(root, ["worktree", "remove", "--force", path]);
+	} catch {
+		dropped = false;
+	}
+	try {
+		// Also after a success: Git for Windows exits 0 and leaves a junction, such as a linked node_modules, in the folder.
+		rmSync(path, { recursive: true, force: true });
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+		left = `the folder ${path} is no longer needed but could not be deleted (${code}), most likely because a program still uses it; PanCode deletes it at its next start or worktree dispatch here once it can`;
+	}
+	if (!dropped) git(root, ["worktree", "prune"]);
+	return left;
+}
+
+/** Ends the claim of a removed worktree. With its folder `left`, the claim stays for {@link finishRemovedWorktrees}. */
+export function releaseTaskClaim(ownerPath: string, left: string | null): void {
+	if (left === null) {
+		rmSync(ownerPath, { force: true });
+		return;
+	}
+	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
+	replaceMarker(ownerPath, { ...marker, state: "removed" satisfies TaskWorktreeState });
+}
+
+/** Throws when the folder had to stay; the branch is gone and the claim says so by then. */
+export function removeTaskClaim(
 	canonical: string,
 	claim: Pick<TaskClaim, "branch" | "ownerPath" | "path">,
 	deleteBranch: boolean,
 ): void {
-	if (existsSync(claim.path)) git(canonical, ["worktree", "remove", "--force", claim.path]);
-	else git(canonical, ["worktree", "prune"]);
+	const left = removeWorktreeFolder(canonical, claim.path);
 	if (deleteBranch) git(canonical, ["branch", "-D", claim.branch]);
-	rmSync(claim.ownerPath, { force: true });
+	releaseTaskClaim(claim.ownerPath, left);
+	if (left !== null) throw new Error(left);
+}
+
+/** Deletes the folders an earlier removal had to leave. Returns the ones that still cannot go. */
+export function finishRemovedWorktrees(
+	canonical: string,
+	allowedParents: ReadonlyArray<string>,
+): TaskWorktreeRecoveryResult["failed"] {
+	const failed: TaskWorktreeRecoveryResult["failed"] = [];
+	for (const claim of readTaskClaims(canonical, allowedParents)) {
+		if (claim.state !== "removed") continue;
+		try {
+			removeTaskClaim(canonical, claim, false);
+		} catch (error) {
+			failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
+		}
+	}
+	return failed;
 }
 
 /**
@@ -258,7 +323,9 @@ export function recoverTaskWorktrees(
 	} catch {
 		return result;
 	}
-	for (const claim of readTaskClaims(canonical, allowedParents ?? [diskWorktreeParent(canonical)])) {
+	const parents = allowedParents ?? [diskWorktreeParent(canonical)];
+	result.failed.push(...finishRemovedWorktrees(canonical, parents));
+	for (const claim of readTaskClaims(canonical, parents)) {
 		if (claim.state !== "active" || claim.owner === null || ownerIsAlive(claim.owner)) continue;
 		try {
 			const worktree = claimedWorktree(canonical, claim);
@@ -378,7 +445,7 @@ export function loadKeptTaskWorktree(
 	const claim = readTaskClaims(canonical, allowedParents ?? [diskWorktreeParent(canonical)]).find(
 		(candidate) => candidate.runId === runId,
 	);
-	if (claim === undefined || typeof claim.marker.ownerToken !== "string") return null;
+	if (claim === undefined || claim.state === "removed" || typeof claim.marker.ownerToken !== "string") return null;
 	if (claim.state === "active" && claim.owner !== null && ownerIsAlive(claim.owner)) return { kind: "running" };
 	const accounted = claimAccounted(claim.marker);
 	return {
@@ -408,6 +475,7 @@ export function listPreservedTaskWorktrees(
 		if (claim.state === "settled") out.push(preservedView(claim, "settled", "kept by its run", canonical));
 		else if (claim.state === "abandoned")
 			out.push(preservedView(claim, "abandoned", "its owner died holding work", canonical));
+		else if (claim.state === "removed") continue;
 		else if (claim.owner === null)
 			out.push(preservedView(claim, "active", "its claim names no readable owner", canonical));
 		else if (!ownerIsAlive(claim.owner))

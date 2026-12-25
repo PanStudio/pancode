@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { AI_AGENT_NAME } from "../core/agent-environment.js";
-import { killLiveCommandGroups, startLoginEnvCapture } from "../core/bash-exec.js";
+import { endWin32CommandLeftovers, killLiveCommandGroups, startLoginEnvCapture } from "../core/bash-exec.js";
 import { deleteInjectedCompileCacheFrom } from "../core/compile-cache.js";
 import { adoptDevRootOwner } from "../core/dev-roots.js";
 import {
@@ -757,6 +757,7 @@ async function main(): Promise<number> {
 		const dropped = demux.droppedLineCount();
 		if (dropped > 0) writeWorkerDiagnostic(`dropped ${dropped} unrecognized stdin line(s) after the spec`);
 		runSettled = true;
+		await endWin32CommandLeftovers();
 		if (forceExit !== null) clearTimeout(forceExit);
 		stopHeartbeat();
 		if (detachSpool !== null) {

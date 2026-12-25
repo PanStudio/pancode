@@ -10,7 +10,6 @@ import { performance } from "node:perf_hooks";
 import { replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
-import { renewRepositoryProbe } from "../../core/git-commit-attribution.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
 import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
@@ -165,7 +164,6 @@ function createCallPreparation({ rt: { deps, state } }: AgentBuildScope) {
 			}
 			const call = partial.content[contentIndex ?? 0];
 			if (call?.type !== "toolCall") return;
-			if (type === "toolcall_start" && call.name === ToolNames.Bash) renewRepositoryProbe();
 			if (call.name !== ToolNames.Dispatch || !turnAllowsTool(state.currentTurnConstraints, call.name)) return;
 			const { mode, tasks } = call.arguments ?? {};
 			const oneByOne = mode === "sequential" || mode === "pipeline" || !Array.isArray(tasks);

@@ -11,6 +11,13 @@ export function withPancodeAgentEnvironment(source: NodeJS.ProcessEnv): NodeJS.P
 let inherited: { value: string | undefined } | undefined;
 
 /**
+ * What the installed launcher (scripts/native-install.cjs) and a relaunch start Node with. glibc raises the size above
+ * which a block gets its own mapping each time such a block is freed, up to 32 MB, so a session's large buffers move
+ * into the heap and strand there. It is for this process alone: a tool command keeps the allocator it would have had.
+ */
+const GLIBC_TUNABLES = "glibc.malloc.mmap_threshold=131072";
+
+/**
  * Marks this process as PanCode for every child it spawns. The value it
  * inherited is kept first, because PanCode marks itself unconditionally and the
  * marker would otherwise say the model ran every command.
@@ -18,6 +25,7 @@ let inherited: { value: string | undefined } | undefined;
 export function markPancodeAgentProcess(env: NodeJS.ProcessEnv = process.env): void {
 	inherited ??= { value: env.AI_AGENT };
 	env.AI_AGENT = AI_AGENT_NAME;
+	if (env.GLIBC_TUNABLES === GLIBC_TUNABLES) delete env.GLIBC_TUNABLES;
 }
 
 /**
@@ -54,7 +62,7 @@ export function asOperator<T>(write: () => T): T {
  * so the new image does not read our own `markPancodeAgentProcess()` marker as an agent parent.
  */
 export function relaunchPancodeProcessEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = { ...source };
+	const env: NodeJS.ProcessEnv = { GLIBC_TUNABLES, ...source };
 	const prior = inherited ? inherited.value : source.AI_AGENT;
 	if (prior === undefined) delete env.AI_AGENT;
 	else env.AI_AGENT = prior;

@@ -35,7 +35,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
 import { watchWin32Command } from "./win32-command-watch.js";
-import { killWin32ProcessTree, WIN32_COMMAND_ID } from "./win32-taskkill.js";
+import { killWin32Leftovers, killWin32ProcessTree, WIN32_COMMAND_ID } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -842,6 +842,17 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
+/** Starts the id of every command this process ran; null until the first. */
+let win32CommandOwner: string | null = null;
+
+/**
+ * Ends what this process's finished commands left running on Windows, such as a server started with `&`. A dispatched
+ * worker calls it at its end: on Linux its sandbox takes them along, and here one would hold its worktree's folder.
+ */
+export async function endWin32CommandLeftovers(): Promise<void> {
+	if (process.platform === "win32" && win32CommandOwner !== null) await killWin32Leftovers(win32CommandOwner);
+}
+
 /**
  * A Windows program such as cmd, PowerShell or a .NET tool writes a pipe in its console's code page, 437 or 850, where a
  * character the page lacks is lost before PanCode can decode it. The hidden console is this command's own, so it is set
@@ -895,7 +906,8 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
 	}
-	const commandId = randomUUID();
+	win32CommandOwner ??= randomUUID();
+	const commandId = `${win32CommandOwner}-${randomUUID()}`;
 	const unwatch = watchWin32Command(commandId);
 	return new Promise<BashCommandResult>((deliver) => {
 		const timeout = clampTimerDelayMs(options.timeoutMs ?? BASH_DEFAULT_TIMEOUT_MS);

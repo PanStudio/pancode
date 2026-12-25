@@ -17,12 +17,15 @@
  * just after it.
  */
 
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
+import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pruneCompeteCheckpointRefs, recoverCleanupReadyCompeteGroups } from "../../tools/compete-worktrees.js";
 import { gitCheckoutRootAsync } from "../../tools/task-worktree.js";
-import { pruneMergedTaskWorktrees, recoverTaskWorktrees } from "../../tools/task-worktree-claims.js";
-import { allowedWorktreeParents, type WorktreeRootSetting } from "../../tools/worktree-root.js";
+import { inspectCommand, pruneMergedTaskWorktrees, recoverTaskWorktrees } from "../../tools/task-worktree-claims.js";
+import { allowedWorktreeParents, diskWorktreeParent, type WorktreeRootSetting } from "../../tools/worktree-root.js";
 import { readGateDecisionArtifacts, readPendingGateDecisions } from "./gate-decisions.js";
 
 export interface WorktreeBootRecovery {
@@ -109,24 +112,40 @@ async function recoverWorktrees(
 		report(`[dispatch] compete recovery failed closed: ${err instanceof Error ? err.message : String(err)}\n`);
 	}
 	try {
-		// A configured absolute root is only known from settings; the disk and
-		// tmpfs locations are recognized whatever the settings say.
-		const parents = allowedWorktreeParents(worktreeRootSetting ?? configuredWorktreeRoot(checkout), checkout);
-		const recovery = recoverTaskWorktrees(checkout, parents);
-		for (const kept of recovery.preserved) {
-			report(
-				`[dispatch] task worktree recovery preserved ${kept.runId}: ${kept.reason} on ${kept.branch}; inspect with git log ${kept.base}..${kept.branch}\n`,
+		// The claims of every worktree root are here. Two PanCodes that start at once take turns, or the second would read
+		// a worktree the first is halfway through deleting and report it as kept work.
+		const claims = diskWorktreeParent(checkout);
+		if (existsSync(claims))
+			await withStateFileLock(
+				join(claims, "recovery"),
+				() => recoverTaskClaims(checkout, worktreeRootSetting ?? configuredWorktreeRoot(checkout), report),
+				{ onAcquireFailure: "run-unlocked" },
 			);
-		}
-		for (const failure of recovery.failed) {
-			report(`[dispatch] task worktree recovery preserved ${failure.runId}: ${failure.message}\n`);
-		}
-		for (const failure of await pruneMergedTaskWorktrees(checkout, { allowedParents: parents })) {
-			report(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
-		}
 		pruneCompeteCheckpointRefs(checkout);
 	} catch (err) {
 		report(`[dispatch] task worktree recovery failed closed: ${err instanceof Error ? err.message : String(err)}\n`);
+	}
+}
+
+async function recoverTaskClaims(
+	checkout: string,
+	worktreeRootSetting: WorktreeRootSetting,
+	report: (line: string) => void,
+): Promise<void> {
+	// A configured absolute root is only known from settings; the disk and
+	// tmpfs locations are recognized whatever the settings say.
+	const parents = allowedWorktreeParents(worktreeRootSetting, checkout);
+	const recovery = recoverTaskWorktrees(checkout, parents);
+	for (const kept of recovery.preserved) {
+		report(
+			`[dispatch] task worktree recovery preserved ${kept.runId}: ${kept.reason} on ${kept.branch}; inspect with ${inspectCommand(kept)}\n`,
+		);
+	}
+	for (const failure of recovery.failed) {
+		report(`[dispatch] task worktree recovery preserved ${failure.runId}: ${failure.message}\n`);
+	}
+	for (const failure of await pruneMergedTaskWorktrees(checkout, { allowedParents: parents })) {
+		report(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
 	}
 }
 
