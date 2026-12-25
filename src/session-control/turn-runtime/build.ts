@@ -218,6 +218,8 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 		onStreamInvocation: streamAdmission.onStreamInvocation,
 		authResolvedByHost: true,
 		getApiKey: streamAdmission.getApiKey,
+		// An agent a submit builds has its request next.
+		deferClientLoad: deps.interactiveGuidance === true && state.phase.submits === 0,
 	});
 	scope.getCurrentAgentSignal = () => handle.agent.signal;
 	// The stream the engine loop reads for each request of a run. Only a request under the run's own signal can be cut: a
