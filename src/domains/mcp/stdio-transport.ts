@@ -198,8 +198,7 @@ export function createMcpStdioTransport(
 		}
 		// Node's handle knows whether this pid was reaped, so the direct child is always safe to address.
 		try {
-			if (process.platform === "win32" && child?.exitCode === null)
-				void killWin32ProcessTree(pid, () => child?.kill(signalName));
+			if (process.platform === "win32" && child !== null) void killWin32ProcessTree(child, signalName);
 			else child?.kill(signalName);
 		} catch {
 			// Already exited.

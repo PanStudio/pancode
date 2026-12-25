@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { ChildProcess } from "node:child_process";
 import { execFile, spawn } from "node:child_process";
 import path from "node:path";
 import { bashShellPath } from "./bash-shell.js";
@@ -54,21 +55,43 @@ function gitBashFamily(table: string, known: ReadonlySet<number>): number[] {
 	return [...family].map((row) => row[3] as number).filter((pid) => !known.has(pid));
 }
 
+/** Carries a command's own id in its environment, so what it started can be found once its shell has exited. */
+export const WIN32_COMMAND_ID = "PANCODE_COMMAND_ID";
+
+/** The Windows pids of the Git Bash programs whose environment holds this command id. */
+async function win32CommandPids(bash: string, commandId: string): Promise<number[]> {
+	const script =
+		'cd /proc; /usr/bin/grep -lsz "^$0" [0-9]*/environ | while IFS=/ read -r pid _; do echo "$(<"$pid/winpid")"; done';
+	const said = await toolOutput(bash, ["-c", script, `${WIN32_COMMAND_ID}=${commandId}`]);
+	return (said ?? "").split(/\s+/u).filter(Boolean).map(Number);
+}
+
 /**
  * Kill a command and all it started. `taskkill /T` follows Windows parent ids, which a Git Bash program loses: bash
  * forks, the fork starts the program and exits, so `sleep`, `tail -f` or `make` outlived the command and held its
  * pipes. Git Bash's own `ps` still knows the family. Always forced, because a console program has no window to take the
- * polite request. `fallback` runs when taskkill.exe cannot be started.
+ * polite request; `signal` goes to the child alone, when taskkill.exe cannot be started.
  */
-export async function killWin32ProcessTree(pid: number | undefined, fallback: () => void): Promise<void> {
-	if (pid === undefined) return;
+export async function killWin32ProcessTree(
+	child: ChildProcess,
+	signal: NodeJS.Signals,
+	commandId?: string,
+): Promise<void> {
 	const bash = bashShellPath();
 	const table = (bash !== null && (await toolOutput(path.join(path.dirname(bash), "ps.exe"), []))) || "";
-	const known = new Set([pid]);
-	for (let doomed = [pid, ...gitBashFamily(table, known)]; doomed.length > 0; doomed = gitBashFamily(table, known)) {
+	// Asked after the wait: Windows gives the pid of a child that has exited to the next program, which can be the user's.
+	const pid = child.exitCode === null && child.signalCode === null ? child.pid : undefined;
+	const orphans = pid === undefined && bash !== null && commandId !== undefined;
+	const roots = pid !== undefined ? [pid] : orphans ? await win32CommandPids(bash, commandId) : [];
+	const known = new Set(roots);
+	for (
+		let doomed = [...roots, ...gitBashFamily(table, known)];
+		doomed.length > 0;
+		doomed = gitBashFamily(table, known)
+	) {
 		for (const each of doomed) known.add(each);
 		const said = await toolOutput("taskkill.exe", [...doomed.flatMap((each) => ["/PID", String(each)]), "/T", "/F"]);
-		if (said === null) return fallback();
+		if (said === null) return void child.kill(signal);
 		// Each line names the process it ended first, in every language, then its parent, which can be PanCode itself.
 		for (const line of said.matchAll(/^\D*(\d+)/gmu)) if (Number(line[1]) !== process.pid) known.add(Number(line[1]));
 	}

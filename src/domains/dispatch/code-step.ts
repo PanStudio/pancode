@@ -582,7 +582,7 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			signal: (signal) => {
 				if (child.pid === undefined) return false;
 				if (process.platform === "win32") {
-					void killWin32ProcessTree(child.pid, () => child.kill(signal));
+					void killWin32ProcessTree(child, signal);
 					return groupExists();
 				}
 				// A sandboxed command runs in its own session inside the sandbox, so TERM
