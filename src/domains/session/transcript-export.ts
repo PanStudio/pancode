@@ -28,7 +28,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { type DiffDocument, fromPlainTextDiff } from "../../core/views/diff-model.js";
 import { projectDiff, renderDiffViewModelPlain } from "../../core/views/diff-presentation.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
+import { hideEchoedSecrets, hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
 import { displayToolCall } from "../../tools/gateway-display.js";
 import type { MessageEntry, SessionEntry } from "./entries.js";
 import { HANDOFF_NOTE_CUSTOM_TYPE, HANDOFF_SEED_CUSTOM_TYPE, isHandoffNoteData, isHandoffSeedData } from "./handoff.js";
@@ -118,7 +118,7 @@ function explicitResultText(result: unknown): string | null {
 
 function resultText(result: unknown): string {
 	const explicit = explicitResultText(result);
-	if (explicit !== null) return explicit;
+	if (explicit !== null) return hideEchoedSecrets(explicit);
 	return result === undefined ? "" : JSON.stringify(result, null, 2);
 }
 

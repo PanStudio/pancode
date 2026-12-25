@@ -39,6 +39,7 @@ import {
 	turnNoAnswerSentence,
 } from "../session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../session-control/compaction-lines.js";
+import { hideEchoedSecrets } from "../tools/diff-engine/keyed-secrets.js";
 import { gatewayChainPlan } from "../tools/gateway-display.js";
 import { builtinToolClass, type ToolClass } from "../tools/presentation.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
@@ -768,8 +769,8 @@ export function outputText(value: unknown): string {
 	if (typeof value === "string") return value;
 	if (!isRecord(value)) return "";
 	const presentationText = toolResultPresentationText(value);
-	if (presentationText !== null) return presentationText;
-	if (Array.isArray(value.content)) return contentText(value.content);
+	if (presentationText !== null) return hideEchoedSecrets(presentationText);
+	if (Array.isArray(value.content)) return hideEchoedSecrets(contentText(value.content));
 	if (typeof value.output === "string") return value.output;
 	if (typeof value.text === "string") return value.text;
 	try {
