@@ -1,6 +1,6 @@
 {
 	"name": "@panmorphic/pancode",
-	"version": "0.9.16",
+	"version": "0.9.17-dev",
 	"description": "Terminal coding agent for local and cloud models. Switch models mid-session, delegate work to other coding agents, and verify changes with your project's tests.",
 	"keywords": [
 		"coding-agent",
