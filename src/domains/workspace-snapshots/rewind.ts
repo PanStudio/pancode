@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
+import { lstatSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { shellJoin } from "../../core/shell-quote.js";
@@ -210,6 +210,20 @@ function writeBlocker(root: string, rel: string): string | null {
 	return null;
 }
 
+const HELD_OPEN = "another program has it open";
+
+/** Windows does not delete or replace a file another program has open; renaming it onto itself asks without a change. */
+function heldOpen(root: string, rel: string): boolean {
+	if (process.platform !== "win32") return false;
+	const abs = insideRoot(root, rel);
+	try {
+		renameSync(abs, abs);
+		return false;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EBUSY";
+	}
+}
+
 function removeFile(root: string, rel: string): void {
 	const abs = insideRoot(root, rel);
 	let stat: ReturnType<typeof lstatSync>;
@@ -219,6 +233,7 @@ function removeFile(root: string, rel: string): void {
 		return;
 	}
 	if (stat.isDirectory()) throw new Error("is a directory");
+	if (heldOpen(root, rel)) throw new Error(HELD_OPEN);
 	unlinkSync(abs);
 	let parent = path.dirname(abs);
 	while (parent !== root && parent.startsWith(`${root}${path.sep}`)) {
@@ -257,7 +272,8 @@ export async function applyRewind(options: {
 	const writable: string[] = [];
 	for (const rel of plan.restore) {
 		const blocker = writeBlocker(repo.root, rel);
-		if (blocker === null) writable.push(rel);
+		if (blocker === null && heldOpen(repo.root, rel)) failed.push({ path: rel, why: HELD_OPEN });
+		else if (blocker === null) writable.push(rel);
 		else plan.kept.push({ path: rel, why: blocker });
 	}
 	if (writable.length > 0) {

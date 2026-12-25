@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { realpathSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { incompleteInstallationAcpAdvice } from "../core/incomplete-installation.js";
+import { realFolder } from "../core/path-canonical.js";
 import { isRecord } from "../core/type-guards.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import type { AcpHandshake } from "./server-options.js";
@@ -58,7 +59,7 @@ function canonicalDirectory(value: unknown): string {
 		throw new AcpRequestError(-32602, "session cwd must be an absolute existing directory", { code: "invalid_params" });
 	}
 	try {
-		const canonical = realpathSync(resolve(value));
+		const canonical = realFolder(resolve(value));
 		if (statSync(canonical).isDirectory()) return canonical;
 	} catch {
 		// A missing or unreadable directory is an invalid client request.

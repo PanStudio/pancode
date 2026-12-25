@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The request guards and session lookups every ACP server method shares. */
 
-import { realpathSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
+import { realFolder } from "../core/path-canonical.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import { isRecord } from "../core/type-guards.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
@@ -105,7 +105,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		if (typeof requested !== "string" || requested.trim().length === 0 || !isAbsolute(requested)) throw mismatch();
 		let sessionCwd: string;
 		try {
-			sessionCwd = realpathSync(resolvePath(requested));
+			sessionCwd = realFolder(resolvePath(requested));
 		} catch {
 			throw mismatch();
 		}
@@ -116,7 +116,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 	const matchesWorkspace = (id: string, cwd: string): boolean => {
 		if (!listableSessionId(id)) return false;
 		try {
-			return realpathSync(resolvePath(cwd)) === scope.canonicalCwd;
+			return realFolder(resolvePath(cwd)) === scope.canonicalCwd;
 		} catch {
 			return false;
 		}
