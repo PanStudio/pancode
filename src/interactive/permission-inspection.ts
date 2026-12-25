@@ -10,7 +10,7 @@ import type { ApprovalRequestView } from "../session-control/approval-request-vi
 import { targetRows } from "./island-command.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationPreview, mutationFactsLine } from "./mutation-preview.js";
 import { fitRow, windowRows } from "./overlay-frame.js";
-import { CARD_FACT_ROWS, verdictRows } from "./permission-card-rows.js";
+import { CARD_FACT_ROWS, type CardDesk, verdictRows } from "./permission-card-rows.js";
 import { actionConsequence, permissionDecisionPresentation, taskRowValue } from "./permission-overlay-model.js";
 import type { Fact, PancodeTheme } from "./theme/index.js";
 import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
@@ -109,6 +109,7 @@ export function permissionInspectionLines(
 	width: number,
 	scroll: number,
 	bodyRows: number,
+	desk: CardDesk,
 ) {
 	const theme = pancodeTheme();
 	const content = Math.max(8, Math.floor(width));
@@ -120,7 +121,7 @@ export function permissionInspectionLines(
 	const notes: string[] = [];
 	if (preview.neutralized) notes.push(`control characters shown as ${GLYPH.sep}`);
 	if (preview.tabsExpanded) notes.push("tabs shown as spaces");
-	const [verdictLead, verdictRest] = splitFirstRow(verdictRows(theme, view, content));
+	const [verdictLead, verdictRest] = splitFirstRow(verdictRows(theme, view, content, desk));
 	const target = view.target !== undefined && view.target.length > 0 ? targetRows(theme, view.target, content) : [];
 	const rule = sectionRule(theme, content, previewLabel(preview.heading));
 	const facts: Fact[] = [

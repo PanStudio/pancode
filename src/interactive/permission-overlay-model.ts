@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Permission card view model: risk scale, decision presentation, choice consequences, and rail title/hint formatting.
+ * Permission card view model: risk scale, decision presentation, and choice consequences.
  */
 
 import {
@@ -23,12 +23,8 @@ import type { ApprovalRequestView } from "../session-control/approval-request-vi
 import { approvalRisk, approvalRiskInputs } from "../session-control/permission-history.js";
 import type { IslandRisk } from "./decision-island.js";
 import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
-import { fitHintEntries } from "./overlay-frame.js";
 import {
 	PERMISSION_STOP_KEY,
-	type PermissionInspectionHint,
-	type PermissionTermsHint,
-	permissionHintEntries,
 	permissionKeyLabel,
 	permissionSessionMenuLabel,
 	REVIEW_CONFIRM_KEY,
@@ -80,48 +76,6 @@ export function permissionDecisionPresentation(view: ApprovalRequestView): Decis
 			workers: approvedWorkers(view),
 		}),
 	);
-}
-
-/**
- * The card's row of keys while its answers are not on screen: a view is open over the face, or the face is scrolled away
- * from them. With the answers in view the card's own row says it all.
- */
-export function permissionOverlayHint(
-	innerWidth: number,
-	inspection: PermissionInspectionHint = "none",
-	terms: PermissionTermsHint = "closed",
-	scrollable = false,
-	choicesShown = true,
-	stopVerb?: string | null,
-	commandUnread = false,
-	copyable = false,
-	reviewed = false,
-): string {
-	const layer = inspection === "open" || terms === "open";
-	if (choicesShown && !layer) return "";
-	// Terms hold Enter until the whole command has been on screen, so the row offers the way down instead.
-	const unread = inspection !== "open" && terms === "open" && commandUnread;
-	// With no main turn a worker card's stop key only denies, as Esc does, so the row names deny once.
-	const entries = permissionHintEntries(
-		inspection,
-		terms,
-		scrollable,
-		stopVerb ?? undefined,
-		layer ? undefined : "below",
-		copyable,
-		reviewed,
-	).flatMap((entry) =>
-		stopVerb === null && entry.key === permissionKeyLabel(PERMISSION_STOP_KEY)
-			? []
-			: commandUnread && entry.key === "Enter" && layer
-				? unread
-					? [{ key: GLYPH.down, verb: "read command", critical: true }]
-					: []
-				: unread && entry.key === GLYPH.upDown
-					? []
-					: [entry],
-	);
-	return fitHintEntries(entries, innerWidth - 3);
 }
 
 /** Mutating file tools; a card for one without a preview owes the operator a reason. */

@@ -6,7 +6,7 @@ import { getKeybindings } from "../engine/tui.js";
 import type { EscapeLayers } from "./escape-layers.js";
 import { escapeHintEntry } from "./escape-layers.js";
 import { actionKeyLabel, formatKeyLabel, localActionKeyLabel } from "./keybinding-manager.js";
-import type { HintEntry } from "./overlay-frame.js";
+import { fitHintEntries, type HintEntry } from "./overlay-frame.js";
 
 /**
  * The key that opens and closes local inspection of a parked mutation. It lives
@@ -17,14 +17,6 @@ export const MUTATION_PREVIEW_KEY = "alt+v";
 
 /** Whether this card has a mutation to read, and whether it is open. */
 export type PermissionInspectionHint = "none" | "closed" | "open";
-
-/**
- * Where the card's choice rows are, for the rail under the card view. `on-card`: every choice and its consequence is
- * on screen, so the stop key may yield to Esc on a narrow rail. `below`: the choices are scrolled out of view, so
- * Enter and the session option do nothing and the rail says `[↓] read choices` in their place (7.4). Absent for an
- * open view (terms, details) and for the composer rail.
- */
-export type PermissionChoicesHint = "on-card" | "below";
 
 /** The key that folds and unfolds the standing approval terms on the card. */
 export const PERMISSION_TERMS_KEY = "alt+t";
@@ -55,52 +47,58 @@ export const permissionSessionMenuLabel = (): string => {
 	return leader ? `${formatKeyLabel(leader)} p` : "menu p";
 };
 
-/** Whether the terms are open. The composer rail never shows this key, so it defaults closed there. */
+/** Whether the terms are open. */
 export type PermissionTermsHint = "closed" | "open";
 
 /**
- * The keys that answer a parked call, as data, so the dialog footer and composer rail render the same policy.
- * Allow and stop are critical; reading keys drop first on narrow terminals while staying active.
+ * The card's row of keys while its answers are not on screen: a view is open over the face, or the face is scrolled away
+ * from them. With the answers in view the card's own row says it all. A narrow terminal gives up the reading keys before
+ * allow and stop; they still work.
  */
-export function permissionHintEntries(
-	inspection: PermissionInspectionHint = "none",
-	terms?: PermissionTermsHint,
-	scrollable = false,
-	stopVerb = "deny and end turn",
-	choices?: PermissionChoicesHint,
-	copyable = false,
-	reviewed = false,
-): HintEntry[] {
-	const below = choices === "below";
-	const copyKey = copyable ? permissionCopyKeyLabel() : null;
-	return [
-		below
-			? { key: GLYPH.down, verb: "read choices", critical: true }
-			: reviewed
-				? { key: "Enter", verb: "review allow", short: "review", critical: true }
-				: { key: "Enter", verb: "allow", short: "allow", critical: true },
-		...(terms === undefined || terms === "open" || inspection === "open"
-			? []
-			: [{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms", short: "terms", critical: false }]),
-		...(scrollable && inspection !== "open" && !below ? [{ key: GLYPH.upDown, verb: "scroll", critical: false }] : []),
-		...(copyKey !== null ? [{ key: copyKey, verb: "copy command", short: "copy", critical: false }] : []),
-		...(inspection === "none"
-			? []
-			: inspection === "open"
-				? [{ key: GLYPH.upDown, verb: "scroll", critical: false }]
-				: [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: "inspect details", short: "inspect", critical: false }]),
-		{
+export function permissionOverlayHint(
+	innerWidth: number,
+	card: {
+		inspection: PermissionInspectionHint;
+		terms: PermissionTermsHint;
+		scrollable: boolean;
+		choicesShown: boolean;
+		/** False with no main turn: a worker card's stop key then only denies, as Esc does, so the row names deny once. */
+		stops: boolean;
+		commandUnread: boolean;
+		copyable: boolean;
+		reviewed: boolean;
+	},
+): string {
+	const { inspection, terms, commandUnread } = card;
+	const inspecting = inspection === "open";
+	const layer = inspecting || terms === "open";
+	if (card.choicesShown && !layer) return "";
+	const copyKey = card.copyable ? permissionCopyKeyLabel() : null;
+	const scroll: HintEntry = { key: GLYPH.upDown, verb: "scroll" };
+	const allow: HintEntry = card.reviewed
+		? { key: "Enter", verb: "review allow", short: "review", critical: true }
+		: { key: "Enter", verb: "allow", critical: true };
+	const entries: HintEntry[] = [];
+	if (!layer) {
+		entries.push({ key: GLYPH.down, verb: "read choices", critical: true });
+		entries.push({ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms" });
+	} else if (!commandUnread) entries.push(allow, ...(!inspecting && card.scrollable ? [scroll] : []));
+	// Terms hold Enter until the whole command has been on screen, so the row offers the way down instead.
+	else if (!inspecting) entries.push({ key: GLYPH.down, verb: "read command", critical: true });
+	if (copyKey !== null) entries.push({ key: copyKey, verb: "copy command", short: "copy" });
+	if (inspecting) entries.push(scroll);
+	else if (inspection === "closed")
+		entries.push({ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: "inspect details", short: "inspect" });
+	if (card.stops)
+		entries.push({
 			key: permissionKeyLabel(PERMISSION_STOP_KEY),
-			verb: stopVerb,
-			short: stopVerb === "deny and end turn" ? "end turn" : "deny",
-			critical: choices === undefined,
-		},
-		// With a view open, Esc closes it and the rail says so; deny is one more Esc.
-		escapeHintEntry(permissionEscapeLayers(inspection, terms ?? "closed", NO_ACTIONS), false) ?? {
-			key: "Esc",
-			verb: "deny",
-		},
-	];
+			verb: "deny and end turn",
+			short: "end turn",
+			critical: layer,
+		});
+	// With a view open, Esc closes it and the row says so; deny is one more Esc.
+	const esc = escapeHintEntry(permissionEscapeLayers(inspection, terms, NO_ACTIONS), false);
+	return fitHintEntries([...entries, ...(esc === null ? [] : [esc])], innerWidth - 3);
 }
 
 /** What the card's Esc backs out of, in the order it does: details, then terms, then the call itself. */

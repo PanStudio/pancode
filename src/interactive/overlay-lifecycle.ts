@@ -272,7 +272,7 @@ export interface OverlayLifecycleController {
 	/** The approval card on screen, for a second decision source such as an attached approver. */
 	permissionCards(): Pick<
 		import("./overlay-permission-lifecycle.js").OverlayPermissionLifecycle,
-		"cardOnScreen" | "answerOnScreen" | "onCardShown" | "isWaiting"
+		"cardOnScreen" | "answerOnScreen" | "onCardShown" | "waiting"
 	>;
 	/** The open `ask_user` interview on screen, for a second answer source such as an attached v2 client. */
 	askUserQuestions(): Pick<
@@ -389,7 +389,7 @@ function permissionCardsPort(
 	refreshUi: () => void,
 ): ReturnType<OverlayLifecycleController["permissionCards"]> {
 	return {
-		isWaiting: () => overlayPermission?.isWaiting() === true,
+		waiting: () => overlayPermission?.waiting() ?? 0,
 		cardOnScreen: () => overlayPermission?.cardOnScreen() ?? null,
 		answerOnScreen: (requestId, decision, decidedBy) => {
 			const answered = overlayPermission?.answerOnScreen(requestId, decision, decidedBy) === true;
@@ -686,6 +686,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		},
 		isPermissionSettling,
 		inspectionHint,
+		draftUnderCard: () => (!approvalSteerFocused ? null : editor.getText().trim() ? "typed" : "empty"),
 		...(deps.onToolResumed ? { onToolResumed: deps.onToolResumed } : {}),
 		...(deps.onToolJudging ? { onToolJudging: deps.onToolJudging } : {}),
 		...(deps.onOperatorParked ? { onOperatorParked: deps.onOperatorParked } : {}),

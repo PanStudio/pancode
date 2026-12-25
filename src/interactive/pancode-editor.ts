@@ -716,10 +716,9 @@ export class PancodeEditor extends Editor {
 
 	/**
 	 * A decision over the input box, on the columns of the chat's own words: a thin rule, the card, and as its last row
-	 * the keys it does not show itself. The box's upper rule closes it. While the operator steers, focus is in the draft
-	 * below and the card stays visible but dimmed; Esc returns focus to the card and keeps the text.
+	 * the keys it does not show itself. The box's upper rule closes it.
 	 */
-	private renderCard(entry: DockEntry, width: number, inputRows: number, steering: boolean): string[] {
+	private renderCard(entry: DockEntry, width: number, inputRows: number): string[] {
 		const theme = pancodeTheme();
 		const room = Math.max(1, readingWidth(width, false) - PROSE_GUTTER_WIDTH);
 		// One row is spared for the keys, so a card at full height keeps it when its own scroll into view.
@@ -730,10 +729,7 @@ export class PancodeEditor extends Editor {
 		while (end > 1 && stripTerminalSequences(card[end - 1] ?? "").trim() === "") end -= 1;
 		const hint = entry.frame.dockHint(room + 4);
 		const rows = [...card.slice(0, end), ...(hint ? [theme.fg("keyboardHint", hint)] : [])];
-		return [
-			timerRule(theme, null, width, boxInk(theme).line),
-			...rows.map((row) => this.keyRow(steering ? theme.fg("annotation", stripTerminalSequences(row)) : row, width)),
-		];
+		return [timerRule(theme, null, width, boxInk(theme).line), ...rows.map((row) => this.keyRow(row, width))];
 	}
 
 	/** The open list, on a band of its own over the last rows of the chat: the line being typed stays where it is. */
@@ -1074,7 +1070,7 @@ export class PancodeEditor extends Editor {
 		const box = drawBox(drafted, width, ink);
 		if (docked !== null) {
 			const above = docked.card
-				? this.renderCard(docked, width, box.length, steerFocused)
+				? this.renderCard(docked, width, box.length)
 				: this.renderDock(docked, width, box.length - MIN_EDITOR_ROWS);
 			// One rule between a card and the box, and the card's timer runs on it.
 			if (docked.card) box[0] = timerRule(pancodeTheme(), docked.frame.dockClock?.() ?? null, width, ink.line);

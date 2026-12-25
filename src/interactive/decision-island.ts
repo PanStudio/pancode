@@ -57,12 +57,15 @@ export interface IslandClock {
 	outcome: string;
 }
 
-/** An answer: its words and the short form a narrow island falls back to, the key that presses it, and whether it can yet. */
+/**
+ * An answer: its words and the short form a narrow island falls back to, the key that presses it, and whether it can yet.
+ * Enter with a tone answers nothing, so it is drawn beside the others instead of lit.
+ */
 export interface IslandButton {
 	label: readonly [string, string];
 	key: string;
 	dimmed?: boolean;
-	tone?: "error";
+	tone?: "error" | "body";
 }
 
 /** Where the face's window stands. The island writes it, so the keys can scroll it and Enter waits for the buttons. */
@@ -121,10 +124,20 @@ export function timerRule(
 	return tail ? `${bar} ${paintTone(tail)} ${line(GLYPH.rule)}` : bar;
 }
 
-/** The verdict: who wants what, painted by the caller, with the risk tag at the right, or ahead of it when it wraps. */
-export function islandVerdict(theme: PancodeTheme, said: string, risk: IslandRisk | null, width: number): string[] {
+/**
+ * The verdict: who wants what, painted by the caller, with the risk tag at the right, or ahead of it when it wraps. Where
+ * several decisions wait, their number stands beside the risk; the one on screen is always the first.
+ */
+export function islandVerdict(
+	theme: PancodeTheme,
+	said: string,
+	risk: IslandRisk | null,
+	width: number,
+	waiting = 1,
+): string[] {
 	if (risk === null) return wrapTextWithAnsi(said, width);
-	const tag = theme.style(toneRole(risk), `${RISK_MARK[risk].glyph} ${RISK_MARK[risk].word}`, { bold: true });
+	const mark = theme.style(toneRole(risk), `${RISK_MARK[risk].glyph} ${RISK_MARK[risk].word}`, { bold: true });
+	const tag = waiting > 1 ? `${theme.fg("annotation", `1 of ${waiting}`)}  ${mark}` : mark;
 	const gap = width - visibleWidth(said) - visibleWidth(tag);
 	return gap >= 2 ? [`${said}${" ".repeat(gap)}${tag}`] : wrapTextWithAnsi(`${tag}  ${said}`, width);
 }
@@ -151,7 +164,7 @@ function button(theme: PancodeTheme, entry: IslandButton, risk: IslandRisk, shor
 	const key = compactKeyLabel(entry.key);
 	const lit = entry.key === "Enter" && entry.dimmed !== true;
 	const text = `${key} ${label}`;
-	if (entry.key === "Enter") {
+	if (entry.key === "Enter" && entry.tone === undefined) {
 		if (theme.depth === "none") {
 			const mark = lit ? GLYPH.cursor : " ".repeat(visibleWidth(GLYPH.cursor));
 			return theme.style(lit ? "body" : "annotation", `[${mark}${text}]`, { bold: lit });
@@ -160,7 +173,7 @@ function button(theme: PancodeTheme, entry: IslandButton, risk: IslandRisk, shor
 			? theme.paint(` ${text} `, { fg: toneRole(risk), inverse: true, bold: true })
 			: ` ${theme.fg("annotation", text)} `;
 	}
-	const verbRole = entry.dimmed === true ? "annotation" : entry.tone === "error" ? "error" : "body";
+	const verbRole = entry.dimmed === true ? "annotation" : (entry.tone ?? "body");
 	return ` ${theme.fg("annotation", key)} ${theme.fg(verbRole, label)} `;
 }
 
