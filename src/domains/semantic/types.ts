@@ -77,7 +77,6 @@ export interface SemanticFilters {
 	mediaType?: string;
 	after?: string;
 	before?: string;
-	visibility?: readonly SemanticRecord["visibility"][];
 	/** Recompute through the memory public eligibility API at query time. Omitted hides memories. */
 	eligibleMemoryIds?: readonly string[];
 	limit?: number;

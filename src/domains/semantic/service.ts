@@ -413,7 +413,6 @@ export class SemanticIndex {
 				(record.scope === "global" && !filters.includeGlobal) ||
 				(record.kind === "memory" && !memories.has(record.memoryId ?? "")) ||
 				(filters.kinds && !filters.kinds.includes(record.kind)) ||
-				(filters.visibility && !filters.visibility.includes(record.visibility)) ||
 				(filters.runId && record.runId !== filters.runId) ||
 				(filters.mediaType && record.mediaType !== filters.mediaType) ||
 				(filters.after && (!record.updatedAt || record.updatedAt < filters.after)) ||
