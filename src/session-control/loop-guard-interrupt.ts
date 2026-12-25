@@ -52,9 +52,13 @@ function isToolBudgetInterrupt(payload: unknown): payload is ToolBudgetExceededP
  */
 export function loopBlockedStopReason(evt: LoopBlockedPayload): string {
 	const blockWord = evt.blocksThisTurn === 1 ? "block" : "blocks";
+	const repeated =
+		evt.argumentFault === undefined
+			? `${evt.tool} was called with identical arguments ${evt.repeatCount} times (${evt.blocksThisTurn} loop ${blockWord}).`
+			: `${evt.tool} was called ${evt.repeatCount} times with arguments refused for the same fault ` +
+				`(${evt.blocksThisTurn} loop ${blockWord}). The fault: ${evt.argumentFault.split("\n", 1)[0]}.`;
 	return (
-		`[PanCode] loop guard stopped this turn: ${evt.tool} was called with identical arguments ` +
-		`${evt.repeatCount} times (${evt.blocksThisTurn} loop ${blockWord}). Send a new message ` +
+		`[PanCode] loop guard stopped this turn: ${repeated} Send a new message ` +
 		`to continue with a different approach, or narrow the request.`
 	);
 }

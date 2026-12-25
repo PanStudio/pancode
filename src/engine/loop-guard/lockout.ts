@@ -81,6 +81,7 @@ export function createLoopGuardLockout(
 			tool: string;
 			repeatCount: number;
 			blocksThisTurn: number;
+			argumentFault?: string;
 			denials: number;
 			correlationId?: string;
 			/** The batch holding the turn's first block, whose other calls the lockout never refuses. */
@@ -106,7 +107,7 @@ export function createLoopGuardLockout(
 	const enterLockout = (
 		input: MiddlewareHookInput,
 		turnKey: string,
-		state: { tool: string; repeatCount: number; blocksThisTurn: number },
+		state: { tool: string; repeatCount: number; blocksThisTurn: number; argumentFault?: string },
 	): void => {
 		const firstBatch = firstBlockBatchByTurn.get(turnKey);
 		setBoundedEntry(lockoutByTurn, turnKey, {
@@ -141,6 +142,7 @@ export function createLoopGuardLockout(
 			blocksThisTurn: number;
 			disposition: LoopBlockedDisposition;
 			priorFailure?: string;
+			argumentFault?: string;
 		},
 		at: number,
 	): void => {
@@ -152,6 +154,7 @@ export function createLoopGuardLockout(
 			interrupted: info.disposition === "stop",
 			disposition: info.disposition,
 			...(info.priorFailure !== undefined ? { priorFailure: info.priorFailure } : {}),
+			...(info.argumentFault !== undefined ? { argumentFault: info.argumentFault } : {}),
 			at,
 			...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
 		};
@@ -188,14 +191,18 @@ export function createLoopGuardLockout(
 			streak >= CONSECUTIVE_IDENTICAL_BLOCK_LIMIT ||
 			(options.sameCallBlockLimit !== undefined && sameCallBlocks >= options.sameCallBlockLimit);
 		const priorFailure = priorFailureFor(identity);
-		const failed = priorFailure !== undefined ? { priorFailure } : {};
+		const refused = input.metadata?.argumentFault !== undefined;
+		const failed = {
+			...(priorFailure !== undefined ? { priorFailure } : {}),
+			...(refused && priorFailure !== undefined ? { argumentFault: priorFailure } : {}),
+		};
 		// Budget reached with the synthesis lockout wired: enter the lockout
 		// instead of stopping the turn. The block reason becomes the
 		// synthesize-now directive; the LoopBlocked event carries "lockout"
 		// (not "stop") so no surface cancels — the model gets its one bounded
 		// chance to answer from what it gathered.
 		if (synthesisLockout && reachedBudget) {
-			enterLockout(input, turnKey, { tool, repeatCount, blocksThisTurn });
+			enterLockout(input, turnKey, { tool, repeatCount, blocksThisTurn, ...failed });
 			options.onSynthesisLockout?.();
 			emitLoopBlocked(input, { tool, repeatCount, blocksThisTurn, disposition: "lockout", ...failed }, now);
 			return [
@@ -286,10 +293,17 @@ export function createLoopGuardLockout(
 						repeatCount: lockout.repeatCount,
 						blocksThisTurn: lockout.blocksThisTurn,
 						disposition: "stop",
+						...(lockout.argumentFault !== undefined ? { argumentFault: lockout.argumentFault } : {}),
 					},
 					now,
 				);
-				return [{ kind: "block_tool", reason: synthesisBackstopReason(lockout.tool), severity: "hard-block" }];
+				return [
+					{
+						kind: "block_tool",
+						reason: synthesisBackstopReason(lockout.tool, lockout.argumentFault),
+						severity: "hard-block",
+					},
+				];
 			}
 			return [{ kind: "block_tool", reason: synthesisLockoutDirective(), severity: "hard-block" }];
 		}

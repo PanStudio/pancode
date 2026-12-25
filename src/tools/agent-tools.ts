@@ -662,6 +662,23 @@ function toAgentTool(
 	telemetry: ToolTelemetry | undefined,
 	invokeOptions: ((toolCallId?: string) => Partial<ToolInvokeOptions>) | undefined,
 ): AgentTool<TSchema> {
+	const callOptions = (toolCallId: string): Partial<ToolInvokeOptions> => {
+		const options = invokeOptions?.(toolCallId) ?? {};
+		if (toolCallId.length > 0) options.toolCallId = toolCallId;
+		return options;
+	};
+	// Such a call never reaches `registry.invoke`, where the loop guard counts every other one.
+	const refuse = (toolCallId: string, fault: string): string => {
+		const options = callOptions(toolCallId);
+		const block = registry.refusedCallBlock(spec.name, fault, options);
+		if (block === null) return fault;
+		const extra = { toolCallId, reason: block.reason, decision: block.decision };
+		telemetry?.onStart?.({ tool: spec.name, toolCallId, posture: "operating", startedAt: Date.now() });
+		emitFinish(telemetry, spec.name, 0, "blocked", extra);
+		const context = withToolTelemetryContext(options, telemetryContext);
+		recordToolSettled(context, spec.name, "blocked", 0, 0, 0, extra, undefined, {});
+		return block.reason;
+	};
 	const tool: AgentTool<TSchema> = {
 		name: spec.name,
 		description: spec.description,
@@ -673,26 +690,29 @@ function toAgentTool(
 			signal?: AbortSignal,
 			onUpdate?: AgentToolUpdateCallback,
 		): Promise<WorkerAgentToolResult> {
-			const options = invokeOptions?.(toolCallId) ?? {};
-			if (toolCallId.length > 0) options.toolCallId = toolCallId;
+			const options = callOptions(toolCallId);
 			if (onUpdate !== undefined) {
 				options.onUpdate = (partialResult) => onUpdate(projectToolResult(partialResult));
 			}
+			let args = params as Record<string, unknown>;
+			if (spec.modelParameters) {
+				try {
+					args = validateEngineToolArguments(
+						{ name: spec.name, description: spec.description, parameters: spec.parameters },
+						{
+							type: "toolCall",
+							id: toolCallId,
+							name: spec.name,
+							arguments: spec.modelArguments ? spec.modelArguments.restore(args) : args,
+						},
+					) as Record<string, unknown>;
+				} catch (error) {
+					throw new Error(refuse(toolCallId, errorText(error)));
+				}
+			}
 			const callInput: RunValidatedToolCallInput = {
 				spec,
-				args: spec.modelParameters
-					? (validateEngineToolArguments(
-							{ name: spec.name, description: spec.description, parameters: spec.parameters },
-							{
-								type: "toolCall",
-								id: toolCallId,
-								name: spec.name,
-								arguments: spec.modelArguments
-									? spec.modelArguments.restore(params as Record<string, unknown>)
-									: (params as Record<string, unknown>),
-							},
-						) as Record<string, unknown>)
-					: (params as Record<string, unknown>),
+				args,
 				registry,
 				returnDispositionedErrors: true,
 			};
@@ -701,6 +721,7 @@ function toAgentTool(
 			if (Object.keys(options).length > 0) callInput.invokeOptions = options;
 			return runValidatedToolCall(callInput);
 		},
+		refuse,
 	};
 	if (spec.executionMode) tool.executionMode = spec.executionMode;
 	// Pi validates the wire schema before execute, so without this hook the

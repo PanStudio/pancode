@@ -508,6 +508,8 @@ export interface ToolInvokeOptions {
 	 * guard that the model's one call has already been counted.
 	 */
 	nested?: boolean;
+	/** Why the call's arguments were refused before admission; only {@link ToolRegistry.refusedCallBlock} sets it. */
+	argumentFault?: string;
 	/**
 	 * Set by the gateway on the capability a call or chain step runs under the
 	 * model's call. Its tool.decided and tool.settled rows carry `inner` so each
@@ -801,6 +803,15 @@ export interface ToolRegistry {
 	 * stays pending until a resume or cancel method resolves it.
 	 */
 	invoke(call: ClassifierCall, options?: ToolInvokeOptions): Promise<RegistryVerdict>;
+	/**
+	 * Shows the loop guard a call whose arguments were refused before admission. Null leaves the fault as the model's
+	 * answer; a verdict is the guard's block, once the same fault came back too often or the turn's calls are spent.
+	 */
+	refusedCallBlock(
+		tool: ToolName,
+		argumentFault: string,
+		options?: ToolInvokeOptions,
+	): Extract<RegistryVerdict, { kind: "blocked" }> | null;
 	/** The model is still writing this file call: the turn's snapshot starts now if the call will be admitted. */
 	expectWrite(call: ClassifierCall, options: ToolInvokeOptions): void;
 	/**

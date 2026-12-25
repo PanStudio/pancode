@@ -94,6 +94,11 @@ export interface MiddlewareHookRegistration {
 	 * At turn_end it marks a declared hook, which the host runs once, where the turn ends.
 	 */
 	awaited?: true;
+	/**
+	 * Also judges, at before_tool, a call whose arguments were refused before admission (`metadata.argumentFault`). Every
+	 * other registration reads arguments, and that call has none that passed.
+	 */
+	refusedCalls?: true;
 	/** `evaluate` runs a subprocess, so its first run gets no budget warmup grace. Only command hooks set it. */
 	spawnsProcess?: true;
 }
@@ -277,6 +282,7 @@ export function runMiddlewareRegistrations(
 	for (const registration of registrations) {
 		if (!registration.hooks.includes(input.hook)) continue;
 		if (!registrationMatchesTool(registration, input.toolName)) continue;
+		if (input.metadata?.argumentFault !== undefined && registration.refusedCalls !== true) continue;
 		let emitted: ReadonlyArray<MiddlewareEffect>;
 		let evidence: string | undefined;
 		const startedAt = now();

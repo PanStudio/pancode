@@ -40,8 +40,9 @@ import {
 	RESULT_STAGNATION_THRESHOLD,
 	SUCCEEDED_FINGERPRINT_LIMIT,
 } from "./loop-guard/shared.js";
-import { loopBlockBaseReason, stagnationBlockReason } from "./loop-guard-reasons.js";
+import { loopBlockBaseReason, refusedArgumentsReason, stagnationBlockReason } from "./loop-guard-reasons.js";
 import { callIdentity, stagnationFingerprint } from "./loop-guard-repeat.js";
+import { argumentFaultOf } from "./tool-argument-refusal.js";
 
 export { stripDeadToolCallMarkup };
 
@@ -237,6 +238,8 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 	 * it never spends the caps or the turn budget again (Astra r2-3).
 	 */
 	const admittedCalls = new Map<string, number>();
+	/** Per turn and tool: calls whose arguments passed. Each starts that tool's refusals anew, so a repaired slip never adds up. */
+	const passedCalls = new Map<string, number>();
 	let clearReadCoverage = () => {};
 	const evidence = createLoopGuardEvidence(() => {
 		clearReadCoverage();
@@ -252,6 +255,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 		description:
 			"blocks repeated tool calls, enforces tool-call caps, and annotates substantial identical read results across distinct arguments",
 		hooks: ["before_tool", "after_tool", "on_compaction"],
+		refusedCalls: true,
 		evidence: "count:repeated-call@tool-args",
 		callCount: () => count,
 		turnMeter: turnBudget.turnMeter,
@@ -287,25 +291,30 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 			// detector and the success memory share one identity (#F8). A bash call
 			// is re-derived too, so a leading cd into its own directory drops (XR-9).
 			const unwrapped = effectiveToolCall(hookInput.toolName ?? "", hookInput.toolArgs);
+			const refusal = hookInput.metadata?.argumentFault;
+			const argumentFault = typeof refusal === "string" ? argumentFaultOf(refusal) : undefined;
 			const input: MiddlewareHookInput =
-				unwrapped.viaGateway ||
-				unwrapped.toolName === ToolNames.Git ||
-				unwrapped.toolName === ToolNames.Bash ||
-				unwrapped.toolName === ToolNames.Finish
-					? {
-							...hookInput,
-							toolName: unwrapped.toolName,
-							toolArgs: unwrapped.args ?? {},
-							...(typeof hookInput.metadata?.callFingerprint === "string"
-								? {
-										metadata: {
-											...hookInput.metadata,
-											callFingerprint: callIdentity(unwrapped.toolName, unwrapped.args),
-										},
-									}
-								: {}),
-						}
-					: hookInput;
+				// A call refused for its arguments is known by its fault: the model may change the values and keep the mistake.
+				argumentFault !== undefined
+					? { ...hookInput, toolArgs: { argumentFault } }
+					: unwrapped.viaGateway ||
+							unwrapped.toolName === ToolNames.Git ||
+							unwrapped.toolName === ToolNames.Bash ||
+							unwrapped.toolName === ToolNames.Finish
+						? {
+								...hookInput,
+								toolName: unwrapped.toolName,
+								toolArgs: unwrapped.args ?? {},
+								...(typeof hookInput.metadata?.callFingerprint === "string"
+									? {
+											metadata: {
+												...hookInput.metadata,
+												callFingerprint: callIdentity(unwrapped.toolName, unwrapped.args),
+											},
+										}
+									: {}),
+							}
+						: hookInput;
 			if (input.hook === "after_tool" && isGatewayChain(hookInput.toolName ?? "", hookInput.toolArgs)) {
 				// A chain's completion is aggregate bookkeeping. Each step already ran
 				// its own after_tool as the capability it is, so the steps own the
@@ -368,6 +377,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 			const callKey = input.toolCallId === undefined ? undefined : `${turnKey}\0${input.toolCallId}`;
 			// A rewrite's second judgement: only the checks that read the arguments run again.
 			const rejudge = callKey !== undefined && admittedCalls.has(callKey);
+			const passedKey = `${turnKey}\0${hookInput.toolName ?? "unknown"}`;
 			// Every step of a chain is judged and charged as the capability it runs
 			// (the gateway invokes each one with nested: false), so the wrapper is
 			// not charged too: an N-step chain spends N units of the worker cap and
@@ -413,6 +423,18 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				if (cap !== undefined && count > cap) {
 					return lockout.handleCapExceeded(input, cap);
 				}
+
+				if (argumentFault !== undefined) {
+					const tool = input.toolName ?? "unknown";
+					const identity = callIdentity(tool, input.toolArgs);
+					const fault = evidence.recordRefusal(identity, argumentFault);
+					const passed = passedCalls.get(passedKey) ?? 0;
+					const repeat = options.safety.observeLoop(`${turnKey}|refused|${passed}|${identity}`, now);
+					return repeat.looping
+						? lockout.blockAsLoop(input, turnKey, tool, repeat.count, refusedArgumentsReason(tool, repeat.count, fault), now)
+						: turnBudgetEffects();
+				}
+				if (!rejudge) bumpBoundedCounter(passedCalls, passedKey, SUCCEEDED_FINGERPRINT_LIMIT);
 
 				// Idempotent read-only polls may return the same cursor indefinitely.
 				// They still spend the worker cap and the per-turn soft/hard budget.
@@ -509,7 +531,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				return turnBudgetEffects();
 			};
 			const verdict = lockout.boundRunDenials(decide(), input);
-			const admitted = !verdict.some((effect) => effect.kind === "block_tool");
+			const admitted = argumentFault === undefined && !verdict.some((effect) => effect.kind === "block_tool");
 			if (callKey !== undefined) {
 				if (!admitted) admittedCalls.delete(callKey);
 				else if (!rejudge) bumpBoundedCounter(admittedCalls, callKey, SUCCEEDED_FINGERPRINT_LIMIT);
