@@ -480,7 +480,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				: null;
 		const runRole = envelope.role;
 		const answerBudgetBytes = sealedAnswerBudgetBytes(req.answerBudgetBytes);
-		const budget = workerBudgetFromEnvelope(budgetEnvelope);
 		// The runtimes PanCode's own worker loop drives; a CLI, the Claude SDK and an ACP peer run a loop of their own.
 		const native =
 			connection.runtime.id !== "claude-sdk" &&
@@ -489,10 +488,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const dynamicContext: WorkerDynamicContext = {
 			ledgerAssignments: rt.runs.ledgerAssignmentsFor(req, pathScope),
 			answerBudgetBytes,
-			limitsLine: workerLimitsLine(req, {
-				native,
-				...(native && budget.synthesis ? { toolCeiling: budget.ceiling ?? budget.hardCap } : {}),
-			}),
+			limitsLine: workerLimitsLine(req, { native, budget: budgetEnvelope }),
 			capabilityClass: spec.capabilityClass,
 			agentId: recipe.id,
 			...(spec.handbook !== undefined ? { handbook: spec.handbook } : {}),
@@ -643,7 +639,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			capabilityMismatch,
 			readOnly,
 			permit,
-			budget,
+			budget: workerBudgetFromEnvelope(budgetEnvelope),
 			budgetEnvelope,
 			...(settings ? { settings } : {}),
 		};

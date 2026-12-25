@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatLimit } from "../../core/format-time.js";
-import { budgetLimitWords, type RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
+import {
+	budgetLimitWords,
+	type RunToolBudgetEnvelope,
+	workerBudgetFromEnvelope,
+} from "../../core/run-budget-envelope.js";
 import { runStopLine } from "../../core/run-stop-line.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
 import { renderUsdEstimate } from "../../core/telemetry/render.js";
@@ -91,7 +95,7 @@ function clockWords(ms: number): string {
 /**
  * The one line that tells a worker its limits, in its dynamic prompt, from the values that stop it: its wall clock, an
  * earlier hard deadline of the call, the peer's own turn timeout, the `--timeout` of the `pancode run` it belongs to
- * and a native run's tool ceiling. Only a native worker's loop has a handback round, so any other run, and a native one
+ * and the tool ceiling of a runtime whose calls PanCode counts. Only a native worker's loop has a handback round, so any other run, and a native one
  * whose `pancode run` ends before that round, is told that the host stops it without asking first.
  *
  * With a handback round the line states the handback, never a cue to stop:
@@ -101,7 +105,7 @@ function clockWords(ms: number): string {
  */
 export function workerLimitsLine(
 	req: Pick<DispatchRequest, "runWallMs" | "assignmentHardDeadlineAt">,
-	run: { native: boolean; toolCeiling?: number; turnTimeoutMs?: number },
+	run: { native: boolean; budget?: RunToolBudgetEnvelope; turnTimeoutMs?: number },
 ): string {
 	if (req.runWallMs === undefined) return "";
 	const wallMs = Math.min(
@@ -114,9 +118,9 @@ export function workerLimitsLine(
 		run.native && processMs > wallMs * WALL_HANDBACK_SHARE
 			? wallClockMessage(wallMs)
 			: runStopLine([`${clockWords(Math.min(wallMs, processMs))} from dispatch`]);
-	return run.toolCeiling === undefined
-		? clock
-		: `${clock} The run may make ${run.toolCeiling} tool calls; at that count the host asks for your report in its own message.`;
+	if (run.budget?.enforcement.classification !== "native-per-tool") return clock;
+	const { ceiling, hardCap, synthesis } = workerBudgetFromEnvelope(run.budget);
+	return `${clock} The run may make ${ceiling ?? hardCap} tool calls; at that count the host ${synthesis ? "asks for your report" : "stops it without asking for a report"}.`;
 }
 
 function wallClockMessage(wallMs: number): string {
