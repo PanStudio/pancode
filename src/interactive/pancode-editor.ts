@@ -708,12 +708,6 @@ export class PancodeEditor extends Editor {
 		];
 	}
 
-	/** Who a steer typed under the card goes to: the asking worker, else the main actor. */
-	private approvalSteerLabel(): string {
-		const target = this.chrome.getApprovalSteerTarget?.();
-		return target?.kind === "worker" ? target.agentId : (this.chrome.getApprovalActor?.() ?? "") || "Panos";
-	}
-
 	/**
 	 * A decision over the input box, on the columns of the chat's own words: a thin rule, the card, and as its last row
 	 * the keys it does not show itself. The box's upper rule closes it.
@@ -728,7 +722,9 @@ export class PancodeEditor extends Editor {
 		let end = card.length;
 		while (end > 1 && stripTerminalSequences(card[end - 1] ?? "").trim() === "") end -= 1;
 		const hint = entry.frame.dockHint(room + 4);
-		const rows = [...card.slice(0, end), ...(hint ? [theme.fg("keyboardHint", hint)] : [])];
+		// The keys keep a free row over them, as the card's own do, wherever one is left.
+		const keys = hint ? [...(end < budget ? [""] : []), theme.fg("keyboardHint", hint)] : [];
+		const rows = [...card.slice(0, end), ...keys];
 		return [timerRule(theme, null, width, boxInk(theme).line), ...rows.map((row) => this.keyRow(row, width))];
 	}
 
@@ -1047,8 +1043,9 @@ export class PancodeEditor extends Editor {
 		let drafted = lines.slice(1, border);
 		const steerFocused = docked !== null && this.chrome.isApprovalSteerFocused?.() === true;
 		if (text.length === 0 && drafted[0] !== undefined) {
+			const asker = this.chrome.getApprovalSteerTarget?.();
 			const prompt = steerFocused
-				? `Steer ${this.approvalSteerLabel()}${GLYPH.ellipsis}`
+				? `Note to ${asker?.kind === "worker" ? asker.agentId : "Panos"}${GLYPH.ellipsis}`
 				: steer
 					? !steer.live
 						? `${steer.agentId} ended. Esc returns this composer to PanCode.`
