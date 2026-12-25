@@ -853,7 +853,7 @@ export function runCommandVector(
 		const groupSignal = (signalName: NodeJS.Signals): boolean => {
 			const pid = child.pid;
 			if (process.platform === "win32") {
-				void killWin32ProcessTree(pid, () => child.kill(signalName));
+				void killWin32ProcessTree(child, signalName);
 				return groupProbe();
 			}
 			if (pid) {

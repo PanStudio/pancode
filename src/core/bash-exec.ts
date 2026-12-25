@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import type { Socket } from "node:net";
 import { constants as osConstants } from "node:os";
@@ -31,7 +33,7 @@ import { signalSandboxPayload } from "./sandbox/signal.js";
 import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
-import { killWin32ProcessTree } from "./win32-taskkill.js";
+import { killWin32ProcessTree, WIN32_COMMAND_ID } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -109,8 +111,8 @@ interface RunBashCommandOptions {
 	onOutput?: BashOutputListener;
 	/** Set by the bash tool for a contained main-session call: it runs in the main-session sandbox with this policy. */
 	shellSandbox?: MainSandboxPolicy;
-	/** Called with the shell's pid once it is spawned; off Windows the pid is also its process group id. */
-	onSpawn?: (pid: number) => void;
+	/** Called with the shell once it is spawned; off Windows its pid is also its process group id. */
+	onSpawn?: (shell: ChildProcess) => void;
 	/**
 	 * Stop the command as timed out (`timeoutLimit.by` "idle") once it has gone this long with no output and, where
 	 * `/proc` shows it, under 1% of one core in the shell's process tree. Absent or 0 is off (FX-32).
@@ -901,14 +903,15 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		}
 		const output = createBashOutputProgressController(options.onUpdate, undefined, options.onOutput);
 
+		const commandId = randomUUID();
 		const child = spawn(contained.spawnFile, contained.spawnArgs, {
 			...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-			env: contained.spawnEnv,
+			env: process.platform === "win32" ? { ...contained.spawnEnv, [WIN32_COMMAND_ID]: commandId } : contained.spawnEnv,
 			detached: process.platform !== "win32",
 			windowsHide: true,
 			stdio: contained.stdio(["ignore", "pipe", "pipe"]),
 		});
-		if (child.pid !== undefined) options.onSpawn?.(child.pid);
+		if (child.pid !== undefined) options.onSpawn?.(child);
 		const groupId = process.platform !== "win32" ? child.pid : undefined;
 		if (groupId !== undefined) liveCommandGroups.set(groupId, captureSpawnCommandGroup(groupId));
 		const spawnedAt = performance.now();
@@ -957,9 +960,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
 			if (process.platform === "win32") {
-				win32Kill = killWin32ProcessTree(pid, () => {
-					if (!settled && child.exitCode === null) child.kill(signalName);
-				});
+				win32Kill = killWin32ProcessTree(child, signalName, commandId);
 				return;
 			}
 			if (pid) {

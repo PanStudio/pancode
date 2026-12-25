@@ -412,8 +412,7 @@ export function spawnAsyncCommandRunner(
 					// Fall back to signaling the direct child if group signaling fails.
 				}
 				try {
-					if (process.platform === "win32" && child.exitCode === null)
-						void killWin32ProcessTree(child.pid, () => child.kill(signal));
+					if (process.platform === "win32") void killWin32ProcessTree(child, signal);
 					else child.kill(signal);
 				} catch {
 					// Already exited.
