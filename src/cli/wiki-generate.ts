@@ -841,7 +841,6 @@ async function runPagePhase(
 			: buildWikiPagePrompt({
 					depth: input.generation.depth,
 					cwd: input.cwd,
-					mode: input.mode,
 					codewiki: input.codewiki,
 					page,
 					siblings: plan.pages,
