@@ -17,7 +17,6 @@ import { type ContestInput, resumeContest, runContest, voteContest } from "../to
 import { ownerIsAlive } from "../tools/process-lease.js";
 import { formatGain, type PairedGain } from "../tools/verify/paired-grade.js";
 import { git } from "../tools/worktree-git.js";
-import { formatColumns } from "./argv.js";
 import { contestAnswer, hasPassed } from "./contest-answer.js";
 
 type ContestForm = ContestSettings["form"];
@@ -294,9 +293,13 @@ function resultLine(root: string, { branch, commit }: RoundFacts, gain = ""): st
 /** One contest for a person: how it stands, each round, and where the result is. */
 export function contestText(view: ContestView, words: string): string {
 	const facts = contestFacts(view);
-	const { id, form, score, gates, rounds, spentUsd } = facts;
+	const { id, form, score, gates, rounds, spentUsd, answer } = facts;
+	const [header = [], ...sides] = answer?.table ?? [];
 	const lines = [
 		`${id}: ${stateLine(facts, words)}`,
+		// The answer comes first: a notice in the terminal shows only the head of a long text, and joins its columns.
+		...(answer?.verdict !== undefined ? [`  result: ${answer.verdict}`] : []),
+		...sides.map((side) => `    ${side.map((cell, at) => `${header[at]} ${cell}`.trim()).join(" · ")}`),
 		`  task: ${facts.task}`,
 		...(facts.without !== undefined ? [`  one coder of each round works without: ${facts.without}`] : []),
 		...(score !== undefined
@@ -322,9 +325,6 @@ export function contestText(view: ContestView, words: string): string {
 		const heldOut = facts.holdout === undefined ? null : heldOutLine(facts.holdout);
 		if (heldOut !== null) lines.push(`  held-out check ${facts.holdout?.check}: ${heldOut}`);
 	} else if (form === "climb" && facts.state === "finished") lines.push("  result: no change was good enough to keep");
-	const { verdict = "", table = [] } = facts.answer ?? {};
-	const rows = formatColumns(table.map(([name, ...cells]) => [`  ${name}`, ...cells])).trimEnd();
-	lines.push(...[verdict, rows].filter(Boolean));
 	return lines.join("\n");
 }
 
