@@ -218,9 +218,9 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		notify(prev, status, force);
 	};
 
-	// The window between the editor and the stream. `preparing` and `idle`
-	// bracket it; `compacting` inside it is already carried by the compaction
-	// bus overlay, which now lands because `preparing` is an active phase.
+	// The window between the editor and the stream. `preparing` opens it and any
+	// other phase closes it; `compacting` inside it is already carried by the
+	// compaction bus overlay, which now lands because `preparing` is an active phase.
 	if (deps.chat.onTurnPhase) {
 		unsubscribes.push(
 			deps.chat.onTurnPhase((next, prev) => {

@@ -148,7 +148,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 		providers: deps.providers,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getAgentStatus: currentAgentStatus,
-		getTurnPhase: () => deps.chat.turnPhase(),
 		getContextUsage: () => deps.chat.contextUsage(),
 		getContextLedger: () => deps.chat.contextLedger(),
 		...(deps.getContextState

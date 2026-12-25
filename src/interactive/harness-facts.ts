@@ -37,7 +37,6 @@ import type { TokenThroughputSnapshot } from "../domains/telemetry/index.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { normalizeRetrySettings } from "../session-control/chat-loop/policy.js";
 import type { AgentStatus, TurnSummary } from "../session-control/status-types.js";
-import type { TurnPhase } from "../session-control/turn-state.js";
 import type { BackgroundCall } from "./background-calls.js";
 import type { ContextActivitySnapshot } from "./context-activity.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
@@ -114,7 +113,6 @@ interface HarnessAutonomyFacts {
 interface HarnessActivityFacts {
 	readonly hasStatusProducer: boolean;
 	readonly status: AgentStatus;
-	readonly turn: TurnPhase | null;
 	readonly compaction: CompactionRailFacts | null;
 	readonly compactionActive: boolean;
 	readonly contextActivity: HarnessContextActivity;
@@ -258,7 +256,6 @@ export interface HarnessFactsProducers {
 	providers: ProvidersContract;
 	getSettings?: () => Readonly<PancodeSettings>;
 	getAgentStatus?: () => AgentStatus;
-	getTurnPhase?: () => TurnPhase;
 	getContextUsage?: () =>
 		| (ContextUsageSnapshot & Partial<Pick<LiveBudgetView, "revision" | "historical" | "inputSource">>)
 		| undefined;
@@ -540,7 +537,6 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.autonomy.window === next.autonomy.window &&
 		prev.activity.hasStatusProducer === next.activity.hasStatusProducer &&
 		sameStatus(prev.activity.status, next.activity.status) &&
-		prev.activity.turn === next.activity.turn &&
 		sameRecord(prev.activity.compaction, next.activity.compaction) &&
 		prev.activity.compactionActive === next.activity.compactionActive &&
 		prev.activity.contextActivity === next.activity.contextActivity &&
@@ -759,7 +755,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		return {
 			hasStatusProducer,
 			status,
-			turn: producers.getTurnPhase?.() ?? null,
 			compaction,
 			compactionActive,
 			contextActivity,
