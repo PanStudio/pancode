@@ -7,16 +7,6 @@
  * Must never: a run without a worker is judged by that worker's heartbeat, or a stop changes who made it. A stall is
  * refused once the worker exited, and the first stop stands: a cancel after a timeout stays a timeout, and a run the
  * watchdog killed seals `stalled` whoever cancels it next.
- *
- * Every place against every event, where `-` refuses the event and returns the state itself:
- *
- *            exited  card-opened  card-closed  seal     abort   stall
- *     working  exited  -            -            sealing  stop *  stop *
- *     exited   -       card         -            sealing  stop *  -
- *     card     -       -            exited       sealing  stop *  -
- *     sealing  -       -            -            -        -       -
- *
- * `*` only while nothing stopped the run yet. A stop keeps the place; the worker's exit moves it on.
  */
 import type { AbortReason } from "./contract.js";
 
@@ -36,32 +26,28 @@ export type ActiveRunEvent =
 	| { readonly type: "exited" | "card-opened" | "card-closed" | "seal" | "stall" }
 	| { readonly type: "abort"; readonly reason: AbortReason | null };
 
-export const WORKING: ActiveRunState = { at: "working", stop: null };
+/** Where each event takes a run. An event a place does not name is refused. A stop keeps the place; the exit moves it on. */
+const NEXT: Readonly<
+	Record<ActiveRunState["at"], Readonly<Partial<Record<ActiveRunEvent["type"], ActiveRunState["at"]>>>>
+> = {
+	working: { exited: "exited", seal: "sealing", abort: "working", stall: "working" },
+	exited: { "card-opened": "card", seal: "sealing", abort: "exited" },
+	card: { "card-closed": "exited", seal: "sealing", abort: "card" },
+	sealing: {},
+};
 
-/** The next state, or `state` itself when the event is refused, so a caller reads a refusal by identity. */
-function nextActiveRunState(state: ActiveRunState, event: ActiveRunEvent): ActiveRunState {
-	if (state.at === "sealing") return state;
-	switch (event.type) {
-		case "exited":
-			return state.at === "working" ? { ...state, at: "exited" } : state;
-		case "card-opened":
-			return state.at === "exited" ? { ...state, at: "card" } : state;
-		case "card-closed":
-			return state.at === "card" ? { ...state, at: "exited" } : state;
-		case "seal":
-			return { ...state, at: "sealing" };
-		case "abort":
-			return state.stop === null ? { ...state, stop: { by: "abort", reason: event.reason } } : state;
-		case "stall":
-			return state.stop === null && state.at === "working" ? { ...state, stop: { by: "stall" } } : state;
-	}
-}
+export const WORKING: ActiveRunState = { at: "working", stop: null };
 
 /** Apply one event to a run. False when the run refused it. */
 export function moveActiveRun(run: { state: ActiveRunState }, event: ActiveRunEvent): boolean {
-	const next = nextActiveRunState(run.state, event);
-	if (next === run.state) return false;
-	run.state = next;
+	const at = NEXT[run.state.at][event.type];
+	if (at === undefined) return false;
+	let { stop } = run.state;
+	if (event.type === "abort" || event.type === "stall") {
+		if (stop !== null) return false;
+		stop = event.type === "abort" ? { by: "abort", reason: event.reason } : { by: "stall" };
+	}
+	run.state = { at, stop };
 	return true;
 }
 
