@@ -73,6 +73,12 @@ function typedBesideResult(payload: unknown): string | null {
 	return members.flatMap((member) => (member.origin === undefined ? [member.displayText] : [])).join("\n\n");
 }
 
+/** Who wrote the words a user row opens with; undefined for the person. A frame's first member speaks for a mixed one. */
+export function userRowOrigin(payload: unknown): string | undefined {
+	const row = payload as { origin?: unknown; queuedMembers?: unknown } | null | undefined;
+	return typeof row?.origin === "string" ? row.origin : parseQueuedMembers(row?.queuedMembers)?.[0]?.origin;
+}
+
 /** The person's own words in a user turn, on one line; null when they wrote none of it. */
 export function operatorTypedText(payload: unknown): string | null {
 	if (!isOperatorTypedUserPayload(payload)) return null;

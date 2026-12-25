@@ -64,6 +64,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
+import { userRowOrigin } from "../domains/session/listing-scan.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import { transcriptBlocks } from "../domains/session/transcript-export.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
@@ -286,9 +287,7 @@ function readKeyedSessionBlocks(session: AttachControllerDeps["session"], id: st
 	});
 	const results = new Set(
 		entries.flatMap((entry) =>
-			entry.kind === "message" && (entry.payload as { origin?: unknown } | null)?.origin === WORKER_RESULT_ORIGIN
-				? [`${entry.turnId}:request`]
-				: [],
+			entry.kind === "message" && userRowOrigin(entry.payload) === WORKER_RESULT_ORIGIN ? [`${entry.turnId}:request`] : [],
 		),
 	);
 	const kept: AttachKeyedBlock[] = [];
