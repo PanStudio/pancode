@@ -6,11 +6,8 @@
  * `pancode-editor.ts` owns the keyboard, the dock and the painting.
  */
 
-import type { JobRecord } from "../core/job-types.js";
-import type { AutonomyModeReadout } from "../domains/safety/autonomy-readout.js";
 import { renderFakeCursor, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { TurnPhase } from "../session-control/turn-state.js";
-import type { PermissionInspectionHint, PermissionTermsHint } from "./permission-hint.js";
 import type { SuggestionGhostView } from "./suggestion-controller.js";
 import { GLYPH } from "./theme/index.js";
 
@@ -28,41 +25,18 @@ const COMPACTING_PROMPT = "PanCode is compacting the session context";
 export interface EditorChrome {
 	/** Actor name passed to a docked approval card's top rule. */
 	getApprovalActor?: () => string;
-	/** The yolo mode the rails name, `YOLO · UNCONFINED`; null below yolo. */
-	getYoloMode?: () => AutonomyModeReadout | null;
 	/** Whether a permission prompt owns the keyboard. */
 	isAwaitingApproval?: () => boolean;
 	/** True while focus is in the explicit steer composer under an open approval card. */
 	isApprovalSteerFocused?: () => boolean;
 	/** Asking agent for the open approval card so the steer rail addresses it. */
 	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
-	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
-	getPermissionInspection?: () => PermissionInspectionHint;
-	getPermissionTerms?: () => PermissionTermsHint;
 	/** What the conversation is doing: whether Enter steers a run, or waits behind a prompt being prepared (#251). */
 	getTurnPhase?: () => TurnPhase | null;
 	/** The draft is a command or a shell line, which Enter never queues for the run. */
 	getDraftOperator?: (text: string) => "command" | "shell" | null;
 	/** The worker a draft's `@target` resolves to, by agent name, and whether it still waits for a slot; null when none. */
 	getSteerRecipient?: (token: string) => { agentId: string; queued: boolean } | null;
-	/** Count of queued follow-up messages shown on the top rail while non-zero. */
-	getQueuedFollowUpCount?: () => number;
-	/** Plain key label for opening the follow-up queue (no brackets). */
-	getQueueReviewKeyLabel?: () => string | null;
-	/** Whether `"!"` shell drafts have been used before, shortening the bottom-rail disclosure. */
-	isShellDraftLearned?: () => boolean;
-	/** Whether the compact new-user `?` door should show on the empty idle prompt. */
-	showCompactKeysDoor?: () => boolean;
-	/** Called when the compact `?` door renders so its session lifetime is recorded once. */
-	onCompactKeysDoorShown?: () => void;
-	/** Resolved submit binding, formatted for display. */
-	getSubmitKeyLabel?: () => string;
-	/** Resolved multiline binding, formatted for display. */
-	getNewlineKeyLabel?: () => string;
-	/** This session's live loops, failed first, for the bottom rail's loop chip. */
-	getLoops?: () => readonly JobRecord[];
-	/** The presentation clock the loop chip reads; defaults to `Date.now`. */
-	now?: () => number;
 }
 
 /** Inline next-prompt ghost suggestion hooks wired onto `PancodeEditor` (#55). */
@@ -81,16 +55,6 @@ export interface EditorSuggestionChrome {
 
 type ComposerMode = "MESSAGE" | "FOLLOW-UP" | "STEER" | "CONFIRM" | "PREPARING" | "COMPACTING";
 
-/** What the input box has to say, painted for the footer's lower row. */
-export interface ComposerVoice {
-	/** Whose draft this is or what runs it, then the keys that work on it. */
-	readonly text: string;
-	/** Where a longer draft stands, for the row's right end. */
-	readonly place: string;
-	/** The keyboard means something else than the footer's own keys say, so the row is the composer's. */
-	readonly owns: boolean;
-}
-
 /** Draft rows a decision card leaves visible under itself. */
 export const APPROVAL_DRAFT_ROWS = 2;
 export function composerMode(chrome: EditorChrome, willSteer: boolean): ComposerMode {
@@ -102,12 +66,12 @@ export function composerMode(chrome: EditorChrome, willSteer: boolean): Composer
 	return willSteer ? "STEER" : "FOLLOW-UP";
 }
 
-/** The line the empty composer shows for the mode it is in. `keysDoor` adds where a new user finds the keys. */
-export function emptyPromptFor(mode: ComposerMode, keysDoor: boolean): string {
+/** The line the empty composer shows for the mode it is in. */
+export function emptyPromptFor(mode: ComposerMode): string {
 	if (mode === "CONFIRM") return CONFIRM_PROMPT;
 	if (mode === "PREPARING") return PREPARING_PROMPT;
 	if (mode === "COMPACTING") return COMPACTING_PROMPT;
-	return keysDoor ? `${EMPTY_PROMPT}  ? keys ${GLYPH.sep} / commands` : EMPTY_PROMPT;
+	return EMPTY_PROMPT;
 }
 
 /** Quiet words after the cursor of an empty row, over its blank cells. */

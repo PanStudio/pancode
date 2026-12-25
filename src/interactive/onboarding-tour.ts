@@ -15,7 +15,7 @@ import {
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import { appendNotice, type CommandOutputSink } from "./command-output.js";
-import { dockCanvasRows } from "./dock.js";
+import { dockFooterRows, MIN_EDITOR_ROWS } from "./dock.js";
 import { headerBand } from "./header-band.js";
 import { PancodeOverlayFrame } from "./overlay-frame.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
@@ -88,7 +88,7 @@ export function launchOnboardingTour(
 		];
 		// On short terminals let the tour cover the composer before the frame drops its controls.
 		const tourRows = cols < 32 ? 14 : cols < 44 ? 10 : 8;
-		const bottom = Math.min(Math.max(5, rows - dockCanvasRows(tui) - 3), Math.max(0, rows - top - tourRows));
+		const bottom = Math.min(dockFooterRows(tui) + MIN_EDITOR_ROWS, Math.max(0, rows - top - tourRows));
 		const left = Math.min(2, Math.max(1, cols - 32));
 		return { top, bottom, left, maxHeight: Math.max(6, rows - top - bottom) };
 	};
