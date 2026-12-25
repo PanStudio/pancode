@@ -43,7 +43,7 @@ import {
 } from "./loop-guard/shared.js";
 import { loopBlockBaseReason, refusedArgumentsReason, stagnationBlockReason } from "./loop-guard-reasons.js";
 import { callIdentity, stagnationFingerprint } from "./loop-guard-repeat.js";
-import { argumentFaultOf } from "./tool-argument-refusal.js";
+import { argumentFaultOf, faultWithoutPlace } from "./tool-argument-refusal.js";
 
 export { stripDeadToolCallMarkup };
 
@@ -302,7 +302,7 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 			const input: MiddlewareHookInput =
 				// A call refused for its arguments is known by its fault: the model may change the values and keep the mistake.
 				argumentFault !== undefined
-					? { ...hookInput, toolArgs: { argumentFault } }
+					? { ...hookInput, toolArgs: { argumentFault: faultWithoutPlace(argumentFault) } }
 					: unwrapped.viaGateway ||
 							unwrapped.toolName === ToolNames.Git ||
 							unwrapped.toolName === ToolNames.Bash ||
