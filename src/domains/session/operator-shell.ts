@@ -39,6 +39,11 @@ interface OperatorShellLineInput {
 	 * label could not be recorded, and the output then stays out of context.
 	 */
 	label?: (command: string, cwd: string) => string | null;
+	/**
+	 * Takes over what the line put in the background, once the shell itself is done, and returns the note its record ends
+	 * with. `excluded` says the output stays out of context. Without it the line lasts as long as all it started.
+	 */
+	onLeftRunning?: (excluded: boolean) => string;
 	runBash?: typeof runBashCommand;
 }
 
@@ -47,6 +52,8 @@ interface OperatorShellLineRun {
 	entry: OperatorShellEntryInput;
 	/** Why output the operator meant to share was kept out of context, or null. */
 	unlabeled: string | null;
+	/** What the line left running, once that is gone too: its result and everything it printed. */
+	rest?: Promise<{ result: BashCommandResult; output: string }>;
 }
 
 export async function runOperatorShellLine(input: OperatorShellLineInput): Promise<OperatorShellLineRun> {
@@ -59,10 +66,16 @@ export async function runOperatorShellLine(input: OperatorShellLineInput): Promi
 		return secrets;
 	});
 	const onUpdate = input.onUpdate;
+	const { onLeftRunning } = input;
+	let shellLeft: (soFar: BashCommandResult) => void = () => {};
+	const left = new Promise<BashCommandResult>((resolve) => {
+		shellLeft = resolve;
+	});
 	const running = (input.runBash ?? runBashCommand)(input.command, {
 		cwd: input.cwd,
 		timeoutMs: OPERATOR_SHELL_TIMEOUT_MS,
 		signal: input.signal,
+		...(onLeftRunning ? { onShellLeft: shellLeft } : {}),
 		...(onUpdate
 			? {
 					onUpdate: (progress: BashCommandProgress) => {
@@ -76,15 +89,29 @@ export async function runOperatorShellLine(input: OperatorShellLineInput): Promi
 				}
 			: {}),
 	});
-	const [result, secrets] = await Promise.all([running, secretsReady]);
+	const [{ result, takeOver }, secrets] = await Promise.all([
+		Promise.race([
+			running.then((result) => ({ result, takeOver: undefined })),
+			left.then((result) => ({ result, takeOver: onLeftRunning })),
+		]),
+		secretsReady,
+	]);
 	const ready = masks ?? { stdout: new CumulativeOutputMask(secrets), stderr: new CumulativeOutputMask(secrets) };
 	const unlabeled = input.excludeFromContext ? null : (input.label?.(input.command, input.cwd) ?? null);
-	const ending = result.aborted || result.timedOut || result.outputCapped ? "cut-off" : "complete";
-	const masked = {
-		stdout: ready.stdout.final(result.stdout, ending),
-		stderr: ready.stderr.final(result.stderr, ending),
+	const finalOutput = (settled: BashCommandResult): string => {
+		const ending = settled.aborted || settled.timedOut || settled.outputCapped ? "cut-off" : "complete";
+		return combineSafeOutput({
+			stdout: ready.stdout.final(settled.stdout, ending),
+			stderr: ready.stderr.final(settled.stderr, ending),
+		});
 	};
-	const output = appendStatusNotes(combineSafeOutput(masked), result, OPERATOR_SHELL_TIMEOUT_MS, secrets);
+	const excludeFromContext = input.excludeFromContext || unlabeled !== null;
+	const output = takeOver
+		? withNotes(
+				combineSafeOutput({ stdout: ready.stdout.frame(result.stdout), stderr: ready.stderr.frame(result.stderr) }),
+				[takeOver(excludeFromContext)],
+			)
+		: withNotes(finalOutput(result), statusNotes(result, secrets));
 	return {
 		result,
 		unlabeled,
@@ -96,23 +123,24 @@ export async function runOperatorShellLine(input: OperatorShellLineInput): Promi
 			exitCode: result.exitCode,
 			cancelled: result.aborted,
 			truncated: result.outputCapped,
-			excludeFromContext: input.excludeFromContext || unlabeled !== null,
+			excludeFromContext,
 		},
+		...(takeOver ? { rest: running.then((settled) => ({ result: settled, output: finalOutput(settled) })) } : {}),
 	};
 }
 
-function appendStatusNotes(
-	output: string,
-	result: BashCommandResult,
-	timeoutMs: number,
-	secrets: readonly string[],
-): string {
+function statusNotes(result: BashCommandResult, secrets: readonly string[]): string[] {
 	const notes: string[] = [];
 	if (result.aborted) notes.push("command aborted");
-	if (result.timedOut) notes.push(`command timed out after ${timeoutMs}ms`);
+	if (result.timedOut) notes.push(`command timed out after ${OPERATOR_SHELL_TIMEOUT_MS}ms`);
 	if (result.outputCapped) notes.push("command output exceeded the inline output limit");
-	if (result.error && output.trim().length === 0) notes.push(maskCommandOutput(result.error.message, secrets));
+	if (result.error && result.stdout.trim().length === 0 && result.stderr.trim().length === 0)
+		notes.push(maskCommandOutput(result.error.message, secrets));
+	return notes;
+}
+
+/** `output` with each note on its own bracketed line beneath it. */
+export function withNotes(output: string, notes: readonly string[]): string {
 	if (notes.length === 0) return output;
-	const suffix = notes.map((note) => `[${note}]`).join("\n");
-	return output.length > 0 ? `${output.replace(/\s+$/g, "")}\n${suffix}` : suffix;
+	return [output.replace(/\s+$/u, ""), ...notes.map((note) => `[${note}]`)].filter((part) => part.length > 0).join("\n");
 }

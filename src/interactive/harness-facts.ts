@@ -26,7 +26,11 @@ import type {
 	ProvidersContract,
 	RuntimeTier,
 } from "../domains/providers/index.js";
-import { modelResidencyForStatus, resolveModelRuntimeCapabilitiesForProviders } from "../domains/providers/index.js";
+import {
+	listRulesOutModel,
+	modelResidencyForStatus,
+	resolveModelRuntimeCapabilitiesForProviders,
+} from "../domains/providers/index.js";
 import { type AutonomyModeReadout, yoloModeReadout } from "../domains/safety/autonomy-readout.js";
 import type { AutonomyStatus } from "../domains/safety/autonomy-window.js";
 import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
@@ -843,7 +847,14 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		if (!connection || connection.health === undefined || typeof connection.reason !== "string") return null;
 		const last = producers.getLastTurnSummary?.() ?? null;
 		const onRoute = last !== null && last.connectionId === main.connection && last.modelId === main.model;
-		const missing = missingFromConnectionStatus(connection);
+		const model = main.model ?? connection.connection.defaultModel;
+		// A reply on this route outranks any list.
+		const unlisted =
+			model !== undefined &&
+			!(onRoute && last.stopReason === "stop") &&
+			(connection.discoveredModelsSource === "probe" || connection.discoveredModelsSource === "cache") &&
+			listRulesOutModel(connection.connection, connection.discoveredModels, model);
+		const missing = missingFromConnectionStatus(connection, unlisted ? model : undefined);
 		return {
 			connectionId: main.connection,
 			available: connection.available,

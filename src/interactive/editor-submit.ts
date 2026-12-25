@@ -9,6 +9,7 @@ import type { SessionContract, SessionEntry } from "../domains/session/index.js"
 import type { ChatLoop, QueuedChatMessage } from "../session-control/chat-loop.js";
 import type { RunIo, SlashCommand, SlashCommandDispatchResult } from "../session-control/slash-command-types.js";
 import { parseSlashCommand } from "../session-control/slash-commands.js";
+import type { BackgroundWork } from "../tools/background-work.js";
 import type { ChatPanel } from "./chat-panel.js";
 import { parseEditorBashCommand, unguardPastedEditorOperator } from "./editor-bash.js";
 import {
@@ -157,6 +158,8 @@ export interface EditorSubmitDeps {
 	 * output then stays out of context.
 	 */
 	labelOperatorCommand?: (command: string, cwd: string) => string | null;
+	/** Lists what a `!` line left running, so Details shows and stops it. */
+	backgroundWork?: Pick<BackgroundWork, "startShell" | "settleShell" | "collect">;
 	/** Runs before an operator shell line reaches the ledger, so a ledger fact can precede it. */
 	beforeShellEntryRecorded?: () => void;
 	runBash?: typeof runBashCommand;

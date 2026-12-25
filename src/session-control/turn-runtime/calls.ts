@@ -406,6 +406,10 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 					stage: failure.stage,
 					errorClass: failure.errorClass,
 					partialReply: extractText(message).length > 0,
+					// A 404 that names the model is the endpoint saying it has no such model; any other 404 may be a wrong address.
+					...(failure.errorClass === "http_404" && terminal.errorMessage?.includes(scope.localRuntime.wireModelId)
+						? { unknownModel: scope.localRuntime.wireModelId }
+						: {}),
 					...(quota !== null
 						? { quotaKind: quota.kind, ...(quota.resetAt !== undefined ? { quotaResetAt: quota.resetAt } : {}) }
 						: {}),

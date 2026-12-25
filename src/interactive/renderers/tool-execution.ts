@@ -22,7 +22,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { projectDiff } from "../../core/views/diff-presentation.js";
 import { withoutModelRejectionAdvice } from "../../domains/safety/rejection-feedback.js";
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import {
 	holdUnresolvedUserinfo,
@@ -299,6 +299,9 @@ function bashStopRow(execution: BashTranscriptExecution, width: number, killed =
 /** The note the shell runner appends after a non-zero exit, which the card's `exit N` fact already states. */
 const EXIT_NOTE = /^\[command exited with code -?\d+\]$/mu;
 
+/** The note that ends a line's output while what it started runs on; the card states it beneath the output, not in it. */
+const LEFT_RUNNING_NOTE = /^\[(left running as sh-\d+;.*)\]$/mu;
+
 /** The notes the shell runner appends to a stopped command's output, which the card states in its own words instead. */
 const STOP_NOTES = /^\[command (?:aborted|terminated by (?<signal>[A-Z0-9]+))\]$/gmu;
 
@@ -332,8 +335,10 @@ export function renderBashTranscriptExecution(
 	// The header already says `exit 1`; the runner's `[command exited with code 1]` repeated it as the body and its size.
 	const exitNote = !execution.running && EXIT_NOTE.test(execution.output);
 	if (exitNote) execution = { ...execution, output: execution.output.replace(EXIT_NOTE, "").replace(/\s+$/u, "") };
+	const left = LEFT_RUNNING_NOTE.exec(execution.output);
+	if (left) execution = { ...execution, output: execution.output.slice(0, left.index).replace(/\s+$/u, "") };
 	const shownBytes = Buffer.byteLength(execution.output, "utf8");
-	const totalBytes = stopped !== null || exitNote ? shownBytes : (execution.totalBytes ?? shownBytes);
+	const totalBytes = stopped !== null || exitNote || left ? shownBytes : (execution.totalBytes ?? shownBytes);
 	const args: Record<string, unknown> = { command: execution.command };
 	const details = {
 		resultSize: {
@@ -350,7 +355,14 @@ export function renderBashTranscriptExecution(
 		details,
 	};
 	const stopRow = bashStopRow(execution, width, stopped?.killed === true);
-	const withStop = (rows: string[]): string[] => (stopRow === null ? rows : [...rows, stopRow]);
+	const leftRows = left
+		? wrapTextWithAnsi(toolMeta(`${GLYPH.phaseDispatch} ${left[1]}`), Math.max(1, width - CONTENT_INDENT_WIDTH))
+		: [];
+	const withStop = (rows: string[]): string[] => [
+		...rows,
+		...leftRows.map((row) => `${CONTENT_INDENT}${row}`),
+		...(stopRow === null ? [] : [stopRow]),
+	];
 	if (execution.running) {
 		return withStop(
 			renderToolPreview(

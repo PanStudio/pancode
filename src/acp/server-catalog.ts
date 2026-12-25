@@ -7,7 +7,7 @@ import { isAbsolute } from "node:path";
 import { isRecord } from "../core/type-guards.js";
 import { sessionRemovalRefusal } from "../domains/session/index.js";
 import { SessionLiveError } from "../lib/heartbeat/live-owner.js";
-import { AcpRequestError } from "./errors.js";
+import { AcpRequestError, unknownSession } from "./errors.js";
 import { requireBoundedClientString, safeIso, safeStoredString } from "./server-bounds.js";
 import { assertParamKeys, sessionIdOf } from "./server-guards.js";
 import { ACP_MAX_SESSION_LIST_RESULT_BYTES } from "./server-models.js";
@@ -182,7 +182,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		const request = assertParamKeys(params, new Set(["sessionId", "label"]));
 		const id = sessionIdOf(request);
 		const entry = scope.guards.workspaceSession(id);
-		if (entry === null) throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+		if (entry === null) throw unknownSession(id);
 		if (entry.kind === "unreadable") throw unreadableLoadFailure(entry.session);
 		const label = requireBoundedClientString(request.label, "label", ACP_MAX_LABEL_BYTES, { allowEmpty: true });
 		const session = requireSession();
@@ -215,7 +215,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			"session is still open; close it first (session/close, or the close action in the client that has it open), then delete it";
 		const entry = scope.guards.workspaceSession(id);
 		if (entry === null) {
-			throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+			throw unknownSession(id);
 		}
 		const readable = entry.kind === "session" ? entry.meta : null;
 		const unreadable = entry.kind === "unreadable" ? entry.session : null;

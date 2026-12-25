@@ -235,7 +235,7 @@ export function evaluateBashZeroAccessRead(
 		}
 	}
 	for (const search of roles.searches) {
-		const hit = recursiveSearchHit(search, zeroAccessPolicy, callCwd);
+		const hit = recursiveSearchHit(search, zeroAccessPolicy, callCwd, memo);
 		if (hit !== null) return hit;
 	}
 	return null;

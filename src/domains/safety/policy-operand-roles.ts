@@ -6,6 +6,7 @@ import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
+import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/sandbox/secret-files.js";
 import type { ShellToken } from "../../core/shell-scan.js";
@@ -15,7 +16,7 @@ import { heredocDataText } from "./heredoc-data.js";
 import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
-import { abbreviatesLongOption, recursesDirectories } from "./policy-read-only-inspectors.js";
+import { abbreviatesLongOption, noteListing, recursesDirectories } from "./policy-read-only-inspectors.js";
 import { inlineShellScript } from "./shell-segments.js";
 
 export interface BashZeroAccessHit {
@@ -717,7 +718,7 @@ const recursiveSearchMemo = new Map<string, { at: number; stamp: number; entries
  * A walk that runs out of budget reports what it found; the rest is the
  * sandbox's to hide.
  */
-function protectedEntriesUnder(root: string, policy: CompiledPathPolicy): ProtectedTreeEntry[] {
+function protectedEntriesUnder(root: string, policy: CompiledPathPolicy, memo: PathWalkMemo): ProtectedTreeEntry[] {
 	let stamp: number;
 	try {
 		stamp = statSync(root).mtimeMs;
@@ -732,6 +733,7 @@ function protectedEntriesUnder(root: string, policy: CompiledPathPolicy): Protec
 	const entries: ProtectedTreeEntry[] = [];
 	const pending: Array<{ relative: string; depth: number }> = [{ relative: "", depth: 0 }];
 	let visited = 0;
+	canonicalizePath(root, memo);
 	walk: for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
 		const directory = frame.relative.length === 0 ? root : path.join(root, frame.relative);
 		let listing: Dirent[];
@@ -740,12 +742,13 @@ function protectedEntriesUnder(root: string, policy: CompiledPathPolicy): Protec
 		} catch {
 			continue;
 		}
+		noteListing(directory, listing, memo);
 		for (const entry of listing) {
 			visited += 1;
 			if (visited > RECURSIVE_SEARCH_ENTRY_BUDGET) break walk;
 			const relative = frame.relative.length === 0 ? entry.name : `${frame.relative}/${entry.name}`;
 			const absolute = path.join(root, relative);
-			const decision = evaluatePathPolicy(policy, "read", absolute, root);
+			const decision = evaluatePathPolicy(policy, "read", absolute, root, memo);
 			const isDirectory = entry.isDirectory();
 			if (decision.kind === "block") {
 				entries.push({ relative, absolute, directory: isDirectory, matchedPath: decision.matchedPath });
@@ -816,6 +819,7 @@ export function recursiveSearchHit(
 	search: RecursiveSearch,
 	policy: CompiledPathPolicy,
 	cwd: string,
+	memo: PathWalkMemo,
 ): BashZeroAccessHit | null {
 	for (const raw of search.roots) {
 		const root = path.resolve(cwd, expandHome(raw));
@@ -827,7 +831,7 @@ export function recursiveSearchHit(
 		}
 		// A file root is an operand the read rail already judged.
 		if (!isDirectory) continue;
-		let found = protectedEntriesUnder(root, policy);
+		let found = protectedEntriesUnder(root, policy, memo);
 		if (search.trackedOnly) found = trackedEntries(found, cwd);
 		for (const entry of found) {
 			const segments = entry.relative.split("/");
