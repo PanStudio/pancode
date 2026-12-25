@@ -299,6 +299,28 @@ const HELP_FLAGS = {
 	help: { kind: "boolean", short: "h" },
 } as const;
 
+/**
+ * The leaves `help <words>` means: the command itself with everything under it, or, when its last word is one of the
+ * choices the command's own usage lists (`config trust hooks`), that command. Empty for anything else.
+ */
+function leavesNamed(manifest: ReadonlyArray<ManifestLeaf>, words: ReadonlyArray<string>): ManifestLeaf[] {
+	const key = words.join(" ");
+	const named = manifest.filter(
+		(entry) => `${entry.path.join(" ")} `.startsWith(`${key} `) || entry.aliases.some((alias) => alias.join(" ") === key),
+	);
+	if (named.length > 0) return named;
+	const at = words.length - 1;
+	const command = words.slice(0, at).join(" ");
+	return manifest.filter(
+		(entry) =>
+			entry.path.join(" ") === command &&
+			entry.usage
+				?.split(" ")
+				[at]?.split("|")
+				.includes(words[at] as string) === true,
+	);
+}
+
 export async function runHelpCommand(args: ReadonlyArray<string>, specs: CommandSpecLoaders): Promise<number> {
 	const parsed = parseCommandFlags(args, HELP_FLAGS);
 	if (!parsed.ok) {
@@ -323,24 +345,16 @@ export async function runHelpCommand(args: ReadonlyArray<string>, specs: Command
 	}
 	const manifest = words.length > 0 || json ? await buildManifest(specs) : [];
 	const key = words.join(" ");
-	if (words.length > 0) {
-		const known = manifest.some(
-			(entry) => entry.path.join(" ") === key || entry.aliases.some((alias) => alias.join(" ") === key),
-		);
-		if (!known) {
-			writeCliFailure({ path: HELP_PATH, slug: "unknown_command", message: `unknown command: ${key}`, json });
-			return EXIT_CODES.notStarted;
-		}
+	const leaves = words.length > 0 ? leavesNamed(manifest, words) : manifest;
+	if (words.length > 0 && leaves.length === 0) {
+		writeCliFailure({ path: HELP_PATH, slug: "unknown_command", message: `unknown command: ${key}`, json });
+		return EXIT_CODES.notStarted;
 	}
 	if (topics) {
 		process.stdout.write((await import("./run-help.js")).RUN_TOPICS);
 		return EXIT_CODES.success;
 	}
 	if (json) {
-		const leaves =
-			words.length === 0
-				? manifest
-				: manifest.filter((entry) => entry.path.join(" ") === key || entry.path.join(" ").startsWith(`${key} `));
 		writeJson(
 			process.stdout,
 			jsonDocument({

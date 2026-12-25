@@ -3,7 +3,6 @@
 import { unclassifiedAfterLastCheck } from "../../domains/dispatch/run-findings.js";
 import { validationCommandOf } from "../../domains/safety/check-classifier.js";
 import { capabilityEntries } from "../../domains/safety/finish-entries.js";
-import { verifyFoundNoChecks } from "../../domains/safety/finish-limitations.js";
 import { standingDispatchRuns } from "../../domains/safety/observed-checks.js";
 import type { RunEffects } from "../../domains/safety/run-effects.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -15,7 +14,7 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
  * (x4-1). A check the recorder does not recognise or could not attribute is absent, never invented. A passing dispatch
  * run record still standing joins them from the task board's fold over the same entries, since the recorder reads a
  * dispatch only as a write (bt-verify7a).
- * `noChecksDeclared` is set when no check stands and a `verify` call found none declared or derivable in the workspace.
+ * `noChecksDeclared` and `unvalidated` are the turn seal's own facts, so this line and the answer's `Not verified:` block agree.
  * `unclassifiedAfterLastCheck` counts the calls the check classifier could not read that ran after the oldest check
  * outcome still standing: they neither settled nor cleared it, so the line names them beside it. `unclassifiedFailed`
  * names the ones that ran and failed, standing check or not, and the count leaves them out (x8-2).
@@ -25,7 +24,8 @@ interface HeadlessObserved {
 	refused: number;
 	writes: number;
 	checks: Array<{ name: string; passed: boolean }>;
-	noChecksDeclared?: true;
+	noChecksDeclared?: boolean;
+	unvalidated?: boolean;
 	unclassifiedAfterLastCheck?: number;
 	unclassifiedFailed?: { count: number; commands: string[] };
 	/** The completion the agent declared through `finish` (fleet design 4.3); absent when it declared none. */
@@ -86,7 +86,6 @@ export function observeHeadlessRun(input: {
 			input.gitHelpers,
 		))
 			checks.push({ name: run, passed: true });
-	const noChecksDeclared = input.toolCalls > 0 && checks.length === 0 && verifyFoundNoChecks(own);
 	// The receipt's own rule: the recorder lists a call only while an outcome stands, so both surfaces count one list (x6-6).
 	// A red one is listed regardless and named apart, redacted as the receipt redacts it (x8-2).
 	const failedCount = input.effects.unclassifiedFailed?.length ?? 0;
@@ -99,7 +98,6 @@ export function observeHeadlessRun(input: {
 		refused: input.refused,
 		writes: input.writes,
 		checks,
-		...(noChecksDeclared ? { noChecksDeclared: true as const } : {}),
 		...(unclassified > 0 ? { unclassifiedAfterLastCheck: unclassified } : {}),
 		...(failed !== null ? { unclassifiedFailed: failed } : {}),
 	};
@@ -129,10 +127,9 @@ export function formatHeadlessObservedLine(observed: HeadlessObserved): string |
 	const unclassified = observed.unclassifiedAfterLastCheck ?? 0;
 	if (unclassified > 0)
 		parts.push(`${unclassified} unclassified command${unclassified === 1 ? "" : "s"} ran after a standing check`);
-	if (observed.writes > 0 && observed.checks.length === 0)
-		parts.push(
-			observed.noChecksDeclared ? "no checks declared in the workspace" : "no check observed after the last write",
-		);
+	if (observed.noChecksDeclared) parts.push("no checks declared in the workspace");
+	else if (observed.unvalidated) parts.push("missing a passing check for the last change");
+	else if (observed.writes > 0 && observed.checks.length === 0) parts.push("no check observed after the last write");
 	if (observed.completion !== undefined) parts.push(`completion ${observed.completion}`);
 	return `pancode run: observed: ${parts.join(" · ")}`;
 }

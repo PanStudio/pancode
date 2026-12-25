@@ -31,14 +31,18 @@ export type MiddlewareAnnotationSeverity = (typeof MIDDLEWARE_ANNOTATION_SEVERIT
  * any of them to `partly_done`. Hooks files cannot declare it. `observation_budget` is the host's own: a headless run
  * whose last observation calls the pool refused, so what they would have read went unseen (CLI-P42). `missing_output`
  * is the host's too: a file the operator named as an output does not exist when the turn is sealed (M-4).
+ * `unavailable_check` is a `run --verify` check whose program is not installed, which judged nothing.
+ * `no_checks_declared` alone is no obligation and lowers nothing: the change has no check in the workspace to run.
  */
 export type CompletionFact =
 	| "unvalidated_mutation"
+	| "no_checks_declared"
 	| "failed_check"
 	| "uncollected_run"
 	| "open_task"
 	| "observation_budget"
-	| "missing_output";
+	| "missing_output"
+	| "unavailable_check";
 
 export type MiddlewareEffect =
 	/**
