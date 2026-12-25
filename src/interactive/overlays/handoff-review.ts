@@ -27,6 +27,7 @@ import {
 	islandVerdict,
 	wordCut,
 } from "../decision-island.js";
+import { decisionKeys } from "../footer/stone.js";
 import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, motionClockFor } from "../motion.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
@@ -265,6 +266,10 @@ export function openHandoffReviewOverlay(
 		size: "half",
 		island: true,
 		awaitingInput: () => !preparing,
+		asks: () =>
+			preparing
+				? null
+				: { who: "Handoff", wants: "", brief: "", keys: decisionKeys(window.buttonsShown ? "accept" : null, "stay") },
 		title: () => (preparing ? HANDOFF_PREPARING_OVERLAY_TITLE : HANDOFF_REVIEW_OVERLAY_TITLE),
 		footerHint: (innerWidth) => (window.buttonsShown ? "" : (preparing ? cancelPreparing : cancelReview)(innerWidth)),
 	});

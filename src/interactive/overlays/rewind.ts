@@ -31,6 +31,7 @@ import {
 	islandVerdict,
 } from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
+import { decisionKeys } from "../footer/stone.js";
 import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	chip,
@@ -431,7 +432,19 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 		size: "half",
 		island: true,
 		title: `Rewind to snapshot #${options.record.n}`,
-		...(actionable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
+		...(actionable
+			? {
+					approval: true,
+					awaitingInput: true,
+					tone: "decisionCue" as const,
+					asks: () => ({
+						who: `Rewind to snapshot #${options.record.n}`,
+						wants: "",
+						brief: "",
+						keys: decisionKeys(body.buttonsShown() ? "restore" : null, "back"),
+					}),
+				}
+			: {}),
 		footerHint: (innerWidth) => (body.buttonsShown() ? "" : scrolledHint(innerWidth)),
 	});
 }

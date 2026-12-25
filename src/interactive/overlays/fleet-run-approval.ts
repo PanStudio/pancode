@@ -37,6 +37,7 @@ import {
 	islandVerdict,
 	wordCut,
 } from "../decision-island.js";
+import { decisionKeys } from "../footer/stone.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	type Fact,
@@ -313,7 +314,8 @@ function layoutFleetRunApproval(
 }
 
 export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunApprovalOverlayOptions): OverlayHandle {
-	const acceptable = options.subject.ok;
+	const { subject } = options;
+	const acceptable = subject.ok;
 	const window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: false };
 	let cramped = false;
 	let settled = false;
@@ -321,7 +323,7 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 		const island = Math.min(width, ISLAND_MAX_WIDTH);
 		const inner = Math.max(1, island - ISLAND_FRAME);
 		const budget = rows > 0 ? Math.max(1, rows - 2) : FLEET_RUN_APPROVAL_VISIBLE_ROWS;
-		const layout = layoutFleetRunApproval(options.subject, inner, budget, window);
+		const layout = layoutFleetRunApproval(subject, inner, budget, window);
 		cramped = layout.cramped;
 		return islandFrame(pancodeTheme(), layout.lines, island, null);
 	});
@@ -389,7 +391,19 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 		title: FLEET_RUN_APPROVAL_OVERLAY_TITLE,
 		// A plan that can dispatch is a decision, so the rails carry the approval
 		// tone. A refused plan has nothing to approve and stays informational.
-		...(acceptable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
+		...(subject.ok
+			? {
+					approval: true,
+					awaitingInput: true,
+					tone: "decisionCue" as const,
+					asks: () => ({
+						who: `Run ${subject.preview.name}`,
+						wants: "",
+						brief: "",
+						keys: decisionKeys(window.buttonsShown ? "dispatch" : null, "cancel"),
+					}),
+				}
+			: {}),
 		// Dispatch waiting is said in words, never left silently inert: scrolling reaches it, or only a taller frame can.
 		footerHint: (innerWidth) => {
 			if (window.buttonsShown) return "";

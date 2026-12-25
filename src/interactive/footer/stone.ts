@@ -20,6 +20,8 @@ type Run = readonly [text: string, ink: Ink, bold?: boolean];
 const WIDE = 118;
 /** Where the light on the finished part stands still. */
 const STILL = 0.9;
+/** A notice cut shorter than this says nothing. */
+const LEAST_NOTICE = 16;
 
 export interface StoneColours {
 	readonly light: boolean;
@@ -40,17 +42,24 @@ export interface StoneAsk {
 	readonly keys: ReadonlyArray<{ readonly key: string; readonly long: string; readonly short: string }>;
 }
 
+/** Enter and Esc with one word each; `enter` is null while Enter does nothing. */
+export function decisionKeys(enter: string | null, esc: string): StoneAsk["keys"] {
+	const says = (key: string, word: string) => ({ key, long: word, short: word });
+	return [...(enter === null ? [] : [says(GLYPH.enterKey, enter)]), says("Esc", esc)];
+}
+
 export interface StoneFacts {
 	readonly tasks: { readonly done: number; readonly total: number } | null;
-	/** Stands in the place of the tasks' words while it lasts. */
-	readonly notice: { readonly text: string; readonly alarm: boolean } | null;
+	/** Stands in the place of the tasks' words while it lasts, in its longest form that fits. */
+	readonly notice: { readonly forms: readonly string[]; readonly alarm: boolean } | null;
 	/** Workers, shells and loops running. */
 	readonly running: number;
 	/** The time of the turn at work; null on the operator's turn. */
 	readonly clock: string | null;
 	/** A decision the operator owes, which opens the point. */
 	readonly ask: StoneAsk | null;
-	readonly model: string;
+	/** The model's names, the longest first. */
+	readonly model: readonly string[];
 	readonly level: string;
 	readonly autonomy: string;
 	/** Set at yolo; `limit` names the cap that is nearly used up. */
@@ -192,7 +201,8 @@ const fitting = (forms: ReadonlyArray<readonly Run[]>, room: number): readonly R
 export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours, glint = STILL): string[] {
 	const k = colours.light ? TONES.light : TONES.dark;
 	const sheet = new Sheet(cols, 3, colours);
-	const { ask, yolo, clock, tasks } = facts;
+	const { ask, yolo, clock, tasks, notice } = facts;
+	const name = facts.model.at(-1) ?? "";
 	const small = cols < WIDE;
 	const busy = clock !== null && ask === null;
 	const middle = cols / 2;
@@ -215,8 +225,8 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 		const keys = small
 			? ask.keys.map(({ key, short }) => `  ${key} ${short}`).join("")
 			: ` ${ask.keys.map(({ key, long }) => `   ${key} ${long}`).join("")}`;
-		// The point never reaches the clock or the percent beside it, so the words between the name and the keys give way.
-		const ends = Math.max(wide(beside), visibleWidth(percent)) + 5;
+		// The point never reaches what stands beside it, so the words between the name and the keys give way.
+		const ends = Math.max(wide(beside), visibleWidth(percent + (small ? "" : name))) + 5;
 		const room = 2 * Math.floor(middle - ends - 5) - visibleWidth(keys);
 		const what = small ? ask.brief : ask.wants;
 		const who = cut(ask.who, what === "" ? room : Math.floor(room / 2)) + (what === "" ? "" : small ? ": " : " ");
@@ -263,71 +273,57 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 
 	const near = middle - open - 2;
 	const far = middle + open + 2;
-	const end: Run[] = facts.notice
-		? [[facts.notice.text, facts.notice.alarm ? k.hot : k.ink, facts.notice.alarm]]
+	const noticed = (text: string): Run[] => [[text, notice?.alarm ? k.hot : k.ink, notice?.alarm === true]];
+	const counted: Run = [`${tasks?.done} of ${tasks?.total}`, k.ink, true];
+	const ends: ReadonlyArray<readonly Run[]> = notice
+		? notice.forms.map(noticed)
 		: tasks !== null && ask === null
-			? [
-					[`${tasks.done} of ${tasks.total}`, k.ink, true],
-					[small ? " done" : " tasks done", k.ink],
-				]
+			? [[counted, [small ? " done" : " tasks done", k.ink]], [counted]]
 			: [];
-	const room = near - wide(beside) - 2 - 3;
-	// The lit point says whose turn it is, so its words make room for a notice that needs it.
-	const yields = facts.notice !== null && clock === null && wide(end) > room;
-	if (!yields) word(beside, near - wide(beside));
-	const [first] = end;
-	if (first && facts.notice) word([[cut(first[0], yields ? near - 3 : room), first[1], facts.notice.alarm]], 3);
-	else if (wide(end) <= room) word(end, 3);
+	const shortest = notice?.forms.at(-1) ?? "";
+	let room = near - wide(beside) - 2 - 3;
+	// The lit point says whose turn it is, so its words make room for a notice; the clock does where nothing else helps.
+	if (ask === null && visibleWidth(shortest) > room && (clock === null || room < LEAST_NOTICE)) room = near - 3;
+	else word(beside, near - wide(beside));
+	const end = fitting(ends, room);
+	word(end.length === 0 && room >= LEAST_NOTICE ? noticed(cut(shortest, room)) : end, 3);
 
 	const ink = yolo ? k.dark : k.ink;
 	const percentAt = right - 1.5 - visibleWidth(percent);
 	const span = Math.round(percentAt) - 1 - Math.round(far);
-	const { model, level, autonomy } = facts;
 	const rest = (...parts: string[]): string => {
 		const words = parts.filter(Boolean).join(", ");
 		return words === "" ? "" : ` ${words}`;
 	};
-	const named = (tail: string, least: number): Run[] => {
-		const name = cut(model, span - visibleWidth(tail));
-		return name === model || visibleWidth(name) >= least
-			? [
-					[name, k.ink, true],
-					[tail, k.mid],
-				]
-			: [["".padEnd(span + 1), k.mid]];
+	const each = (form: (model: string) => Run[]): Run[][] => facts.model.map(form);
+	/** Every name in full, then the last one cut, as long as `least` cells of it stay. */
+	const named = (tail: string, least: number): Run[][] => {
+		const short = cut(name, span - visibleWidth(tail));
+		return [...facts.model, ...(visibleWidth(short) >= least ? [short] : [])].map((model) => [
+			[model, k.ink, true],
+			[tail, k.mid],
+		]);
 	};
-	const forms: ReadonlyArray<readonly Run[]> = yolo
+	const loud = (text: string): Run[] => [
+		["YOLO", k.dark, true],
+		[text === "" ? "" : `  ${text}`, k.dark],
+	];
+	const forms: Run[][] = yolo
 		? [
 				...(yolo.limit !== null
-					? [
-							[
-								["YOLO", k.dark, true],
-								[`  ${model}, ${yolo.limit}`, k.dark],
-							] as Run[],
-							[
-								["YOLO", k.dark, true],
-								[`  ${yolo.limit}`, k.dark],
-							] as Run[],
-						]
+					? [...each((model) => loud(`${model}, ${yolo.limit}`)), loud(yolo.limit)]
 					: small
 						? []
-						: [
-								[
-									["YOLO", k.dark, true],
-									[`  ${model} acts without asking`, k.dark],
-								] as Run[],
-							]),
-				[
-					["YOLO", k.dark, true],
-					[`  ${cut(model, span - 6)}`, k.dark],
-				],
-				[["YOLO", k.dark, true]],
+						: each((model) => loud(`${model} acts without asking`))),
+				...each(loud),
+				loud(cut(name, span - 6)),
+				loud(""),
 			]
 		: ask !== null
 			? small
 				? []
-				: [[[model, k.ink, true]]]
-			: [named(rest(level, autonomy), 8), named(rest(autonomy), 4), named("", 1)];
+				: each((model) => [[model, k.ink, true]])
+			: [...named(rest(facts.level, facts.autonomy), 8), ...named(rest(facts.autonomy), 4), ...named("", 1)];
 	word(fitting(forms, span), far);
 	word([[percent, ink, true]], percentAt);
 	return sheet.lines();
