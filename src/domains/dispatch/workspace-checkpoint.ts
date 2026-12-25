@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
@@ -19,12 +19,14 @@ interface WorkspaceCommitSnapshot {
 
 /**
  * Capture tracked and nonignored untracked state into a commit without modifying HEAD or the user's index.
- * When `ref` is supplied, pins the commit at that ref (idempotent if the ref already exists).
+ * When `ref` is supplied, pins the commit at that ref (idempotent if the ref already exists). In a worktree PanCode cut,
+ * `ownWorktree`, a file marked skip-worktree holds what one run was made to see (#114) and is captured as committed; in
+ * the operator's checkout it holds the operator's own change.
  */
 export async function captureCommitSnapshot(
 	cwd: string,
 	message: string,
-	ref?: string,
+	{ ref, ownWorktree }: { ref?: string; ownWorktree: boolean },
 ): Promise<WorkspaceCommitSnapshot> {
 	const directory = await mkdtemp(join(tmpdir(), "pancode-checkpoint-index-"));
 	const env = buildSafeToolEnv({
@@ -68,14 +70,17 @@ export async function captureCommitSnapshot(
 			.split("\0")
 			.filter((key) => /^filter\..*\.(?:clean|process|required)$/.test(key));
 		for (const key of filterKeys) config.push("-c", `${key}=${key.endsWith(".required") ? "false" : ""}`);
-		if (head === null) await git(["read-tree", "--empty"]);
-		else {
-			// The copy's index knows which files a run was made to see otherwise (skip-worktree): a checkpoint of a run
-			// that died keeps those as committed, never as the run saw them (#114).
-			const gitDir = await git(["rev-parse", "--absolute-git-dir"]);
-			await copyFile(join(gitDir, "index"), join(directory, "index")).catch(() => undefined);
+		if (head !== null && ownWorktree) {
+			const index = join(directory, "index");
+			const own = join(await git(["rev-parse", "--absolute-git-dir"]), "index");
+			// Made older than every file, so git compares contents and trusts no time it recorded. A run that removed its
+			// index took the marks with it, and its work is still captured.
+			await copyFile(own, index).then(
+				() => utimes(index, 1, 1),
+				() => undefined,
+			);
 			await git(["read-tree", "--reset", head]);
-		}
+		} else await git(["read-tree", head ?? "--empty"]);
 		await git(["add", "-A", "--", "."]);
 		const tree = await git(["write-tree"]);
 		const commit = await git([
@@ -97,6 +102,6 @@ export async function captureCommitSnapshot(
  * The immutable ref makes retries idempotent and keeps the object alive across GC. */
 export async function captureWorkspaceCheckpoint(cwd: string, ref: string, message: string): Promise<string> {
 	if (!/^refs\/pancode\/(loop|compete)\/[a-f0-9]{64}$/.test(ref)) throw new Error("invalid workspace checkpoint ref");
-	await captureCommitSnapshot(cwd, message, ref);
+	await captureCommitSnapshot(cwd, message, { ref, ownWorktree: ref.startsWith("refs/pancode/compete/") });
 	return ref;
 }
