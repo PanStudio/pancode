@@ -56,7 +56,7 @@ interface EvictedBodies {
 	/** Content hash to the evicted entries carrying it, in ledger order. */
 	refsByHash: Map<string, string[]>;
 	/** What each entry read, folded at the first hash that matches: it parses every call of the session, and most reads match none. */
-	paths?: ReturnType<typeof buildPathIndex>;
+	readsByRef?: ReturnType<typeof buildPathIndex>["byRef"];
 }
 
 interface RereadRecallPort extends ReadRecallPort {
@@ -96,8 +96,8 @@ export function createRereadRecallPort(deps: RereadPortDeps): RereadRecallPort {
 			// the branch the session is on, or the marker the model is answering
 			// does not exist there.
 			const entries = deps.readEntries();
-			index.paths ??= buildPathIndex(entries, { cwd: deps.cwd() });
-			const { byRef } = index.paths;
+			index.readsByRef ??= buildPathIndex(entries, { cwd: deps.cwd() }).byRef;
+			const byRef = index.readsByRef;
 			const candidates = refs.filter((ref) => byRef.get(ref)?.op === "read" && byRef.get(ref)?.path === wanted);
 			if (candidates.length === 0) return null;
 			const leaf = deps.activeLeafTurnId();

@@ -66,7 +66,8 @@ interface PathPolicyOperationIndex {
 
 type PathPolicyIndex = Record<PathPolicyOperation, PathPolicyOperationIndex>;
 
-const UNMATCHED_TARGETS_MAX = 8_192;
+// Above the 30,000 names the two walks of a recursive search may visit, or a full set empties before it is read again.
+const UNMATCHED_TARGETS_MAX = 32_768;
 const policyIndexCache = new WeakMap<CompiledPathPolicy, PathPolicyIndex>();
 
 function buildOperationIndex(
