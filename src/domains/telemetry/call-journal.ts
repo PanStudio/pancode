@@ -356,6 +356,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 				researchCap: openedSegment.researchCap,
 				capacity,
 				ring: new Array<PendingTelemetry | undefined>(capacity),
+				cleanStrings: new Set(),
 				captureNow,
 				headerFor,
 				publish,
