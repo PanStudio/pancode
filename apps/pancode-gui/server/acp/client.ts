@@ -258,8 +258,7 @@ export function acpProblem(error: unknown) {
 		)
 			return new AppProblem("conflict", said, undefined, undefined, { controlRefusal: true });
 		// The session is in the wrong state for the action, which is no loss of control: the host's sentence says so.
-		if (code === "invalid-work-state" || code === "decision-pending")
-			return new AppProblem("upstream_acp", said);
+		if (code === "invalid-work-state" || code === "decision-pending") return new AppProblem("upstream_acp", said);
 		return new AppProblem(
 			"upstream_acp",
 			`PanCode ACP refused the request (${typeof code === "string" && /^[a-z_]{1,80}$/.test(code) ? code : "protocol_error"}).`,
