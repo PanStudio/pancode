@@ -16,7 +16,7 @@ import {
 	rmSync,
 	type Stats,
 } from "node:fs";
-import { join, normalize, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
@@ -299,29 +299,12 @@ export function readOwnedProgramReceipt(
 }
 
 /**
- * Verify that `relPath` under `realDir` traverses only real directories, resolves to a non-empty regular
- * non-symlink file opened with `O_NOFOLLOW`, has execute permissions on POSIX, and hashes to `expectedSha256`.
+ * Verify that the file `name` directly in `realDir` is a non-empty regular non-symlink file opened with
+ * `O_NOFOLLOW`, has execute permissions on POSIX, and hashes to `expectedSha256`.
  */
-function verifyFileSha256NoFollow(realDir: string, relPath: string, expectedSha256: string): boolean {
+function verifyFileSha256NoFollow(realDir: string, name: string, expectedSha256: string): boolean {
 	if (!SHA256_HEX.test(expectedSha256)) return false;
-	const clean = normalize(relPath);
-	if (relativePathEscapes(clean)) return false;
-	const segments = clean.split(/[\\/]/u).filter((seg) => seg.length > 0 && seg !== ".");
-	if (segments.length === 0 || segments.some((seg) => seg === "..")) return false;
-
-	let current = realDir;
-	for (let i = 0; i < segments.length - 1; i += 1) {
-		const next = join(current, segments[i] as string);
-		try {
-			if (!lstatSync(next).isDirectory()) return false;
-			if (realpathSync(next) !== next) return false;
-		} catch {
-			return false;
-		}
-		current = next;
-	}
-
-	const filePath = join(current, segments[segments.length - 1] as string);
+	const filePath = join(realDir, name);
 	let fd: number | null = null;
 	try {
 		if (!lstatSync(filePath).isFile()) return false;
@@ -350,7 +333,7 @@ function verifyFileSha256NoFollow(realDir: string, relPath: string, expectedSha2
 /**
  * Verify a complete install directory (either a live `<id>/<version>` or a staging directory before swap):
  * regular PanCode receipt matching id/version/platform/archive sha256, and every binary (with execute
- * permission) and runtime member verified by sha256 without following symlinks.
+ * permission) verified by sha256 without following symlinks.
  */
 export function verifyDirectoryInstall(
 	realDir: string,
