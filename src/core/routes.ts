@@ -66,6 +66,8 @@ export interface RouteLayer {
 	launch?: true;
 	/** A lane's copy of its lead's `team` table, which only the lead can change (#99). */
 	received?: true;
+	/** The one target a single attempt was given, which nobody named; the routes behind it may still take over. */
+	pinned?: true;
 }
 
 export const ROLE_WANTS = ["fast", "balanced", "deep"] as const;
@@ -269,7 +271,7 @@ export interface RouteContext {
 	/** Narrowest first, ending with the computed defaults. */
 	layers: ReadonlyArray<RouteLayer>;
 	/** Why `target` cannot serve `role` here (its connection is absent, its runtime lacks the verb), or null when it can. */
-	unusable(target: RouteTarget, role: RoleSpec): string | null;
+	unusable(target: RouteTarget, role: RoleSpec, origin?: RouteOrigin): string | null;
 	/**
 	 * The model a connection serves when a target names none. With it `litellm` and `litellm/<its default>` are one
 	 * slot, so a chain never lists the slot that just failed as its own fallback.
@@ -352,7 +354,7 @@ export function* entriesFor(keys: ReadonlyArray<string>, layers: ReadonlyArray<R
 				key,
 				...(shared !== undefined && layer.set !== undefined ? { set: layer.set.name } : {}),
 			};
-			yield { entry, origin };
+			yield { entry, origin, pinned: layer.pinned === true };
 		}
 	}
 }
@@ -384,7 +386,7 @@ export function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolu
 		targets: RouteTarget[] = [],
 		order: RouteOrder = "listed",
 	): RouteResolution => ({ role: spec.id, status, targets, order, hosts, placedBy, steps });
-	for (const { entry, origin } of entriesFor(keys, context.layers)) {
+	for (const { entry, origin, pinned } of entriesFor(keys, context.layers)) {
 		if (entry.off) {
 			steps.push({ ...origin, target: "off", skipped: null });
 			return resolved("off");
@@ -399,12 +401,17 @@ export function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolu
 						: "main has no route"
 					: targets.some((taken) => sameTarget(taken, target))
 						? "listed twice"
-						: context.unusable(target, spec);
+						: context.unusable(target, spec, origin);
 			steps.push({ ...origin, target: ref === "main" ? "main" : formatRouteTarget(ref), skipped });
 			if (skipped === null && target !== null) targets.push(target);
 		}
 		if (targets.length === 0) {
-			if (spec.group === "main" && LIVE_MAIN_SCOPES.has(origin.scope) && entry.to.length > 0) {
+			// An agent's route named for this call never hands the task to a connection the user did not name.
+			const named =
+				spec.group === "main"
+					? LIVE_MAIN_SCOPES.has(origin.scope)
+					: spec.group === "agents" && origin.scope === "call" && origin.set === undefined && !pinned;
+			if (named && entry.to.length > 0) {
 				return resolved("unrouted");
 			}
 			continue;

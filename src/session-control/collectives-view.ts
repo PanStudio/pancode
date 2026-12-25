@@ -46,6 +46,7 @@ export {
 	ledgerFilesVersion,
 	readContest,
 	readContests,
+	seatName,
 } from "../domains/agentives/index.js";
 
 /** Default coalescing interval for live view notifications: 10 Hz, matching `telemetry-live.ts`. */

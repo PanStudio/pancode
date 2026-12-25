@@ -37,6 +37,7 @@ import {
 	verifyTelemetryScopeParts,
 	walkTelemetryChainParts,
 } from "../seal.js";
+import { SealedScopeError } from "./seal-writer.js";
 import {
 	appendAll,
 	makeGapRecord,
@@ -67,6 +68,7 @@ interface OpenJournalSegmentDeps {
 	path: string;
 	context: TelemetryContext;
 	researchBytes: number | undefined;
+	keepSealed: boolean | undefined;
 	captureNow: () => TelemetryCapture;
 	headerFor: (capture: TelemetryCapture) => SegmentHeader;
 	/** Registers where this writer's bytes start, before it writes one (`cutPublishedTelemetry`). */
@@ -151,6 +153,7 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 			throw new Error(`telemetry chain does not verify: ${describeSealMismatch(replayed.mismatch)}`);
 		walk = replayed;
 	}
+	if (deps.keepSealed && walk?.tipIsSeal) throw new SealedScopeError("telemetry scope is already sealed");
 	let chain: TelemetryChain = walk ? walk.chain : EMPTY_TELEMETRY_CHAIN;
 	const segments: ScopeFileEntry[] = walk ? walk.segments.slice(0, rotated.length) : [];
 	let sequence = rotated.reduce((max, { name }) => Math.max(max, telemetrySegmentSequence(name) ?? 0), 0);

@@ -520,6 +520,13 @@ export type ContestSettings = Omit<Extract<BodyOf<"contest">, { act: "open" }>, 
 export type ContestStop = Omit<Extract<BodyOf<"contest">, { act: "stop" }>, "kind" | "act">;
 type ContestVote = Omit<Extract<BodyOf<"contest">, { act: "vote" }>, "kind" | "act" | "round">;
 
+/** What a round's coder goes by: a letter, which says nothing of who built what, or whether it has the unit. */
+export function seatName({ without }: ContestSettings, round: number, seat: number): string {
+	if (without === undefined) return String.fromCharCode(64 + seat);
+	// The seats take turns: a local server caches or queues first the requests of the coder that starts first.
+	return (round + seat) % 2 === 1 ? "without" : "with";
+}
+
 export interface ContestRoundView extends Omit<Extract<BodyOf<"contest">, { act: "round" }>, "kind" | "act"> {
 	/** The round's candidates: who they were, what they submitted and how the gates judged it. */
 	collective: CollectiveView | undefined;

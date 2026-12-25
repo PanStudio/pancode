@@ -5,7 +5,8 @@ import { Id } from "./common.js";
 
 const closed = { additionalProperties: false };
 const text = Type.String();
-const Name = Type.Enum(["A", "B", "C", "D"] as const);
+/** A letter, or whether the coder has the unit an arena tests. */
+const Name = Type.Enum(["A", "B", "C", "D", "with", "without"] as const);
 const Round = Type.Integer({ minimum: 1, maximum: 100 });
 const Commit = Type.String({ pattern: "^[0-9a-f]{40,64}$" });
 const Route = Type.String({ minLength: 3, maxLength: 400, pattern: "^[^\\s/-][^\\s/]*/\\S+$" });
@@ -32,7 +33,11 @@ const head = {
 	] as const),
 	detail: Type.Optional(text),
 	task: text,
-	pick: Type.Enum(["vote", "judge", "score"] as const),
+	pick: Type.Enum(["vote", "judge", "score", "none"] as const),
+	/** The rule, section or skill one coder of each round works without. */
+	without: Type.Optional(text),
+	/** What a stopped contest without a winner found, worded as `show` prints it. */
+	answer: Type.Optional(Type.Object({ verdict: Type.Optional(text), table: Type.Array(Type.Array(text)) }, closed)),
 	score: Type.Optional(
 		Type.Object({ check: text, metric: text, direction: Type.Enum(["min", "max"] as const) }, closed),
 	),
@@ -54,7 +59,7 @@ const outcome = {
 	gain: Type.Optional(ContestGain),
 	why: Type.Optional(text),
 };
-const ENDED = ["vote", "kept", "tie", "none"] as const;
+const ENDED = ["vote", "kept", "tie", "none", "compared"] as const;
 
 /** One contest as `pancode arena|climb show --json` prints it. */
 export const ContestFacts = Type.Object(

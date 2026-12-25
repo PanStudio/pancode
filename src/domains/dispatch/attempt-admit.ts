@@ -97,7 +97,9 @@ export function routeValidationProjection(
 		resultSummary,
 		taskWorktree,
 		taskWorktreeBase,
+		taskWorktreeLandBase,
 		candidateWorktree,
+		withoutSkill,
 		fleetWorktree,
 		runIdHint,
 		taskWorktreeDestination,
@@ -117,6 +119,8 @@ export function routeValidationProjection(
 		routeTried,
 		...raw
 	} = request;
+	// A host-owned field missing above does not compile: validation would refuse every request that carries it.
+	raw satisfies { [Key in Exclude<keyof typeof raw, keyof JobSpec | "executionRole">]?: never };
 	const awaitingEnvelope =
 		allowUnenvelopedApproval && raw.failover === "approved" && raw.allowedCandidates === undefined;
 	return {
@@ -170,7 +174,9 @@ export function routeValidationProjection(
 			...(resultSummary !== undefined ? { resultSummary: { ...resultSummary } } : {}),
 			...(taskWorktree !== undefined ? { taskWorktree } : {}),
 			...(taskWorktreeBase !== undefined ? { taskWorktreeBase } : {}),
+			...(taskWorktreeLandBase !== undefined ? { taskWorktreeLandBase } : {}),
 			...(candidateWorktree !== undefined ? { candidateWorktree: { ...candidateWorktree } } : {}),
+			...(withoutSkill !== undefined ? { withoutSkill } : {}),
 			...(fleetWorktree !== undefined ? { fleetWorktree: { ...fleetWorktree } } : {}),
 			...(runIdHint !== undefined ? { runIdHint } : {}),
 			...(taskWorktreeDestination !== undefined ? { taskWorktreeDestination } : {}),

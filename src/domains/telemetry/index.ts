@@ -12,7 +12,11 @@ export {
 } from "../../core/telemetry/paths.js";
 export type { AccountabilitySummary } from "./accountability.js";
 export { summarizeRunAccountability } from "./accountability.js";
-export { type RepairSealedScopeResult, repairSealedScopeDescriptors } from "./call-journal/seal-writer.js";
+export {
+	type RepairSealedScopeResult,
+	repairSealedScopeDescriptors,
+	SealedScopeError,
+} from "./call-journal/seal-writer.js";
 export { openCallScope } from "./call-scope.js";
 export type {
 	TelemetryContract,
