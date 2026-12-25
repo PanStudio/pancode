@@ -567,6 +567,22 @@ export function bareGitDirLayout(dir: string): GitGuardLayout {
 	return { ...layout, hooksDirs: [path.join(commonDir, "hooks"), ...layout.hooksDirs] };
 }
 
+/**
+ * Impure: whether git's search for a repository ends at this `.git`. Git
+ * passes over one that is not a whole git dir and takes the repository above.
+ * A HEAD that is a link reads as no end, so the search errs toward covering more.
+ */
+export function endsGitSearch(dotGit: string): boolean {
+	const gitDir = dotGitTarget(dotGit);
+	if (gitDir === null) return false;
+	const head = readRegularFile(path.join(gitDir, "HEAD")) ?? "";
+	const commonDir = gitCommonDir(gitDir);
+	return (
+		/^(?:ref:[ \t]{0,9}refs\/|[0-9a-fA-F]{40})/u.test(head) &&
+		["objects", "refs"].every((name) => searchable(path.join(commonDir, name)))
+	);
+}
+
 /** Impure: the directory holding the nearest `.git` at or above `workspace`, or null outside a repository. */
 function gitRepositoryTop(workspace: string, watched?: Set<string>): string | null {
 	let top = path.resolve(workspace);

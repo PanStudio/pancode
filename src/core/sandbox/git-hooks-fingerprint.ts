@@ -22,6 +22,7 @@ import { gitExecFileSync } from "../internal-git-run.js";
 import { isStrictDescendant } from "../path-containment.js";
 import {
 	bareGitDirLayout,
+	endsGitSearch,
 	gitConfigScopeFiles,
 	mainSandboxGitLayout,
 	searchable,
@@ -398,8 +399,8 @@ function mayBeGitDir(dir: string): boolean {
 }
 
 /**
- * Where git may find the repository holding `dir`, nearest first, or `dir` itself outside one. Only a `.git` ends the
- * search: git passes over a bare layout it does not accept and takes the repository above it.
+ * Where git may find the repository holding `dir`, nearest first, or `dir` itself outside one. Only a `.git` git takes
+ * ends the search: git passes over an unfinished one, or a bare layout, and takes the repository above it.
  */
 function repositoryTops(dir: string): string[] {
 	const tops: string[] = [];
@@ -407,7 +408,7 @@ function repositoryTops(dir: string): string[] {
 		const dotGit = path.join(at, ".git");
 		const named = present(dotGit);
 		if (named || mayBeGitDir(at)) tops.push(at);
-		if (named || path.dirname(at) === at) return tops.length > 0 ? tops : [dir];
+		if ((named && endsGitSearch(dotGit)) || path.dirname(at) === at) return tops.length > 0 ? tops : [dir];
 	}
 }
 
@@ -519,6 +520,9 @@ function includeTarget(value: string, file: string | null): string | null {
 function listExecutableConfig(dir: string): { entries: Map<string, GitHookFile>; origins: string[] } | null {
 	const env = { ...process.env };
 	for (const name of REPOSITORY_ENV) Reflect.deleteProperty(env, name);
+	// Where git takes nothing in `dir` it would list the repository above, with origins relative to that one's top. That
+	// repository is a scope of its own.
+	env.GIT_CEILING_DIRECTORIES = path.dirname(dir);
 	let usageError = false;
 	const list = (args: string[]): string | null => {
 		try {
