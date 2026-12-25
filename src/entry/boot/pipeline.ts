@@ -343,7 +343,6 @@ async function runBootFoundation(
 		bootStderr,
 		BUILTIN_SLASH_COMMANDS: seams.BUILTIN_SLASH_COMMANDS,
 		bus,
-		capabilityGate,
 		createAcpElicitationChannel: seams.createAcpElicitationChannel,
 		createAcpInterviewChannel: seams.createAcpInterviewChannel,
 		options,
