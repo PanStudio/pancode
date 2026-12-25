@@ -10624,7 +10624,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_78b29732"
+															"$ref": "#/components/schemas/Union_66216c2f"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -28768,7 +28768,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_78b29732"
+															"$ref": "#/components/schemas/Union_66216c2f"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -37353,7 +37353,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agent_agentId_answerBudgetBytes_92c5f31c": {
+			"Object_agent_agentId_answerBudgetBytes_61db62bd": {
 				"type": "object",
 				"required": [
 					"version",
@@ -37607,6 +37607,9 @@
 						"$ref": "#/components/schemas/Object_commands_count_302a6639"
 					},
 					"routeWarnings": {
+						"$ref": "#/components/schemas/Array_5164076d"
+					},
+					"notices": {
 						"$ref": "#/components/schemas/Array_5164076d"
 					},
 					"answerBudgetBytes": {
@@ -46881,7 +46884,7 @@
 						"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 					},
 					"settled": {
-						"$ref": "#/components/schemas/Union_78b29732"
+						"$ref": "#/components/schemas/Union_66216c2f"
 					},
 					"seal": {
 						"$ref": "#/components/schemas/Union_4dc8870f"
@@ -49889,6 +49892,16 @@
 					}
 				]
 			},
+			"Union_66216c2f": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_agent_agentId_answerBudgetBytes_61db62bd"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_67b14aa4": {
 				"anyOf": [
 					{
@@ -50100,16 +50113,6 @@
 				"anyOf": [
 					{
 						"$ref": "#/components/schemas/Object_attestedHost_host_hostMismatch_d2043b9d"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
-			"Union_78b29732": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_agent_agentId_answerBudgetBytes_92c5f31c"
 					},
 					{
 						"type": "null"
