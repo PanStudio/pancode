@@ -352,9 +352,13 @@ function readContractText(absolutePath: string, workspaceRoot: string): string |
  * Load the workspace's validation contract. The first YAML path in
  * {@link VALIDATION_CONTRACT_YAML_PATHS} that exists is the contract; a
  * `VALIDATION.md` without any YAML is reported present and advisory. Every
- * failure is a value, never a throw, so rigor resolution stays total.
+ * failure is a value, never a throw, so rigor resolution stays total. The
+ * returned path resolves from `workspaceRoot`, also when an enclosing directory
+ * holds the file.
  */
 export function loadValidationContract(workspaceRoot: string): ValidationContractLoadResult {
+	const pathFromRoot = (dir: string, file: string): string =>
+		path.relative(workspaceRoot, path.join(dir, file)).split(path.sep).join("/");
 	let root: string | null = null;
 	let contractPath: string | null = null;
 	try {
@@ -365,13 +369,15 @@ export function loadValidationContract(workspaceRoot: string): ValidationContrac
 			const hit = VALIDATION_CONTRACT_YAML_PATHS.find((relative) => existsSync(path.join(dir, relative)));
 			if (hit !== undefined) {
 				root = dir;
-				contractPath = hit;
+				contractPath = pathFromRoot(dir, hit);
 				break;
 			}
 		}
 		if (root === null || contractPath === null) {
-			if (dirs.some((dir) => existsSync(path.join(dir, VALIDATION_CONTRACT_MARKDOWN_PATH)))) {
-				return { ok: true, contract: null, path: VALIDATION_CONTRACT_MARKDOWN_PATH, advisory: true };
+			const proseDir = dirs.find((dir) => existsSync(path.join(dir, VALIDATION_CONTRACT_MARKDOWN_PATH)));
+			if (proseDir !== undefined) {
+				const prosePath = pathFromRoot(proseDir, VALIDATION_CONTRACT_MARKDOWN_PATH);
+				return { ok: true, contract: null, path: prosePath, advisory: true };
 			}
 			return { ok: true, contract: null };
 		}
@@ -382,7 +388,7 @@ export function loadValidationContract(workspaceRoot: string): ValidationContrac
 			reason: `cannot inspect workspace root (${error instanceof Error ? error.message : String(error)})`,
 		};
 	}
-	const text = readContractText(path.join(root, contractPath), root);
+	const text = readContractText(path.resolve(workspaceRoot, contractPath), root);
 	if (text instanceof Error) return { ok: false, path: contractPath, reason: text.message };
 	return parseValidationContractText(text, contractPath);
 }

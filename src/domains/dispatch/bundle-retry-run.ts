@@ -3,6 +3,7 @@
 
 import { writeHeadlessDiagnostic } from "../../core/diagnostics.js";
 import { MeteredConnectionApprovalError } from "../scheduling/index.js";
+import { activeRunAborted } from "./active-run-state.js";
 import { requestOriginFor } from "./admission-scope.js";
 import { asAssignmentId } from "./assignment.js";
 import type { AssignmentAttemptStartEvent } from "./assignment-events.js";
@@ -83,7 +84,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 		if (rt.drain.draining || !rt.retry.retryChainIsLive(run)) {
 			rt.retry.retryBackoff.delete(controlRoot);
 			const detail = `retry attempt ${attempt} no longer runs: its chain ended`;
-			const canceled = signal.aborted || rt.drain.draining || run.aborted;
+			const canceled = signal.aborted || rt.drain.draining || activeRunAborted(run.state);
 			suppressRetrySeat(heldSeat, canceled ? "canceled" : "failed", detail);
 			if (controlRoot === run.lineage.rootRunId) {
 				try {
@@ -272,7 +273,8 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			}
 			const handle = await dispatchRetryAcrossAlternates(run, retryReq, nextRoute, moveReason, signal);
 			// A spawned worker can still be opening its running row when cancellation arrives.
-			if (signal.aborted && !rt.runs.active.get(handle.runId)?.aborted) rt.contract.contract.abort(handle.runId);
+			if (signal.aborted && rt.runs.active.get(handle.runId)?.state.stop?.by !== "abort")
+				rt.contract.contract.abort(handle.runId);
 			// The assignment folds every attempt into one stream with a reset marker.
 			const marker: AssignmentAttemptStartEvent = {
 				type: "attempt_start",

@@ -3,8 +3,10 @@
 /**
  * The one set of states a tab, pane, session or run shows (#65). The window's tab strip, the side rail and a worker
  * tab each used their own names for the same five things; every reader now takes the state from here and keeps only
- * how it draws it. Browser-safe: no imports.
+ * how it draws it. Browser-safe.
  */
+
+import type { RunLifecycleView } from "./run-lifecycle.js";
 
 /** `waiting` is waiting on the person; `done` and `failed` say how the last work ended. */
 export const SURFACE_STATES = ["idle", "working", "waiting", "done", "failed"] as const;
@@ -36,12 +38,13 @@ export function sessionSurfaceState(
 	return lane === "ended" ? "done" : "working";
 }
 
-/** A dispatched run's state: it waits while an ask is parked on the person, and ends done only when it ended clean. */
-export function runSurfaceState(run: {
-	readonly ended: boolean;
-	readonly clean: boolean;
-	readonly needsInput: boolean;
-}): SurfaceState {
-	if (!run.ended) return run.needsInput ? "waiting" : "working";
-	return run.clean ? "done" : "failed";
+/**
+ * A dispatched run's state from its lifecycle view: it waits while an ask is parked on the person, a stopped one is
+ * idle, and it ends done only when it ended clean.
+ */
+export function runSurfaceState(view: RunLifecycleView, needsInput: boolean, clean = true): SurfaceState {
+	if (view === "done") return clean ? "done" : "failed";
+	if (view === "failed") return "failed";
+	if (view === "stopped") return "idle";
+	return needsInput ? "waiting" : "working";
 }

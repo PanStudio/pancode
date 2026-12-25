@@ -67,7 +67,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 				: context;
 		},
 		getKeyHintFacts: (snapshot) => {
-			const mechanism = (snapshot?.thinking ?? harnessFacts.thinking()).capability?.mechanism;
 			const hasBoardRows =
 				(snapshot !== undefined
 					? snapshot.work.liveRows.length > 0 || snapshot.work.settledWorkerRows.length > 0
@@ -80,7 +79,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 				...(deps.getQueuedMessageCount ? { queued: deps.getQueuedMessageCount() } : {}),
 				workers: hasBoardRows ? 1 : 0,
 				backgroundable: fg !== null && fg !== undefined,
-				thinkingCycles: mechanism === "effort-levels" || mechanism === "budget-tokens",
 				learned: (feature: string) => (peekHarnessProfile().profile.features[feature] ?? 0) > 0,
 				...railFacts(),
 			};

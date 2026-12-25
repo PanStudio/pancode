@@ -45,14 +45,9 @@ export function updateChecksDisabled(env: NodeJS.ProcessEnv = process.env): bool
 /** The installer's own cap plus a grace minute; a lease never outlives a possible run. */
 const INSTALL_LEASE_MS = NATIVE_UPDATE_TIMEOUT_MS + 60_000;
 
-/** Dist-tag a check consults. */
-type ReleaseTag = "latest";
-
 interface UpdateCache {
 	checkedAt?: number;
 	available?: string | null;
-	/** Dist-tag that published `available`; absent means `latest`. */
-	availableTag?: ReleaseTag;
 	/** Dist-tag the cached check consulted; absent means `latest`. */
 	track?: string;
 	notifiedKey?: string;
@@ -352,7 +347,7 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 				? readInstallerRecord(installation.installer.root)
 				: null;
 		if (native?.versionPin) return null;
-		const tag: ReleaseTag = "latest";
+		const tag = "latest";
 		// A cache written for another track is stale.
 		const fresh = (value: UpdateCache) =>
 			recent(value.checkedAt, UPDATE_CHECK_INTERVAL_MS) && (value.track ?? "latest") === tag;
@@ -374,7 +369,6 @@ export function createUpdateCheck(options: UpdateCheckOptions) {
 						checkedAt: now(),
 						track: tag,
 						available: version,
-						availableTag: tag,
 					};
 					await writeCache(next, signal);
 					return next;

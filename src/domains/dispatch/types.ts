@@ -37,6 +37,7 @@ import type {
 } from "../../core/telemetry/run-vocabulary.js";
 import { RUN_OUTCOME_CODES } from "../../core/telemetry/run-vocabulary.js";
 import type { CallUsage, RunUsageFacts } from "../../core/telemetry/schemas.js";
+import type { RunRecordStatus } from "../../core/views/run-lifecycle.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ToolProfileName } from "../../tools/profiles.js";
 import type { DeclaredCheckReport } from "../../tools/verify/scripts.js";
@@ -48,7 +49,7 @@ import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RoutingIntent } from "./routing-intent.js";
 import type { DispatchFailoverMode } from "./validation.js";
 
-export type RunStatus = "queued" | "running" | "completed" | "failed" | "interrupted" | "stale" | "dead";
+export type RunStatus = RunRecordStatus;
 
 /**
  * Terminal outcome taxonomy. Every run that reaches finalization gets exactly
@@ -64,17 +65,6 @@ export function isRunOutcomeCode(value: unknown): value is RunOutcomeCode {
 }
 
 export const RETRYABLE_OUTCOMES: ReadonlySet<RunOutcome> = new Set(["failed", "timed_out", "stalled", "spawn_failed"]);
-
-/**
- * A ledger row is terminal once finalization stamped its end, or once its
- * status left the live pair (covers adopted orphans and dead-marked rows
- * whose endedAt was never written). Shared by monitor wait/collect and the
- * detached-batch nudge so "done" means the same thing everywhere.
- */
-export function isTerminalRunEnvelope(run: RunEnvelope): boolean {
-	if (run.endedAt !== null) return true;
-	return run.status !== "queued" && run.status !== "running";
-}
 
 /**
  * Proof-of-work lineage. Retries inherit rootRunId, increment attempt, keep

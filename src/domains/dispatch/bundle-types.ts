@@ -18,7 +18,6 @@ import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { AgentAudience, AgentCapabilityClass } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
-import type { CapabilityGate } from "../middleware/capability-gate.js";
 import type { QuotaProvider } from "../quota/types.js";
 import type { GitHookDriftGuard } from "../safety/hook-drift.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../safety/information-flow.js";
@@ -26,12 +25,13 @@ import type { ProtectedArtifactState } from "../safety/protected-artifacts.js";
 import type { SafetyJudgeSeat } from "../safety/safety-judge.js";
 import type { WorkerPermit } from "../safety/worker-permit.js";
 import type { TelemetrySessionOrigin } from "../telemetry/session-journals.js";
+import type { ActiveRunState } from "./active-run-state.js";
 import type { DispatchAdmissionStage } from "./admission-scope.js";
 import type { AttemptLedgerSeat } from "./attempt-ledger.js";
 import type { WorktreeBootRecovery } from "./boot-recovery.js";
 import type { CapabilityMismatch } from "./capability-match.js";
 import type { ResolvedConnection } from "./connection-resolution.js";
-import type { AbortReason, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
+import type { DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { WorkerEnvelope } from "./envelope.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import type { RetryDecision } from "./failure-classification.js";
@@ -108,21 +108,8 @@ export interface ActiveRun {
 	cwd: string;
 	/** Fleet host this run was placed on; null when no placement resolved it. */
 	host: RunHostIdentity | null;
-	aborted: boolean;
-	/** Non-operator abort cause (e.g. a dispatch timeout); null for operator cancels. */
-	abortDetail: string | null;
-	/** Typed cause behind `abortDetail`; null for an operator cancel (#425). */
-	abortCause: AbortReason["cause"] | null;
-	/** Set by the reconciler before terminating a dead/stalled worker. */
-	stallKilled: boolean;
-	/** Host checks can still be canceled after the native worker has exited. */
-	workerExited?: boolean;
-	/**
-	 * The worker is done and its receipt is being written. The terminal row
-	 * patch waits for the receipt file (#428), so the heartbeat cannot use
-	 * `endedAt` to tell this run from a live one and must skip it.
-	 */
-	sealing?: boolean;
+	/** Where the run stands and what stopped it; only `moveActiveRun` changes it. */
+	state: ActiveRunState;
 	/** ACP event-inactivity window; null for native runs (heartbeat spec governs those). */
 	stallTimeoutMs: number | null;
 	/** An ACP peer's question is parked on the operator, so its silence is not a stall. */
@@ -135,8 +122,6 @@ export interface ActiveRun {
 	/** Raw heartbeat monotonic stamp and accumulated host-suspend pause offset (never mutates transport-owned stamps). */
 	heartbeatSuspendAnchor?: number;
 	heartbeatSuspendOffsetMs?: number;
-	/** Set while the finalizer waits on the operator's merge card; the worker is gone, the orchestrator is the live party. */
-	awaitingOperator?: boolean;
 	/** True while a detachable remote worker's SSH link is down and the transport is reattaching. */
 	isDetached?: () => boolean;
 	/** True when the remote worker may still be running, so only a run that could only read is retried. */
@@ -169,7 +154,6 @@ export interface DispatchHostPlacement {
 }
 
 export interface DispatchBundleOptions {
-	getCapabilityGate?: () => CapabilityGate;
 	/** `--no-mcp`: a worker of this run is offered no MCP capability or MCP skill, whatever its recipe names. */
 	noMcp?: boolean;
 	spawnWorker?: (spec: WorkerSpec, opts?: WorkerSpawnOptions) => SpawnedWorker;

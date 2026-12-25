@@ -18,9 +18,18 @@ import {
 	OWNER_FILE_SUFFIX,
 	replaceMarker,
 	SAFE_RUN_ID,
+	taskWorktreeHeadSteps,
 } from "./task-worktree-ownership.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
-import { git, gitAsync, gitFailureReason, isCanonicalWorktreePathInside } from "./worktree-git.js";
+import type { GitSteps } from "./worktree-git.js";
+import {
+	git,
+	gitAsync,
+	gitFailureReason,
+	isCanonicalWorktreePathInside,
+	runGitSteps,
+	runGitStepsAsync,
+} from "./worktree-git.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
 const WORKING_TREE_STATUS = ["status", "--porcelain", "--untracked-files=all"];
@@ -115,8 +124,8 @@ function claimedWorktree(root: string, claim: TaskClaim): TaskWorktree {
 }
 
 /** A clean index says nothing about commits left on detached HEAD (#17). */
-function checkRemovalHead(worktree: TaskWorktree, tip: string | null): void {
-	const head = checkTaskWorktreeHead(worktree);
+function* removalHeadSteps(worktree: TaskWorktree, tip: string | null): GitSteps<void> {
+	const head = yield* taskWorktreeHeadSteps(worktree);
 	if (!head.ok) throw new Error(head.detail);
 	if (tip === null) throw new Error(`the task branch was missing when HEAD ${head.commit} was screened`);
 	if (tip !== head.commit) throw new Error(`checkout HEAD moved from ${tip} to ${head.commit}`);
@@ -141,7 +150,7 @@ export function workHeldBy(claim: TaskWorktree): string | null {
 		if (!existsSync(claim.path)) return null;
 		const dirty = git(claim.path, WORKING_TREE_STATUS);
 		if (dirty.length > 0) return `${dirty.split("\n").length} uncommitted path(s)`;
-		checkRemovalHead(claim, tip);
+		runGitSteps(removalHeadSteps(claim, tip));
 		return null;
 	} catch (error) {
 		return gitFailureReason(error, error instanceof Error ? error.message : String(error));
@@ -275,18 +284,18 @@ export function recoverTaskWorktrees(
  * moved: a claim no longer settled or no longer merged is kept without a word. The head is read before the tree,
  * since a worker that left its branch keeps its worktree at every launch.
  */
-function mergedAndClean(canonical: string, claim: TaskClaim, tip: string | null): boolean {
+function* mergedAndCleanSteps(canonical: string, claim: TaskClaim, tip: string | null): GitSteps<boolean> {
 	if ((JSON.parse(readFileSync(claim.ownerPath, "utf8")) as { state?: unknown }).state !== "settled") return false;
 	try {
-		if (tip !== null) git(canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]);
+		if (tip !== null) yield [canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]];
 	} catch (error) {
 		// Exit 1 is git's "not an ancestor"; any other failure leaves the question open.
 		if ((error as { status?: unknown }).status === 1) return false;
 		throw error;
 	}
 	if (!existsSync(claim.path)) return true;
-	checkRemovalHead(claimedWorktree(canonical, claim), tip);
-	return git(claim.path, WORKING_TREE_STATUS).length === 0;
+	yield* removalHeadSteps(claimedWorktree(canonical, claim), tip);
+	return (yield [claim.path, WORKING_TREE_STATUS]).length === 0;
 }
 
 /**
@@ -335,8 +344,10 @@ export async function pruneMergedTaskWorktrees(
 			);
 			if (branch === "unknown") continue;
 			const tip = branch === "missing" ? null : branch;
+			// Off the event loop first: a claim refused here is refused at every launch.
+			if (!(await runGitStepsAsync(mergedAndCleanSteps(canonical, claim, tip)))) continue;
 			// The removal forces, so what permits it is read again beside it, with nothing able to run in between.
-			if (!mergedAndClean(canonical, claim, tip)) continue;
+			if (!runGitSteps(mergedAndCleanSteps(canonical, claim, tip))) continue;
 			if (tip !== null && git(canonical, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]) !== tip)
 				throw new Error(`the task branch moved from ${tip} during pruning`);
 			removeTaskClaim(canonical, claim, tip !== null);

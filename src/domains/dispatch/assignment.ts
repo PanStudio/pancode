@@ -27,7 +27,8 @@ export interface AttemptRef {
 	retryReason: string | null;
 }
 
-export type AssignmentStatus = "running" | "succeeded" | "failed" | "canceled" | "timed_out";
+/** `running` until the last attempt's record is in, then the outcome that ended the assignment. */
+export type AssignmentStatus = "running" | RunOutcome;
 
 export interface AssignmentPolicy {
 	maxRetries: number;
@@ -56,11 +57,17 @@ export interface DispatchAssignment {
 	events: AsyncIterableIterator<unknown>;
 }
 
+/**
+ * Must never: an assignment reads settled while its last attempt still runs, or a settled one changes its outcome. A
+ * cancel therefore only refuses further attempts, and the first `settle` or `reject` stands.
+ */
 interface MutableAssignment {
 	id: AssignmentId;
 	policy: AssignmentPolicy;
 	attempts: AttemptRef[];
-	status: AssignmentStatus;
+	/** Null until the last attempt ended. */
+	outcome: RunOutcome | null;
+	cancelRequested: boolean;
 	terminalReceipt: RunResult | null;
 	outcomeDetail: string | null;
 	terminal: Promise<RunResult>;
@@ -78,7 +85,8 @@ export function assignmentNotRetried(
 	assignment: Pick<DispatchAssignment, "status" | "outcomeDetail" | "attempts" | "policy"> | null | undefined,
 	receipt: Pick<RunResult, "exitCode" | "outcome" | "outcomeCode">,
 ): string | null {
-	if (receipt.exitCode === 0 || assignment?.status !== "failed") return null;
+	if (receipt.exitCode === 0 || !assignment || ["running", "succeeded", "canceled"].includes(assignment.status))
+		return null;
 	const detail = assignment.outcomeDetail;
 	if (detail) return detail.length > 240 ? `${detail.slice(0, 239)}…` : detail;
 	const used = Math.max(0, assignment.attempts.length - 1);
@@ -117,7 +125,8 @@ export class AssignmentRegistry {
 				allowedCandidates: policy.allowedCandidates.map((candidate) => ({ ...candidate })),
 			},
 			attempts: [],
-			status: "running",
+			outcome: null,
+			cancelRequested: false,
 			terminalReceipt: null,
 			outcomeDetail: null,
 			terminal,
@@ -144,25 +153,20 @@ export class AssignmentRegistry {
 		assignment.attempts.push({ ...attempt, host: attempt.host ? { ...attempt.host } : null });
 	}
 
-	/** Mark cancellation immediately so retry scheduling observes it. */
+	/** No further attempt starts. The assignment settles when its current attempt does. */
 	cancel(id: AssignmentId): void {
 		const assignment = this.#require(id);
-		if (assignment.status === "running") {
-			assignment.status = "canceled";
-			this.#settled();
-		}
+		if (assignment.outcome !== null || assignment.cancelRequested) return;
+		assignment.cancelRequested = true;
 		// A canceled assignment produces no further attempts, so the stream ends
 		// now rather than waiting on a worker that is being torn down.
 		assignment.stream.abort();
 	}
 
-	settle(id: AssignmentId, terminalReceipt: RunResult, status: AssignmentStatus, outcomeDetail?: string): void {
+	settle(id: AssignmentId, terminalReceipt: RunResult, outcome: RunOutcome, outcomeDetail?: string): void {
 		const assignment = this.#require(id);
-		// A canceled assignment still needs its current attempt's immutable receipt
-		// to resolve the terminal promise.
-		if (assignment.status !== "running" && !(assignment.status === "canceled" && assignment.terminalReceipt === null))
-			return;
-		assignment.status = assignment.status === "canceled" ? "canceled" : status;
+		if (assignment.outcome !== null) return;
+		assignment.outcome = outcome;
 		assignment.terminalReceipt = terminalReceipt;
 		if (outcomeDetail !== undefined) assignment.outcomeDetail = outcomeDetail;
 		assignment.stream.close();
@@ -173,9 +177,8 @@ export class AssignmentRegistry {
 	/** Reject only when attempt finalization cannot produce an immutable receipt. */
 	reject(id: AssignmentId, reason: unknown): void {
 		const assignment = this.#require(id);
-		if (assignment.status !== "running" && !(assignment.status === "canceled" && assignment.terminalReceipt === null))
-			return;
-		if (assignment.status === "running") assignment.status = "failed";
+		if (assignment.outcome !== null) return;
+		assignment.outcome = assignment.cancelRequested ? "canceled" : "failed";
 		assignment.stream.close();
 		assignment.reject(reason);
 		this.#settled();
@@ -213,7 +216,7 @@ export class AssignmentRegistry {
 				...attempt,
 				host: attempt.host ? { ...attempt.host } : null,
 			})),
-			status: assignment.status,
+			status: assignment.outcome ?? "running",
 			terminalReceipt: assignment.terminalReceipt,
 			outcomeDetail: assignment.outcomeDetail,
 			terminal: assignment.terminal,
