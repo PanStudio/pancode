@@ -35,6 +35,12 @@ export function beginRebase(host: TimelineHost, id: string, kind: "moving" | "sw
 	return entry;
 }
 
+/** A branch change that failed part way leaves no turn open: what arrived of its replay is all there is. */
+export function endRebase(host: TimelineHost, entry: Entry) {
+	finishReplay(host, entry);
+	delete entry.work;
+}
+
 /** Everything the old transcript said belongs to the branch that was left. */
 export function resetTimeline(host: TimelineHost, entry: Entry) {
 	if (entry.work?.kind === "switching") entry.work.arrived = true;

@@ -131,18 +131,9 @@ import { liveJobs } from "./supervisor/job-projection.js";
 import { engaged, occupant, requireFree } from "./supervisor/occupancy.js";
 import { openSession } from "./supervisor/open-session.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
-import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
+import { beginRebase, branching, endRebase, resetTimeline, settleMove } from "./supervisor/timeline.js";
 import { heldTurn, nextTurn, type QueuedTurn } from "./supervisor/turn-life.js";
-import {
-	admit,
-	begin,
-	failTurn,
-	finish,
-	finishReplay,
-	putBack,
-	runningTurns,
-	turnFailure,
-} from "./supervisor/turn-slots.js";
+import { admit, begin, failTurn, finish, putBack, runningTurns, turnFailure } from "./supervisor/turn-slots.js";
 import { sessionResultTelemetry } from "./telemetry.js";
 
 /** A branch change reads and replays a whole session, which a long one makes slow. */
@@ -966,10 +957,9 @@ export class Supervisor {
 			);
 			if (result.leafId !== turnId) throw new AppProblem("upstream_acp", "PanCode moved to a different turn.");
 			if (entry.work?.kind === "switching" && !entry.work.arrived) resetTimeline(this, entry);
-			finishReplay(this, entry);
 			return { leafId: turnId, replayedTurns: this.snapshot(id).turns.length };
 		} finally {
-			delete entry.work;
+			endRebase(this, entry);
 		}
 	}
 	async fork(id: string, turnId: string) {
@@ -987,7 +977,7 @@ export class Supervisor {
 				replayed: sessionMeta.replayFailed !== true,
 			};
 		} finally {
-			delete entry.work;
+			endRebase(this, entry);
 		}
 	}
 	artifacts(id: string) {
@@ -1242,7 +1232,7 @@ export class Supervisor {
 				throw new AppProblem("upstream_acp", "PanCode returned an invalid handoff result.");
 			return value;
 		} finally {
-			delete entry.work;
+			endRebase(this, entry);
 		}
 	}
 	cancelHandoff(id: string, handoffId: string) {

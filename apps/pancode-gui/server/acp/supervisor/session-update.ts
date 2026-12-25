@@ -56,8 +56,6 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 		moveTo(host, entry, params.sessionId);
 	if (params.sessionId !== entry.id)
 		throw new FrameFault("foreign session", "ACP update has a different session identity.");
-	// A job's turn that opened first makes the agent refuse the switch, so its frames are not the new branch.
-	if (entry.work?.kind === "switching" && !entry.work.arrived && entry.turn.kind === "idle") resetTimeline(host, entry);
 	if (update.sessionUpdate === "current_mode_update") {
 		const autonomy = entry.client.modeUpdate(entry.id, update.currentModeId);
 		host.publish({
@@ -112,7 +110,13 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 	const replayMeta = record(meta[ACP_REPLAY_META_KEY]);
 	const replay = replayMeta.turn;
 	const replayId = `replay-${replay}`;
-	if (typeof replay === "number" && Number.isInteger(replay) && replay > 0 && replayId !== entry.turn.turnId) {
+	const replayed = typeof replay === "number" && Number.isInteger(replay) && replay > 0;
+	const rebasing = entry.work?.kind === "moving" || entry.work?.kind === "switching";
+	// Late history of a branch change that failed or timed out: nothing waits for it, so it opens nothing.
+	if (replayed && entry.bound && !rebasing) return;
+	// Only the replay itself shows the agent took the switch. It can still refuse one after a notice or a job's frame.
+	if (replayed && entry.work?.kind === "switching" && !entry.work.arrived) resetTimeline(host, entry);
+	if (replayed && replayId !== entry.turn.turnId) {
 		finishReplay(host, entry);
 		const stopReason =
 			typeof replayMeta.stopReason === "string" &&
