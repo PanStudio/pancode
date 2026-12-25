@@ -28,7 +28,6 @@ import {
 	createTaskMemoryTrace,
 	type MemoryRuntime,
 	markMemoryOffRecording,
-	primeMemoryRepositoryFingerprint,
 } from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
 import { createMemoryRecallUseRegistration } from "../../domains/memory/recall-use.js";
@@ -150,7 +149,6 @@ export function wireBootMemory(input: BootMemoryInput) {
 		MEMORY_INTERVENTION_ACTIVITY_LIMIT,
 	);
 	const memoryWorkspaceRoot = (): string => session?.current()?.cwd || process.cwd();
-	primeMemoryRepositoryFingerprint(process.cwd());
 	// Bound late: the guardian needs the registration, and the registration
 	// reports turn boundaries and step activity to the guardian.
 	let memoryGuardian: MemoryGuardian | null = null;

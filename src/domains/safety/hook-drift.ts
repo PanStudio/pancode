@@ -72,6 +72,8 @@ export interface GitHookDriftGuard {
 
 interface GitHookDriftDeps {
 	fingerprint: () => GitHooksFingerprint;
+	/** The baseline when the caller took it already; otherwise the guard takes it now. */
+	baseline?: GitHooksFingerprint;
 	/** One repository's executable config by entry id (GitHooksFingerprinter.config). */
 	config?: (dir: string) => ReadonlyMap<string, GitHookFile>;
 	/** The workspace, so the card names a hook by its workspace path. */
@@ -128,9 +130,9 @@ function realOrSelf(entry: string): string {
 	}
 }
 
-/** Impure: the guard, with its baseline taken now. */
+/** Impure: the guard, its baseline the given one or one taken now. */
 export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGuard {
-	const start = deps.fingerprint().files;
+	const start = (deps.baseline ?? deps.fingerprint()).files;
 	const baseline = new Map(start);
 	const reported = new Set<string>();
 	const detected = new Map<string, GitHookChange>();

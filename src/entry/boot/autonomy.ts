@@ -73,6 +73,7 @@ import {
 	createSafetyJudgeHost,
 	createSafetyJudgeScriptFlow,
 } from "../safety-judge-host.js";
+import type { GitHooksBaseline } from "./git-hooks-baseline.js";
 
 /**
  * bootOrchestrator's lets and the names it declares after this stage, read and written live: a copy would miss
@@ -101,6 +102,7 @@ interface BootAutonomyInput {
 	capabilityGate: CapabilityGate;
 	config: ConfigContract | undefined;
 	flowLedger: ReturnType<typeof createFlowLedger>;
+	hookBaseline: GitHooksBaseline;
 	interactive: boolean;
 	middlewareRegistrar: MiddlewareRegistrar;
 	options: BootOptions;
@@ -124,6 +126,7 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 		capabilityGate,
 		config,
 		flowLedger,
+		hookBaseline,
 		interactive,
 		middlewareRegistrar,
 		options,
@@ -391,12 +394,13 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 			flow: flowLedger,
 		}),
 	});
-	// The git hook drift guard takes its baseline now, at session start: a hook
+	// The git hook drift guard's baseline was taken at session start: a hook
 	// file added or changed later, however it got there, makes the next git
 	// command that would run it outside the sandbox an operator-only ask.
-	const hookFingerprinter = createGitHooksFingerprinter(process.cwd());
+	const hookFingerprinter = createGitHooksFingerprinter(process.cwd(), hookBaseline.memory);
 	const hookDrift = createGitHookDriftGuard({
 		workspace: process.cwd(),
+		baseline: hookBaseline.fingerprint,
 		fingerprint: () => hookFingerprinter.fingerprint(),
 		// The cheap path PanCode's own status and diff probes check before each run.
 		config: (dir) => hookFingerprinter.config(dir),
