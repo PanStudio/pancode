@@ -330,6 +330,8 @@ interface WorkspaceReading {
 	log: SnapshotLog | null;
 	/** The number the snapshot gets. */
 	n: number;
+	/** `performance.now()` before the stamp, the refs and the files were read. */
+	at: number;
 	/** The refs, index and config files from before anything was read. */
 	stamp: string;
 	staged: StagedWorkspace;
@@ -339,9 +341,11 @@ interface WorkspaceReading {
 }
 
 /** By session directory, the snapshot `prepare` made ready. Whatever stages the workspace next takes it away. */
-const readySnapshots = new Map<string, { at: number; request: WorkspaceSnapshotRequest; reading: WorkspaceReading }>();
+const readySnapshots = new Map<string, { request: WorkspaceSnapshotRequest; reading: WorkspaceReading }>();
 /** A ready snapshot is trusted as long as the plumbing config it was staged under. */
 const READY_MS = 60_000;
+/** A step of 250 ms has sent its next request, so what follows a call this late holds nobody up. */
+export const AFTER_REQUEST_MS = 250;
 /** Session directories where none could be made ready in time; their calls wait for their own snapshot alone. */
 const neverReady = new Set<string>();
 
@@ -451,6 +455,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		const log = readLog(dir);
 		if (log !== null && log.workspace !== repo.root)
 			throw new SnapshotUnavailableError(`this session's snapshots belong to ${log.workspace}`);
+		const at = performance.now();
 		const stamp = repositoryStamp(repo);
 		// Refs are read beside staging: neither touches the other's state, and a
 		// failed read costs only the pins, never the snapshot or the call.
@@ -473,7 +478,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 				const taken = /^(?:pins\/)?(\d+)(?:\/|$)/u.exec(ref.slice(sessionPrefix.length));
 				return taken === null ? max : Math.max(max, Number(taken[1]) + 1);
 			}, 1);
-		return { repo, log, n, stamp, staged, refs };
+		return { repo, log, n, at, stamp, staged, refs };
 	};
 
 	const commitReading = async (
@@ -504,26 +509,33 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 				copyGitIndex(indexFile, ahead.indexFile);
 			}
 		}
-		const at = performance.now();
 		const reading = await readWorkspace([], deadline, ahead);
 		if (reading.refs.state === null) return; // The call's own reading may still pin them.
 		const commit = await commitReading(reading, request, deadline);
-		readySnapshots.set(dir, { at, request, reading: { ...reading, commit } });
+		readySnapshots.set(dir, { request, reading: { ...reading, commit } });
 	};
 
-	/** What `prepare` made ready for `request`, if the workspace and its refs still stand as it read them. */
-	const takeReady = async (request: WorkspaceSnapshotRequest, deadline: number): Promise<WorkspaceReading | null> => {
+	/**
+	 * What `prepare` made ready for `request`, if the workspace and its refs still stand as it read them. What it read
+	 * after the call `arrived` is what the call would read itself, and is not compared.
+	 */
+	const takeReady = async (
+		request: WorkspaceSnapshotRequest,
+		arrived: number,
+		deadline: number,
+	): Promise<WorkspaceReading | null> => {
 		const ready = readySnapshots.get(dir);
 		readySnapshots.delete(dir);
 		if (ready === undefined) return null;
-		const { repo, stamp, staged } = ready.reading;
+		const { repo, at, stamp, staged } = ready.reading;
 		const stands =
 			ready.request.reason === request.reason &&
 			ready.request.tool === request.tool &&
 			request.refs === undefined &&
-			performance.now() - ready.at < READY_MS &&
-			repositoryStamp(repo) === stamp &&
-			(await stillStaged(ahead, repo, staged, deadline));
+			(at >= arrived ||
+				(performance.now() - at < READY_MS &&
+					repositoryStamp(repo) === stamp &&
+					(await stillStaged(ahead, repo, staged, deadline))));
 		return stands ? ready.reading : null;
 	};
 
@@ -620,15 +632,15 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			next: n + 1,
 			snapshots,
 		});
-		try {
-			await deleteRefs(
-				repo.root,
-				dropped.flatMap((old) => [...(old.ref !== undefined ? [old.ref] : []), ...old.pins.map((pin) => pin.ref)]),
-				deadline,
-			);
-		} catch {
-			// Retention is best effort; the age prune removes what is left.
-		}
+		const droppedRefs = dropped.flatMap((old) => [
+			...(old.ref !== undefined ? [old.ref] : []),
+			...old.pins.map((pin) => pin.ref),
+		]);
+		if (droppedRefs.length > 0)
+			setTimeout(() => {
+				// Retention is best effort; the age prune removes what is left.
+				locked(() => deleteRefs(repo.root, droppedRefs, performance.now() + timeoutMs)).catch(() => undefined);
+			}, AFTER_REQUEST_MS);
 		if (isPrivate && dropped.some((old) => old.ref === undefined)) {
 			try {
 				await compactPrivateObjects(staging, repo, [...snapshots, ...(protect !== undefined ? [protect] : [])], deadline);
@@ -641,11 +653,12 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 
 	const snapshotLocked = async (
 		request: WorkspaceSnapshotRequest,
-		deadline: number,
+		arrived: number,
 		protect?: WorkspaceSnapshotRecord,
 	): ReturnType<typeof recordSnapshot> => {
+		const deadline = performance.now() + timeoutMs;
 		try {
-			const ready = await takeReady(request, deadline);
+			const ready = await takeReady(request, arrived, deadline);
 			if (ready !== null) {
 				const taken = await recordSnapshot(request, ready, deadline);
 				renameSync(ahead.indexFile, indexFile);
@@ -667,7 +680,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		const target = findRecord(n);
 		let pre: WorkspaceSnapshotRecord;
 		try {
-			pre = (await snapshotLocked({ reason: "pre-rewind" }, performance.now() + timeoutMs, target)).record;
+			pre = (await snapshotLocked({ reason: "pre-rewind" }, performance.now(), target)).record;
 		} catch (error) {
 			return { kind: "unavailable", reason: `no pre-rewind snapshot, so nothing was changed: ${errorText(error)}` };
 		}
@@ -696,9 +709,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			const elapsed = (): number => Math.round(performance.now() - started);
 			if (idProblem !== null) return { kind: "unavailable", reason: idProblem, durationMs: 0 };
 			try {
-				const { record, reused, pinNote, unpinned } = await locked(() =>
-					snapshotLocked(request, performance.now() + timeoutMs),
-				);
+				const { record, reused, pinNote, unpinned } = await locked(() => snapshotLocked(request, started));
 				return {
 					kind: "taken",
 					record,

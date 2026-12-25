@@ -498,6 +498,14 @@ function listingTypesLinks(dir: string): boolean {
 	}
 }
 
+/** Where the listing of `dir` says which entries are links, the walks of `memo` ask readlink about none of the others. */
+export function noteListing(dir: string, entries: ReadonlyArray<Dirent>, memo: PathWalkMemo): void {
+	const real = listingTypesLinks(dir) ? memo.realpath.get(dir) : undefined;
+	if (typeof real !== "string") return;
+	for (const entry of entries)
+		if (!entry.isSymbolicLink()) memo.readlink.set(path.join(real, entry.name), { code: "EINVAL" });
+}
+
 /**
  * True when every entry under `dir` is readable, so an rg walk of it cannot
  * print a zero-access file. The walk is a superset of what rg searches: it
@@ -512,7 +520,6 @@ function directoryHoldsNoProtectedFile(dir: string, { readable, walkBudget, memo
 	if (!readable(dir)) return false;
 	const pending = [dir];
 	for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-		const real = listingTypesLinks(current) ? memo.realpath.get(current) : undefined;
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(current, { withFileTypes: true });
@@ -520,13 +527,11 @@ function directoryHoldsNoProtectedFile(dir: string, { readable, walkBudget, memo
 			// A directory that cannot be listed cannot be proven free of protected files.
 			return false;
 		}
+		noteListing(current, entries, memo);
 		for (const entry of entries) {
 			walkBudget.remaining -= 1;
 			if (walkBudget.remaining < 0) return false;
 			const full = path.join(current, entry.name);
-			// Where the listing says which entries are links, `readable` need not ask readlink about each of the others.
-			if (typeof real === "string" && !entry.isSymbolicLink())
-				memo.readlink.set(path.join(real, entry.name), { code: "EINVAL" });
 			if (!readable(full)) return false;
 			if (entry.isDirectory()) pending.push(full);
 		}
