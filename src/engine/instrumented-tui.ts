@@ -347,8 +347,11 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 			// Match the start's tracking mode; focus reporting was never disabled.
 			// 1007 comes back on because it is the common terminal default and tracking
 			// supersedes it until PanCode leaves the alternate screen.
-			this.terminal.write(`\x1b[?1000h\x1b[?1002h${multiplexed() ? "" : "\x1b[?1003h"}\x1b[?1006h\x1b[?1007h`);
+			this.trackMouse();
 		};
+	}
+	private trackMouse(): void {
+		this.terminal.write(`\x1b[?1000h\x1b[?1002h${multiplexed() ? "" : "\x1b[?1003h"}\x1b[?1006h\x1b[?1007h`);
 	}
 	private currentFrame: unknown | undefined;
 	private paintedColumns: number | undefined;
@@ -401,6 +404,12 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		// pi-tui asks for every pointer movement unless it recognises the multiplexer; Herdr it does not.
 		// Resetting any tracking mode turns mouse reporting off entirely, so button motion is asked for again.
 		if (this.capturesMouse && multiplexed()) this.terminal.write("\x1b[?1003l\x1b[?1002h");
+	}
+
+	protected override afterTerminalStart(): void {
+		super.afterTerminalStart();
+		// The conhost of Windows keeps a mouse request from the terminal until stdin is raw, and pi-tui asks before that.
+		if (process.platform === "win32" && this.capturesMouse) this.trackMouse();
 	}
 
 	protected override doRender(): void {
