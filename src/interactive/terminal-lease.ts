@@ -33,12 +33,12 @@ import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { createProcessInteractiveShell } from "./interactive-shell.js";
 import { EXIT_IDLE, type ExitArm, nextExitArm } from "./interrupt-window.js";
-import { createKeybindingManager, formatKeyLabel, type PancodeKeybindingManager } from "./keybinding-manager.js";
+import { createKeybindingManager, type PancodeKeybindingManager } from "./keybinding-manager.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
 import { terminalReportKind } from "./terminal-reports.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
-import { createBootWelcome } from "./welcome-dashboard.js";
+import { createWelcomeDashboard } from "./welcome-dashboard.js";
 
 const INSTANT_SHELL_ENV = "PANCODE_INSTANT_SHELL";
 const DIAGNOSTIC_LIMIT_BYTES = 64 * 1024;
@@ -231,13 +231,12 @@ class BootSubmissionPanel implements Component {
 
 function stageZeroRoot(
 	settings: Readonly<PancodeSettings>,
-	submitKeyLabel: string | null,
 	editor: PancodeEditor,
 	pending: Component,
 	shutdownArmed: () => boolean,
 ): Component {
 	const theme = pancodeTheme();
-	const heading = createBootWelcome(settings, submitKeyLabel);
+	const heading = createWelcomeDashboard({});
 	const footer: Component = {
 		render: (width) =>
 			shutdownArmed()
@@ -353,14 +352,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	editor.focused = true;
 	const pendingPanel = new BootSubmissionPanel();
 	let exitArm: ExitArm = EXIT_IDLE;
-	const submitKey = keybindings.isDisabled("tui.input.submit") ? undefined : keybindings.getKeys("tui.input.submit")[0];
-	const stage0 = stageZeroRoot(
-		settings,
-		submitKey ? formatKeyLabel(submitKey, "") : null,
-		editor,
-		pendingPanel,
-		() => exitArm.kind === "armed",
-	);
+	const stage0 = stageZeroRoot(settings, editor, pendingPanel, () => exitArm.kind === "armed");
 	const host: RootHost =
 		settings.interface.mode === "fullscreen" ? new FlexRootHost(stage0) : new DirectRootHost(stage0);
 

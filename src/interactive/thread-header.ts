@@ -1,33 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * PanCode's top edge: one row that says where you are. The session's title stands left, the folder and its branch
- * right, each anchored to its own end so neither moves when the other changes. It holds nothing that changes while a
- * turn runs and nothing to click. On the regular screen, whose top belongs to the terminal's scrollback, the same row
- * heads the footer.
- *
- * What the thread holds beside its title (its folders, links, settings and other sessions) is behind one card,
- * `openCard`. The thread is read off the render path on bus events; a frame only lays it out.
+ * What the current thread holds: its title, which the header shows, and its folders, links, settings and other sessions
+ * behind one card, `openCard`. The thread is read off the render path on bus events.
  */
 
 import { realpathSync } from "node:fs";
 import { isAbsolute, normalize, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { expandHome } from "../core/expand-home.js";
-import { GLYPH } from "../core/glyphs.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import { editMemberGoal, sessionActivityAt } from "../domains/session/index.js";
 import type { ThreadEdit, ThreadLinks } from "../domains/session/thread-contract.js";
-import { type Component, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { AUTONOMY_LEVELS } from "../lib/autonomy/autonomy.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
-import type { WorkspaceFacts } from "./footer/widgets.js";
 import { askGoalLink, askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
-import { edgeRoom, edgeRow, onRaisedTheme, pancodeTheme } from "./theme/index.js";
-import { collapseHomePath, fitPathLabel, shortSessionId } from "./theme/labels.js";
+import { collapseHomePath, shortSessionId } from "./theme/labels.js";
 
 /** Other sessions of the thread the card offers, newest first. */
 const CARD_SESSIONS = 3;
@@ -36,8 +27,6 @@ interface ThreadHeaderDeps {
 	/** The current thread with its live projection, or null before a session exists. May read the disk. */
 	read(rescan: boolean): GoalEntry | null;
 	current(): SessionMeta | null;
-	/** The folder PanCode works in and its branch. */
-	place(): WorkspaceFacts;
 	/** The effective chat model and autonomy, thread layer included, and whether the user file accepted yolo. */
 	settings(): { model: string | null; autonomy: string; yoloAccepted: boolean } | null;
 	ask: AskUserHandler;
@@ -51,8 +40,7 @@ interface ThreadHeaderDeps {
 }
 
 interface ThreadHeader {
-	readonly component: Component;
-	/** The current thread's title as last read, the terminal title PanTerm's thread tabs are found by. */
+	/** The current thread's title as last read, also the terminal title PanTerm's thread tabs are found by. */
 	title(): string | null;
 	/** Read the thread again off the render path: its evidence changed without a bus event. */
 	refresh(): void;
@@ -82,18 +70,6 @@ function realFolder(folder: string): string {
 	} catch {
 		return normalized;
 	}
-}
-
-/** `folder · branch*`, the folder cut first. */
-function placeLabel(place: WorkspaceFacts, folders: number, room: number): string {
-	const branch = place.branch ?? (place.detachedAt === undefined ? "" : `detached at ${place.detachedAt}`);
-	const tail = [folders > 1 ? `+${folders - 1}` : "", branch ? `${branch}${place.dirty === true ? "*" : ""}` : ""]
-		.filter(Boolean)
-		.join(` ${GLYPH.sep} `);
-	const folder = collapseHomePath(place.cwd);
-	const left = room - (tail ? visibleWidth(tail) + 3 : 0);
-	if (left < 8) return truncateToWidth(tail || fitPathLabel(folder, room), room, GLYPH.ellipsis, false);
-	return [fitPathLabel(folder, left), tail].filter(Boolean).join(` ${GLYPH.sep} `);
 }
 
 export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
@@ -273,31 +249,12 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		await choices.get(pick?.option ?? "")?.();
 	};
 
-	let drawn: { key: string; rows: string[] } | null = null;
 	return {
-		component: {
-			render(width) {
-				if (sessionKey(deps.current()) !== readFor) schedule();
-				const theme = onRaisedTheme(pancodeTheme());
-				const inner = edgeRoom(width);
-				const title = entry?.row.title ?? "";
-				const folders = entry?.thread.resources?.folders?.length ?? 0;
-				// The title is what tells sessions apart, so on a narrow screen the folder gives way first, then the branch.
-				const spare = inner - (title ? visibleWidth(title) + 3 : 0);
-				const place = placeLabel(deps.place(), folders, Math.max(Math.min(24, Math.floor(inner / 3)), spare));
-				const room = inner - visibleWidth(place) - 3;
-				const said = title
-					? theme.style("title", truncateToWidth(title, Math.max(1, room), GLYPH.ellipsis, false), { bold: true })
-					: "";
-				const row = edgeRow(theme, said, theme.fg("annotation", place), width);
-				if (drawn?.key !== row) drawn = { key: row, rows: [row] };
-				return drawn.rows;
-			},
-			invalidate() {
-				drawn = null;
-			},
+		title() {
+			const key = sessionKey(deps.current());
+			if (key !== readFor) schedule();
+			return key === readFor ? (entry?.row.title ?? null) : null;
 		},
-		title: () => entry?.row.title ?? null,
 		refresh: () => schedule(false),
 		openCard() {
 			if (disposed || busy || entry === null) return false;
