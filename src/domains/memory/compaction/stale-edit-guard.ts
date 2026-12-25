@@ -173,7 +173,8 @@ function staleEditBlockReason(
 }
 
 export function createStaleEditGuardRegistration(options: StaleEditGuardOptions): MiddlewareHookRegistration {
-	let cached: GuardView | null = null;
+	// Held by the first entry, which every snapshot of one ledger starts with: a closed session takes its view with it.
+	const views = new WeakMap<SessionEntry, GuardView>();
 	return {
 		id: STALE_EDIT_GUARD_REGISTRATION_ID,
 		description: "blocks edits of files a compaction summarized until they are observed again",
@@ -184,16 +185,19 @@ export function createStaleEditGuardRegistration(options: StaleEditGuardOptions)
 			const call = effectiveToolCall(input.toolName, input.toolArgs);
 			if (call.toolName !== "edit") return [];
 			const entries = options.readEntries();
+			const first = entries[0];
 			// Only a frozen path is known not to change behind the cache.
 			const view = (cwd: string): GuardView => {
-				if (!Object.isFrozen(entries)) return buildGuardView(entries, cwd);
+				if (first === undefined || !Object.isFrozen(entries)) return buildGuardView(entries, cwd);
+				const cached = views.get(first);
 				if (
 					cached?.cwd === cwd &&
 					(cached.entries === entries || (extendsSnapshot(cached.entries, entries) && extendGuardView(cached, entries)))
 				)
 					return cached;
-				cached = buildGuardView(entries, cwd);
-				return cached;
+				const built = buildGuardView(entries, cwd);
+				views.set(first, built);
+				return built;
 			};
 			const reason = staleEditBlockReason(entries, view, call, options.cwd());
 			return reason === null ? [] : [{ kind: "block_tool", reason, severity: "hard-block" }];

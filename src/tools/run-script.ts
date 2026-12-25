@@ -3,6 +3,7 @@
 import { access, constants, lstat, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { bashSecretValues } from "../core/bash-exec.js";
+import { bashShellEnvironment, bashShellPath } from "../core/bash-shell.js";
 import { formatElapsed } from "../core/format-time.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
 import {
@@ -270,6 +271,12 @@ async function resolveWorkspaceVenvPython(
 	return null;
 }
 
+/** The PATH, with Git Bash's own programs first, that a script run by that bash needs; the plain one for any other. */
+function bashToolPath(interpreterPath: string): Record<string, string> {
+	const env = bashShellEnvironment(interpreterPath, { PATH: process.env.PATH });
+	return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+}
+
 async function validateRequest(
 	args: Record<string, unknown>,
 	workspaceRoot: string,
@@ -302,7 +309,12 @@ async function validateRequest(
 					return found === null ? null : { file: found, prefixArgs: [] };
 				})()
 			: (() => {
-					const found = findExecutableOnPath(interpreter);
+					// `bash` on a Windows PATH is the WSL launcher, which runs the script in another system.
+					const gitBash = process.platform === "win32" && /^(?:ba)?sh$/u.test(interpreter);
+					const bash = gitBash ? bashShellPath() : null;
+					const found = !gitBash
+						? findExecutableOnPath(interpreter)
+						: bash && path.join(path.dirname(bash), `${interpreter}.exe`);
 					return found === null ? null : { file: found, prefixArgs: [] };
 				})();
 	if (resolvedInterpreter === null) return invalid(`interpreter '${interpreter}' was not found on PATH`);
@@ -907,7 +919,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): BuiltinToolSu
 							// The runner confines cwd to this root; an admitted outside cwd is its own root.
 							workspaceRoot: isSameOrDescendant(request.cwdExecution, workspaceRoot) ? workspaceRoot : request.cwdExecution,
 							timeoutMs: request.timeoutMs,
-							env: request.env,
+							env: process.platform === "win32" ? { ...bashToolPath(request.interpreterPath), ...request.env } : request.env,
 							signal: runSignal,
 							...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),
 							...(options?.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),

@@ -88,6 +88,9 @@ export function finalizeAttempt(
 		: request.context;
 }
 
+/** The send takes a few milliseconds and several turns of the event loop; no model answers sooner than this. */
+const PREFIX_CAPTURE_DELAY_MS = 25;
+
 type TranscriptStreamFn = NonNullable<NonNullable<Parameters<TurnRuntimeDeps["createAgent"]>[0]>["transcriptStreamFn"]>;
 
 export function createTranscriptStream(
@@ -223,6 +226,7 @@ export function createTranscriptStream(
 					// Settlement owns baseline invalidation; send only needs to exclude reasons from the old generation.
 					const carried = generation === scope.rt.cacheBaselineGeneration ? scope.rt.carriedColdReasons : [];
 					const fallback = providerFallbackOf(request.options);
+					const compiled = context.compiledSessionPrompt?.() ?? null;
 					scope.attemptRequest = {
 						// A portable fallback wrote its record after admission; the request renders through it.
 						cursor: fallback !== undefined ? (deps.requestCursor?.() ?? scope.admittedCursor) : scope.admittedCursor,
@@ -233,17 +237,17 @@ export function createTranscriptStream(
 						},
 						model: currentModel,
 						context: sent,
-						compiled: context.compiledSessionPrompt?.() ?? null,
+						compiled,
 						coldReasons: [...new Set([...carried, ...(context.takeCallColdReasons?.() ?? [])])],
 						generation,
 					};
 					scope.rt.carriedColdReasons = [];
-					// Research capture: the prefix exactly as this attempt sends it, hashed (#423, #434).
-					attempt.withContext(() => {
-						if (!telemetryCaptures("prompt.prefix_captured")) return;
-						const captured = prefixBlocksOf(context.compiledSessionPrompt?.() ?? null, sent);
+					// Research capture: the prefix exactly as this attempt sends it, hashed once the request is out (#423, #434).
+					const prefix = { ...sent, messages: [...sent.messages] };
+					const sessionId = scope.journalLease?.context.sessionId ?? null;
+					const capture = (): void => {
+						const captured = prefixBlocksOf(compiled, prefix);
 						if (!captured) return;
-						const sessionId = scope.journalLease?.context.sessionId ?? null;
 						const last = scope.rt.capturedPrefix?.sessionId === sessionId ? scope.rt.capturedPrefix : null;
 						const record = prefixSince(captured, last);
 						telemetryHub().emit("prompt.prefix_captured", record);
@@ -253,6 +257,9 @@ export function createTranscriptStream(
 							blocks: captured.blocks,
 							links: record.base && last ? last.links + 1 : 1,
 						};
+					};
+					attempt.withContext(() => {
+						if (telemetryCaptures("prompt.prefix_captured")) setTimeout(capture, PREFIX_CAPTURE_DELAY_MS);
 					});
 				}
 				// This attempt carries the host inserts that render on its session's branch; none needs re-issuing after a later cut.

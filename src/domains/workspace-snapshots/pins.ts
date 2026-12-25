@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { shellQuote } from "../../core/shell-quote.js";
 import { runGit, splitNul } from "./git.js";
+import type { Repository } from "./staging.js";
 
 /**
  * Ref pins: what a snapshot keeps reachable besides the work tree. A
@@ -61,14 +64,24 @@ export const STASH_PIN_LIMIT = 64;
 
 const HEADS = "refs/heads/";
 
-export async function readRefState(root: string, deadline: number, branches: ReadonlyArray<string>): Promise<RefState> {
+export async function readRefState(
+	{ root, commonDir }: Repository,
+	deadline: number,
+	branches: ReadonlyArray<string>,
+): Promise<RefState> {
 	const names = [...new Set(branches)].filter((name) => name.length > 0);
 	const [head, stash, heads] = await Promise.all([
 		// The commit, then the branch by its full name, or `HEAD` while detached.
 		runGit(["rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD"], { cwd: root, deadline, allowExit: [128] }),
 		// The log under `stash list` would verify signatures if the operator's
-		// config asked it to, and that runs gpg.
-		runGit(["stash", "list", "-z", "--format=%H%x09%gs"], { cwd: root, deadline, config: ["log.showSignature=false"] }),
+		// config asked it to, and that runs gpg. A stash is its log, so without one, and without reftable, there is none.
+		!existsSync(path.join(commonDir, "logs/refs/stash")) && !existsSync(path.join(commonDir, "reftable"))
+			? null
+			: runGit(["stash", "list", "-z", "--format=%H%x09%gs"], {
+					cwd: root,
+					deadline,
+					config: ["log.showSignature=false"],
+				}),
 		names.length === 0
 			? null
 			: runGit(["for-each-ref", "--format=%(refname)%09%(objectname)", ...names.map((name) => `${HEADS}${name}`)], {
@@ -89,7 +102,7 @@ export async function readRefState(root: string, deadline: number, branches: Rea
 			sha.length === 0
 				? null
 				: { sha, ...(symbolicRef.startsWith(HEADS) ? { branch: symbolicRef.slice(HEADS.length) } : {}) },
-		stash: splitNul(stash.stdout).flatMap((entry) => {
+		stash: splitNul(stash?.stdout ?? "").flatMap((entry) => {
 			const tab = entry.indexOf("\t");
 			const entrySha = (tab < 0 ? entry : entry.slice(0, tab)).trim();
 			return entrySha.length > 0 ? [{ sha: entrySha, message: tab < 0 ? "" : entry.slice(tab + 1) }] : [];

@@ -15,6 +15,7 @@ import { closeSync, fsyncSync, openSync, truncateSync, unlinkSync, writeSync } f
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { fsyncDirectory } from "../../core/safe-resource-write.js";
 import { withStateFileLockSection } from "../../core/state-file-lock.js";
 import { checkRecordSchema } from "../../core/telemetry/record-check.js";
 import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
@@ -356,7 +357,7 @@ export class LedgerStore implements LedgerSource {
 			);
 			this.diskNewest = Math.max(this.diskNewest, segment);
 		}
-		if (created) fsyncPath(this.dir);
+		if (created) fsyncDirectory(this.dir);
 	}
 }
 
@@ -366,15 +367,6 @@ function appendSynced(path: string, lines: readonly Buffer[]): void {
 		const bytes = Buffer.concat(lines);
 		let written = 0;
 		while (written < bytes.length) written += writeSync(fd, bytes, written);
-		fsyncSync(fd);
-	} finally {
-		closeSync(fd);
-	}
-}
-
-function fsyncPath(path: string): void {
-	const fd = openSync(path, "r");
-	try {
 		fsyncSync(fd);
 	} finally {
 		closeSync(fd);

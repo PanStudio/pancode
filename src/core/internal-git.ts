@@ -53,6 +53,8 @@ export const INTERNAL_GIT_BASE_OPTIONS: ReadonlyArray<string> = Object.freeze([
 	"core.fsmonitor=false",
 	"-c",
 	"log.showSignature=false",
+	// Without it Git for Windows skips a path over 260 characters, so a snapshot missed the file and a rewind left it.
+	...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
 ]);
 
 /**

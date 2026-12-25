@@ -494,17 +494,19 @@ function assertSandboxAdmitted(
 	const lacking = local
 		? `dispatch: admission denied: this host has no OS sandbox for worker commands (${why})`
 		: `dispatch: admission denied: host '${host.id}' has no OS sandbox for worker commands (${why})`;
-	const fix = local
-		? "install bubblewrap with user namespaces and check it with 'pancode doctor'"
-		: `install bubblewrap with user namespaces on the host and run 'pancode fleet hosts test ${host.id} --record'`;
+	const fix = !local
+		? `install bubblewrap with user namespaces on the host and run 'pancode fleet hosts test ${host.id} --record', or `
+		: process.platform === "win32"
+			? ""
+			: "install bubblewrap with user namespaces and check it with 'pancode doctor', or ";
 	if (mode === "required")
 		throw new Error(
-			`${lacking} and ${hoare ? "a verifier report with an assurance level needs one" : "safety.sandbox is required"}; ${fix}, or place the worker on another host.`,
+			`${lacking} and ${hoare ? "a verifier report with an assurance level needs one" : "safety.sandbox is required"}; ${fix}place the worker on another host.`,
 		);
 	throw new Error(
 		local
-			? `${lacking}; ${fix}, or set safety.sandboxUnconfinedLocalWorkers: true in your user settings to run local worker commands unconfined.`
-			: `${lacking}; ${fix}, or set allowUnsandboxed: true on its fleet.hosts entry to run its commands unsandboxed.`,
+			? `${lacking}; ${fix}set safety.sandboxUnconfinedLocalWorkers: true in your user settings to run local worker commands unconfined.`
+			: `${lacking}; ${fix}set allowUnsandboxed: true on its fleet.hosts entry to run its commands unsandboxed.`,
 	);
 }
 
