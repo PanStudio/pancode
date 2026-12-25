@@ -14,8 +14,12 @@ import { evidenceInspectRecord } from "../domains/evidence/detail.js";
  * an id at a terminal is naming something on their own machine, which is a
  * different act from a browser frame naming it.
  */
-export async function runEvidenceDetail(runId: string, options: { exitCode?: boolean } = {}): Promise<number> {
-	const record = await evidenceInspectRecord(runId);
+export async function runEvidenceDetail(
+	runId: string,
+	open: boolean,
+	options: { exitCode?: boolean } = {},
+): Promise<number> {
+	const record = await evidenceInspectRecord(runId, open);
 	// A fleet root settles no run of its own; its seal, outcome and step runs are the root's (`inspectFleetRootSeal`).
 	const fleetRoot = inspectFleetRootSeal(runId);
 	// The run's sealed outcome is the run's; the step it settled for a fleet is judged by the fleet root.

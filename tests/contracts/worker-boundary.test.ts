@@ -628,7 +628,13 @@ describe("worker channel facts", () => {
 			worker = createSshWorkerTransport(
 				{ id: "fake", host: "fake.invalid" },
 				{ sshBinary: ssh, shutdownGraceMs: 200 },
-			).spawn(bulkFixtureSpec, { onAnnounce: () => announced() });
+			).spawn(
+				{
+					...bulkFixtureSpec,
+					telemetryContext: { sessionId: null, runId: "ssh-abort", agent: { role: "worker", id: "ssh-abort" } },
+				},
+				{ onAnnounce: () => announced() },
+			);
 			await ready;
 			worker.abort();
 			await worker.promise;
@@ -724,21 +730,29 @@ describe("worker channel facts", () => {
 		try {
 			const sshSpec = {
 				...bulkFixtureSpec,
+				telemetryContext: { sessionId: null, runId: "ssh-link", agent: { role: "worker" as const, id: "ssh-link" } },
 				connection: { ...bulkFixtureSpec.connection, lifecycle: "user-managed" as const },
 			};
 			const baseAtt = baseSshAttestation(sshSpec, 515151);
 			const makeShim = (name: string, body: string) => makeNodeShim(env.dir, name, body);
-			const announceThen = (after: string, killMarker?: string) => `
+			// The link ends once the worker is admitted; `attachExit` is what the host then says about the worker.
+			const announceThen = (after: string, attachExit: number, killMarker?: string) => `
+				import { createHash } from "node:crypto";
 				import { createInterface } from "node:readline";
 				import { writeFileSync } from "node:fs";
 				const cmd = process.argv.at(-1) ?? "";
 				${killMarker ? `if (cmd.includes("kill -0")) { writeFileSync(${JSON.stringify(killMarker)}, cmd); process.exit(0); }` : ""}
-				createInterface({ input: process.stdin }).once("line", () => {
-					process.stderr.write(${JSON.stringify(`${CONTROL_FRAME_PREFIX}${JSON.stringify({ kind: "announce", attestation: baseAtt })}\n`)});
-					setTimeout(() => { ${after} }, 80);
+				if (cmd.includes("--attach")) process.exit(${attachExit});
+				if (cmd.includes("--reap")) process.exit(0);
+				const canonical = (v) => Array.isArray(v) ? "[" + v.map(canonical).join(",") + "]" : v && typeof v === "object" ? "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}" : JSON.stringify(v);
+				createInterface({ input: process.stdin }).once("line", (line) => {
+					const specDigest = createHash("sha256").update("pancode.workerSpec:" + canonical(JSON.parse(line))).digest("hex");
+					const attestation = { ...${JSON.stringify(baseAtt)}, specDigest };
+					process.stderr.write(${JSON.stringify(CONTROL_FRAME_PREFIX)} + JSON.stringify({ kind: "announce", attestation }) + "\\n");
+					process.stdin.once("data", () => { ${after} });
 				});`;
 			const runSsh = (bin: string) =>
-				createSshWorkerTransport({ id: "ws", host: "ws.invalid" }, { sshBinary: bin }).spawn(bulkFixtureSpec).promise;
+				createSshWorkerTransport({ id: "ws", host: "ws.invalid" }, { sshBinary: bin }).spawn(sshSpec).promise;
 
 			// 1. Pre-start failure seals ssh_connect, not link loss.
 			const pre = await runSsh(makeShim("ssh-pre", 'process.stderr.write("Permission denied.\\n"); process.exit(255);'));
@@ -749,28 +763,28 @@ describe("worker channel facts", () => {
 			);
 			strictEqual(resolveRunTerminalReason(ev(pre.exitCode, pre.channelFailure), null).terminalReason, "channel_failure");
 
-			// 2. Post-announce OpenSSH link-loss stderr sets ssh_link and attempts killRemote().
+			// 2. A dropped link whose host then reports a silent worker sets ssh_link and stops that worker.
 			const killMarker = join(env.dir, "kill-marker");
 			const drop = await runSsh(
-				makeShim("ssh-drop", announceThen('process.stderr.write("Broken pipe\\n"); process.exit(255);', killMarker)),
+				makeShim("ssh-drop", announceThen('process.stderr.write("Broken pipe\\n"); process.exit(255);', 75, killMarker)),
 			);
 			strictEqual(drop.channelFailure, "ssh_link");
 			strictEqual(drop.remoteCleanupIncomplete, undefined);
 			strictEqual(resolveRunOutcome(ev(drop.exitCode, drop.channelFailure)).detail, "SSH link to remote host lost");
 			match(readFileSync(killMarker, "utf8"), /kill -TERM -515151/);
 
-			// 2b. Failed killRemote on link loss flags remoteCleanupIncomplete so retry cannot duplicate work.
+			// 2b. A stop the host refuses flags remoteCleanupIncomplete so retry cannot duplicate work.
 			const unverifiedDrop = await runSsh(
 				makeShim(
 					"ssh-drop-uncleaned",
-					`if ((process.argv.at(-1) ?? "").includes("kill -0")) process.exit(1);\n${announceThen('process.stderr.write("Broken pipe\\n"); process.exit(255);')}`,
+					`if ((process.argv.at(-1) ?? "").includes("kill -0")) process.exit(1);\n${announceThen('process.stderr.write("Broken pipe\\n"); process.exit(255);', 75)}`,
 				),
 			);
 			strictEqual(unverifiedDrop.channelFailure, "ssh_link");
 			strictEqual(unverifiedDrop.remoteCleanupIncomplete, true);
 
-			// 3. Post-announce exit 255 without link-loss stderr (remote signal/OOM) is not mislabeled ssh_link.
-			const oom = await runSsh(makeShim("ssh-oom", announceThen("process.exit(255);")));
+			// 3. A worker its host found dead (remote signal/OOM) is not described as a lost link.
+			const oom = await runSsh(makeShim("ssh-oom", announceThen("process.exit(255);", 77)));
 			strictEqual(oom.channelFailure, undefined);
 			doesNotMatch(oom.stderrTail ?? "", /SSH link to host/);
 		} finally {

@@ -12,7 +12,13 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { readSettings, settingsPath, updateSavedSettingsDocument, updateSettings } from "../core/config.js";
+import {
+	type PancodeSettings,
+	settingsPath,
+	updateSavedSettingsDocument,
+	updateSettings,
+	validateSettingsFile,
+} from "../core/config.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
@@ -24,9 +30,16 @@ import {
 	type SettingControl,
 	settingControl,
 } from "../core/settings-controls.js";
-import { type SettingsIssue, SettingsValidationError, yamlErrorSummary } from "../core/settings-issues.js";
 import {
-	readLayeredSettings,
+	formatSettingsFailure,
+	formatSettingsIssues,
+	SettingsChangeError,
+	type SettingsIssue,
+	SettingsValidationError,
+	yamlErrorSummary,
+} from "../core/settings-issues.js";
+import {
+	type readLayeredSettings,
 	readStrictLayeredSettings,
 	type SettingsOrigin,
 	settingsSourceFor,
@@ -100,14 +113,8 @@ function applyValue(settings: Parameters<typeof applyControlValue>[0], path: str
 	try {
 		applyControlValue(settings, path, text, settingsRuntimeFacts());
 	} catch (error) {
-		throw new SettingUsageError(describe(error));
+		throw new SettingUsageError(formatSettingsFailure(error));
 	}
-}
-
-function describe(error: unknown): string {
-	if (error instanceof SettingsValidationError)
-		return error.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");
-	return error instanceof Error ? error.message : String(error);
 }
 
 function parseDocument(text: string | null, file: string): Record<string, unknown> {
@@ -180,7 +187,9 @@ class UserSettingsInvalidError extends Error {}
 
 function refuseInvalidUser(file: string, issues: ReadonlyArray<SettingsIssue>): never {
 	const listed = issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");
-	throw new UserSettingsInvalidError(`${file} failed validation, so PanCode reads none of it: ${listed}`);
+	throw new UserSettingsInvalidError(
+		`${file} failed validation, so PanCode reads none of it: ${listed}; run \`pancode doctor\``,
+	);
 }
 
 function getEffective(path: string, cwd: string): Reading {
@@ -228,40 +237,29 @@ function getProject(path: string, cwd: string): Reading {
 	throw new SettingNotFoundError(`${path} is not set in this project's settings files`);
 }
 
-function setUser(path: string, text: string): string {
-	// A damaged settings.yaml is the file's problem, not the value's: report it before the writer does.
-	readSettings();
-	updateSettings(
-		(current) => {
-			applyValue(current, path, text);
-			return current;
-		},
-		{ pin: path },
-	);
-	return settingsPath();
-}
-
-function setProject(path: string, text: string, cwd: string): string {
-	updateProjectLocalSettings(
-		cwd,
-		(current) => {
-			applyValue(current, path, text);
-			return current;
-		},
-		{ pin: path },
-	);
-	return join(pancodeProjectRoot(cwd, ...PROJECT_SETTINGS_FILES), ".pancode", "settings.local.yaml");
+/** Saves the value at its scope and returns the file it went to and the settings that hold there now. */
+function setAtScope(scope: string, path: string, text: string, cwd: string): { file: string; saved: PancodeSettings } {
+	const apply = (current: PancodeSettings) => applyValue(current, path, text);
+	if (scope !== "project") return { saved: updateSettings(apply, { pin: path }), file: settingsPath() };
+	return {
+		saved: updateProjectLocalSettings(cwd, apply, { pin: path }),
+		file: join(pancodeProjectRoot(cwd, ...PROJECT_SETTINGS_FILES), ".pancode", "settings.local.yaml"),
+	};
 }
 
 function unsetUser(path: string): string {
-	updateSavedSettingsDocument((saved) => {
-		const document = saved !== null && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-		if (!deleteLeaf(document as Record<string, unknown>, path))
-			throw new SettingNotFoundError(`${path} is not set in ${settingsPath()}`);
-		const validation = validateSettings(document);
-		if (validation.issues.length > 0) throw new SettingsValidationError(validation.issues);
-		return document;
-	});
+	updateSavedSettingsDocument(
+		(saved) => {
+			const document = saved !== null && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+			const standing = new Set(validateSettings(document).issues.map((issue) => `${issue.path}: ${issue.message}`));
+			if (!deleteLeaf(document as Record<string, unknown>, path))
+				throw new SettingNotFoundError(`${path} is not set in ${settingsPath()}`);
+			const added = validateSettings(document).issues.filter((issue) => !standing.has(`${issue.path}: ${issue.message}`));
+			if (added.length > 0) throw new SettingsChangeError(added);
+			return document;
+		},
+		{ pin: path },
+	);
 	return settingsPath();
 }
 
@@ -376,8 +374,10 @@ export async function runConfigSettingCommand(
 		}
 		const pointer = routingPointer(path);
 		if (pointer !== null) throw new SettingUsageError(`${path} is routing; ${pointer}`);
-		const syncWindow = async () => {
+		const afterSave = async () => {
 			if (scope !== "user") return null;
+			const left = validateSettingsFile().issues.filter((issue) => !issue.notice);
+			if (left.length > 0) return formatSettingsIssues(left);
 			const { syncWindowSettings, windowSyncKey } = await import("../lib/panterm/window-launch.js");
 			const key = windowSyncKey(path);
 			return key !== null ? syncWindowSettings(key) : null;
@@ -392,18 +392,15 @@ export async function runConfigSettingCommand(
 		};
 		if (verb === "set") {
 			const text = valueText(control, parsed.positional[1] as string);
-			const file = scope === "project" ? setProject(path, text, cwd) : setUser(path, text);
-			const value = redactSettingValue(
-				path,
-				getAtPath(scope === "project" ? readLayeredSettings(cwd).settings : readSettings(), path) ?? null,
-			);
-			return emit({ path, scope, value, file }, `Saved ${path} = ${renderValue(value)} in ${file}.`, await syncWindow());
+			const { file, saved } = setAtScope(scope, path, text, cwd);
+			const value = redactSettingValue(path, getAtPath(saved, path) ?? null);
+			return emit({ path, scope, value, file }, `Saved ${path} = ${renderValue(value)} in ${file}.`, await afterSave());
 		}
 		const file = scope === "project" ? unsetProject(path, cwd) : unsetUser(path);
-		return emit({ path, scope, removed: true, file }, `Removed ${path} from ${file}.`, await syncWindow());
+		return emit({ path, scope, removed: true, file }, `Removed ${path} from ${file}.`, await afterSave());
 	} catch (error) {
 		const failure = failureOf(error);
-		writeCliFailure({ path: commandPath, slug: failure.slug, message: describe(error), json });
+		writeCliFailure({ path: commandPath, slug: failure.slug, message: formatSettingsFailure(error), json });
 		return failure.code;
 	}
 }

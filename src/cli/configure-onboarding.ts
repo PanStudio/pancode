@@ -28,7 +28,7 @@ import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import { mainRoute, routeOf } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
-import { SettingsValidationError } from "../core/settings-issues.js";
+import { SettingsChangeError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import {
@@ -243,10 +243,11 @@ export async function runOnboardingWizard(
 	const existing = options.mode === "edit" ? options.connection : undefined;
 	const offered: OfferedRoute[] = [];
 	let machine: Answers["machine"];
+	const discovery = new AbortController();
 	if (options.mode === "first") {
 		const settings = readSettings();
 		if (host === undefined) presenter.note("Looking for models and agents on this computer...");
-		const discover = discoverMachine().catch((error: unknown) => {
+		const discover = discoverMachine(discovery.signal).catch((error: unknown) => {
 			presenter.warn(`Could not inspect this computer: ${error instanceof Error ? error.message : String(error)}`);
 			return undefined;
 		});
@@ -287,7 +288,11 @@ export async function runOnboardingWizard(
 		presenter.fail(`Unknown runtime: ${existing.runtime}`);
 		return 2;
 	}
-	const stop = (quit = false): number => cancel(presenter, answers, { quit, advise: host === undefined });
+	const stop = (quit = false): number => {
+		// The Tailscale read outlives the first question; a cancelled setup does not wait for it.
+		discovery.abort();
+		return cancel(presenter, answers, { quit, advise: host === undefined });
+	};
 	const marks = new Array<number>(STEPS.length).fill(writer.mark());
 	const asked = new Set<number>();
 	let cursor = 0;
@@ -424,7 +429,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		const preview = readSettings();
 		applyAnswers(preview, answers, descriptor, chatEligible);
 		const validated = validateSettings(preview);
-		if (validated.issues.length) throw new SettingsValidationError(validated.issues);
+		if (validated.issues.length) throw new SettingsChangeError(validated.issues);
 		initializePancodeHome();
 
 		if (answers.apiKeyLiteral !== undefined && descriptor.auth?.apiKeyRef) {

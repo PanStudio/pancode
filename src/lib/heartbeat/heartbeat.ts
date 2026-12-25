@@ -460,7 +460,7 @@ export function hostOwnerState(owner: { host: string; pid: number; birth: string
 	return current === null || current === owner.birth ? "alive" : "gone";
 }
 
-export function ownerOnThisHost(view: LiveSessionView): OwnerOnThisHost {
+export function ownerOnThisHost(view: { record: PancodeSessionOwner }): OwnerOnThisHost {
 	const { host, pid, birth } = view.record;
 	return hostOwnerState({ host, pid, birth });
 }
@@ -519,8 +519,8 @@ export function liveSessionView(id: string, nowMs = Date.now()): LiveSessionView
 	}
 }
 
-function sameOwner(record: Pick<LiveSessionRecord, "host" | "pid" | "birth">, owner: PancodeSessionOwner): boolean {
-	return record.host === owner.host && record.pid === owner.pid && record.birth === owner.birth;
+export function sameOwner(named: PancodeSessionOwner | undefined, owner: PancodeSessionOwner): boolean {
+	return named?.host === owner.host && named.pid === owner.pid && named.birth === owner.birth;
 }
 
 function removeQuietly(path: string): void {

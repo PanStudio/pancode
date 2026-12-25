@@ -730,7 +730,7 @@ function residentModelsSummary(states: ConnectionStatus["discoveredModelStates"]
  * a user can plan against and one they cannot.
  */
 function formatContextWindow(
-	status: Pick<ConnectionStatus, "capabilities" | "contextWindowProvenance"> &
+	status: Pick<ConnectionStatus, "capabilities" | "contextWindowProvenance" | "health"> &
 		Partial<Pick<ConnectionStatus, "connection" | "discoveredModelStates" | "runtime">>,
 ): string {
 	const window = status.capabilities.contextWindow;
@@ -756,7 +756,13 @@ function formatContextWindow(
 		if (status.contextWindowProvenance === "runtime-default" || window === serving) return `ctx ${serving} (serving)`;
 		return `ctx ${serving} (serving; model max ${window})`;
 	}
-	if (status.contextWindowProvenance === "runtime-default") return `ctx ${window} (unverified runtime default)`;
+	if (status.contextWindowProvenance === "runtime-default") {
+		const { status: health, lastCheckAt } = status.health;
+		if (lastCheckAt === null) return "ctx unknown (run `pancode connections --probe`)";
+		return health === "healthy"
+			? "ctx unknown (the server reports none; set capabilities.contextWindow on the connection)"
+			: "ctx unknown";
+	}
 	// A model that is not resident loads at a window the server picks, so the
 	// runtime's cold cap is planned against and the maximum is named beside it.
 	const cold = status.runtime?.coldContextWindowCap;

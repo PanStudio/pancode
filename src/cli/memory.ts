@@ -43,7 +43,7 @@ import {
 } from "../domains/memory/index.js";
 import { memoryRevision } from "../domains/memory/promotion.js";
 import { projectDeclaresFlowRules } from "../domains/safety/flow-policy-snapshot.js";
-import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/history.js";
+import { FLOW_RESTRICTION_ENTRY_TYPE } from "../domains/session/listing-scan.js";
 import { openSession } from "../engine/session.js";
 import { printError, printNote, printOk } from "./argv.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";

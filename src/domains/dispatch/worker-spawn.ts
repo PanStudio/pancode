@@ -156,6 +156,8 @@ export interface SpawnedWorkerResult {
 	hostSignals?: NodeJS.Signals[];
 	/** What became of a worker on another host that this side stopped or lost, in the run detail's words. */
 	remoteEnd?: string;
+	/** True when the worker's host was reached and answered that it died: not a lost link, but still that host's failure. */
+	foundDead?: boolean;
 	/** True when nothing proved that worker's end, so it may still be running. */
 	remoteCleanupIncomplete?: boolean;
 }

@@ -840,7 +840,10 @@ describe("worker grant broker", () => {
 			viewerBus.subscribe("approval.foreign_changed", (change) => {
 				changes.push(change);
 			});
-			writeFileSync(join(stateDir, "runs.json"), JSON.stringify([{ ...fixtureEnvelope("run-x"), status: "running" }]));
+			writeFileSync(
+				join(stateDir, "runs.json"),
+				JSON.stringify([{ ...fixtureEnvelope("run-x"), status: "running", endedAt: null, outcome: null }]),
+			);
 			ownerBus.emit("run.started", {
 				runId: "run-x",
 				agentId: "coder",

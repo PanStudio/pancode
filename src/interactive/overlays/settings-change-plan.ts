@@ -6,7 +6,7 @@ import { removeConnectionFromSettings, useConnectionInSettings } from "../../cor
 import { getAtPath, isRoutingPath } from "../../core/session-routing.js";
 /** Applying a setting change to the settings draft, and the change plan with its propagation timing and confirm titles. */
 import { applyControlValue, settingControl, settingsPathForRow } from "../../core/settings-controls.js";
-import { SettingsValidationError } from "../../core/settings-issues.js";
+import { SettingsChangeError } from "../../core/settings-issues.js";
 import { settingsChangeKind } from "../../core/settings-schema.js";
 import { validateSettings } from "../../core/settings-validate.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -206,7 +206,7 @@ export function createSettingsChangePlan(
 	const proposed = structuredClone(original);
 	applySettingChange(proposed, rowId, selectedValue);
 	const validation = validateSettings(proposed);
-	if (validation.issues.length) throw new SettingsValidationError(validation.issues);
+	if (validation.issues.length) throw new SettingsChangeError(validation.issues);
 	const paths = changedLeafPaths(original, proposed);
 	if (paths.length === 0) return null;
 	const restartRequired = item.scope === "restart";

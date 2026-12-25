@@ -3,11 +3,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { readSettings } from "../../core/config.js";
 import { isStrictDescendant, relativePathEscapes } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { parseRouteTable, RESERVED_ROUTE_NAMES } from "../../core/routes.js";
-import { readLayeredSettings } from "../../core/settings-layers.js";
+import { type LayeredSettings, readLayeredSettings, readStrictLayeredSettings } from "../../core/settings-layers.js";
 import {
 	ALL_TOOL_NAMES,
 	isBuiltinToolName,
@@ -576,12 +575,7 @@ export function collectHarnessInput(workspaceRoot: string, options: CollectHarne
 	} catch {
 		// No resolvable config root: user recipes and skills are simply absent.
 	}
-	let trustProjectImports = false;
-	try {
-		trustProjectImports = readSettings().integrations.hub.trustProjectImports;
-	} catch {
-		// Invalid user settings are reported by doctor's settings row; bind against untrusted imports.
-	}
+	const { trustProjectImports } = readLayeredSettings(null).settings.integrations.hub;
 	const catalogDiagnostics: AgentRecipeDiagnostic[] = [];
 	let catalog: ReadonlyArray<AgentRecipe> = [];
 	try {
@@ -611,14 +605,12 @@ export function collectHarnessInput(workspaceRoot: string, options: CollectHarne
 		".pancode",
 		"settings.local.yaml",
 	);
-	let layered: ReturnType<typeof readLayeredSettings> | null = null;
-	let layerFailure: string | null = null;
+	let layered: LayeredSettings | null = null;
 	try {
-		layered = readLayeredSettings(workspaceRoot);
-	} catch (error) {
+		layered = readStrictLayeredSettings(workspaceRoot);
+	} catch {
 		// The recipe and skill checks do not need the settings stack; the file
-		// gets one issue naming the failure instead of a stack trace.
-		layerFailure = error instanceof Error ? error.message : String(error);
+		// gets one issue below instead of a false one per binding.
 	}
 	let localSettings: HarnessLocalSettings | null = null;
 	if (layered === null) {
@@ -627,7 +619,10 @@ export function collectHarnessInput(workspaceRoot: string, options: CollectHarne
 				path: localPath,
 				blob: undefined,
 				layerIssues: [
-					{ path: "(file)", message: `settings could not be read, so its bindings were not checked: ${layerFailure}` },
+					{
+						path: "(file)",
+						message: "its bindings were not checked, because your settings.yaml does not load; run `pancode doctor`",
+					},
 				],
 			};
 		}

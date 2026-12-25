@@ -80,7 +80,7 @@ function rootVerifySnapshot(seal: FleetRootSeal, now: () => number = Date.now): 
 	const verifiedAt = new Date(now()).toISOString();
 	const ledger = openRunRegistry();
 	const steps = seal.steps.map((step) => {
-		const run = ledger.get(step.runId) === null ? null : fleetVerifySnapshot(step.runId, now);
+		const run = ledger.get(step.runId) === null ? null : fleetVerifySnapshot(step.runId, now).snapshot;
 		return { ...step, state: run?.state ?? null, reason: run?.reason ?? null };
 	});
 	let state: FleetVerifyState =
@@ -111,23 +111,23 @@ class FleetVerifyUnknownRunError extends Error {
 	override readonly name = "FleetVerifyUnknownRunError";
 }
 
-function fleetVerifySnapshot(runId: string, now: () => number = Date.now): FleetVerifySnapshot {
+/** `detail` is the snapshot's `reason` in the words `evidence inspect` uses, for the text form. */
+function fleetVerifySnapshot(
+	runId: string,
+	now: () => number = Date.now,
+): { snapshot: FleetVerifySnapshot; detail: string | null } {
 	const envelope = openRunRegistry().get(runId);
 	if (envelope === null) throw new FleetVerifyUnknownRunError(`unknown run '${runId}'`);
 	const verifiedAt = new Date(now()).toISOString();
 	const record = readRunRecord(pancodeStateDir(), envelope.id);
-	const inspection = inspectRunTrustStatus(record);
+	const inspection = inspectRunTrustStatus(record, envelope.endedAt === null);
 	const axes = Object.fromEntries(TRUST_STATUS_AXES.map((axis) => [axis, inspection.status[axis].state])) as Record<
 		TrustStatusAxis,
 		string
 	>;
-	const snapshot = (state: FleetVerifyState, reason: FleetVerifyReason | null): FleetVerifySnapshot => ({
-		version: 1,
-		verifiedAt,
-		runId: envelope.id,
-		state,
-		reason,
-		axes,
+	const snapshot = (state: FleetVerifyState, reason: FleetVerifyReason | null) => ({
+		snapshot: { version: 1 as const, verifiedAt, runId: envelope.id, state, reason, axes },
+		detail: reason === null || inspection.integrity.state === "verified" ? null : inspection.integrity.reason,
 	});
 	// The seal is checked before the settlement: a changed journal can hide its run.settled, and that run failed its
 	// seal rather than being unreadable.
@@ -183,19 +183,21 @@ export function runFleetVerify(args: ReadonlyArray<string>): number {
 		}
 		return parsed.flags["exit-code"] === true ? verdictExitCode(root.state) : EXIT_CODES.success;
 	}
-	let snapshot: FleetVerifySnapshot;
+	let verified: ReturnType<typeof fleetVerifySnapshot>;
 	try {
-		snapshot = fleetVerifySnapshot(runId);
+		verified = fleetVerifySnapshot(runId);
 	} catch (error) {
 		if (!(error instanceof FleetVerifyUnknownRunError)) throw error;
 		writeCliFailure({ path: VERIFY_PATH, slug: "not_found", message: error.message, json });
 		return EXIT_CODES.failed;
 	}
+	const { snapshot, detail } = verified;
 	if (json) process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
 	else {
 		process.stdout.write(
 			`run ${snapshot.runId}: ${snapshot.state}${snapshot.reason !== null ? ` (${snapshot.reason})` : ""} at ${snapshot.verifiedAt}\n`,
 		);
+		if (detail !== null) process.stdout.write(`  ${detail}\n`);
 		for (const [axis, state] of Object.entries(snapshot.axes)) process.stdout.write(`  ${axis}: ${state}\n`);
 	}
 	return parsed.flags["exit-code"] === true ? verdictExitCode(snapshot.state) : EXIT_CODES.success;

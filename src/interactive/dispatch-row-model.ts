@@ -253,9 +253,9 @@ export const STATUS_ORDER: Record<DispatchBoardStatus, number> = {
 	stale: 2,
 	retrying: 3,
 	enqueued: 4,
-	dead: 5,
+	stalled: 5,
 	failed: 6,
-	aborted: 7,
+	canceled: 7,
 	completed: 8,
 };
 
@@ -390,10 +390,10 @@ export function dispatchStatusPresentation(
 				};
 			}
 			return { glyph: GLYPH.error, label: compact ? "fail" : "failed", token: "error" };
-		case "dead":
+		case "stalled":
 			// The watchdog stopped a worker whose heartbeat went silent: the inline card's words, not the ledger's.
 			return { glyph: GLYPH.error, label: "stopped responding", token: "error" };
-		case "aborted":
+		case "canceled":
 			return { glyph: GLYPH.cancelled, label: "canceled", token: "annotation" };
 		case "stale":
 			return { glyph: GLYPH.warnInline, label: "not responding", token: "warning" };
@@ -595,12 +595,12 @@ export function trustVerdictMark(verdict: TrustVerdict): string {
 }
 
 export function terminalDetail(row: DispatchBoardRow): string | null {
-	if (row.status !== "failed" && row.status !== "dead" && row.status !== "aborted") return null;
+	if (row.status !== "failed" && row.status !== "stalled" && row.status !== "canceled") return null;
 	return parseOptionalDetail(row.outcomeDetail)?.replace(/^dispatch:\s*/u, "") ?? null;
 }
 
 export function isTerminalStatus(status: DispatchBoardStatus): boolean {
-	return status === "completed" || status === "failed" || status === "aborted" || status === "dead";
+	return status === "completed" || status === "failed" || status === "canceled" || status === "stalled";
 }
 
 function totalWaitCore(refusal: Extract<CapacityRefusal, { dimension: "total" }>): string {

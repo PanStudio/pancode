@@ -303,10 +303,14 @@ export function editNotebook(
 		summary,
 		...(Math.max(Buffer.byteLength(before, "utf8"), Buffer.byteLength(after, "utf8")) <= DIFF_LIMIT
 			? {
-					diff: generateEditDiffDocument(before, after, {
-						filePath: formatDiffFilePath(process.cwd(), diffPath),
-						language: "python",
-					}),
+					diff: {
+						...generateEditDiffDocument(before, after, {
+							filePath: formatDiffFilePath(process.cwd(), diffPath),
+							language: "python",
+						}),
+						// The compared text is a view of the cells and is not in the file, so an editor could not place it.
+						textHunks: [],
+					},
 				}
 			: {}),
 	};

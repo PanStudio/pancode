@@ -21,7 +21,7 @@ import { pancodeStateDir, pancodeStatePath, resolvePancodeDirs } from "../../cor
 import { readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { scratchRootProblem } from "../../lib/scratch-roots/scratch-roots.js";
 import type { SessionMeta } from "./contract.js";
-import { listSessionListing, listSessionWorkspaces } from "./history.js";
+import { listSessionsWhere } from "./history.js";
 import { ownedSessionState } from "./manager.js";
 import type {
 	AttachToMemberGoal,
@@ -240,12 +240,12 @@ export function threadSettingsLayer(member: SessionMeta, cwd: string): ThreadSet
 }
 
 /**
- * Every readable session in every workspace, enriched as `/resume` lists them (name, first ask, last activity), so a
- * goal can fall back to its founder's first ask and resume its most recently active member. Membership is read from
- * these, never from headers.
+ * Every readable member of `goals` in every workspace, enriched as `/resume` lists them (name, first ask, last
+ * activity), so a goal can fall back to its founder's first ask and resume its most recently active member. Membership
+ * is read from the members, never from headers: a founder's record holds its own id and a pointer holds `t_` and it.
  */
-export const listGoalMembers: ListGoalMembers = () =>
-	listSessionWorkspaces().flatMap((workspace) => listSessionListing(workspace.cwd).sessions);
+export const listGoalMembers: ListGoalMembers = (goals) =>
+	listSessionsWhere((meta) => goals.has(effectiveThreadId(meta)));
 
 function withCatalogLock<T>(fn: () => T): T {
 	const dir = join(pancodeStateDir(), "threads");

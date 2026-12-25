@@ -4,7 +4,12 @@ import { createHash, type Hash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import type { SessionAppendObservation } from "../../engine/session.js";
-import { isSessionJsonlHeader, readSessionFileEntriesRange } from "../../engine/session.js";
+import {
+	isSessionJsonlHeader,
+	readSessionFileEntriesRange,
+	sessionHeaderIssue,
+	UnreadableSessionError,
+} from "../../engine/session.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
 import { isSessionEntry, type SessionEntry } from "./entries.js";
 
@@ -97,6 +102,11 @@ export class SessionEntriesIndex {
 		return this.snapshot;
 	}
 
+	/** Whether the ledger is still the file this index last read, so `load` has nothing to add. */
+	isCurrent(): boolean {
+		return sameSnapshot(this.stat, statSync(this.path, { bigint: true, throwIfNoEntry: false }) ?? null);
+	}
+
 	/** Resume's one full read: the raw records, header included, seed both the index and the writer (TURN-8). */
 	load(): unknown[] {
 		return this.ingest() ?? [];
@@ -161,4 +171,45 @@ export class SessionEntriesIndex {
 		this.snapshot = null;
 		return range.entries;
 	}
+}
+
+interface ReadLedger {
+	index: SessionEntriesIndex;
+	/** The raw records, header included. */
+	records: ReadonlyArray<unknown>;
+}
+
+/**
+ * The ledger the last single-session listing read. Such a listing checks the session its caller is about to open, so
+ * the open takes this read instead of parsing the ledger again, and a launch parses it before the first paint, where
+ * no key waits. A refused open leaves it unclaimed; the timer then drops it.
+ */
+let readAhead: (ReadLedger & { path: string }) | null = null;
+let readAheadExpiry: NodeJS.Timeout | undefined;
+const READ_AHEAD_MS = 60_000;
+
+/** The pending timer refers to this alone, so it holds no read. */
+function dropReadAhead(): void {
+	readAhead = null;
+}
+
+/** Read the ledger of a session about to be opened, and keep it for `takeLedger`. Throws when it cannot be opened. */
+export function readLedgerAhead(path: string, sessionId: string): ReadonlyArray<SessionEntry> {
+	const index = new SessionEntriesIndex(path);
+	const records = index.load();
+	const issue = sessionHeaderIssue(records, path, sessionId);
+	if (issue !== null) throw new UnreadableSessionError(path, issue.reason, issue.message, sessionId);
+	readAhead = { path, index, records };
+	clearTimeout(readAheadExpiry);
+	readAheadExpiry = setTimeout(dropReadAhead, READ_AHEAD_MS).unref();
+	return index.read();
+}
+
+/** The ledger as it is on disk now: the read `readLedgerAhead` kept while the file has not changed, else a new one. */
+export function takeLedger(path: string): ReadLedger {
+	const held = readAhead;
+	readAhead = null;
+	if (held?.path === path && held.index.isCurrent()) return held;
+	const index = new SessionEntriesIndex(path);
+	return { index, records: index.load() };
 }

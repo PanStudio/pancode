@@ -13,6 +13,7 @@ import {
 } from "../agents/result-contract-builder-report.js";
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
 import type { ActionClass } from "../safety/action-classifier.js";
+import { activeRunAborted, moveActiveRun, stopEvidence } from "./active-run-state.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { AttemptSettlementState, FinalizingAttempt } from "./attempt-state.js";
 import { confirmWorkerFailures } from "./attempt-verify.js";
@@ -169,7 +170,7 @@ export async function gradeAttemptResult(
 	} = attempt;
 
 	const result = await workerDone;
-	activeRun.workerExited = true;
+	moveActiveRun(activeRun, { type: "exited" });
 	// #425: stop board traffic as soon as the process settles, before receipt work awaits.
 	attempt.unsubscribeAgentLedger?.();
 	attempt.unsubscribeAgentLedger = null;
@@ -212,11 +213,8 @@ export async function gradeAttemptResult(
 	const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
 	const evidence: RunTerminationEvidence = {
 		exitCode: result.exitCode ?? null,
-		abortedByOperator: activeRun.aborted,
-		abortDetail: activeRun.abortDetail,
-		abortCause: activeRun.abortCause,
+		...stopEvidence(activeRun.state),
 		channelFailure: result.channelFailure ?? null,
-		stallKilled: activeRun.stallKilled,
 		timedOut: false,
 		permissionFailure: false,
 		policyDenied: null,
@@ -264,7 +262,7 @@ export async function gradeAttemptResult(
 			writeBoundaries: lifecycle.pathScope.writeBoundaries,
 			protectedArtifactPaths: getProtectedArtifactState().artifacts.map((artifact) => artifact.path),
 			remoteAgentId: lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined,
-			allowMutate: !activeRun.aborted && outcome === "succeeded",
+			allowMutate: !activeRunAborted(activeRun.state) && outcome === "succeeded",
 		});
 		if (importedResult.imported !== undefined) attempt.remoteImport = importedResult.imported;
 		changeReturnFailure = importedResult.changeReturnFailure;
@@ -280,7 +278,7 @@ export async function gradeAttemptResult(
 		outcome === "succeeded" &&
 		resolvedOutcomeCode.code === null &&
 		!lifecycle.readOnly &&
-		!activeRun.aborted &&
+		!activeRunAborted(activeRun.state) &&
 		changeReturnFailure === null
 	) {
 		const removeRequest = removeRequestFromEntries(finishContractEntries);
@@ -347,7 +345,7 @@ export async function gradeAttemptResult(
 					reported: hasDurableFinalOutput(outputCapture.snapshot()),
 					unfinishedTools: snapshotUnfinishedTools(inFlightTools),
 					runningAtStop: attempt.callsAtAbort,
-					hostStopped: activeRun.aborted && activeRun.abortCause === "timeout",
+					hostStopped: evidence.abortCause === "timeout",
 					hostSignals: result.hostSignals ?? [],
 					exitCode: result.exitCode ?? null,
 					signal: result.signal ?? null,
@@ -577,10 +575,8 @@ export async function gradeAttemptResult(
 	settling.sealedResultContractFact = sealedResultContractFact;
 	// Host verification and attended landing can outlive the worker by minutes (#20).
 	const refreshCancellation = (): void => {
-		if (!activeRun.aborted || evidence.abortedByOperator) return;
-		evidence.abortedByOperator = true;
-		evidence.abortCause = activeRun.abortCause;
-		evidence.abortDetail = activeRun.abortDetail;
+		if (!activeRunAborted(activeRun.state) || evidence.abortedByOperator) return;
+		Object.assign(evidence, stopEvidence(activeRun.state));
 		gradeFacts.termination = resolveRunOutcome(evidence);
 		applyGrade(grade(gradeContract, gradeFacts));
 	};

@@ -1789,9 +1789,10 @@ describe("detached batch wake", () => {
 					submits.push({ text, options });
 					options?.onAdmitted?.();
 				},
-				isStreaming: () => world.streaming,
-				turnPreparation: () =>
-					({ phase: "idle" }) as ReturnType<Parameters<typeof createDetachedBatchWake>[0]["chat"]["turnPreparation"]>,
+				turnPhase: () =>
+					world.streaming
+						? { kind: "streaming", submits: 1, held: 0, continues: false }
+						: { kind: "idle", submits: 0, held: 0 },
 				queuedMessages: () => ({ steer: [], followUp: [] }) as never,
 				getSessionId: () => "session",
 			},

@@ -544,6 +544,12 @@ async function runWikiCommand(args: string[]): Promise<number> {
 		process.stderr.write("pancode context wiki: --replan cannot be combined with --retry-pending\n");
 		return 2;
 	}
+	const { connectionFlagProblem } = await import("./lib/connection-flag.js");
+	const problem = await connectionFlagProblem(connection);
+	if (problem !== null) {
+		process.stderr.write(`pancode context wiki: ${problem}\n`);
+		return 2;
+	}
 	const cwd = process.cwd();
 	const route = {
 		...(connection !== undefined ? { connection } : {}),

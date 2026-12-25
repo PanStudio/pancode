@@ -93,7 +93,7 @@ export function createPresentationEditor(scope: PresentationScope) {
 		}
 		if (next.output !== previous.output) changes.push(`Output detail: ${outputStyleLabel(next.output)}`);
 		if (next.autonomy !== previous.autonomy)
-			changes.push(`Autonomy set to ${next.autonomy === "yolo" ? "YOLO" : next.autonomy}`);
+			changes.push(`Autonomy set to ${harnessFacts.yoloMode()?.text ?? next.autonomy}`);
 		if (changes.length)
 			notifications.add({
 				level: "info",

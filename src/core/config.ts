@@ -24,11 +24,12 @@ import {
 } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
-import { settingPathKeys } from "./session-routing.js";
+import { setAtPath, settingPathKeys } from "./session-routing.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import {
 	formatSettingsFailure,
 	issuesKind,
+	SettingsChangeError,
 	type SettingsIssue,
 	SettingsValidationError,
 	settingsFailureHeadline,
@@ -347,8 +348,9 @@ export function applySettingsDelta(saved: unknown, before: unknown, after: unkno
 		if (settingsValuesEqual(before[key], next)) continue;
 		out[key] = applySettingsDelta(out[key], before[key], next);
 	}
-	// A key the mutation removed from a map (a deleted preset) goes too.
-	for (const key of Object.keys(out)) {
+	// A key the mutation removed from a map (a deleted preset) goes too. One the validator skipped was never in `before`,
+	// so it stays for its owner to repair.
+	for (const key of Object.keys(before)) {
 		if (!(key in after)) delete out[key];
 	}
 	return out;
@@ -357,13 +359,16 @@ export function applySettingsDelta(saved: unknown, before: unknown, after: unkno
 /**
  * Write one dotted leaf of `settings` onto a raw saved document even when the
  * delta skipped it because it equals the inherited value, so an explicit
- * `config set` pins the value in its own scope. An absent leaf pins nothing.
+ * `config set` pins the value in its own scope. A leaf the change left absent goes, a rejected value included.
  */
 export function pinSettingsLeaf(saved: unknown, settings: unknown, path: string): unknown {
 	const keys = settingPathKeys(path);
 	let value: unknown = settings;
 	for (const key of keys) value = isRecord(value) ? value[key] : undefined;
-	if (value === undefined) return saved;
+	if (value === undefined) {
+		if (isRecord(saved)) setAtPath(saved as unknown as PancodeSettings, path, undefined);
+		return saved;
+	}
 	const out: Record<string, unknown> = isRecord(saved) ? saved : {};
 	let cursor = out;
 	for (const key of keys.slice(0, -1)) {
@@ -398,8 +403,26 @@ export type SettingsMutator = (settings: PancodeSettings) => PancodeSettings | u
 interface SettingsUpdateOptions {
 	/** Total time to wait for the lock before giving up. Default 10s. */
 	timeoutMs?: number;
-	/** Dotted leaf written even when it equals the inherited value (`config set`). */
+	/**
+	 * Dotted leaf that `config set` writes even when it equals the inherited value, and `config unset` drops. These two
+	 * may start from a file whose keys are invalid, because they are how a person repairs one key at a time.
+	 */
 	pin?: string;
+}
+
+/**
+ * What a change starts from: the document as saved, and its settings. They must load, but a change to one named leaf
+ * needs only a settings map.
+ */
+function readForChange(leaf: string | undefined): { saved: unknown; settings: PancodeSettings } {
+	const { settings, issues } = validateSettingsFile();
+	const saved = readSavedDocument();
+	if (leaf === undefined || issues.some((issue) => issue.path === "(root)")) return { saved, settings: readSettings() };
+	// The validator keeps a route it rejects. Out of these settings, it neither blocks the leaf nor leaves the file.
+	const tables = Object.entries(settings.routeSets).map(([name, table]) => [`routeSets.${name}.`, table] as const);
+	for (const [prefix, table] of [["routes.", settings.routes] as const, ...tables])
+		for (const { path } of issues) if (path.startsWith(prefix)) delete table[path.slice(prefix.length)];
+	return { saved, settings };
 }
 
 /**
@@ -413,13 +436,8 @@ export function updateSavedSettingsDocument(
 	options: SettingsUpdateOptions = {},
 ): void {
 	withSettingsLock(() => {
-		// Keep the strict gate updateSettings has always used. readSavedDocument
-		// deliberately degrades parse/read failures to `{}` for recovery callers;
-		// writing through that degraded value would erase a malformed, null, or
-		// transiently unreadable operator document.
-		readSettings();
-		const saved = readSavedDocument();
-		persistSettings(mutate(structuredClone(saved)));
+		// readForChange refuses a malformed or unreadable document, which a write over readSavedDocument's `{}` would erase.
+		persistSettings(mutate(readForChange(options.pin).saved));
 	}, options);
 }
 
@@ -458,13 +476,12 @@ export function withSettingsLock<T>(fn: () => T, options: SettingsUpdateOptions 
  */
 export function updateSettings(mutate: SettingsMutator, options: SettingsUpdateOptions = {}): PancodeSettings {
 	return withSettingsLock(() => {
-		const saved = readSavedDocument();
-		const current = readSettings();
+		const { saved, settings: current } = readForChange(options.pin);
 		// Snapshot before the mutator runs: in-place mutators alias `current`.
 		const before = structuredClone(current);
 		const next = mutate(current) ?? current;
 		const revalidated = validateSettings(JSON.parse(JSON.stringify(next)));
-		if (revalidated.issues.length > 0) throw new SettingsValidationError(revalidated.issues);
+		if (revalidated.issues.length > 0) throw new SettingsChangeError(revalidated.issues);
 		const delta = applySettingsDelta(saved, before, revalidated.settings);
 		persistSettings(options.pin !== undefined ? pinSettingsLeaf(delta, revalidated.settings, options.pin) : delta);
 		return revalidated.settings;

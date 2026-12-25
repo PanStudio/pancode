@@ -121,7 +121,7 @@ function notVerifiedBlock(items: ReadonlyArray<string>): string {
 /** The host-sealed completion facts that leave a main run's answer unverified, in the order they print. */
 const SEALED_FACT_NOT_VERIFIED: ReadonlyArray<readonly [string, string]> = [
 	["unvalidated_mutation", "No check ran after the last write, so the change is untested."],
-	["failed_check", "A check failed after the last change."],
+	["failed_check", "A check failed. Run it again to see why."],
 	["missing_output", "A file the task named as an output does not exist."],
 	[
 		"observation_budget",

@@ -16,6 +16,7 @@ import { incompleteInstallationAdvice } from "../core/incomplete-installation.js
 import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { getTerminationCoordinator, setShutdownTextWrapper } from "../core/termination.js";
 import { writeCrashRecord } from "../domains/report/crash.js";
+import { yoloModeReadout } from "../domains/safety/autonomy-readout.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import type { ApplicationInputTui } from "../engine/tui.js";
 import {
@@ -28,6 +29,7 @@ import {
 	truncateToWidth,
 	VStack,
 } from "../engine/tui.js";
+import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { createEditorMouseClipboardHooks, createProcessInteractiveShell } from "./interactive-shell.js";
 import { EXIT_IDLE, type ExitArm, nextExitArm } from "./interrupt-window.js";
@@ -302,7 +304,16 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const settings = options.settings;
 	const keybindings = createKeybindingManager(settings, process.env, detectTerminalKeyHost());
 	let editorChrome: EditorChrome = {
-		getAutonomy: () => settings.safety.autonomy,
+		getYoloMode: () =>
+			yoloModeReadout(
+				{
+					autonomy: settings.safety.autonomy,
+					yoloConfinement: effectiveYoloConfinement(settings.safety),
+					// No probe has run yet, so the setting is the only fact about the sandbox boot holds.
+					...(settings.safety.sandbox === "off" ? { osSandbox: false } : {}),
+				},
+				GLYPH.sep,
+			),
 		getSubmitKeyLabel: () => keybindings.getKeys("tui.input.submit")[0] ?? "Enter",
 		getNewlineKeyLabel: () => keybindings.getKeys("tui.input.newLine")[0] ?? "Ctrl+J",
 	};
@@ -310,7 +321,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	// the next new input-owned chrome field a type error here.
 	const editorChromeProxy: Required<Omit<EditorChrome, "getBesideCard">> = {
 		getApprovalActor: () => editorChrome.getApprovalActor?.() ?? "",
-		getAutonomy: () => editorChrome.getAutonomy?.() ?? settings.safety.autonomy,
+		getYoloMode: () => editorChrome.getYoloMode?.() ?? null,
 		isAwaitingApproval: () => editorChrome.isAwaitingApproval?.() ?? false,
 		isApprovalSteerFocused: () => editorChrome.isApprovalSteerFocused?.() ?? false,
 		getApprovalSteerTarget: () => editorChrome.getApprovalSteerTarget?.() ?? null,
