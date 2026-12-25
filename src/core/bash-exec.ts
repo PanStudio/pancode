@@ -1095,7 +1095,13 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				while (spent.length > 1 && now - (spent[1]?.at ?? now) >= idleMs) spent.shift();
 				return sample;
 			};
-			sampleCpu();
+			// The shell has only just started, so the first sample is that shell with no CPU spent and walks no /proc.
+			const shellStart = readLinuxProcStartTime(pid);
+			if (shellStart !== null && !shellStart.zombie) {
+				killKnown.set(pid, shellStart.start);
+				seen = new Map([[pid, { start: shellStart.start, ticks: 0 }]]);
+				spent.push({ at: performance.now(), ticks: 0 });
+			}
 			idleTimer = setInterval(
 				() => {
 					if (settled || killSent) return;
