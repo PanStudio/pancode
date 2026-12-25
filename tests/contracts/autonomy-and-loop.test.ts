@@ -77,7 +77,7 @@ import { createSafetyJudgeHost } from "../../src/entry/safety-judge-host.js";
 import { renderExitSummary } from "../../src/interactive/exit-summary.js";
 import { createExitSummaryCollector } from "../../src/interactive/exit-summary-collector.js";
 import { renderDeckDrawer } from "../../src/interactive/footer/deck-drawer.js";
-import { renderStatusLineParts } from "../../src/interactive/footer/status-line.js";
+import { footerFacts, renderFooterRows } from "../../src/interactive/footer/status-line.js";
 import {
 	claimToolMarkupReprompt,
 	EMPTY_ANSWER_REPROMPT_NOTICE_KEY,
@@ -638,16 +638,11 @@ describe("autonomy window", () => {
 	});
 
 	test("deck names YOLO confinement; footer only escalates ending, paused, and active-turn windows", () => {
-		const footerAt = (
-			status: AutonomyStatus,
-			width: number,
-			tier: "compact" | "standard" | "deck" = "standard",
-			busy = false,
-		) => {
+		const footerAt = (status: AutonomyStatus, width: number, tier: "standard" | "deck" = "standard", busy = false) => {
 			const state = footerState();
 			if (busy)
 				state.status = { ...state.status, phase: "thinking", since: state.now - 1_000, phaseSince: state.now - 1_000 };
-			state.outputStyle = tier === "deck" ? "standard" : tier;
+			state.outputStyle = "standard";
 			Object.assign(state.session, {
 				connectionId: "copilot",
 				modelId: "claude-sonnet-4.6",
@@ -655,13 +650,8 @@ describe("autonomy window", () => {
 				yoloConfinement: "contained",
 				autonomyWindow: status,
 			});
-			let rows: string[];
-			if (tier === "deck") {
-				rows = renderDeckDrawer(state, width, 40);
-			} else {
-				const { alertRows, bodyRows } = renderStatusLineParts(state, width);
-				rows = [...alertRows, ...bodyRows];
-			}
+			const rows =
+				tier === "deck" ? renderDeckDrawer(state, width, 40) : renderFooterRows(footerFacts(state), state.now, width);
 			return rows.map(stripTerminalSequences).join("\n");
 		};
 		const status: AutonomyStatus = {
@@ -670,35 +660,31 @@ describe("autonomy window", () => {
 			halted: null,
 			osSandbox: true,
 		};
-		for (const [w, forbidden] of [
-			[160, /YOLO|contained/u],
-			[100, /YOLO/u],
-			[50, /412\/600|YOLO/u],
-		] as const) {
+		for (const w of [160, 100, 50]) {
 			const rendered = footerAt(status, w);
-			doesNotMatch(rendered, forbidden);
+			match(rendered, /YOLO/u);
+			doesNotMatch(rendered, /412\/600|contained/u);
 			for (const line of rendered.split("\n")) ok(visibleWidth(line) <= w);
 		}
 		match(footerAt(status, 200, "deck"), /YOLO\s+.*os sandbox/u);
-		const ending = footerAt({ ...status, usage: { ...status.usage, activeMs: 116 * 60_000 } }, 80, "compact").split("\n");
-		strictEqual(ending.length, 2);
-		match(ending[0] ?? "", /^\s*! 412\/600 calls · 116\/120 min/u);
+		const ending = footerAt({ ...status, usage: { ...status.usage, activeMs: 116 * 60_000 } }, 80).split("\n");
+		strictEqual(ending.length, 3);
+		match(ending[1] ?? "", /YOLO {2}.*116\/120 min/u);
 
 		for (const width of [60, 74, 80, 86, 96, 104, 160]) {
 			const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
 			match(deck.join("\n"), /YOLO\s+.*no sandbox/u, `${width} columns`);
 			strictEqual(deck[2], footerAt(status, width, "deck").split("\n")[2]);
 			const statusRow = footerAt(status, width, "standard");
-			if (width === 74 || width === 80) match(statusRow, /claude-sonnet-4\.6/u);
-			if (width === 96) match(statusRow, /4\.6/u);
+			if (width >= 74) match(statusRow, /YOLO {2}Sonnet 4\.6/u);
 			ok(deck.every((row) => visibleWidth(row) === width));
 		}
 		match(
 			footerAt({ ...status, halted: { kind: "calls", limit: 600, detail: "600-call cap", usage: status.usage } }, 160),
-			/YOLO paused · Enter continues/u,
+			/YOLO paused +↵ continues/u,
 		);
 		const turn = { ...status, turn: { toolCalls: 70, budget: 73 } };
-		match(footerAt(turn, 160, "standard", true), /turn 70\/73 · 412\/600 calls · 38\/120 min/u);
+		match(footerAt(turn, 160, "standard", true), /YOLO {2}.*turn 70\/73/u);
 		match(footerAt(turn, 50, "standard", true), /turn 70\/73/u);
 		ok(!footerAt(turn, 50, "standard", true).includes("412/600"));
 		ok(!footerAt({ ...turn, caps: NO_CAPS }, 160, "standard", true).includes("turn 70/73"));

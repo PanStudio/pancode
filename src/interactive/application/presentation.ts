@@ -172,7 +172,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 						? {
 								model: mainRoute(settings)?.model ?? null,
 								autonomy: settings.safety.autonomy,
-								yolo: presentation.harnessFacts.yoloMode()?.text ?? null,
 								yoloAccepted: settings.safety.yoloAccepted,
 							}
 						: null;
@@ -202,12 +201,9 @@ export function createAppPresentation(scope: ApplicationScope) {
 					overlays.openResumeOverlayState(sessionId);
 					return null;
 				},
-				canInteract: () => !scope.leaderArmed && scope.overlayLifecycle?.getState() === "closed",
-				turnState: scope.turnState,
 				...(canOpenBrowser() ? { openWeb } : {}),
 				notify: (text) => notify("info", text, "thread-header"),
 				requestRender: () => tui.requestRender(),
-				onFocusChange: () => scope.refreshPresentationFooter(),
 				subscribe: (listener) => subscribeThreadHeader(deps, listener),
 			})
 		: null;
@@ -242,28 +238,21 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getActiveExtensionHookCount: () => operatorExtensions?.activeHookCount() ?? 0,
 		...(workspaceSurfaces ? { workspaceSurfaces } : {}),
 		...(scope.contextBoard ? { transcriptSide: scope.contextBoard } : {}),
-		...(threadHeader ? { threadHeader: threadHeader.component, getThreadTitle: () => threadHeader.title() } : {}),
+		...(threadHeader ? { getThreadTitle: () => threadHeader.title() } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
 		getShutdownArmed: () => scope.shutdownArmed,
 		getVoiceState: () => scope.voiceState,
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
-		isApprovalWaiting: () => scope.overlayLifecycle?.permissionCards().isWaiting() === true,
+		isApprovalWaiting: () => (scope.overlayLifecycle?.permissionCards().waiting() ?? 0) > 0,
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
-		focusedRailHint: () =>
-			[scope.contextBoard, threadHeader].find((rail) => rail?.isFocused() === true)?.focusHint() ?? null,
+		focusedRailHint: () => (scope.contextBoard?.isFocused() === true ? scope.contextBoard.focusHint() : null),
 		edgeTargets: () => {
 			const panels = panelRouter.canSwitch();
 			return { workers: panels, tasks: panels };
 		},
-		getPermissionInspection: () => {
-			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
-			if (!scope.overlayLifecycle.canInspectMutation()) return "none";
-			return scope.overlayLifecycle.isInspectingMutation() ? "open" : "closed";
-		},
-		getPermissionTerms: () => (scope.overlayLifecycle?.isShowingPermissionTerms() === true ? "open" : "closed"),
 		commitFrame: (reason) => shell.commitCurrentFrame(reason === "teardown" ? 300 : 30_000),
 		hasObservedBackpressure: () => shell.hasObservedBackpressure(),
 		onPacingChange: shell.setStreamPacingActive,
@@ -324,7 +313,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				canDisplay: () => {
 					if ((scope.overlayLifecycle?.getState() ?? "closed") !== "closed") return false;
 					if (tui instanceof TuiAltScreen && tui.isSearchFocused) return false;
-					if ([scope.contextBoard, threadHeader, footer.focusOwner].some((rail) => rail?.isFocused() === true)) {
+					if ([scope.contextBoard, footer.focusOwner].some((rail) => rail?.isFocused() === true)) {
 						return false;
 					}
 					if (scope.arcade?.isOpen() === true) return false;

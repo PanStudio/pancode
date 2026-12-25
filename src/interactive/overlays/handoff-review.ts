@@ -18,15 +18,7 @@ import {
 } from "../../engine/tui.js";
 import { Markdown } from "../../engine/tui-markdown.js";
 import type { IslandWindow } from "../decision-island.js";
-import {
-	ISLAND_FRAME,
-	ISLAND_MAX_WIDTH,
-	islandButtons,
-	islandFace,
-	islandFrame,
-	islandVerdict,
-	wordCut,
-} from "../decision-island.js";
+import { islandButtons, islandFace, islandVerdict, wordCut } from "../decision-island.js";
 import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, motionClockFor } from "../motion.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
@@ -37,6 +29,7 @@ import {
 	paintBrandShimmer,
 	pancodeTheme,
 } from "../theme/index.js";
+import { decisionKeys } from "../theme/stone.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { scrollJump } from "./confirm-once.js";
 
@@ -107,20 +100,18 @@ export function openHandoffReviewOverlay(
 	// a while and the document changes only through the editor. Scrolling slices
 	// the cached Markdown rows instead of re-parsing the whole document.
 	let markdownMemo: { text: string; width: number; epoch: number; lines: string[] } | null = null;
-	const body = createCachedBody((width, rows) => {
+	const body = createCachedBody((inner, rows) => {
 		const theme = pancodeTheme();
-		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const inner = Math.max(1, island - ISLAND_FRAME);
-		const budget = rows > 0 ? Math.max(1, rows - 2) : HANDOFF_REVIEW_VISIBLE_ROWS;
+		const budget = rows > 0 ? rows : HANDOFF_REVIEW_VISIBLE_ROWS;
 		const goal = theme.fg("annotation", wordCut(`Goal: ${options.goal}`, inner));
-		// What each answer does, on one row under the buttons: the longest form that fits, never a block of prose.
+		// What each answer does, on one row over the buttons: the longest form that fits, never a block of prose.
 		const said = preparing
 			? ["Cancel stops the extraction; nothing is written", "Cancel writes nothing"]
 			: [`Edit opens $EDITOR; your save comes back ${GLYPH.sep} Stay here writes nothing`, "Stay here writes nothing"];
 		const consequence = said.find((words) => visibleWidth(words) <= inner) ?? wordCut(said.at(-1) ?? "", inner);
 		const buttons = [
-			...islandButtons(theme, preparing ? PREPARING_CHOICES : CHOICES, "info", [], inner).rows,
 			theme.fg("decisionConsequence", consequence),
+			...islandButtons(theme, preparing ? PREPARING_CHOICES : CHOICES, "info", [], inner),
 		];
 		if (preparing) {
 			const stamp = now();
@@ -135,13 +126,11 @@ export function openHandoffReviewOverlay(
 			const facts = [goal, ...(route === null ? [] : [theme.fg("annotation", wordCut(`asking ${route}`, inner))])];
 			const room = budget - 1;
 			window.buttonsShown = room >= buttons.length;
-			if (rows > 0 && rows <= 2) return [status];
-			const face = [
+			return [
 				status,
 				...facts.slice(0, window.buttonsShown ? room - buttons.length : room),
 				...(window.buttonsShown ? buttons : []),
 			];
-			return islandFrame(theme, face, island, null);
 		}
 		const epoch = skinEpoch();
 		if (
@@ -168,8 +157,7 @@ export function openHandoffReviewOverlay(
 			),
 			goal,
 		];
-		const face = islandFace(theme, { verdict, body: markdownMemo.lines, buttons }, inner, budget, window);
-		return islandFrame(theme, face, island, null);
+		return islandFace(theme, { verdict, body: markdownMemo.lines, buttons }, inner, budget, window);
 	});
 
 	// Shared lazy motion clock drives the wait; stops immediately on document arrival or close (0 fps at rest).
@@ -262,9 +250,12 @@ export function openHandoffReviewOverlay(
 	});
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		markerId: "handoff-review",
-		size: "half",
-		island: true,
+		card: true,
 		awaitingInput: () => !preparing,
+		asks: () =>
+			preparing
+				? null
+				: { who: "Handoff", wants: "", brief: "", keys: decisionKeys(window.buttonsShown ? "accept" : null, "stay") },
 		title: () => (preparing ? HANDOFF_PREPARING_OVERLAY_TITLE : HANDOFF_REVIEW_OVERLAY_TITLE),
 		footerHint: (innerWidth) => (window.buttonsShown ? "" : (preparing ? cancelPreparing : cancelReview)(innerWidth)),
 	});

@@ -48,13 +48,7 @@ import type { ContextActivitySnapshot } from "./context-activity.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { ContextOccupancyFacts } from "./footer/context-rail.js";
 import type { Notification } from "./footer/notifications.js";
-import type {
-	AgentWorkFacts,
-	CompactionRailFacts,
-	ShellSettlement,
-	ToolTallySnapshot,
-	VoiceChromeState,
-} from "./footer/widgets.js";
+import type { CompactionRailFacts, ShellSettlement, ToolTallySnapshot, VoiceChromeState } from "./footer/widgets.js";
 import type { QuotaProviders } from "./quota-view.js";
 import { finishedTurn } from "./status/index.js";
 
@@ -71,7 +65,7 @@ const EMPTY_TOOL_COUNTS: ToolTallySnapshot = { tools: {}, errors: 0 };
 const EMPTY_LOOPS: ReadonlyArray<JobRecord> = [];
 const EMPTY_BACKGROUND: ReadonlyArray<BackgroundCall> = [];
 
-type HarnessContextActivity = ContextActivitySnapshot | Exclude<AgentWorkFacts["contextActivity"], undefined>;
+type HarnessContextActivity = ContextActivitySnapshot | null;
 
 interface HarnessRouteFacts {
 	readonly connectionId: string | null;

@@ -16,10 +16,10 @@ import type { showPancodeOverlayFrame } from "../overlay-frame.js";
 import type { OverlayPermissionLifecycle } from "../overlay-permission-lifecycle.js";
 import { createOverlayPermissionLifecycle } from "../overlay-permission-lifecycle.js";
 import type { OverlayTransitions } from "../overlay-transitions.js";
-import type { PermissionInspectionHint } from "../permission-hint.js";
+import { type CardDesk, draftKeyRow } from "../permission-card-rows.js";
+import { type PermissionInspectionHint, permissionOverlayHint } from "../permission-hint.js";
 import type { PermissionOverlayBodyHandle } from "../permission-overlay.js";
 import { createPermissionOverlayBody } from "../permission-overlay.js";
-import { permissionOverlayHint, permissionRailTitle, permissionReviewHint } from "../permission-overlay-model.js";
 import { bindDockedWorkerApproval } from "../worker-activity.js";
 
 export interface WirePermissionOverlayContext {
@@ -34,6 +34,8 @@ export interface WirePermissionOverlayContext {
 	onPermissionSettleOpen: () => void;
 	isPermissionSettling: () => boolean;
 	inspectionHint: () => PermissionInspectionHint;
+	/** The draft under the card, while it has the keyboard. */
+	draftUnderCard: () => CardDesk["draft"];
 	onToolResumed?: (toolCallId: string) => void;
 	onToolJudging?: (toolCallId: string) => void;
 	onOperatorParked?: () => void;
@@ -53,6 +55,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 		onPermissionSettleOpen,
 		isPermissionSettling,
 		inspectionHint,
+		draftUnderCard,
 	} = ctx;
 
 	const overlayPermission = createOverlayPermissionLifecycle({
@@ -74,6 +77,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 				workerWindow,
 				isPermissionSettling,
 				window,
+				() => ({ waiting: overlayPermission.waiting(), draft: draftUnderCard() }),
 			);
 			setPermissionBody(body);
 			const copyable = body.copyableCommand();
@@ -81,30 +85,26 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 			onPermissionSettleOpen();
 			const handle = showOverlayFrame(tui, body, {
 				keepComposer: true,
-				approval: true,
+				card: true,
 				markerId: "permission-confirm",
 				awaitingInput: true,
-				title: (context) =>
-					permissionRailTitle(view, {
-						room: context?.room ?? Number.POSITIVE_INFINITY,
-						waiting: overlayPermission.waitingViews(),
-					}),
-				tone: "pendingAnswer",
+				asks: () => body.ask(),
+				clock: () => body.clock(),
+				title: "Permission",
 				footerHint: (innerWidth) => {
-					const stopVerb = view.origin.kind === "worker" && !app.chat.isStreaming() ? null : undefined;
-					if (body.isReviewing()) return permissionReviewHint(innerWidth, stopVerb);
-					return permissionOverlayHint(
-						innerWidth,
-						inspectionHint(),
-						body.isShowingTerms() ? "open" : "closed",
-						body.isCardScrollable(),
-						body.isShowingChoices(),
-						stopVerb,
-						body.isShowingReadingKeys(),
-						body.choicesOutOfView(),
-						body.canCopyCommand(),
-						body.reviewsStandingGrant(),
-					);
+					const draft = draftUnderCard();
+					if (draft !== null) return body.isShowingChoices() ? "" : draftKeyRow(draft, innerWidth - 4);
+					if (body.isReviewing()) return "";
+					return permissionOverlayHint(innerWidth, {
+						inspection: inspectionHint(),
+						terms: body.isShowingTerms() ? "open" : "closed",
+						scrollable: body.isCardScrollable(),
+						choicesShown: body.isShowingChoices(),
+						stops: view.origin.kind !== "worker" || app.chat.isStreaming(),
+						commandUnread: body.choicesOutOfView(),
+						copyable: body.canCopyCommand(),
+						reviewed: body.reviewsStandingGrant(),
+					});
 				},
 			});
 			if (!overlayTransitions.showPermission(handle)) {

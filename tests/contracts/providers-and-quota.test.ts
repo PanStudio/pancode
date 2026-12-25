@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, before, beforeEach, describe, it, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
@@ -1729,43 +1729,15 @@ describe("quota tui", () => {
 		deepStrictEqual([reads, updates], [2, 2]);
 	});
 
-	test("welcome usage row and footer dashboard meter accounts, fold cleanly, and follow selected runtime", () => {
-		let quota: string | null = "Claude 5h 6%/wk 9% · Codex wk 76% · Copilot wk 73% · Local $0.00";
-		let quotaReads = 0;
+	test("the welcome names no account and the footer warns of the selected runtime's weekly quota alone", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		const banner = createWelcomeDashboard({
-			providers: { list: () => [] },
-			getSettings: () => settings,
-			getQuotaSummary: () => {
-				quotaReads++;
-				return quota;
-			},
-		});
+		const banner = createWelcomeDashboard({ providers: { list: () => [] }, getSettings: () => settings });
 		try {
-			settings.interface.outputDetail = "compact";
-			for (const w of [48, 120]) doesNotMatch(plain(banner.render(w)), /usage {2,}|Claude/);
-			strictEqual(quotaReads, 0);
-			for (const style of ["standard", "detailed"] as const) {
-				settings.interface.outputDetail = style;
-				for (const w of [48, 60, 80, 120, 160, 220]) {
-					const rendered = banner.render(w);
-					const text = plain(rendered);
-					match(text, /usage {6}\S+ Claude 5h 6%\/wk 9%/u, `${style} at ${w}`);
-					const usageRow = text.split("\n").find((l) => /usage {6}/u.test(l)) ?? "";
-					ok(!usageRow.includes("…"), `${w}: ${usageRow}`);
-					if (w >= 220) for (const name of ["Claude", "Codex", "Copilot", "Local $0.00"]) ok(text.includes(name));
-					ok(text.search(/awareness {2}/u) < text.search(/usage {6}/u));
-					ok(rendered.every((l) => visibleWidth(l) <= w));
-				}
+			for (const w of [36, 40, 48, 60, 80, 120, 160, 220]) {
+				const rendered = banner.render(w);
+				doesNotMatch(plain(rendered), /usage|Claude|Codex|Copilot|Local \$/);
+				ok(rendered.every((l) => visibleWidth(l) <= w));
 			}
-			settings.interface.outputDetail = "detailed";
-			for (const w of [36, 40]) ok(banner.render(w).every((l) => visibleWidth(l) <= w));
-			quota = "Codex wk 81% · Local $0.00";
-			match(plain(banner.render(120)), /81%/);
-			const readsBeforeFold = quotaReads;
-			settings.interface.outputDetail = "compact";
-			doesNotMatch(plain(banner.render(120)), /usage {2,}|81%/);
-			strictEqual(quotaReads, readsBeforeFold);
 		} finally {
 			banner.dispose();
 		}
@@ -1783,13 +1755,13 @@ describe("quota tui", () => {
 		});
 		try {
 			const compact = footer.view.render(160);
-			strictEqual(compact.length, 2);
+			strictEqual(compact.length, 3);
 			doesNotMatch(plain(compact), /Claude|Codex|Copilot|weekly/);
-			ok(plain(compact).includes(basename(process.cwd())));
+			match(plain(compact), /Your turn/);
 			columns = 50;
 			footer.refresh();
 			const narrow = footer.view.render(50);
-			strictEqual(narrow.length, 2);
+			strictEqual(narrow.length, 3);
 			doesNotMatch(plain(narrow), /Codex|weekly/);
 			ok(narrow.every((l) => visibleWidth(l) <= 50));
 			columns = 160;
@@ -1801,7 +1773,7 @@ describe("quota tui", () => {
 			footer.toggleExpanded();
 			const glance = plain(footer.view.render(160));
 			doesNotMatch(glance, /Codex · Weekly|not reported by provider|\/cost/);
-			match(glance, /Alt\+U fold/);
+			match(glance, /Nothing is running/);
 		} finally {
 			footer.dispose();
 		}

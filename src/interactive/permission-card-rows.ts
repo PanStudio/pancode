@@ -38,7 +38,12 @@ import {
 } from "./dispatch-plan-summary.js";
 import { shellCommandRows, targetRows } from "./island-command.js";
 import { mutationFactsLine, targetWithoutPayloadSize } from "./mutation-preview.js";
-import { MUTATION_PREVIEW_KEY, permissionCopyKeyLabel, permissionKeyLabel } from "./permission-hint.js";
+import {
+	MUTATION_PREVIEW_KEY,
+	PERMISSION_TERMS_KEY,
+	permissionCopyKeyLabel,
+	permissionKeyLabel,
+} from "./permission-hint.js";
 import type { CardCountdown } from "./permission-overlay-model.js";
 import {
 	escapeScopeWords,
@@ -326,10 +331,8 @@ interface IslandParts {
 	verdict: string[];
 	/** The call and the facts that change per call, in reading order: the window when the island is short. */
 	body: string[];
-	/** The answers as buttons, with the reading keys beside them when they fit. */
+	/** The answers as buttons, with the reading keys beside them. */
 	buttons: string[];
-	/** Whether the terms and inspect keys are on the button row, so the rail does not name them again. */
-	readingOnCard: boolean;
 }
 
 /** `… +236 more characters, Alt+V shows all`: the cap `describeCallTarget` puts on a target that crosses the seam. */
@@ -361,7 +364,10 @@ function splitShellFields(text: string): { command: string; fields: string[] } {
 	};
 }
 
-function verdictAct(view: ApprovalRequestView, plan: PlanSummary | null): string {
+export function verdictAct(
+	view: ApprovalRequestView,
+	plan: PlanSummary | null = cachedDispatchPlan(view, process.cwd()).plan,
+): string {
 	const ruleId = view.axis.kind === "net" ? view.axis.ruleId : null;
 	if (view.escapeReason !== undefined || ruleId === SANDBOX_ESCAPE_RULE_ID)
 		return "to run a command outside the sandbox";
@@ -401,12 +407,36 @@ function verdictAct(view: ApprovalRequestView, plan: PlanSummary | null): string
 	return `to ${infinitive}`;
 }
 
-export function verdictRows(theme: PancodeTheme, view: ApprovalRequestView, width: number): string[] {
+/** What stands around a card: how many decisions wait, this one among them, and the draft below while it has the keyboard. */
+export interface CardDesk {
+	waiting: number;
+	draft: "typed" | "empty" | null;
+}
+export const ALONE: CardDesk = { waiting: 1, draft: null };
+
+/** The card's row of keys under a draft that has the keyboard: what they do now. An empty draft sends nothing. */
+export function draftKeyRow(draft: CardDesk["draft"], width: number): string {
+	const send = { key: "Enter", label: ["send note", "send"], tone: "body" } as const;
+	const back = { key: "Esc", label: ["back to the answers", "back"] } as const;
+	return islandButtons(pancodeTheme(), draft === "typed" ? [send, back] : [back], "info", [], width).join("");
+}
+
+/**
+ * Who wants what, at which risk, and what the call is known to do. Under a draft that has the keyboard the sentence goes
+ * quiet with the rest of the card; the risk and the effects keep their hue.
+ */
+export function verdictRows(
+	theme: PancodeTheme,
+	view: ApprovalRequestView,
+	width: number,
+	{ waiting, draft }: CardDesk,
+): string[] {
 	const { plan } = cachedDispatchPlan(view, process.cwd());
 	const tone = permissionRiskTone(view);
 	const who = view.origin.kind === "worker" ? `Worker ${view.origin.agentId}` : "Panos";
-	const left = theme.style("heading", `${who} wants ${verdictAct(view, plan)}.`, { bold: true });
-	const verdict = islandVerdict(theme, left, tone, width);
+	const said = `${who} wants ${verdictAct(view, plan)}.`;
+	const left = draft === null ? theme.style("heading", said, { bold: true }) : theme.fg("annotation", said);
+	const verdict = islandVerdict(theme, left, tone, width, waiting);
 	// What this call is known to do is why it earns its mark, so it stays beside the verdict in every view.
 	const effects = (view.consequence ?? []).flatMap((line) => wrapTextWithAnsi(theme.fg(toneRole(tone), line), width));
 	return [...verdict, ...effects];
@@ -455,6 +485,7 @@ export function islandParts(
 	invocation?: () => unknown,
 	copyable = false,
 	copyStatus: string | null = null,
+	desk: CardDesk = ALONE,
 ): IslandParts {
 	const theme = pancodeTheme();
 	const inner = Math.max(8, Math.floor(width));
@@ -540,6 +571,8 @@ export function islandParts(
 	const choices = permissionChoices(view, presentation, mainTurn).map((choice) =>
 		settling && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
 	);
+	const verdict = verdictRows(theme, view, inner, desk);
+	if (desk.draft !== null) return { callRows, verdict, body, buttons: [draftKeyRow(desk.draft, inner)] };
 	const copyKey = copyable ? permissionCopyKeyLabel() : null;
 	const buttons = islandButtons(
 		theme,
@@ -555,16 +588,11 @@ export function islandParts(
 			...(inspectable
 				? [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: view.mutation !== undefined ? "diff" : "raw" }]
 				: []),
+			{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms" },
 		],
 		inner,
 	);
-	return {
-		callRows,
-		verdict: verdictRows(theme, view, inner),
-		body,
-		buttons: buttons.rows,
-		readingOnCard: buttons.readingOnCard,
-	};
+	return { callRows, verdict, body, buttons };
 }
 
 /**

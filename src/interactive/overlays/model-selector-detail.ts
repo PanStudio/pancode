@@ -131,12 +131,12 @@ function priceFactValue(row: ModelRow): string {
 	return row.price.length > 0 ? `${row.price} ${GLYPH.sep} ${row.funding}` : row.funding;
 }
 
-/** Thinking control for the selected row: `<level> ‹ › of <levels>` when multiple levels exist (#61). */
+/** Thinking control for the selected row: the level, the two keys that change it, and the levels, when multiple levels exist (#61). */
 function thinkingFactValue(row: ModelRow, selectedThinkingLevel?: ThinkingLevel, thinkingChosen?: boolean): string {
 	const note = !thinkingChosen && row.thinkingNote ? `; ${row.thinkingNote}, your setting is kept` : "";
 	if (row.thinkingLevels.length > 1) {
 		const level = selectedThinkingLevel ?? row.thinkingLevels[0];
-		return `${level} ‹ › of ${row.thinkingLevels.join(", ")}${note}`;
+		return `${level} ${GLYPH.left} ${GLYPH.right} of ${row.thinkingLevels.join(", ")}${note}`;
 	}
 	if (row.thinkingLevels.length === 1) {
 		const level = selectedThinkingLevel ?? row.thinkingLevels[0];

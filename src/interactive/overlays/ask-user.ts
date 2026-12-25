@@ -12,31 +12,30 @@ import {
 	type OverlayHandle,
 	type SelectItem,
 	SelectList,
+	stripTerminalSequences,
 	type TUI,
-	visibleWidth,
 } from "../../engine/tui.js";
 import type { AskUserAnswer, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { cancelledAskUserResult, unavailableAskUserResult } from "../../tools/ask-user.js";
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
-import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
-import { type IslandClock, islandVerdict, timerFill } from "../decision-island.js";
+import { type IslandClock, islandVerdict } from "../decision-island.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { isTypedText, localKey, type OwnerMenuRow } from "../keyboard-owner.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { motionClockFor } from "../motion.js";
 import { DEFAULT_SELECT_THEME, pageVerb, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { PERMISSION_SETTLE_MS } from "../permission-settle.js";
-import { dotSep, GLYPH, type PancodeTheme, pancodeTheme, sectionLabel, selectionRow } from "../theme/index.js";
+import { dotSep, type PancodeTheme, pancodeTheme } from "../theme/index.js";
+import type { StoneAsk } from "../theme/stone.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
 import { renderBody, textCaption, verdictFacts } from "./ask-user/body-layout.js";
-import { footerHint, ledgerEntries, railHint } from "./ask-user/hints.js";
+import { askKeys, keyRow, ledgerEntries } from "./ask-user/hints.js";
 import { DEFAULT_ASK_USER_PRESENTATION, requestFactsShown, timeoutWord } from "./ask-user/presentation.js";
 import { AnswerEditor, InputTextControl, type TextControl } from "./ask-user/text-controls.js";
 import type { Mode, QuestionState } from "./ask-user-model.js";
 import {
 	answerText,
-	compactTitle,
 	createQuestionState,
 	initialMode,
 	isOtherOption,
@@ -211,10 +210,6 @@ class AskUserOverlayView implements Component {
 		this.bodyRows = Number.isFinite(rows) && rows >= 1 ? Math.floor(rows) : DEFAULT_BODY_ROWS;
 	}
 
-	setRailRoom(cells: number): void {
-		this.railRoom = Math.max(0, Math.floor(cells));
-	}
-
 	cancel(): void {
 		// Esc ends the round and keeps what was already recorded, as the ledger row promises.
 		this.finish({ answers: this.answers(), cancelled: true });
@@ -381,94 +376,40 @@ class AskUserOverlayView implements Component {
 	}
 
 	/**
-	 * The body, top to bottom: where the round stands, the question, its
-	 * options or the answer field, the status, and the answers so far. The
-	 * question region is the one part that scrolls; everything the operator has
-	 * to act on stays on screen at its full row cost, and the box draws only the
-	 * rows it needs.
+	 * The card, top to bottom: who asks, where the round stands, the question, its options or the answer field, the
+	 * status, the answers so far, and the row of keys. The question region is the one part that scrolls; everything the
+	 * operator has to act on stays on screen at its full row cost, and the card takes only the rows it needs.
 	 */
 	render(width: number): string[] {
-		const countdownKey =
-			this.countdown === null
-				? ""
-				: this.countdown.state() === "held"
-					? "held"
-					: String(Math.ceil((this.countdown.remainingMs() ?? 0) / 1000));
-		const key = `${width}|${this.bodyRows}|${this.railRoom}|${this.phase}|${countdownKey}|${skinEpoch()}|${tierRevision()}`;
+		// The timer runs on the rule under the card; the card's own words change only when a key holds it.
+		const key = `${width}|${this.bodyRows}|${this.phase}|${this.countdown?.state()}|${skinEpoch()}|${tierRevision()}`;
 		if (this.memo?.key === key) return this.memo.lines;
-		const theme = pancodeTheme();
-		const inner = Math.max(1, width);
-		const clock = this.clock();
-		const available = this.bodyRows - (clock === null ? 0 : 1);
-		// A wide round puts its question names in the side list instead of the verdict. Budget for the heading first.
-		let wide = this.wide(inner, available - 1);
-		let verdict = this.verdict(theme, inner, wide);
-		if (wide && !this.wide(inner, available - verdict.length)) {
-			wide = false;
-			verdict = this.verdict(theme, inner, false);
-		}
-		const room = available - verdict.length;
-		const lines = room > 0 ? [...verdict, ...this.renderFresh(inner, room, wide)] : verdict.slice(0, available);
-		// The clock stays just above the key rail; navigating a short question must not move it.
-		if (clock !== null) {
-			while (lines.length < available) lines.push("");
-			lines.push(timerFill(theme, clock, { key: "?", verb: "details" }, inner));
-		}
+		const verdict = this.verdict(pancodeTheme(), width);
+		const keys = this.phase === "asking" ? [keyRow(this, width)] : [];
+		const room = this.bodyRows - verdict.length - keys.length;
+		const body = room > 0 ? renderBody(this, width, room, stripTerminalSequences(keys.join(""))) : [];
+		const lines = [...verdict, ...body, ...(keys.length > 0 && body.length < room ? [""] : []), ...keys];
 		this.memo = { key, lines };
 		return lines;
 	}
 
 	/** Who asks and how far the answer reaches; a waiting interview says so in its own title row instead. */
-	private verdict(theme: PancodeTheme, width: number, hasMenu: boolean): string[] {
+	private verdict(theme: PancodeTheme, width: number): string[] {
 		if (this.phase !== "asking") return [];
 		const who = theme.style("heading", this.interviewTitle() ?? "Panos asks you", { bold: true });
-		const said = [who, ...verdictFacts(this, hasMenu)].join(dotSep(theme));
+		const said = [who, ...verdictFacts(this)].join(dotSep(theme));
 		// A question's answer is local unless its tier says it reaches out; only then does it carry a risk tag.
 		const tier = this.presentation.tier;
 		const risk = tier === DEFAULT_ASK_USER_PRESENTATION.tier ? null : tier === "outward" ? "error" : "warning";
 		return islandVerdict(theme, said, risk, width);
 	}
 
-	/** The clock above the key rail is held for good once the operator is present (#421). */
-	private clock(): IslandClock | null {
+	/** The time left, for the rule under the card; held for good once the operator is present (#421). */
+	clock(): IslandClock | null {
 		if (this.countdown === null || this.phase !== "asking") return null;
 		const outcome = timeoutWord(this);
 		if (this.countdown.state() === "held") return { remainingMs: null, held: true, windowMs: this.windowMs, outcome };
 		return { remainingMs: this.countdown.remainingMs(), held: false, windowMs: this.windowMs, outcome };
-	}
-
-	/** Whether the round's questions list beside the body, which then names the active one itself. */
-	private wide(width: number, maxRows: number): boolean {
-		return width >= 120 && maxRows >= 24 && this.phase === "asking" && this.questions.length > 1;
-	}
-
-	private renderFresh(width: number, maxRows: number, wide: boolean): string[] {
-		const menuWidth = 28;
-		// The question reads as a callout: on a wide terminal it stops at the card width, not the dock's.
-		const bodyWidth = Math.min(CARD_CALLOUT_MAX_WIDTH, Math.max(1, width - (wide ? menuWidth + 5 : 0)));
-		const body = renderBody(this, bodyWidth, wide, maxRows);
-		if (!wide) return body;
-		const theme = pancodeTheme();
-		// The side list follows the one selection rule: the cursor on the active
-		// question, a check on an answered one. The rail names the keys that move
-		// between them, so the list does not.
-		const answered = this.states.filter((state) => state.answer.trim().length > 0).length;
-		const menu = [sectionLabel(theme, "Questions", `${answered}/${this.questions.length} answered`)];
-		this.questions.forEach((question, index) => {
-			const state = this.states[index];
-			menu.push(
-				...selectionRow(theme, {
-					focused: index === this.index,
-					label: `${index + 1}. ${compactTitle(question)}`,
-					...(state?.answer.trim() ? { mark: theme.fg("success", GLYPH.ok) } : {}),
-					width: menuWidth,
-				}),
-			);
-		});
-		return Array.from({ length: Math.min(maxRows, Math.max(menu.length, body.length)) }, (_, index) => {
-			const left = menu[index] ?? "";
-			return `${left}${" ".repeat(Math.max(0, menuWidth - visibleWidth(left)))}  ${theme.fg("border", GLYPH.rail)}  ${body[index] ?? ""}`;
-		});
 	}
 
 	/** True when the key belonged to the question region rather than to a control. */
@@ -492,7 +433,6 @@ class AskUserOverlayView implements Component {
 		this.questionScroll = 0;
 	}
 
-	/** The active control's keys in the order they should give way, without the way out. */
 	/**
 	 * What Esc backs out of, innermost first. A view opened on the card (details,
 	 * the answers so far) folds; a text field goes back to the options it was
@@ -556,13 +496,16 @@ class AskUserOverlayView implements Component {
 		return this.escapeLayers().findIndex((layer) => layer) === this.escapeLayers().length - 1;
 	}
 
-	footerHint(): string {
-		return footerHint(this);
-	}
-
-	/** The rail hint for a rail of `cells`; the legend in the body draws what this drops. */
-	railHint(cells: number): string {
-		return railHint(this, cells);
+	/** The open question for the footer, with the keys that answer and leave it. */
+	ask(): StoneAsk | null {
+		const question = this.currentQuestion();
+		if (question === null || !this.isDecisionPending()) return null;
+		return {
+			who: this.interviewTitle() ?? "Panos",
+			wants: `asks: ${question.question}`,
+			brief: question.question,
+			keys: askKeys(this),
+		};
 	}
 
 	private finish(result: AskUserResult): void {
@@ -969,14 +912,11 @@ export function openAskUserOverlay(tui: ApplicationInputTui, deps: OpenAskUserOv
 		// Not derived from the title: this modal swaps between a waiting title
 		// and a classified decision title without ever changing hands.
 		markerId: "ask-user",
-		canvas: true,
-		// The interview names waiting, sent and between-rounds in its own body.
-		ownsStatus: true,
-		// Chrome per spec 2.5: the rule names the surface, and the body's own rows say who asks and what kind of
-		// decision it is. A harness interview and a confirmation keep their own titles.
-		title: () => view.interviewTitle() ?? "Interview",
+		card: true,
+		title: "Interview",
 		awaitingInput: () => view.isDecisionPending(),
-		footerHint: (innerWidth) => view.railHint(Math.max(1, innerWidth - 3)),
+		asks: () => view.ask(),
+		clock: () => view.clock(),
 	});
 	const selectionTui = tui as TUI & { useTerminalSelection?: () => () => void };
 	let releaseSelection = selectionTui.useTerminalSelection?.();
