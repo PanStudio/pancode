@@ -12,6 +12,7 @@ import {
 	utimesSync,
 	writeSync,
 } from "node:fs";
+import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -46,6 +47,8 @@ import {
 
 /** Consulted only when the owner cannot be identified. */
 const STALE_LOCK_MS = 30_000;
+/** How far ahead of the clock a fresh lockfile's mtime may read: file systems and `Date.now()` round differently. */
+const FUTURE_LOCK_SLACK_MS = 1_000;
 /** Well under STALE_LOCK_MS, so a slow holder never reads as an abandoned one. */
 const REFRESH_LOCK_MS = 5_000;
 /**
@@ -184,7 +187,11 @@ export function stateLockIsAbandoned(lockPath: string, foreignExpiresMs?: number
 	// An unreadable record, or this host's record from a pid namespace not visible here (a container that has exited,
 	// or the host seen from inside one): the age backstop, which an async holder's refresh keeps from firing.
 	const ageMs = lockfileAgeMs(lockPath);
-	return ageMs !== null && ageMs > (owner === null ? STALE_LOCK_MS : (foreignExpiresMs ?? STALE_LOCK_MS));
+	if (ageMs === null) return false;
+	if (owner !== null) return ageMs > (foreignExpiresMs ?? STALE_LOCK_MS);
+	// A power cut can keep a lock file and lose its text. No holder is left behind one dated before this boot, or ahead
+	// of a clock the boot set back, and waiting for it to age outlasts the acquisition budget (#112).
+	return ageMs > Math.min(STALE_LOCK_MS, uptime() * 1000) || ageMs < -FUTURE_LOCK_SLACK_MS;
 }
 
 /** Remove a lock whose owner is provably gone, under the same reclaim guard a waiter uses. */
