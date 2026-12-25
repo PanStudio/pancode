@@ -80,7 +80,7 @@ export async function openSubmitCommit(
 	if (!admissionCurrent()) return null;
 
 	if (options.machineTurn !== undefined) {
-		if (!options.machineTurn.onStarting() || !admissionCurrent() || state.streaming) return null;
+		if (!options.machineTurn.onStarting() || !admissionCurrent() || state.phase.kind === "streaming") return null;
 	}
 
 	// The writer opens before the append, so a submit that already has a session commits with no await after it
@@ -317,7 +317,9 @@ function finishSubmittedTurn(
 	// 7. Run the prompt, then route the settled state through recovery.
 	state.boundaryStop = null;
 	state.budgetRoll = null;
-	state.streaming = true;
+	loop.moveTurn(
+		options.requestContinuation === true || options.yoloContinuation === true ? "run_continued" : "run_started",
+	);
 	deps.autonomy?.turnStarted();
 	const foregroundOn = (runtime: AgentRuntime): (() => void) => {
 		const endpointKey = modelEndpointKey(runtime.runtimeResolution.connection, runtime.wireModelId);

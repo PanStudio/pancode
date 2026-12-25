@@ -9,7 +9,7 @@ import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import type { SshHostEndpoint } from "./transport.js";
-import { buildSshArgs } from "./transport.js";
+import { runOwnSsh } from "./transport.js";
 
 export interface FleetProjectVerification {
 	kind: "shared" | "independent" | "unverified";
@@ -82,10 +82,8 @@ export async function verifyFleetProject(
 			// Facts for the refusal reason only; admission reads head, roots and clean above.
 			`if ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then echo gitdir=yes; else echo gitdir=no; fi; echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
 		].join("; ");
-		const remote = await runCommandVector("ssh", buildSshArgs(host, command), {
-			timeoutMs: 15_000,
-			maxOutputBytes: 64_000,
-		});
+		// This call comes before the launch, so it also finds out how the host lets PanCode log in.
+		const remote = await runOwnSsh(host, "ssh", command, { maxOutputBytes: 64_000 });
 		const lines = remote.stdout.split("\n").map((line) => line.trim());
 		if (lines.includes("refused=executable-config")) {
 			return {

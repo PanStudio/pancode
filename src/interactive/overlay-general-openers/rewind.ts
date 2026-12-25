@@ -7,8 +7,8 @@ import {
 	formatRewindOutcome,
 	openRewindConfirmOverlay,
 	openRewindListOverlay,
-	REWIND_TURN_RUNNING,
 	type RewindListHandle,
+	rewindRefusal,
 } from "../overlays/rewind.js";
 import type { OverlayGeneralOpenersDeps } from "./types.js";
 
@@ -30,15 +30,16 @@ export function createRewindOpener(
 ): () => void {
 	/** Files are only written while no turn runs: a turn in flight is about to change them again. */
 	const turnBlocksRewind = (): boolean => {
-		if (deps.isTurnInFlight?.() !== true) return false;
-		deps.notify("warning", REWIND_TURN_RUNNING, "rewind:turn");
+		const inFlight = deps.isTurnInFlight?.();
+		if (!inFlight) return false;
+		deps.notify("warning", rewindRefusal(inFlight), "rewind:turn");
 		return true;
 	};
 
 	let rewindPreviewing = false;
 	const previewRewind = (snapshots: WorkspaceSnapshots, n: number, list: RewindListHandle): void => {
 		// The list's status row says why while a turn runs and its rail offers no Enter; a footer notice would outlive the turn.
-		if (rewindPreviewing || deps.isTurnInFlight?.() === true) return;
+		if (rewindPreviewing || deps.isTurnInFlight?.()) return;
 		const record = snapshots.list().find((candidate) => candidate.n === n);
 		if (record === undefined) return;
 		rewindPreviewing = true;
@@ -120,7 +121,7 @@ export function createRewindOpener(
 		deps.transitions.state = "rewind";
 		const list = openRewindListOverlay(deps.tui, {
 			records,
-			turnRunning: () => deps.isTurnInFlight?.() === true,
+			turnInFlight: () => deps.isTurnInFlight?.() ?? false,
 			onSelect: (n) => previewRewind(snapshots, n, list),
 			onClose: deps.closeOverlay,
 		});

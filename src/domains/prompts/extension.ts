@@ -38,6 +38,7 @@ import {
 import { readHubInventory } from "../hub/index.js";
 import { suggestableSkills } from "../hub/skills/loader.js";
 import { loadMcpServerConfig } from "../mcp/config.js";
+import { loadValidationContract } from "../safety/index.js";
 import { parseRigorOverride, rigorResolution } from "../safety/rigor.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
 import { latestPriorSession } from "../session/history.js";
@@ -289,13 +290,29 @@ export function createPromptsBundle(
 			workspaceRoot: workspaceRootFragment(cwd),
 			homeMap,
 			sessionContext: renderSessionContext(
-				sessionStartFacts(cwd, sessionId, orientationCutoff, workspace),
+				sessionStartFacts(cwd, sessionId, orientationCutoff, workspace, suppressContextFiles),
 				projectContext?.orientationObservedAt,
 			),
 			pancodeRepoAwareness: pancodeRepoAwarenessFragments(cwd),
 			catalogs: captureCatalogs(cwd),
 			mailLaunchedChild: isMailLaunchedChild(sessionId),
 		};
+	}
+
+	function pinWorkspaceFacts(key: string, snapshot: SessionPromptSourceSnapshot): void {
+		const { capturedAt, workspaceRoot, sessionContext } = snapshot;
+		pinnedWorkspaceRoots.set(key, { capturedAt, workspaceRoot, sessionContext });
+	}
+
+	/** A reload while the git probe ran found no snapshot to drop, so what was read before it serves this compile only. */
+	function keepSessionSources(
+		key: string,
+		epoch: number,
+		captured: SessionPromptSourceSnapshot,
+	): SessionPromptSourceSnapshot {
+		if (epoch === sessionSourceEpoch) sessionSourceSnapshots.set(key, captured);
+		else pinWorkspaceFacts(key, captured);
+		return captured;
 	}
 
 	async function sessionSourceSnapshot(
@@ -309,11 +326,10 @@ export function createPromptsBundle(
 		// and adopted by the session created after it, which keeps turns one and
 		// two byte-identical instead of re-probing a tree turn one may have changed.
 		const pendingKey = sessionSourceKey("", cwd);
+		const epoch = sessionSourceEpoch;
 		if (sessionId.length === 0) {
 			pinnedWorkspaceRoots.delete(pendingKey);
-			const captured = await captureSessionSourceSnapshot(sessionId, cwd, sessionStartedAt);
-			sessionSourceSnapshots.set(pendingKey, captured);
-			return captured;
+			return keepSessionSources(pendingKey, epoch, await captureSessionSourceSnapshot(sessionId, cwd, sessionStartedAt));
 		}
 		const key = sessionSourceKey(sessionId, cwd);
 		const existing = sessionSourceSnapshots.get(key);
@@ -342,8 +358,7 @@ export function createPromptsBundle(
 			pin === undefined
 				? fresh
 				: { ...fresh, capturedAt: pin.capturedAt, workspaceRoot: pin.workspaceRoot, sessionContext: pin.sessionContext };
-		sessionSourceSnapshots.set(key, captured);
-		return captured;
+		return keepSessionSources(key, epoch, captured);
 	}
 
 	function invalidateSessionSources(cwd?: string): void {
@@ -353,11 +368,7 @@ export function createPromptsBundle(
 			// sessions captured before that ancestor had a handbook at all.
 			const descendant = workspace === undefined ? "" : relative(workspace, snapshot.cwd);
 			if (!relativePathEscapes(descendant)) {
-				pinnedWorkspaceRoots.set(key, {
-					capturedAt: snapshot.capturedAt,
-					workspaceRoot: snapshot.workspaceRoot,
-					sessionContext: snapshot.sessionContext,
-				});
+				pinWorkspaceFacts(key, snapshot);
 				sessionSourceSnapshots.delete(key);
 			}
 		}
@@ -665,9 +676,44 @@ function renderSessionContext(startFacts: ReadonlyArray<string>, orientationObse
 	return facts.length === 0 ? "" : ["<session-context>", ...facts, "</session-context>"].join("\n");
 }
 
+/**
+ * Project text as one JSON string of at most `maxChars` characters between its quotes. `<` is escaped too, so the text
+ * cannot close the block it stands in, and the cut falls between whole characters and whole escapes.
+ */
 function quotedFact(text: string, maxChars: number): string {
-	const collapsed = text.replace(/\s+/g, " ").trim();
-	return JSON.stringify(collapsed.length > maxChars ? `${collapsed.slice(0, maxChars - 1)}…` : collapsed);
+	let quoted = "";
+	let cut = "";
+	for (const char of text.replace(/\s+/g, " ").trim()) {
+		quoted += JSON.stringify(char).slice(1, -1).replace("<", "\\u003c");
+		if (quoted.length > maxChars) return `"${cut}…"`;
+		if (quoted.length < maxChars) cut = quoted;
+	}
+	return `"${quoted}"`;
+}
+
+/**
+ * The validation contract's words and resources; its path leads to whatever a bound cut. It keeps its own bounds
+ * because the shared cap already drops the last lines of a session that has a prior-session line.
+ */
+function validationContractFact(cwd: string): string | null {
+	const loaded = loadValidationContract(cwd);
+	if (!loaded.ok || loaded.contract === null) return null;
+	const { task, runtime, notes } = loaded.contract;
+	const { kind, nodes, ranks, walltime, modules } = runtime ?? {};
+	const resources = [
+		...(nodes === undefined ? [] : [`nodes ${nodes}`]),
+		...(ranks === undefined ? [] : [`ranks ${ranks}`]),
+		...(walltime === undefined ? [] : [`walltime ${walltime}`]),
+		...(modules?.length ? [`modules ${modules.join(" ")}`] : []),
+	];
+	const asks = [
+		...(task === undefined ? [] : [`task ${quotedFact(task, 200)}`]),
+		...(kind === undefined || (kind === "local" && resources.length === 0)
+			? []
+			: [`runtime ${quotedFact([kind, ...resources].join(", "), 200)}`]),
+		...(notes === undefined ? [] : [`notes ${quotedFact(notes, 200)}`]),
+	];
+	return asks.length === 0 ? null : `- Validation contract ${loaded.path}: ${asks.join("; ")}.`;
 }
 
 /**
@@ -686,11 +732,13 @@ export function sessionStartFacts(
 	sessionId: string,
 	orientationCutoff: number,
 	workspace: WorkspaceSnapshot | null,
+	suppressContextFiles = false,
 ): string[] {
 	const facts: string[] = ["Session context:", "- Derive conversation history from this session's record."];
 	let commitFact: string | null = null;
 	let priorFact: string | null = null;
 	let rigorFact: string | null = null;
+	let contractFact: string | null = null;
 	if (workspace?.isGit === true) {
 		const state = [
 			workspace.dirty === true ? "uncommitted changes" : workspace.dirty === false ? "clean tree" : null,
@@ -708,6 +756,7 @@ export function sessionStartFacts(
 		const rigor = rigorResolution({ cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
 		if (rigor.rigor === "high") {
 			rigorFact = `- Rigor: high (${rigor.source === "override" ? "override" : "project policy"}); validate claims.`;
+			if (!suppressContextFiles) contractFact = validationContractFact(cwd);
 		}
 	} catch {
 		// Rigor still gates finishing through the finish contract; the fact is orientation only.
@@ -729,7 +778,7 @@ export function sessionStartFacts(
 		if (fact === null) continue;
 		if ([...bounded, fact].join("\n").length <= SESSION_START_FACTS_MAX_CHARS) bounded.push(fact);
 	}
-	return ["", ...bounded];
+	return ["", ...bounded, ...(contractFact === null ? [] : [contractFact])];
 }
 
 interface CatalogEntry {

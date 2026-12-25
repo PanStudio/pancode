@@ -588,11 +588,11 @@ interface SessionCommandContext {
 		turnConstraints?: TurnConstraints,
 	) => Promise<CouncilDispatchOutcome>;
 	/**
-	 * True while a turn is streaming. `/oracle` is refused then, never queued:
-	 * the digest describes the record as it stands and an in-flight turn is
-	 * about to change it.
+	 * What keeps the session busy, in the words a refusal opens with, or false.
+	 * `/oracle` is refused then, never queued: the digest describes the record as
+	 * it stands and an in-flight turn is about to change it.
 	 */
-	isTurnInFlight?: () => boolean;
+	isTurnInFlight?: () => string | false;
 	/**
 	 * The session's standing tool limits, which an ACP client ceiling narrows.
 	 * A dispatch /run, /delegate, /oracle or /council starts outside a turn

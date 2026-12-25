@@ -105,7 +105,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			}
 		}
 		let interrupted = false;
-		if (state.streaming) {
+		if (state.phase.kind === "streaming") {
 			interrupted = await submitWhileStreaming(loop, state, {
 				options,
 				text,
@@ -116,14 +116,11 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			if (!interrupted) return;
 		}
 
+		const automatic =
+			options.requestContinuation === true || options.yoloContinuation === true || options.machineTurn !== undefined;
 		if (deps.autonomy !== undefined) {
 			// A turn PanCode sends itself waits while yolo is paused; the operator's own prompt reopens the window.
-			const ownTurn =
-				options.requestContinuation === true ||
-				options.yoloContinuation === true ||
-				options.machineTurn !== undefined ||
-				options.origin !== undefined;
-			if (!ownTurn) deps.autonomy.operatorSpoke();
+			if (!automatic && options.origin === undefined) deps.autonomy.operatorSpoke();
 			else if (deps.autonomy.halted() !== null) {
 				returnUnstarted();
 				return;
@@ -136,10 +133,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 		state.submitOwner = owner;
 		// A continuation or a machine turn is PanCode's own and no message anyone sent; a batch's members step one by one.
 		const pathMessage =
-			options.requestContinuation === true ||
-			options.yoloContinuation === true ||
-			options.machineTurn !== undefined ||
-			options.queuedBatch !== undefined
+			automatic || options.queuedBatch !== undefined
 				? null
 				: {
 						id: continuedMessage?.id ?? `prompt_${randomUUID().slice(0, 8)}`,
@@ -293,6 +287,8 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			turn.collection?.abort();
 			middleware.releaseTurnHolds(turnHolds);
 			await turn.turnLease?.release();
+			if (turn.promptStarted && !automatic && (options.origin === undefined || options.operatorAuthored === true))
+				state.personTurnsEnded += 1;
 			returnUnstarted();
 			if (pathMessage && !turn.promptStarted && options.queued === undefined) messagePath.neverStarted(pathMessage);
 			if (state.submitOwner === owner) {

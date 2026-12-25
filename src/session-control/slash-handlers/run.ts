@@ -366,6 +366,14 @@ export const COMMANDS_REFUSED_DURING_TURN: ReadonlySet<string> = new Set(["counc
 /** The same, for a command that only refuses by subcommand, as `<command> <subcommand>`. */
 export const SUBCOMMANDS_REFUSED_DURING_TURN: ReadonlySet<string> = new Set(["fleet run"]);
 
+/** Refuse a command while the session is busy, never queue it; true when it was refused. */
+function refusedDuringTurn(command: string, ctx: SlashCommandContext): boolean {
+	const inFlight = ctx.isTurnInFlight?.();
+	if (!inFlight) return false;
+	ctx.notice("warn", `${inFlight}; /${command} is refused rather than queued`);
+	return true;
+}
+
 export async function handleOracle(question: string, ctx: SlashCommandContext): Promise<void> {
 	if (!ctx.submitOperatorNote) {
 		ctx.notice("error", "/oracle is not wired in this session; there is nowhere to put the answer");
@@ -374,10 +382,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 	// Refused, never queued. The digest describes the record as it stands and a
 	// turn still in flight is about to change it, so an answer written against
 	// the old record would be advice about a session that no longer exists.
-	if (ctx.isTurnInFlight?.() === true) {
-		ctx.notice("warn", "a turn is in flight; /oracle is refused rather than queued");
-		return;
-	}
+	if (refusedDuringTurn("oracle", ctx)) return;
 	const sources = ctx.oracleBriefing?.();
 	if (!sources) {
 		ctx.notice("error", "/oracle needs the session record, which is not wired in this session");
@@ -602,10 +607,7 @@ export async function handleCouncil(
 	// Refused, never queued, exactly as `/oracle` and `/fleet run` are. An
 	// approved council describes the workspace as it stands, and a turn in
 	// flight is about to change it.
-	if (ctx.isTurnInFlight?.() === true) {
-		ctx.notice("warn", "a turn is in flight; /council is refused rather than queued");
-		return;
-	}
+	if (refusedDuringTurn("council", ctx)) return;
 	if (!ctx.runCouncilDispatch) {
 		ctx.notice("error", "/council is not wired in this session");
 		return;
@@ -633,10 +635,7 @@ export async function handleCouncil(
 }
 
 export async function handlePoll(options: PollCommandOptions, ctx: SlashCommandContext): Promise<void> {
-	if (ctx.isTurnInFlight?.() === true) {
-		ctx.notice("warn", "a turn is in flight; /poll is refused rather than queued");
-		return;
-	}
+	if (refusedDuringTurn("poll", ctx)) return;
 	if (!ctx.runCouncilDispatch) {
 		ctx.notice("error", "/poll is not wired in this session");
 		return;

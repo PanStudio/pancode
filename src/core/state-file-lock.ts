@@ -44,10 +44,14 @@ import {
  * liveness is what protects it.
  */
 
-/** Consulted only when the owner cannot be identified. */
+/** Consulted only for a recorded owner that cannot be probed from here. */
 const STALE_LOCK_MS = 30_000;
-/** Well under STALE_LOCK_MS, so a slow holder never reads as an abandoned one. */
-const REFRESH_LOCK_MS = 5_000;
+/** A lock without a readable owner is lost once its mtime is this far from the clock in either direction... */
+const OWNERLESS_LOCK_MS = 5_000;
+/** ...and a second look this much later finds neither an owner nor another mtime. */
+const OWNERLESS_LOCK_CONFIRM_MS = 50;
+/** Well under both ages, so a slow holder never reads as an abandoned one, even to a user who may not read its lock. */
+const REFRESH_LOCK_MS = 2_000;
 /**
  * Default acquisition budget. Deliberately under the lease TTL (LEASE_TTL_MS):
  * the sync path blocks the event loop, so a process waiting here also stalls its
@@ -133,9 +137,9 @@ function readLockOwner(lockPath: string): LockOwner | null {
 	}
 }
 
-function lockfileAgeMs(lockPath: string): number | null {
+function lockfileMtimeMs(lockPath: string): number | null {
 	try {
-		return Date.now() - statSync(lockPath).mtimeMs;
+		return statSync(lockPath).mtimeMs;
 	} catch {
 		return null;
 	}
@@ -158,6 +162,8 @@ function createLock(lockPath: string, note?: string): string | null {
 			throw err;
 		}
 		closeSync(fd);
+		// A process stopped between create and write, as by a suspend, may find its lock taken over when it resumes.
+		if (readLockOwner(lockPath)?.token !== token) return null;
 		activeTokens.add(token);
 		return token;
 	} catch (err) {
@@ -168,23 +174,36 @@ function createLock(lockPath: string, note?: string): string | null {
 
 /**
  * Whether a lock's recorded owner is provably gone, the same test a stale takeover uses. `foreignExpiresMs` is the
- * option of the same name: only for a lock whose holders all refresh it asynchronously.
+ * option of the same name: only for a lock whose holders all refresh it asynchronously. It never blocks, and judges a
+ * lock without a readable owner by its date alone, which `reclaimAbandonedLock` confirms before it removes the file.
  */
 export function stateLockIsAbandoned(lockPath: string, foreignExpiresMs?: number): boolean {
 	const owner = readLockOwner(lockPath);
 	if (owner?.token?.startsWith(LOCK_INSTANCE_PREFIX)) return !activeTokens.has(owner.token);
-	if (owner !== null && foreignExpiresMs !== undefined && !ownerInSameEnvironment(owner)) {
-		const ageMs = lockfileAgeMs(lockPath);
-		return ageMs !== null && ageMs > foreignExpiresMs;
-	}
 	const state = owner === null ? "unknown" : ownerState(owner);
 	if (state !== "unknown") return state === "gone";
 	// Another host or OS/WSL environment without an opted-in lease is never adjudicated.
-	if (owner !== null && !ownerInSameEnvironment(owner)) return false;
-	// An unreadable record, or this host's record from a pid namespace not visible here (a container that has exited,
-	// or the host seen from inside one): the age backstop, which an async holder's refresh keeps from firing.
-	const ageMs = lockfileAgeMs(lockPath);
-	return ageMs !== null && ageMs > (owner === null ? STALE_LOCK_MS : (foreignExpiresMs ?? STALE_LOCK_MS));
+	if (owner !== null && foreignExpiresMs === undefined && !ownerInSameEnvironment(owner)) return false;
+	const mtimeMs = lockfileMtimeMs(lockPath);
+	if (mtimeMs === null) return false;
+	const ageMs = Date.now() - mtimeMs;
+	// A foreign lease, or this host's record from a pid namespace not visible here (a container that has exited, or the
+	// host seen from inside one): the age backstop, which an async holder's refresh keeps from firing.
+	if (owner !== null) return ageMs > (foreignExpiresMs ?? STALE_LOCK_MS);
+	// A power cut can keep a lock file and lose its text (#112).
+	return Math.abs(ageMs) > OWNERLESS_LOCK_MS;
+}
+
+/**
+ * The test right before a removal. A live lock is without text between its create and its write, and its mtime is far off
+ * when another machine's clock stamps the files, so an ownerless lock must look lost twice, with the same mtime.
+ */
+function stillAbandoned(lockPath: string, foreignExpiresMs?: number): boolean {
+	const mtimeMs = lockfileMtimeMs(lockPath);
+	if (!stateLockIsAbandoned(lockPath, foreignExpiresMs)) return false;
+	if (readLockOwner(lockPath) === null)
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, OWNERLESS_LOCK_CONFIRM_MS);
+	return stateLockIsAbandoned(lockPath, foreignExpiresMs) && lockfileMtimeMs(lockPath) === mtimeMs;
 }
 
 /** Remove a lock whose owner is provably gone, under the same reclaim guard a waiter uses. */
@@ -204,21 +223,22 @@ function removeLockFile(lockPath: string): void {
  * Remove an abandoned lock under an exclusive reclaim guard. POSIX has no conditional unlink, so a waiter acting on an
  * earlier read of the dead owner would delete the fresh lock another waiter just took. Inside the guard the only other
  * deleter of this file is its owner, and the re-read proves that owner gone, so the file cannot change before the
- * unlink. The guard is held for a few synchronous syscalls. A guard left by a holder that died in that window is itself
- * reclaimed by owner, and two waiters racing that recovery in the same instant is an accepted double fault.
+ * unlink. The guard is held for a few synchronous syscalls, plus the wait before the second look at an ownerless lock.
+ * A guard left by a holder that died in that window is itself reclaimed by owner, and two waiters racing that recovery
+ * in the same instant is an accepted double fault.
  */
 function reclaimAbandonedLock(lockPath: string, foreignExpiresMs?: number): boolean {
 	// Ends in .lock so a forced release of a dead owner's locks also clears a guard it left (#439).
 	const guardPath = `${lockPath}.reclaim.lock`;
 	let guardToken = createLock(guardPath);
 	if (guardToken === null) {
-		if (!stateLockIsAbandoned(guardPath, foreignExpiresMs)) return false;
+		if (!stillAbandoned(guardPath, foreignExpiresMs)) return false;
 		removeLockFile(guardPath);
 		guardToken = createLock(guardPath);
 		if (guardToken === null) return false;
 	}
 	try {
-		if (stateLockIsAbandoned(lockPath, foreignExpiresMs)) removeLockFile(lockPath);
+		if (stillAbandoned(lockPath, foreignExpiresMs)) removeLockFile(lockPath);
 	} finally {
 		release(guardPath, guardToken);
 	}
@@ -266,7 +286,8 @@ function holderCommand(owner: LockOwner): string | null {
  */
 function lockTimeoutRemedy(lockPath: string): string {
 	const owner = readLockOwner(lockPath);
-	if (owner === null) return `its owner record cannot be read; it is reclaimed once it is ${STALE_LOCK_MS / 1000} s old`;
+	if (owner === null)
+		return `its owner record cannot be read; it is reclaimed once its file time is more than ${OWNERLESS_LOCK_MS / 1000} s from this machine's clock`;
 	const foreign = !ownerInSameEnvironment(owner);
 	const host = foreign ? ownerHostLabel(owner) : owner.host;
 	const state = ownerState(owner);

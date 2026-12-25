@@ -82,14 +82,119 @@ export interface ChatLoopRunSnapshot {
 	cwd: string;
 }
 
+/** What is out, carried by every phase so a count can never disagree with it. */
+interface TurnInFlight {
+	/** Submits between their start and their settle: a run, a steer returning at once, an internal resubmit. */
+	readonly submits: number;
+	/** Consumed prompts, and an operator `/context compact`, that have not reached the stream or ended. */
+	readonly held: number;
+}
+
 /**
- * What a consumed prompt is doing before it owns the stream. `compacting` is
- * the sub-state that made the defect visible, because it is the one that lasts
- * long enough for an operator to conclude the keystroke was lost.
+ * What the main conversation is doing: the one answer to "is PanCode busy". It must never read `idle` while a
+ * consumed prompt, a run or a continuation countdown is out, nor busy when none is.
+ *
+ * Outside `idle`, `/new` and a session switch cancel and wait, `!` keeps its draft and says why, and an exit, a
+ * restart and an extension reload wait or name what is running. Esc and Ctrl+C stop every phase but `settling`, which
+ * has nothing left to stop. A reader asks for the kind; no module keeps a flag of its own.
  */
-export type TurnPreparationPhase = "idle" | "preparing" | "compacting";
-/** The awaited steps of a turn's preparation that can take real time. */
-export type TurnPreparationStep = "capabilities" | "prompt-hook" | "images" | "turn-control" | "turn-start" | "compile";
+export type TurnPhase =
+	| { readonly kind: "idle"; readonly submits: 0; readonly held: 0 }
+	/** A prompt has left the editor and is not on the stream yet (#251). A prompt typed now waits behind it. */
+	| (TurnInFlight & { readonly kind: "preparing"; readonly compacting: boolean })
+	/** A run owns the stream. A prompt typed now steers it or queues. `continues`: it carries on the turn before it. */
+	| (TurnInFlight & { readonly kind: "streaming"; readonly continues: boolean })
+	/** A stopped turn counts down to its own continuation (#445). A prompt typed now replaces that continuation. */
+	| (TurnInFlight & { readonly kind: "waiting" })
+	/** The run is over and its submit still records the outcome or starts what follows. */
+	| (TurnInFlight & { readonly kind: "settling" });
+
+export type TurnPhaseEvent =
+	| "prompt_held"
+	| "prompt_released"
+	| "submit_opened"
+	| "submit_closed"
+	| "compaction_started"
+	| "compaction_ended"
+	| "run_started"
+	| "run_continued"
+	| "run_ended"
+	| "countdown_started"
+	| "countdown_ended";
+
+const IDLE_TURN: TurnPhase = { kind: "idle", submits: 0, held: 0 };
+
+/** Where the turn rests once no run and no countdown owns it. */
+function restingPhase(submits: number, held: number): TurnPhase {
+	if (held > 0) return { kind: "preparing", submits, held, compacting: false };
+	return submits > 0 ? { kind: "settling", submits, held } : IDLE_TURN;
+}
+
+/** A run and a countdown outrank a prompt waiting behind them, and neither outlives the last open submit. */
+function recountTurn(prev: TurnPhase, submits: number, held: number): TurnPhase {
+	const owned =
+		prev.kind === "streaming" || prev.kind === "waiting" ? submits > 0 : prev.kind === "preparing" && held > 0;
+	return owned ? ({ ...prev, submits, held } as TurnPhase) : restingPhase(submits, held);
+}
+
+/**
+ * The turn's only transition. An event its phase does not admit is a late or superseded one, such as the end of a run
+ * a session reset already ended: it is ignored, `prev` itself comes back, and nobody is told because nothing changed.
+ *
+ * "Rests" is `preparing` with a prompt held, else `settling` with a submit open, else `idle`.
+ *
+ * | event                          | idle     | preparing          | streaming | waiting   | settling  |
+ * | ------------------------------ | -------- | ------------------ | --------- | --------- | --------- |
+ * | `run_started`, `run_continued` | refused  | streaming, or refused with no submit open | refused | streaming | streaming |
+ * | `run_ended`                    | refused  | refused            | rests     | refused   | refused   |
+ * | `countdown_started`            | refused  | waiting, or refused with no submit open   | refused | refused | waiting |
+ * | `countdown_ended`              | refused  | refused            | refused   | rests     | refused   |
+ * | `compaction_started`, `_ended` | refused  | marks it           | refused   | refused   | refused   |
+ * | `prompt_held`, `submit_opened` | rests    | counts, stays      | counts    | counts    | counts, rests |
+ * | `prompt_released`              | refused  | counts, rests at 0 | counts, or refused at 0 | same | same |
+ * | `submit_closed`                | refused  | counts, or refused at 0 | counts, rests at 0 | counts, rests at 0 | counts, rests at 0 |
+ */
+export function nextTurnPhase(prev: TurnPhase, event: TurnPhaseEvent): TurnPhase {
+	const { submits, held } = prev;
+	switch (event) {
+		case "prompt_held":
+			return recountTurn(prev, submits, held + 1);
+		case "prompt_released":
+			return held === 0 ? prev : recountTurn(prev, submits, held - 1);
+		case "submit_opened":
+			return recountTurn(prev, submits + 1, held);
+		case "submit_closed":
+			return submits === 0 ? prev : recountTurn(prev, submits - 1, held);
+		// The context operation reports its own card, so a compaction outside the preparation window changes nothing here.
+		case "compaction_started":
+		case "compaction_ended": {
+			const compacting = event === "compaction_started";
+			return prev.kind === "preparing" && prev.compacting !== compacting ? { ...prev, compacting } : prev;
+		}
+		// Only an open submit can own the stream, and only one can own it at a time.
+		case "run_started":
+		case "run_continued":
+			return submits === 0 || prev.kind === "streaming"
+				? prev
+				: { kind: "streaming", submits, held, continues: event === "run_continued" };
+		case "run_ended":
+			return prev.kind === "streaming" ? restingPhase(submits, held) : prev;
+		case "countdown_started":
+			return submits === 0 || prev.kind === "streaming" || prev.kind === "waiting"
+				? prev
+				: { kind: "waiting", submits, held };
+		case "countdown_ended":
+			return prev.kind === "waiting" ? restingPhase(submits, held) : prev;
+	}
+}
+
+/**
+ * Whether this change ends the turn that last ran. The end of an attempt or of a run does not: a retry, a compaction
+ * or a continuation may still carry the turn on. It is over once nothing is out, or once another prompt's run starts.
+ */
+export function turnIsOver(next: TurnPhase, prev: TurnPhase): boolean {
+	return next.kind === "idle" || (next.kind === "streaming" && prev.kind !== "streaming" && !next.continues);
+}
 
 /** A local request stage must stay distinct from an invoked stream stall (#424). */
 export type PreInvocationStage = "transform" | "auth" | "budget admission" | "admission";
@@ -244,24 +349,8 @@ export interface ChatTurnState {
 	lastMainRequest?: { runtime: AgentRuntime; record: MainRequestRecord };
 	/** Ledger cursor: the id the next appended turn parents under. */
 	lastTurnId: string | null;
-	/** True while a submit is in flight. */
-	streaming: boolean;
-	/**
-	 * Where a consumed prompt is between the editor and the live stream.
-	 *
-	 * The editor is cleared and the prompt painted into the transcript before
-	 * admission, and everything from the capability probe through pre-submit
-	 * compaction to the prompt compile happens after that and before
-	 * `streaming`. With nothing naming that window the composer went straight
-	 * back to `MESSAGE` and the footer still read the previous turn as done, so
-	 * a 77-second compaction was indistinguishable from a dropped Enter
-	 * (issue #251).
-	 */
-	turnPreparation: TurnPreparationPhase;
-	/** When the current preparation window opened, for its elapsed counter. */
-	turnPreparationSince: number;
-	/** The step inside the window worth naming if it takes time, with when it began. Null outside the window. */
-	turnPreparationStage: { step: TurnPreparationStep; since: number } | null;
+	/** What the conversation is doing; only `chat-loop/turn-phase.ts` moves it, through `nextTurnPhase`. */
+	phase: TurnPhase;
 	/** Provider context rebuilt on session switch, consumed by the next runtime build. */
 	replayedContextMessages: AgentMessage[];
 	/** The clock the installed history's continuity was rendered at, when a ledger render installed it (F14). */
@@ -386,6 +475,8 @@ export interface ChatTurnState {
 	submitGeneration: number;
 	/** Bumped by every stop that is not a redirect, so a submit that started before it knows it lost its admission. */
 	operatorStopSerial: number;
+	/** Turns a person started here or from an attached client that have ended; a job or a machine turn is not one. */
+	personTurnsEnded: number;
 	disposed: boolean;
 	terminalTurnFailure: TurnFailureRecord | undefined;
 	turnRetryAttempts: number;
@@ -421,12 +512,6 @@ export interface ChatTurnState {
 	machineHostDisposed: boolean;
 	nextRequestPrepared: Promise<void>;
 	nextRequestNavigation: number;
-	/**
-	 * A submit owns the turn state machine from the moment it starts running, which is well before `streaming` flips:
-	 * the probe, auto-compaction, and the prompt compile all happen first. The pre-warm reads this flag, not
-	 * `streaming`, so it can never be the request the operator's turn queues behind.
-	 */
-	turnActive: boolean;
 	pendingPreTurnRead: AbortController | null;
 	pendingVisionSidecar: AbortController | null;
 	pendingCompactionPaint: AbortController | null;
@@ -455,13 +540,14 @@ export type TurnRuntimeState = TurnStateView<
 	| "activeUserTurnId"
 	| "continuation"
 	| "currentAskUserPolicy"
+	| "currentTurnConstraints"
 	| "currentTurnOrigin"
 	| "promptOrigin"
 	| "lastRunSnapshot"
 	| "replayedContextMessages"
 	| "routeMove"
 	| "runEvidence"
-	| "streaming"
+	| "phase"
 	| "synthesisToolLock"
 	| "toolBudgetLock",
 	| "modelRequest"
@@ -512,7 +598,7 @@ export type TurnContextState = TurnStateView<
 	| "lastMainRequest"
 	| "lastTurnId"
 	| "runtime"
-	| "streaming",
+	| "phase",
 	"continuityAtMs" | "replayedContextMessages"
 >;
 
@@ -544,10 +630,10 @@ export type StallAbortState = TurnStateView<"activeInterruptReason", "streamStal
 export type StallAbortReadState = TurnStateView<"activeInterruptReason" | "streamStallReason" | "streamStallStage">;
 
 /** turn-queues: reads whether a run is out and steers its runtime; continuation only through the owner. */
-export type TurnQueuesState = TurnStateView<"continuation" | "runtime" | "streaming">;
+export type TurnQueuesState = TurnStateView<"continuation" | "runtime" | "phase">;
 
 /** turn-prewarm: stays out of a live turn and parents its ledger row under the cursor. */
-export type TurnPrewarmState = TurnStateView<"lastTurnId" | "streaming">;
+export type TurnPrewarmState = TurnStateView<"lastTurnId">;
 
 /** chat-loop/composition: builds the turn modules and hands each its own view; reads and writes what they do. */
 export type ChatLoopCompositionState = TurnStateView<
@@ -566,12 +652,10 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "repetitionRepromptTurnId"
 	| "runEvidence"
 	| "sessionToolLimits"
-	| "streaming"
+	| "phase"
 	| "submitGeneration"
 	| "submitOwner"
 	| "thinkingLengthRecoveryTurnId"
-	| "turnActive"
-	| "turnPreparation"
 	| "turnSharedWorkerNote",
 	| "activeUserTurnId"
 	| "boundaryStop"
@@ -633,20 +717,20 @@ export type ChatLoopStateMachineState = TurnStateView<
 	| "sessionToolLimits"
 	| "stepPolicyStop"
 	| "stepTurnScope"
-	| "streaming"
+	| "phase"
 	| "submitGeneration"
 	| "synthesisToolLock"
 	| "toolBudgetLock"
-	| "turnActive"
 	| "turnCompletion",
 	"operatorTurnsBefore" | "pendingCompactionPaint"
 >;
 
 /** chat-loop/steering: reads whether a run is out before a triage round touches it. */
-export type ChatLoopSteeringState = TurnStateView<"runtime" | "streaming", never>;
+export type ChatLoopSteeringState = TurnStateView<"runtime" | "phase", never>;
 
 /** chat-loop/submit: runs one submitted turn end to end, so it owns the per-turn fields. */
 export type ChatLoopSubmitState = TurnStateView<
+	| "phase"
 	| "activeSkillSurface"
 	| "continuation"
 	| "disposed"
@@ -686,6 +770,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "operatorTurnsBefore"
 	| "pendingPreTurnRead"
 	| "pendingVisionSidecar"
+	| "personTurnsEnded"
 	| "promptInterview"
 	| "promptOrigin"
 	| "providerRetryAttempts"
@@ -699,7 +784,6 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "stepTurnScope"
 	| "streamStallReason"
 	| "streamStallStage"
-	| "streaming"
 	| "submitOwner"
 	| "terminalTurnFailure"
 	| "thinkingLengthRecoveryMaxOutputTokens"
@@ -719,17 +803,14 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "turnToolNames"
 >;
 
-/** chat-loop/admission: tracks every submit still going and reads the stop serial and generation a ticket carries. */
+/** chat-loop/admission: reads the stop serial and generation a ticket carries. */
 export type ChatLoopAdmissionState = TurnStateView<
-	"operatorStopSerial" | "submitGeneration",
-	"activeSubmit" | "machinePreparation" | "submitSeq" | "turnActive"
+	"activeSubmit" | "operatorStopSerial" | "phase" | "submitGeneration",
+	"machinePreparation" | "submitSeq"
 >;
 
-/** chat-loop/preparation: owns the preparation phase the composer renders. */
-export type ChatLoopPreparationState = TurnStateView<
-	never,
-	"turnPreparation" | "turnPreparationSince" | "turnPreparationStage"
->;
+/** chat-loop/turn-phase: moves the phase and tracks every submit still going. */
+export type ChatLoopPhaseState = TurnStateView<never, "activeSubmit" | "phase">;
 
 /** chat-loop/notices: reads the turn a notice belongs to and arms the skill surface. */
 export type ChatLoopNoticesState = TurnStateView<"lastTurnId", "activeSkillSurface">;
@@ -760,7 +841,7 @@ export type ChatLoopCancelState = TurnStateView<
 	| "pendingPreTurnRead"
 	| "pendingVisionSidecar"
 	| "runtime"
-	| "streaming"
+	| "phase"
 	| "submitOwner",
 	| "activeInterruptAbortReason"
 	| "activeInterruptReason"
@@ -776,12 +857,13 @@ export type ChatLoopRouteMoveState = TurnStateView<"runtime", "routeMove" | "str
 
 /** chat-loop/context-commands: reads the idle turn an operator context command runs between. */
 export type ChatLoopContextCommandsState = TurnStateView<
-	"lastTurnId" | "submitGeneration" | "turnActive" | "turnPreparation",
-	"activeInterruptAbortReason" | "activeInterruptReason" | "activeInterruptSource" | "activeUserTurnId" | "streaming"
+	"lastTurnId" | "phase" | "submitGeneration" | "submitOwner",
+	"activeInterruptAbortReason" | "activeInterruptReason" | "activeInterruptSource" | "activeUserTurnId"
 >;
 
 /** chat-loop/session-reset: clears the turn when the session under the loop changes. */
 export type ChatLoopSessionResetState = TurnStateView<
+	| "phase"
 	| "activeSubmit"
 	| "pendingCompactionPaint"
 	| "pendingPreTurnRead"
@@ -813,7 +895,6 @@ export type ChatLoopSessionResetState = TurnStateView<
 	| "sessionResetSettlement"
 	| "stepPolicyStop"
 	| "stepTurnScope"
-	| "streaming"
 	| "submitGeneration"
 	| "turnCompletion"
 	| "turnSealedCompletion"
@@ -828,7 +909,7 @@ export type ChatLoopSessionCommandsState = TurnStateView<
 	| "lastTurnId"
 	| "replayedContextMessages"
 	| "runtime"
-	| "streaming",
+	| "phase",
 	"currentTurnConstraints" | "promptToolLimits" | "sessionToolLimits"
 >;
 
@@ -841,8 +922,7 @@ export type ChatLoopMachineTurnState = TurnStateView<
 	| "pendingPreTurnRead"
 	| "pendingVisionSidecar"
 	| "runtime"
-	| "streaming"
-	| "turnActive",
+	| "phase",
 	"machinePreparation" | "machineTurnRunning" | "pendingMachineCancellation"
 >;
 
@@ -855,10 +935,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 	return {
 		runtime: null,
 		lastTurnId: null,
-		streaming: false,
-		turnPreparation: "idle",
-		turnPreparationSince: 0,
-		turnPreparationStage: null,
+		phase: IDLE_TURN,
 		replayedContextMessages: [],
 		continuityAtMs: null,
 		activeUserTurnId: null,
@@ -912,6 +989,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		guardStoppedOwner: null,
 		submitGeneration: 0,
 		operatorStopSerial: 0,
+		personTurnsEnded: 0,
 		disposed: false,
 		terminalTurnFailure: undefined,
 		turnRetryAttempts: 0,
@@ -934,7 +1012,6 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		machineHostDisposed: false,
 		nextRequestPrepared: Promise.resolve(),
 		nextRequestNavigation: 0,
-		turnActive: false,
 		pendingPreTurnRead: null,
 		pendingVisionSidecar: null,
 		pendingCompactionPaint: null,

@@ -120,7 +120,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		recordChatEventIngress,
 		refreshLiveWorkspaceGit,
 	} = scope;
-	const { operatorExtensions, turnUsage, turnObservations, devSession } = scope.appExtensions;
+	const { operatorExtensions, turnObservations, devSession } = scope.appExtensions;
 	/** Whether a run is live: only a steer it delivers between `agent_start` and `agent_end` is a committed turn. */
 	let inRun = false;
 	/** Active turn metadata for `#55` next-prompt suggestions. */
@@ -215,7 +215,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		getTerminalColumns: () => terminal.columns,
 		onChatEventIngress: (event) => {
 			observeCommittedTurn(event);
-			turnUsage?.observe(event);
+			turnObservations?.chatEvent(event);
 			exitSummary.observeChat(event);
 			sessionFile?.observeChat(event);
 			const ingress = recordChatEventIngress(event);
@@ -241,16 +241,7 @@ export function createAppProjection(scope: ApplicationScope) {
 			presentation.recordToolEnd({ toolCallId, isError, truncated, ...(settledAsSteps ? { settledAsSteps } : {}) });
 			turnObservations?.toolEnd(toolName, toolCallId, isError);
 		},
-		setLastTurnSummary: (summary) => {
-			presentation.setLastTurnSummary(summary);
-			if (summary && turnUsage)
-				turnObservations?.turnEnd({
-					...turnUsage.current(),
-					modelId: summary.modelId,
-					connectionId: summary.connectionId,
-					stopReason: summary.stopReason,
-				});
-		},
+		setLastTurnSummary: (summary) => presentation.setLastTurnSummary(summary),
 		startTerminalProgress: () => agentProgress.start(),
 		stopTerminalProgress: () => agentProgress.stop(),
 		onTurnAborted: () => {
@@ -303,7 +294,7 @@ export function createAppProjection(scope: ApplicationScope) {
 					// Best effort: unreadable session history never blocks turn settlement.
 				}
 			};
-			if (deps.chat.isStreaming()) {
+			if (deps.chat.turnPhase().kind !== "idle") {
 				void deps.chat.whenSettled().then(triggerAfterSettle, () => {});
 			} else {
 				triggerAfterSettle();

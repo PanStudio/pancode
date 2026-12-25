@@ -217,7 +217,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 	const admissionRefusal = (): PrewarmSkipReason | null => {
 		if (deps.getSettings().chat.prewarm === false) return "disabled";
 		if (!deps.isLatencySurface()) return "surface";
-		if (deps.state.streaming || deps.isTurnActive()) return "turn-active";
+		if (deps.isTurnActive()) return "turn-active";
 		// Fleet interaction. Without per-endpoint slot accounting a pre-warm cannot
 		// know whether a worker is already occupying the server it would warm, so
 		// it stands down whenever any dispatch is outstanding. `registerEndpointSlot`

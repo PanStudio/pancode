@@ -12,7 +12,7 @@ import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import type { ChatLoop, ChatLoopEvent, ChatNoticeEvent, CreateChatLoopDeps } from "../chat-loop.js";
 import type { NoticeSource } from "../notice-source.js";
 import type { TurnControlRunner } from "../turn-control-runner.js";
-import type { TurnPreparationPhase, TurnPreparationStep } from "../turn-state.js";
+import type { TurnPhaseEvent } from "../turn-state.js";
 import type { createChatLoopBus } from "./bus.js";
 import type { createChatLoopComposition } from "./composition.js";
 import type { createChatLoopStateMachine } from "./state-machine.js";
@@ -44,9 +44,9 @@ export interface ChatLoopBase {
 	readonly middlewareToolChoice: MiddlewareToolChoiceControl;
 	readonly noteTurnControlCollection: (result: Awaited<ReturnType<TurnControlRunner["run"]>>) => void;
 	readonly toolStartTimes: Map<string, number>;
-	readonly setTurnPreparation: (phase: TurnPreparationPhase) => void;
-	readonly markPreparationStep: (step: TurnPreparationStep) => void;
-	readonly endPreparationCompaction: () => void;
+	readonly moveTurn: (event: TurnPhaseEvent) => void;
+	readonly holdPrompt: () => () => void;
+	readonly trackSubmit: (submit: () => Promise<void>) => Promise<void>;
 	readonly emit: (event: ChatLoopEvent) => void;
 	readonly refuseSkillRequests: (
 		requests: ReadonlyArray<PendingSkillRequest>,
@@ -72,12 +72,9 @@ export interface ChatLoopBase {
 	readonly headlessObservation: HeadlessObservationPool | null;
 	readonly missingOutputs: () => string[];
 	readonly hostRunContext: AsyncLocalStorage<ToolInvokeOptions["hostRun"]>;
-	readonly preparingSubmits: () => number;
 	readonly operatorToolLimits: TurnConstraints | undefined;
 	readonly sessionResetListeners: Set<() => void>;
 	readonly eggs: ReturnType<typeof createConversationEggs>;
-	readonly leavePreparation: () => void;
-	readonly enterPreparation: () => void;
 	readonly sideQuestionRound: NonNullable<CreateChatLoopDeps["runSideQuestion"]>;
 	readonly currentToolInvokeOptions: (toolCallId?: string) => Partial<ToolInvokeOptions>;
 	readonly late: ChatLoopLate;

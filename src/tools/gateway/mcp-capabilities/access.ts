@@ -16,7 +16,7 @@ import type {
 	ServerState,
 } from "../mcp-capability-types.js";
 import { listingForMcpServer, surfaceRefusalFor } from "./catalog-view.js";
-import { listSkillsFor } from "./connection.js";
+import { listSkillsFor, waitForShared } from "./connection.js";
 import {
 	freshServerState,
 	type McpCapabilityScope,
@@ -73,14 +73,11 @@ export async function attachMcpClientServers(
 	await Promise.all(added.map((state) => scope.discover(state)));
 }
 
-export async function detachMcpClientServers(
-	scope: Pick<McpCapabilityScope, "getStates" | "closeClient" | "registry">,
-): Promise<void> {
+export async function detachMcpClientServers(scope: Pick<McpCapabilityScope, "getStates" | "registry">): Promise<void> {
 	const all = scope.getStates();
 	if (all === null) return;
 	const clients = [...all.values()].filter((state) => state.declaration.scope === "client");
-	await Promise.all(clients.map((state) => scope.closeClient(state)));
-	await Promise.all(clients.map((state) => state.connection?.ready));
+	await Promise.all(clients.map((state) => state.connection.retire()));
 	for (const state of clients) {
 		for (const name of state.registered) scope.registry.unregister?.(name);
 		all.delete(state.declaration.id);
@@ -103,15 +100,17 @@ export async function refreshMcpServer(
 		};
 	}
 	// Re-listing an already running server sends tools/list without launching anything.
-	const refusal = state.client !== null ? null : readOnlyLaunchRefusal(state.declaration, invokeOptions?.readOnly);
+	const refusal = state.connection.started() ? null : readOnlyLaunchRefusal(state.declaration, invokeOptions?.readOnly);
 	if (refusal !== null) return { listing: listingForMcpServer(scope, state), reason: refusal };
 	await scope.discover(state, invokeOptions?.signal, true);
-	await Promise.allSettled(
-		[state.skillsListing, state.promptsListing, state.resourcesListing].filter((p) => p !== undefined),
+	await waitForShared(
+		Promise.allSettled([state.skillsListing, state.promptsListing, state.resourcesListing]),
+		invokeOptions?.signal,
 	);
+	const failure = state.connection.failure();
 	return {
 		listing: listingForMcpServer(scope, state),
-		...(state.failure !== null ? { reason: `mcp server ${id} failed: ${state.failure}` } : {}),
+		...(failure !== null ? { reason: `mcp server ${id} failed: ${failure}` } : {}),
 	};
 }
 
@@ -141,11 +140,12 @@ export async function ensureMcpCapability(
 	await scope.discover(owner, invokeOptions?.signal);
 	const spec = scope.registry.get(name as DynamicToolName);
 	if (spec !== undefined && owner.registered.includes(spec.name as DynamicToolName)) return { spec };
+	const failure = owner.connection.failure();
 	return {
 		spec: null,
 		reason:
-			owner.failure !== null
-				? `mcp server ${owner.declaration.id} failed: ${owner.failure}`
+			failure !== null
+				? `mcp server ${owner.declaration.id} failed: ${failure}`
 				: isMcpResourceCapability(toolName)
 					? `mcp server ${owner.declaration.id} declares no resources`
 					: `mcp server ${owner.declaration.id} offers no tool named ${toolName}`,
@@ -174,7 +174,7 @@ export function checkMcpEventAuthority(
 		declaration.plugin !== undefined ? pluginServerRevocation(declaration.plugin, scope.options.cwd) : null;
 	if (revoked !== null) return revoked;
 	const readOnly = readOnlyLaunchRefusal(declaration, launch?.readOnly);
-	if (readOnly !== null && state.client === null) return readOnly;
+	if (readOnly !== null && !state.connection.started()) return readOnly;
 	if (state.surface !== undefined) {
 		const surface = surfaceRefusalFor(scope, state, `MCP server '${id}'`);
 		if (surface !== null) return surface;
@@ -192,12 +192,6 @@ export async function resolveMcpEventServer(
 		if (authorityRefusal !== null) return { refusal: authorityRefusal };
 		const state = scope.resolveStates().get(id);
 		if (state === undefined) return { refusal: `no MCP server named '${id}' is declared` };
-		// A subscriber reconnecting after the server exited gets a relaunch, the way a failed tool call's next call does.
-		const exited = state.client?.state().status;
-		if (state.failure === null && (exited === "failed" || exited === "closed")) {
-			const reason = state.client?.state();
-			state.failure = reason?.status === "failed" ? reason.reason : "the server exited";
-		}
 		try {
 			return { state, discovery: scope.discover(state, launch?.signal) };
 		} catch (error) {
@@ -211,8 +205,9 @@ export async function resolveMcpEventServer(
 	} catch (error) {
 		return { refusal: `MCP server '${id}' could not be reached: ${errorText(error)}` };
 	}
-	if (state.failure !== null) return { refusal: `MCP server '${id}' failed: ${state.failure}` };
-	const client = state.client;
+	const failure = state.connection.failure();
+	if (failure !== null) return { refusal: `MCP server '${id}' failed: ${failure}` };
+	const client = state.connection.client();
 	if (client === null) return { refusal: `MCP server '${id}' is not running` };
 	const surface = surfaceRefusalFor(scope, state, `MCP server '${id}'`);
 	if (surface !== null) return { refusal: surface };
@@ -249,15 +244,15 @@ export async function resolveMcpSkillAccess(
 	const refusal = readOnlyLaunchRefusal(declaration, invokeOptions?.readOnly);
 	if (refusal !== null) return { transport: null, reason: refusal };
 	await scope.discover(state, invokeOptions?.signal);
-	const client = state.client;
-	if (state.failure !== null || client === null) {
-		return { transport: null, reason: `mcp server ${id} failed: ${state.failure ?? "it is not connected"}` };
+	const client = state.connection.client();
+	if (client === null) {
+		return { transport: null, reason: `mcp server ${id} failed: ${state.connection.failure() ?? "it is not connected"}` };
 	}
 	const offered = mcpClientSkills(client, client.serverInfo()?.capabilities);
 	if (offered.transport === null) {
 		return { transport: null, reason: `mcp server ${id} serves no skills: ${offered.reason}` };
 	}
-	if (state.skillsListing !== undefined) await state.skillsListing;
+	if (state.skillsListing !== undefined) await waitForShared(state.skillsListing, invokeOptions?.signal);
 	const held = state.skills;
 	// Listed again lazily, at the first access after the server's ttlMs passed, never on a timer.
 	// A listing produced during this access (cold connect or in-flight listSkills) satisfies it without a second RPC.
@@ -266,7 +261,7 @@ export async function resolveMcpSkillAccess(
 		"failure" in held ||
 		(held === prior && (invokeOptions?.relist === true || performance.now() - held.listedAtMs >= held.listing.ttlMs))
 	) {
-		await listSkillsFor(scope, state, invokeOptions?.signal);
+		await waitForShared(listSkillsFor(scope, state), invokeOptions?.signal);
 	}
 	const listed = state.skills;
 	if (listed === undefined) return { transport: null, reason: `mcp server ${id} has not listed its skills` };

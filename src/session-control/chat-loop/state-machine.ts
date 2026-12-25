@@ -474,15 +474,23 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 				"turn.continued",
 			);
 		if (stop.cause === "retries_exhausted" || stop.cause === "compaction") {
-			const waited = await recovery.waitBeforeContinuation(
-				turnContinuationDelayMs(attempt, stop.retryAfterMs),
-				attempt,
-				TURN_CONTINUATION_CAP,
-				stop.reason,
-			);
+			loop.moveTurn("countdown_started");
+			const waited = await recovery
+				.waitBeforeContinuation(
+					turnContinuationDelayMs(attempt, stop.retryAfterMs),
+					attempt,
+					TURN_CONTINUATION_CAP,
+					stop.reason,
+				)
+				.finally(() => loop.moveTurn("countdown_ended"));
 			if (waited === "cancelled") return;
 		}
-		if (state.disposed || generation !== state.submitGeneration || state.activeUserTurnId !== null || state.streaming)
+		if (
+			state.disposed ||
+			generation !== state.submitGeneration ||
+			state.activeUserTurnId !== null ||
+			state.phase.kind === "streaming"
+		)
 			return;
 		if (await queues.resubmitStranded()) return;
 		await loop.late.api.submit(
@@ -519,7 +527,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 	 * `ensureRuntime` may hot-swap the model, rebuild and abort the agent the
 	 * turn is streaming on, or append a session entry. A submit counts as in
 	 * flight from entry, as it does for the pre-warm, because it is preparing
-	 * that runtime before `state.streaming` flips.
+	 * that runtime before its run starts.
 	 */
 	type OutOfTurnPreparation =
 		| {
@@ -543,8 +551,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 			!state.disposed &&
 			navigation === state.nextRequestNavigation &&
 			loop.late.api.getSessionId() === sessionId &&
-			!state.streaming &&
-			!state.turnActive;
+			state.phase.submits === 0;
 		if (!current()) return;
 		// M-26: the probe a submit awaits restores the session's thinking level and served window, so the budget priced
 		// here, the pre-warm and the send compile one prompt. It joins the probe the resume starts, never a second one.
@@ -582,7 +589,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 		/** The pre-warm admits once here; a side round admits each of its attempts through `sideCallAdmission` (#424). */
 		admitHere = true,
 	): Promise<OutOfTurnPreparation> => {
-		const inFlight = state.streaming || state.turnActive;
+		const inFlight = state.phase.submits > 0;
 		if (inFlight && inFlightRefusal !== null) return { ok: false, reason: inFlightRefusal };
 		if (inFlight && !state.runtime) return { ok: false, reason: "the turn is still starting its runtime; ask again" };
 		const origin = deps.session?.current() ?? null;
@@ -787,7 +794,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 		...(deps.admitFlow !== undefined ? { admitRuntimeFlow: deps.admitFlow } : {}),
 		...(deps.session ? { session: deps.session } : {}),
 		isLatencySurface: () => deps.isLatencySurface?.() !== false,
-		isTurnActive: () => state.turnActive || deps.isPrewarmBusy?.() === true,
+		isTurnActive: () => state.phase.submits > 0 || deps.isPrewarmBusy?.() === true,
 		hasActiveDispatch: () => deps.hasAttachedDispatch?.() === true,
 		prepareRuntime: async (signal) => {
 			// The same probe a submit awaits, so the pre-warm resolves the model the
@@ -810,9 +817,8 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 	// #423: a hosted route's prompt cache outlives the turn's waits on its own tools, above all an attached dispatch.
 	const keepalive = createTurnKeepalive({
 		enabled: () => deps.getSettings().chat.cacheKeepalive,
-		// Both: a tracked submit outlives its run (a steer, a memory capture), and a run can end outside one (`/context
-		// recover`, a session reset), so only a live run inside a live submit keeps its request warm.
-		isTurnActive: () => state.turnActive && state.streaming,
+		// A submit outlives its run (a steer, a memory capture), so only the run keeps its request warm.
+		isTurnActive: () => state.phase.kind === "streaming",
 		waitsOnOperator: () => state.currentAskUserPolicy?.inFlight === true || deps.toolRegistry?.hasParkedCalls() === true,
 		hasAttachedDispatch: () => deps.hasAttachedDispatch?.() === true,
 		isCurrentRuntime: (runtime) => state.runtime === runtime,

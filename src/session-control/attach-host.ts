@@ -125,7 +125,8 @@ export interface AttachControllerDeps extends AttachScreenPorts {
 		| "submit"
 		| "steer"
 		| "isStreaming"
-		| "turnPreparation"
+		| "turnPhase"
+		| "onTurnPhase"
 		| "getSessionId"
 		| "onEvent"
 		| "onSessionReset"
@@ -628,7 +629,6 @@ function executeAttachSay(input: {
 	deps: AttachControllerDeps;
 	screen: AttachScreenPorts;
 	lastPhase: string;
-	running: () => boolean;
 	getOpen: () => Open | null;
 	isDisposed: () => boolean;
 	machine: SessionControlMachine;
@@ -658,7 +658,9 @@ function executeAttachSay(input: {
 		const turnId = deps.chat.activeTurnId() ?? (deps.session?.current() ? deps.session.leafId() : null);
 		return { status: "accepted", via, ...(turnId !== null ? { turnId } : {}) };
 	};
-	if (input.running()) {
+	// A countdown and a settling turn have nothing to steer: the message goes out as the next turn, which replaces a
+	// waiting continuation as the operator's own prompt does.
+	if (["streaming", "preparing"].includes(deps.chat.turnPhase().kind)) {
 		const liveCheck = machine.checkInputGrant({
 			sessionId: machine.sessionId,
 			linkId: capturedLinkId,
@@ -883,7 +885,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		screen.notice?.(level, text);
 	};
 	const sessionId = (): string | null => deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
-	const running = (): boolean => deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle";
+	const running = (): boolean => deps.chat.turnPhase().kind !== "idle";
 	const controlFacade = createHostControlFacade({
 		surface,
 		sessionId: () => open?.sessionId ?? sessionId(),
@@ -975,7 +977,6 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			deps,
 			screen,
 			lastPhase,
-			running,
 			getOpen: () => open,
 			isDisposed: () => disposed,
 			machine: controlFacade.ensure(),
@@ -1068,6 +1069,17 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 
 	const sweepClosedDecisions = (): void => sweepClosedAttachDecisions(open, screen, openCards, openQuestions);
 
+	/** Publish the phase just entered; null when no client is served, which is when a held-open ceiling follows the session. */
+	const publishPhase = (): Open | null => {
+		if (open === null) follow();
+		else {
+			refresh();
+			open.host.publish({ type: "status", status: currentStatus() });
+		}
+		controlFacade.bumpControlView();
+		return open;
+	};
+
 	const unsubscribers = [
 		deps.bus.subscribe("agent.status_changed", (payload) => {
 			const prevPhase = lastPhase;
@@ -1079,16 +1091,9 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			} else {
 				phaseSinceAt = payload.at - Math.max(0, payload.elapsedFromStart);
 			}
-			if (open === null) {
-				controlFacade.bumpControlView();
-				follow();
-				return;
-			}
-			refresh();
-			open.host.publish({ type: "status", status: currentStatus() });
-			controlFacade.bumpControlView();
-			if (lastPhase !== "idle" && lastPhase !== "ended") return;
-			if (open.host.canTalk() && comms?.hasTalked() && (lastPhase === "ended" || !running())) comms.warm();
+			const current = publishPhase();
+			if (current === null || (lastPhase !== "idle" && lastPhase !== "ended")) return;
+			if (current.host.canTalk() && comms?.hasTalked() && (lastPhase === "ended" || !running())) comms.warm();
 			sweepClosedDecisions();
 		}),
 		deps.bus.subscribe("approval.resolved", (payload) => {
@@ -1120,20 +1125,19 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	];
 	// Only the TUI emits agent.status_changed. A run can exit before the next ledger poll (#72).
 	if (surface !== "tui") {
+		const enter = (phase: "thinking" | "retrying" | "ended"): void => {
+			lastPhase = phase;
+			phaseSinceAt = now();
+			if (publishPhase() !== null && phase === "ended") sweepClosedDecisions();
+		};
 		unsubscribers.push(
 			deps.chat.onEvent((event) => {
-				if (event.type !== "agent_start" && event.type !== "agent_end") return;
-				lastPhase = event.type === "agent_start" ? "thinking" : "ended";
-				phaseSinceAt = now();
-				if (open === null) {
-					controlFacade.bumpControlView();
-					follow();
-					return;
-				}
-				refresh();
-				open.host.publish({ type: "status", status: currentStatus() });
-				controlFacade.bumpControlView();
-				if (event.type === "agent_end") sweepClosedDecisions();
+				if (event.type === "agent_start") enter("thinking");
+				else if (event.type === "retry_status" && event.status.phase === "scheduled") enter("retrying");
+			}),
+			// An `agent_end` closes one attempt, and a retry, a compaction or a continuation may follow it.
+			deps.chat.onTurnPhase(({ kind }) => {
+				if (kind === "idle" && lastPhase !== "idle" && lastPhase !== "ended") enter("ended");
 			}),
 		);
 	}

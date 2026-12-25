@@ -76,11 +76,9 @@ export async function fitSubmittedTurn(
 		deps,
 		emitAdmissionNotice,
 		emitNotice,
-		endPreparationCompaction,
-		markPreparationStep,
+		moveTurn,
 		prepareCompactionPaint,
 		recordCanceledBeforeAdmission,
-		setTurnPreparation,
 	} = loop;
 	const {
 		options,
@@ -107,7 +105,7 @@ export async function fitSubmittedTurn(
 	const forceNow = process.env.PANCODE_FORCE_COMPACT === "1";
 	const paintCompaction = prepareCompactionPaint();
 	try {
-		setTurnPreparation("compacting");
+		moveTurn("compaction_started");
 		await paintCompaction();
 		if (!admissionCurrent()) return null;
 		await context.runAutoCompact(
@@ -151,13 +149,12 @@ export async function fitSubmittedTurn(
 			return null;
 		}
 	} finally {
-		endPreparationCompaction();
+		moveTurn("compaction_ended");
 	}
 
 	if (!admissionCurrent()) return null;
 
 	// 3. Session prompt: recompiled only on an explicit event, otherwise the last compile
-	markPreparationStep("compile");
 	const compiledPrompt = await context.ensureSessionPrompt(agentRuntime, true, submittedText);
 	if (!admissionCurrent()) return null;
 	submittedText = composeSubmittedText();
@@ -206,7 +203,7 @@ export async function fitSubmittedTurn(
 		!requestFits(firstInput, fitReserve(firstInput), admission.effectiveWindow)
 	) {
 		const paintOverflow = prepareCompactionPaint();
-		setTurnPreparation("compacting");
+		moveTurn("compaction_started");
 		let failure: string | undefined;
 		let canceled = false;
 		await paintOverflow()
@@ -230,7 +227,7 @@ export async function fitSubmittedTurn(
 				canceled = error instanceof Error && error.name === "AbortError";
 				failure = error instanceof Error ? error.message : String(error);
 			})
-			.finally(endPreparationCompaction);
+			.finally(() => moveTurn("compaction_ended"));
 		if (generation !== state.submitGeneration || state.disposed) return null;
 		// An operator cancel is not an admission failure: record it like the
 		// pre-admission cancels above and leave no window-exceeded notice.

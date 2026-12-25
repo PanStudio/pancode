@@ -180,7 +180,6 @@ export interface OverlayLifecycleController {
 	openExtensionViewPanelState: import("./overlay-resource-openers.js").OverlayResourceOpeners["openExtensionViewPanelState"];
 	getState(): OverlayState;
 	closeOverlay(): void;
-	finishAuthOverlay(dismiss: boolean): void;
 	openAskUserOverlayState: import("../tools/ask-user.js").AskUserHandler;
 	/** Confirmation UI that is not persisted as an interview decision. */
 	openTransientAskUserOverlayState: import("../tools/ask-user.js").AskUserHandler;
@@ -273,7 +272,7 @@ export interface OverlayLifecycleController {
 	/** The approval card on screen, for a second decision source such as an attached approver. */
 	permissionCards(): Pick<
 		import("./overlay-permission-lifecycle.js").OverlayPermissionLifecycle,
-		"cardOnScreen" | "answerOnScreen" | "onCardShown"
+		"cardOnScreen" | "answerOnScreen" | "onCardShown" | "isWaiting"
 	>;
 	/** The open `ask_user` interview on screen, for a second answer source such as an attached v2 client. */
 	askUserQuestions(): Pick<
@@ -390,6 +389,7 @@ function permissionCardsPort(
 	refreshUi: () => void,
 ): ReturnType<OverlayLifecycleController["permissionCards"]> {
 	return {
+		isWaiting: () => overlayPermission?.isWaiting() === true,
 		cardOnScreen: () => overlayPermission?.cardOnScreen() ?? null,
 		answerOnScreen: (requestId, decision, decidedBy) => {
 			const answered = overlayPermission?.answerOnScreen(requestId, decision, decidedBy) === true;
@@ -427,10 +427,7 @@ function createTourOpener(
 			transitions.state !== "closed" ||
 			isBusy() ||
 			deps.app.toolRegistry?.hasParkedCalls() === true ||
-			(firstRun &&
-				(deps.editor.getText().length > 0 ||
-					deps.app.chat.isStreaming() ||
-					deps.app.chat.turnPreparation().phase !== "idle"));
+			(firstRun && (deps.editor.getText().length > 0 || deps.app.chat.turnPhase().kind !== "idle"));
 		if (opening || blocked()) {
 			if (!firstRun && !opening) deps.notify("info", "Close the open panel first, then run /tour.", "tour:blocked");
 			return false;
@@ -497,10 +494,7 @@ function createWhatsNewOpener(
 			transitions.state !== "closed" ||
 			isBusy() ||
 			deps.app.toolRegistry?.hasParkedCalls() === true ||
-			(startup &&
-				(deps.editor.getText().length > 0 ||
-					deps.app.chat.isStreaming() ||
-					deps.app.chat.turnPreparation().phase !== "idle"));
+			(startup && (deps.editor.getText().length > 0 || deps.app.chat.turnPhase().kind !== "idle"));
 		if (opening || blocked()) {
 			if (!startup && !opening) {
 				deps.notify("info", "Close the open panel first, then run /whatsnew.", "whats-new:blocked");
@@ -645,7 +639,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
 		cancelPendingAskUser: () => overlayAskUser?.cancelPending() ?? false,
-		finishAuth: (dismiss) => overlayAuth.finish(dismiss),
+		cancelAuth: () => overlayAuth.cancel(),
 		onPermissionOverlayClosed: () => {
 			permissionBody = null;
 			approvalSteerFocused = false;
@@ -675,14 +669,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		renderContextIsland: () => interactiveTickers.renderContextIsland(),
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
-		getOverlayState: () => overlayTransitions.state,
-		setOverlayState: (state) => {
-			overlayTransitions.state = state;
-		},
-		getOverlayHandle: () => overlayTransitions.handle,
-		setOverlayHandle: (handle) => {
-			overlayTransitions.handle = handle;
-		},
+		transitions: overlayTransitions,
 		...(deps.openAuthDialog ? { openAuthDialog: deps.openAuthDialog } : {}),
 	});
 
@@ -742,7 +729,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.commitSettings ? { commitSettings: deps.app.commitSettings } : {}),
 		...(deps.app.settingOrigin ? { settingOrigin: deps.app.settingOrigin } : {}),
 		...(deps.app.onSelectModel ? { onSelectModel: deps.app.onSelectModel } : {}),
-		isTurnInFlight: () => deps.app.chat.isStreaming(),
+		isTurnInFlight: () => deps.app.chat.turnPhase().kind !== "idle",
 		historyTokens: () => {
 			const usage = deps.app.chat.contextUsage();
 			return usage.breakdown && usage.breakdown.messageTokens <= 0 ? null : usage.tokens;
@@ -876,7 +863,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		composer: editor,
 		...(deps.app.agents ? { agents: deps.app.agents } : {}),
 		...(scheduling ? { getBudgetPreflight: () => scheduling.preflight() } : {}),
-		isTurnInFlight: () => deps.app.chat.isStreaming(),
+		isTurnInFlight: () => deps.app.chat.turnInFlight(),
 		standingTurnConstraints: () => deps.app.chat.toolLimits?.(),
 		...(deps.setFleetRunPhase ? { setFleetRunPhase: deps.setFleetRunPhase } : {}),
 		...(deps.fleetPlans ? { fleetPlans: deps.fleetPlans } : {}),
@@ -889,7 +876,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	return {
 		getState: () => overlayTransitions.state,
 		closeOverlay,
-		finishAuthOverlay: overlayAuth.finish,
 		openAskUserOverlayState: overlayAskUser.handler,
 		openTransientAskUserOverlayState: askTransient,
 		closeAskUserSession: overlayAskUser.close,
@@ -1057,7 +1043,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		cancelAskUser: overlayAskUser.cancel,
 		dispose: () => {
 			disposed = true;
-			overlayAuth.finish(true);
+			overlayAuth.cancel();
 			overlayAskUser?.dispose();
 			overlayPermission?.dispose();
 			overlayModelSelectors.dispose();

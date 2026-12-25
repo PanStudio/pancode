@@ -37,7 +37,6 @@ import type { TokenThroughputSnapshot } from "../domains/telemetry/index.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { normalizeRetrySettings } from "../session-control/chat-loop/policy.js";
 import type { AgentStatus, TurnSummary } from "../session-control/status-types.js";
-import type { TurnPreparationPhase, TurnPreparationStep } from "../session-control/turn-state.js";
 import type { BackgroundCall } from "./background-calls.js";
 import type { ContextActivitySnapshot } from "./context-activity.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
@@ -51,6 +50,7 @@ import type {
 	VoiceChromeState,
 } from "./footer/widgets.js";
 import type { QuotaProviders } from "./quota-view.js";
+import { finishedTurn } from "./status/index.js";
 
 const IDLE_AGENT_STATUS: AgentStatus = {
 	phase: "idle",
@@ -66,14 +66,6 @@ const EMPTY_LOOPS: ReadonlyArray<JobRecord> = [];
 const EMPTY_BACKGROUND: ReadonlyArray<BackgroundCall> = [];
 
 type HarnessContextActivity = ContextActivitySnapshot | Exclude<AgentWorkFacts["contextActivity"], undefined>;
-
-interface TurnPreparationSnapshot {
-	readonly phase: TurnPreparationPhase;
-	readonly since: number;
-	readonly stage?: { readonly step: TurnPreparationStep; readonly since: number } | null;
-}
-
-const IDLE_TURN_PREPARATION: TurnPreparationSnapshot = { phase: "idle", since: 0, stage: null };
 
 interface HarnessRouteFacts {
 	readonly connectionId: string | null;
@@ -122,8 +114,6 @@ interface HarnessAutonomyFacts {
 interface HarnessActivityFacts {
 	readonly hasStatusProducer: boolean;
 	readonly status: AgentStatus;
-	readonly isStreaming: boolean;
-	readonly turnPreparation: TurnPreparationSnapshot;
 	readonly compaction: CompactionRailFacts | null;
 	readonly compactionActive: boolean;
 	readonly contextActivity: HarnessContextActivity;
@@ -267,8 +257,6 @@ export interface HarnessFactsProducers {
 	providers: ProvidersContract;
 	getSettings?: () => Readonly<PancodeSettings>;
 	getAgentStatus?: () => AgentStatus;
-	isStreaming?: () => boolean;
-	getTurnPreparation?: () => TurnPreparationSnapshot;
 	getContextUsage?: () =>
 		| (ContextUsageSnapshot & Partial<Pick<LiveBudgetView, "revision" | "historical" | "inputSource">>)
 		| undefined;
@@ -328,7 +316,6 @@ export interface HarnessFactsSource {
 	autonomyMode(): string;
 	yoloConfinement(): string;
 	agentStatus(): AgentStatus;
-	turnPreparation(): TurnPreparationSnapshot;
 	compaction(): CompactionRailFacts | null;
 	contextActivity(): HarnessContextActivity;
 	backgroundCalls(): ReadonlyArray<BackgroundCall>;
@@ -551,11 +538,6 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.autonomy.window === next.autonomy.window &&
 		prev.activity.hasStatusProducer === next.activity.hasStatusProducer &&
 		sameStatus(prev.activity.status, next.activity.status) &&
-		prev.activity.isStreaming === next.activity.isStreaming &&
-		prev.activity.turnPreparation.phase === next.activity.turnPreparation.phase &&
-		prev.activity.turnPreparation.since === next.activity.turnPreparation.since &&
-		prev.activity.turnPreparation.stage?.step === next.activity.turnPreparation.stage?.step &&
-		prev.activity.turnPreparation.stage?.since === next.activity.turnPreparation.stage?.since &&
 		sameRecord(prev.activity.compaction, next.activity.compaction) &&
 		prev.activity.compactionActive === next.activity.compactionActive &&
 		prev.activity.contextActivity === next.activity.contextActivity &&
@@ -694,7 +676,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	const autonomyMode = (): string => producers.getSettings?.().safety.autonomy ?? "default";
 	const yoloConfinement = (): string => effectiveYoloConfinement(producers.getSettings?.().safety);
 	const agentStatus = (): AgentStatus => producers.getAgentStatus?.() ?? IDLE_AGENT_STATUS;
-	const turnPreparation = (): TurnPreparationSnapshot => producers.getTurnPreparation?.() ?? IDLE_TURN_PREPARATION;
 	const contextActivity = (): HarnessContextActivity => producers.getContextActivity?.() ?? null;
 	const compaction = (): CompactionRailFacts | null => runningCompactionFrom(contextActivity());
 	const backgroundCalls = (): ReadonlyArray<BackgroundCall> => producers.getBackgroundCalls?.() ?? EMPTY_BACKGROUND;
@@ -775,8 +756,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		return {
 			hasStatusProducer,
 			status,
-			isStreaming: producers.isStreaming?.() ?? false,
-			turnPreparation: producers.getTurnPreparation?.() ?? IDLE_TURN_PREPARATION,
 			compaction,
 			compactionActive,
 			contextActivity,
@@ -818,14 +797,14 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			lastCleanTurnSettledAt = null;
 		}
 		const st = producers.getAgentStatus?.();
+		const finished = st ? finishedTurn(st) : null;
 		if (
-			st?.phase === "ended" &&
-			st.summary?.stopReason === "stop" &&
-			st.summary !== observedCleanSummary &&
-			typeof st.settledAt === "number" &&
+			finished?.stopReason === "stop" &&
+			finished !== observedCleanSummary &&
+			typeof st?.settledAt === "number" &&
 			st.settledAt > 0
 		) {
-			observedCleanSummary = st.summary;
+			observedCleanSummary = finished;
 			lastCleanTurnSettledAt = st.settledAt;
 		}
 		return lastCleanTurnSettledAt;
@@ -933,7 +912,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		autonomyMode,
 		yoloConfinement,
 		agentStatus,
-		turnPreparation,
 		compaction,
 		contextActivity,
 		backgroundCalls,

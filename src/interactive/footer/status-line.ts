@@ -39,7 +39,6 @@ import type { AgentStatus } from "../status/index.js";
 import {
 	activityMark,
 	GLYPH,
-	hasTruecolorMotionPalette,
 	onRaisedTheme,
 	type PancodeTheme,
 	type PancodeToken,
@@ -325,11 +324,6 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 				: theme.fg(token, stripTerminalSequences(fitted));
 		return `${lead} ${paintedSubject}${tail}`;
 	};
-	const waitingForWorkers = (): string => {
-		const live = activeWorkerCount(state.dispatchRows);
-		const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
-		return withClock(spin, width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count, { shortSubject: count });
-	};
 
 	switch (status.phase) {
 		case "tool_blocked":
@@ -367,8 +361,6 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 							: "compacting";
 			return withClock(spin, word, { shortSubject: "compacting" });
 		}
-		case "dispatching":
-			return waitingForWorkers();
 		case "waiting_model":
 			return withClock(spin, width >= 96 ? "waiting for model" : "waiting", { shortSubject: "waiting" });
 		case "thinking":
@@ -381,7 +373,13 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 			if (name === ToolNames.AskUser) {
 				return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", width >= 80 ? "needs input" : "input", { bold: true })}`;
 			}
-			if (name === ToolNames.Dispatch) return waitingForWorkers();
+			if (name === ToolNames.Dispatch) {
+				const live = activeWorkerCount(state.dispatchRows);
+				const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
+				return withClock(spin, width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count, {
+					shortSubject: count,
+				});
+			}
 			if (tool?.judging === true) return withClock(spin, "checking permission", { shortSubject: "checking" });
 			const phrase = toolActivityPhrase(clean(name));
 			return withClock(spin, phrase.full, { shortSubject: phrase.short, compactClockSep: true });
@@ -1494,7 +1492,8 @@ interface StatusLineMemo {
 }
 
 export interface StatusLineParts {
-	readonly activityRows: string[];
+	/** The working row at `now`, or "" while there is none. It shimmers on every frame, so it is painted apart. */
+	readonly activityRow: (now: number) => string;
 	readonly alertRows: string[];
 	readonly bodyRows: string[];
 	readonly alertHits?: ReadonlyArray<FooterHitSpan>;
@@ -1520,16 +1519,9 @@ export function renderStatusLineParts(
 	const keyContext = state.keyContext ?? "idle";
 	const deckOpen = state.deckOpen === true;
 	const hasExpiringNotice = state.notices.some((notice) => notice.expiresAt !== null);
-	const animating = busy && state.status.phase !== "tool_blocked" && continuousMotionAllowed();
 	const timed = busy || (state.background?.length ?? 0) > 0 || hasExpiringNotice;
 	const theme = themeOverride ?? pancodeTheme();
-	// The shimmer's phase is continuous in time, so its key changes on every frame the clock draws.
-	const shimmerTick = animating && hasTruecolorMotionPalette(theme) ? state.now : state.tick;
-	const timeKey = animating
-		? `${Math.floor(state.now / 1000)}:${shimmerTick}`
-		: timed
-			? `${Math.floor(state.now / 1000)}`
-			: "0";
+	const timeKey = timed ? `${Math.floor(state.now / 1000)}` : "0";
 	const voice = state.session.voice ?? null;
 	const showIdleVoiceHint = !busy && voice === null && keyContext === "idle" && !deckOpen;
 	const voiceKey = `${voice?.phase ?? ""}:${voice?.detail ?? ""}:${voice?.stopLabel ?? ""}:${showIdleVoiceHint ? (actionKeyLabel("pancode.dictation.toggle") ?? "") : ""}`;
@@ -1623,13 +1615,12 @@ export function renderStatusLineParts(
 	const innerWidth = w >= 4 ? w - 2 : w;
 	const pad = w >= 4 ? " " : "";
 	const compactBusy = !policy.hintRow && busy && !reduced && !deckOpen && alertRows.length === 0;
-	const phase =
-		state.approvalDocked && state.status.phase === "tool_blocked"
-			? ""
-			: compactBusy
-				? renderCompactBusyRow(theme, state, w)
-				: renderPhaseSegment(theme, state, w, innerWidth);
-	const activityRow = compactBusy ? phase : phase ? `${pad}${fitRoom(phase, innerWidth)}` : "";
+	const activityRow = (now: number): string => {
+		if (state.approvalDocked && state.status.phase === "tool_blocked") return "";
+		if (compactBusy) return renderCompactBusyRow(theme, { ...state, now }, w);
+		const phase = renderPhaseSegment(theme, { ...state, now }, w, innerWidth);
+		return phase ? `${pad}${fitRoom(phase, innerWidth)}` : "";
+	};
 	let cachedRow2: { readonly line: string; readonly hits: FooterHitSpan[] } | null = null;
 	const compactIdle = !policy.hintRow && !busy && !reduced;
 	const compactKeysDoor = !deckOpen && compactIdle && state.compactKeysDoor === true && state.learned?.hydrated === true;
@@ -1655,8 +1646,7 @@ export function renderStatusLineParts(
 		bodyRows.push(`${pad}${formatCalmFeedback(theme, feedback.text, innerWidth)}`);
 	}
 
-	const activityRows = activityRow ? [activityRow] : [];
-	const parts: StatusLineParts = { activityRows, alertRows, bodyRows, alertHits, bodyHits };
+	const parts: StatusLineParts = { activityRow, alertRows, bodyRows, alertHits, bodyHits };
 	if (memoKey !== null && baseKey !== null) {
 		lastMemo = { key: memoKey, baseKey, alertRows, alertHits, feedback, statusBar, row2: cachedRow2, parts };
 	}

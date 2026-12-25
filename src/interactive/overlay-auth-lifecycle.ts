@@ -13,7 +13,7 @@ import {
 } from "../domains/providers/index.js";
 import type { OAuthSelectPrompt } from "../engine/oauth.js";
 import type { OverlayHandle, TUI } from "../engine/tui.js";
-import type { OverlayState } from "./overlay-key-routing.js";
+import type { OverlayTransitions } from "./overlay-transitions.js";
 import { type AuthDialogHandle, openAuthDialog, sanitizeAuthText, sanitizeAuthUrl } from "./overlays/auth-dialog.js";
 
 type AuthProviders = Pick<ProvidersContract, "getRuntime" | "probeConnection"> &
@@ -30,10 +30,7 @@ interface OverlayAuthLifecycleDeps {
 	renderContextIsland: () => void;
 	renderTaskIsland: () => void;
 	requestRender: () => void;
-	getOverlayState: () => OverlayState;
-	setOverlayState: (state: OverlayState) => void;
-	getOverlayHandle: () => OverlayHandle | null;
-	setOverlayHandle: (handle: OverlayHandle | null) => void;
+	transitions: Pick<Required<OverlayTransitions>, "state" | "handle" | "replace">;
 	openAuthDialog?: (tui: TUI, title: string, onCancel: () => void) => AuthDialogHandle;
 }
 
@@ -42,8 +39,19 @@ interface ConnectFlowOptions {
 	replaceKey?: boolean;
 }
 
+/** One Connect dialog, from opening until it leaves the screen; a flow outlives a dialog the operator closed. */
+interface ConnectDialog {
+	readonly handle: OverlayHandle;
+	/** The overlay the flow was started from (Settings → Connections); null when it was started from the closed state. */
+	readonly returnTo: { state: "settings"; handle: OverlayHandle | null } | null;
+	/** Stops what the flow waits on; null while nothing it does can be stopped. */
+	stop: (() => void) | null;
+	readonly closed: () => void;
+}
+
 interface OverlayAuthLifecycle {
-	finish(dismiss: boolean): void;
+	/** Close the open Connect dialog, covered or not, and stop its sign-in. */
+	cancel(): void;
 	openConnectFlow(reference: string, options?: ConnectFlowOptions): Promise<void>;
 }
 
@@ -65,30 +73,26 @@ function assertCredentialStored(auth: AuthProviders["auth"], providerId: string)
 }
 
 export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): OverlayAuthLifecycle {
-	let authDialogDismiss: (() => void) | null = null;
-	// The overlay the connect flow was started from (Settings → Connections), restored
-	// when the dialog closes; null when it was started from the closed state.
-	let authReturn: { state: OverlayState; handle: OverlayHandle | null } | null = null;
-	let authCloseResolve: (() => void) | null = null;
+	let current: ConnectDialog | null = null;
 	const openAuthDialogFactory = deps.openAuthDialog ?? openAuthDialog;
 
-	const finish = (dismiss: boolean): void => {
-		if (deps.getOverlayState() !== "auth") return;
-		if (dismiss) authDialogDismiss?.();
-		authDialogDismiss = null;
-		const authHandle = deps.getOverlayHandle();
-		const returnTo = authReturn;
-		authReturn = null;
-		deps.setOverlayHandle(returnTo?.handle ?? null);
-		deps.setOverlayState(returnTo?.state ?? "closed");
-		authHandle?.hide();
-		const resolveAuthClose = authCloseResolve;
-		authCloseResolve = null;
-		resolveAuthClose?.();
+	/** A flow that ends after its dialog was closed finds another dialog here, or none, and leaves it alone. */
+	const close = (dialog: ConnectDialog): void => {
+		if (current !== dialog) return;
+		current = null;
+		deps.transitions.replace(dialog.handle, dialog.returnTo);
+		dialog.handle.hide();
+		dialog.closed();
 		deps.refreshFooter();
 		deps.renderContextIsland();
 		deps.renderTaskIsland();
 		deps.requestRender();
+	};
+
+	const cancel = (): void => {
+		if (current === null) return;
+		current.stop?.();
+		close(current);
 	};
 
 	const resolveConnectionReference = (connection: string) => {
@@ -102,9 +106,9 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 	};
 
 	const openConnectFlow = async (reference: string, options?: ConnectFlowOptions): Promise<void> => {
-		const fromState = deps.getOverlayState();
+		const fromState = deps.transitions.state;
 		if (fromState !== "closed" && fromState !== "settings") return;
-		const returnTo = fromState === "settings" ? { state: fromState, handle: deps.getOverlayHandle() } : null;
+		const returnTo = fromState === "settings" ? { state: fromState, handle: deps.transitions.handle } : null;
 		const resolved = resolveConnectionReference(reference);
 		if (!resolved?.connection) {
 			deps.notify(
@@ -120,11 +124,11 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 		const connectionId = connection.id;
 		const runtimeId = runtime.id;
 		await new Promise<void>((resolveAuthFlow) => {
-			const dialog = openAuthDialogFactory(deps.tui, `Connect ${connectionId}`, () => finish(true));
-			authReturn = returnTo;
-			authCloseResolve = resolveAuthFlow;
-			deps.setOverlayState("auth");
-			deps.setOverlayHandle(dialog.handle);
+			const dialog = openAuthDialogFactory(deps.tui, `Connect ${connectionId}`, cancel);
+			const shown: ConnectDialog = { handle: dialog.handle, returnTo, stop: null, closed: resolveAuthFlow };
+			current = shown;
+			deps.transitions.state = "auth";
+			deps.transitions.handle = dialog.handle;
 
 			const probeConnection = async (): Promise<ConnectionStatus | null> => {
 				dialog.controller.setLines([`Connection: ${connectionId}`, `Runtime: ${runtimeId}`, "Checking connection..."]);
@@ -173,14 +177,14 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 
 			/** Ask for a key, store it, then probe with it. `intro` says why the key is being asked for. */
 			const enterApiKey = async (intro: string): Promise<void> => {
-				authDialogDismiss = dialog.controller.dismiss;
+				shown.stop = dialog.controller.dismiss;
 				dialog.controller.setLines([`Connection: ${connectionId}`, `Runtime: ${runtime.id}`, intro]);
 				deps.requestRender();
 				const apiKey = (await dialog.controller.prompt("API key")).trim();
 				if (apiKey.length === 0) throw new Error("empty API key");
 				deps.providers.auth.setApiKey(authConnection.providerId, apiKey);
 				assertCredentialStored(deps.providers.auth, authConnection.providerId);
-				authDialogDismiss = null;
+				shown.stop = null;
 				await probeConnection();
 			};
 
@@ -194,8 +198,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 							deps.notify("error", `connect ${connectionId}: ${message}`, `connect:${connectionId}`);
 						}
 					} finally {
-						authDialogDismiss = null;
-						finish(false);
+						close(shown);
 					}
 				})();
 				deps.requestRender();
@@ -267,7 +270,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 						]);
 						deps.requestRender();
 					} finally {
-						finish(false);
+						close(shown);
 					}
 				})();
 				deps.requestRender();
@@ -280,7 +283,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 			// Closing the dialog aborts the login, so the flow's callback listener (openai-codex binds 127.0.0.1:1455)
 			// is closed now rather than at exit; a dismissed prompt alone never settles a login waiting on that callback.
 			const loginAbort = new AbortController();
-			authDialogDismiss = () => {
+			shown.stop = () => {
 				loginAbort.abort();
 				dialog.controller.dismiss();
 			};
@@ -359,7 +362,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 						},
 					});
 					assertCredentialStored(deps.providers.auth, authConnection.providerId);
-					authDialogDismiss = null;
+					shown.stop = null;
 					await probeConnection();
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
@@ -370,13 +373,12 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 					if (manualCodeTimer) {
 						clearTimeout(manualCodeTimer);
 					}
-					authDialogDismiss = null;
-					finish(false);
+					close(shown);
 				}
 			})();
 			deps.requestRender();
 		});
 	};
 
-	return { finish, openConnectFlow };
+	return { cancel, openConnectFlow };
 }

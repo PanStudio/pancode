@@ -192,18 +192,15 @@ export interface ActivePrompt {
 	/** Opt-in state and per-call counters for the non-terminal progress stream. */
 	toolProgress: AcpToolProgressState;
 	/**
-	 * The run a queue send-now started by interrupting this one. The request
-	 * that opened the turn waits for it, so its events stream on the same
-	 * subscription and its stop reason is the one this prompt returns.
+	 * Whether the request still waits for what it leads to. It must never take a send-now once it stopped: the client
+	 * would hear `applied` and never the reply.
 	 */
-	continuation: Promise<void> | null;
-	/** False once the request stopped waiting on runs; a send-now then has nothing to ride. */
 	acceptsContinuation: boolean;
 	/** Set while the prompt's `@path` attachments expand; session/cancel aborts a slow PDF read through it. */
 	expansionAbort?: AbortController;
 	/**
-	 * Set on a scheduled main turn, which no `session/prompt` brackets. The first frame it sends
-	 * opens the client's turn through `job.changed`, and releasing the lease closes it (#411).
+	 * Set on a scheduled main turn, which no `session/prompt` brackets. The first frame it sends, or the
+	 * first message it refuses, opens the client's turn through `job.changed`; releasing the lease closes it (#411).
 	 */
 	scheduled?: { readonly jobId: string; opened: boolean; open(): void };
 }
@@ -549,7 +546,6 @@ export function createActivePromptState(toolProgress?: { enabled: boolean; now: 
 			now: toolProgress?.now ?? Date.now,
 			calls: new Map<string, { frames: number; lastSentAt: number; lastText: string }>(),
 		},
-		continuation: null,
 		acceptsContinuation: true,
 	};
 }
@@ -941,7 +937,7 @@ export function sendUpdate(
 	meta: Record<string, unknown> = ORCHESTRATOR_UPDATE_META,
 ): void {
 	const params: AcpSessionUpdateParams = { sessionId, update, _meta: meta };
-	if (active.scheduled !== undefined && !active.scheduled.opened) active.scheduled.open();
+	active.scheduled?.open();
 	active.updatesSent += 1;
 	transport.notify("session/update", params);
 }

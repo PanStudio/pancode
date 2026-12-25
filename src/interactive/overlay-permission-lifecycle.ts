@@ -359,6 +359,10 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 			);
 			return [...(onScreen === null ? [] : [onScreen]), ...main, ...workers.queuedViews()];
 		},
+		isWaiting: () =>
+			cardOnScreen() !== null ||
+			workers.hasQueued() ||
+			[...mainViews.keys()].some((id) => deps.toolRegistry?.isParked(id) === true),
 		cardOnScreen,
 		answerOnScreen: (requestId, decision, by) => {
 			const onScreen = state.pendingPermission?.meta?.requestId ?? state.pendingWorker?.requestId;

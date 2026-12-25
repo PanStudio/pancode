@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { errorText } from "../../core/type-guards.js";
 import { mcpToolOwner } from "../../domains/mcp/action-classes.js";
 import type {
 	McpCatalogIdentity,
 	McpServerCatalog,
-	McpTeardownOutcome,
 	McpToolListing,
 	ResolvedMcpServer,
 } from "../../domains/mcp/index.js";
@@ -42,13 +40,11 @@ import {
 	publishMcpCatalog,
 	surfaceRefusalFor,
 } from "./mcp-capabilities/catalog-view.js";
-import { discoverMcpServer, installMcpListing } from "./mcp-capabilities/connection.js";
+import { discoverMcpServer, installMcpListing, waitForShared } from "./mcp-capabilities/connection.js";
 import {
 	closeReport,
 	createMcpDeclarationReloader,
 	freshServerState,
-	MCP_REMOTE_IDLE_MS,
-	MCP_REMOTE_IDLE_SWEEP_MS,
 	type McpCapabilityScope,
 	readOnlyLaunchRefusal,
 	resolvedDiagnostics,
@@ -72,6 +68,9 @@ import {
 	readResourceFor,
 } from "./mcp-resources.js";
 import { defaultOpenStoreBackend } from "./mcp-store-references.js";
+
+/** How often a remote server nobody uses is looked for. */
+const MCP_REMOTE_IDLE_SWEEP_MS = 30_000;
 
 /**
  * Local stdio MCP servers as gateway capabilities. The source reads the
@@ -111,21 +110,15 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 	// A detached child can outlive a parent that never reaches close(). Only
 	// the client knows whether its group is still owned during pending cleanup.
 	const killLaunchedOnExit = (): void => {
-		for (const state of states?.values() ?? []) state.client?.killOwnedOnExit();
+		for (const { connection } of states?.values() ?? []) {
+			const now = connection.now();
+			if (now.kind !== "down") now.launch?.killOnExit();
+		}
 	};
 	const installExitHook = (): void => {
 		if (exitHookInstalled) return;
 		exitHookInstalled = true;
 		process.once("exit", killLaunchedOnExit);
-	};
-
-	const closeClient = (state: ServerState): Promise<McpTeardownOutcome> | undefined => state.connection?.close();
-
-	/** Record why a server stopped; the first reason stands, and a credential refusal reads as needs-auth. */
-	const failWith = (state: ServerState, error: unknown): void => {
-		if (state.failure !== null) return;
-		state.failure = errorText(error);
-		if (error instanceof McpError && error.code === "auth") state.needsAuth = true;
 	};
 
 	/**
@@ -134,17 +127,11 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 	 * connects afresh, reading its credentials again.
 	 */
 	let idleSweep: ReturnType<typeof setInterval> | null = null;
-	const watchIdle = (state: ServerState): void => {
-		state.lastUsed = performance.now();
-		if (idleSweep !== null) return;
-		idleSweep = setInterval(() => {
-			const now = performance.now();
-			for (const each of states?.values() ?? []) {
-				if (each.declaration.url === undefined || each.client === null || (each.inflight ?? 0) > 0) continue;
-				if (now - (each.lastUsed ?? now) < MCP_REMOTE_IDLE_MS) continue;
-				each.relaunch = true;
-				void closeClient(each);
-			}
+	const watchIdle = (): void => {
+		idleSweep ??= setInterval(() => {
+			const at = performance.now();
+			for (const { declaration, connection } of states?.values() ?? [])
+				if (declaration.url !== undefined) connection.send({ type: "idle", at });
 		}, MCP_REMOTE_IDLE_SWEEP_MS);
 		idleSweep.unref();
 	};
@@ -279,7 +266,6 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 		discover: (state, signal) => discover(state, signal),
 		surfaceRefusal: (state, name) => surfaceRefusalFor(scope, state, name),
 		launchRefusal: (state, launch) => readOnlyLaunchRefusal(state.declaration, launch?.readOnly),
-		closeClient: (state) => closeClient(state),
 		publish: (state) => {
 			cachedCatalog(state);
 			publishMcpCatalog(scope, state);
@@ -305,8 +291,6 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 		ownerOf,
 		storeBackend,
 		installExitHook,
-		closeClient,
-		failWith,
 		watchIdle,
 		launchPlacement,
 		attestedNetwork,
@@ -324,7 +308,6 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 			isClosed: () => closed,
 			trustOptions,
 			states: resolveStates,
-			close: closeClient,
 			unregister: (name) => registry.unregister?.(name),
 			admit: admittedDeclaration,
 			setDiagnostics: (next) => {
@@ -340,11 +323,10 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 				if (result.status === "rejected") throw result.reason;
 			}
 			// Wait for initial prompt and resource listings so `mcp list --refresh` records them before closing.
-			if (!invokeOptions?.signal?.aborted) {
-				await Promise.allSettled(
-					all.flatMap((state) => [state.promptsListing, state.resourcesListing].filter((p) => p !== undefined)),
-				);
-			}
+			await waitForShared(
+				Promise.allSettled(all.flatMap((state) => [state.promptsListing, state.resourcesListing])),
+				invokeOptions?.signal,
+			);
 			return { servers: all.map(listingFor), diagnostics: [...diagnostics] };
 		},
 		catalog() {
@@ -356,7 +338,7 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 				diagnostics: [...diagnostics],
 				missing: servers.filter((server) => server.catalog === "missing").map((server) => server.id),
 				changed: all
-					.filter((state) => state.client?.toolsChanged() === true || state.client?.eventsChanged() === true)
+					.filter(({ connection }) => connection.client()?.toolsChanged() || connection.client()?.eventsChanged())
 					.map((state) => state.declaration.id),
 			};
 		},
@@ -407,7 +389,9 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 				.filter(
 					(state) =>
 						state.declaration.trust.status === "trusted" &&
-						(state.client !== null ? declares(state.client, "resources") : cachedCatalog(state)?.resources === true),
+						(state.connection.client() !== null
+							? declares(state.connection.client(), "resources")
+							: cachedCatalog(state)?.resources === true),
 				)
 				.map((state) => state.declaration.id);
 		},
@@ -428,7 +412,7 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 		},
 		async complete(id, ref, argument, context, signal) {
 			const state = states?.get(id);
-			const client = state?.client ?? null;
+			const client = state?.connection.client() ?? null;
 			if (state === undefined || client === null || !declares(client, "completions")) return null;
 			if (state.surface?.status.status !== "approved" && state.declaration.scope !== "client") return null;
 			try {
@@ -446,9 +430,9 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 			return held !== undefined && "listing" in held ? held.listing : null;
 		},
 		skillLoading: { contextSkillLoadInput, createMcpSkillActivation, mcpSkillConfirmation },
-		connectedIds(options) {
+		connectedIds() {
 			return [...(states?.values() ?? [])]
-				.filter((state) => state.client !== null && (!options?.readyOnly || state.client.state().status === "ready"))
+				.filter((state) => state.connection.client() !== null)
 				.map((state) => state.declaration.id);
 		},
 		teardownReports() {
@@ -460,9 +444,7 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 			promptListeners.clear();
 			if (idleSweep !== null) clearInterval(idleSweep);
 			closePromise = (async () => {
-				const all = [...(states?.values() ?? [])];
-				await Promise.all(all.map(closeClient));
-				await Promise.all(all.map((state) => state.connection?.ready));
+				await Promise.all([...(states?.values() ?? [])].map((state) => state.connection.retire()));
 				const report = closeReport(teardowns);
 				if (exitHookInstalled) {
 					process.removeListener("exit", killLaunchedOnExit);

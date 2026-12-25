@@ -118,8 +118,9 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 		}
 		// Refused, never queued: an approved plan describes the workspace as it
 		// stands, and a turn still in flight is about to change it.
-		if (deps.isTurnInFlight?.() === true) {
-			deps.notify("warning", "a turn is in flight; /fleet run is refused rather than queued", "fleet-run:in-flight");
+		const turn = deps.isTurnInFlight?.();
+		if (turn) {
+			deps.notify("warning", `${turn}; /fleet run is refused rather than queued`, "fleet-run:in-flight");
 			return;
 		}
 		const agents = deps.agents;

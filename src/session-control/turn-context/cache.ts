@@ -95,7 +95,7 @@ export function createTurnContextCache(shared: TurnContextBaseScope) {
 	};
 
 	const noteColdReason = (reason: ExpectedColdReason): void => {
-		if (!shared.state.streaming) {
+		if (shared.state.phase.kind !== "streaming") {
 			shared.pendingColdReasons.add(reason);
 			return;
 		}

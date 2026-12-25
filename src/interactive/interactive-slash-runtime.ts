@@ -81,11 +81,13 @@ type SlashChat = Pick<
 	| "clearSkillSurface"
 	| "getSessionId"
 	| "isStreaming"
+	| "turnInFlight"
+	| "turnPhase"
 	| "refuseSkillRequests"
 	| "submit"
 	| "toolLimits"
 > &
-	Partial<Pick<ChatLoop, "attach" | "turnPreparation">>;
+	Partial<Pick<ChatLoop, "attach">>;
 type SlashChatPanel = Pick<ChatPanel, "appendReplayBlock" | "appendUser" | "stagePendingUser">;
 type SlashResources = Pick<HubContract, "prompts" | "promptsForDisplay" | "expandPromptTemplate" | "reload">;
 type SlashExtensions = Pick<ExtensionsContract, "list">;

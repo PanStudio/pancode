@@ -67,7 +67,7 @@ export function createAppTurnSources(scope: ApplicationScope) {
 		],
 		pendingDecisions: () => detachedBatchDecisions(deps.dispatch),
 		chat: deps.chat,
-		operatorIdle: () => operatorIdle(scope, { turn: false }),
+		operatorIdle: () => operatorIdle(scope),
 		showTurn: showMachineTurn,
 		...(deps.fleetRuns !== undefined ? { onUnsavedNotified: deps.fleetRuns.markCollected } : {}),
 	});

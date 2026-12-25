@@ -29,21 +29,27 @@ export interface ReduceContext {
 	connectionId?: string;
 	runId?: string | null;
 	modelRequest?: ModelRequestFacts | null;
+	/** Whether a permission request waits on the operator at this terminal, main or worker; its card's owner says. */
+	approvalWaiting?: boolean;
 }
 
 interface WatchdogTickEvent {
 	type: "watchdog_tick";
 }
 
-interface OverlayPushEvent {
-	type: "overlay_push";
-	overlay: Exclude<OverlayPhase, "stuck" | "retrying">;
-	data?: unknown;
+interface CompactionStatusEvent {
+	type: "overlay_push" | "overlay_pop";
+	overlay: "compacting";
 }
 
-interface OverlayPopEvent {
-	type: "overlay_pop";
-	overlay: Exclude<OverlayPhase, "stuck" | "retrying">;
+/** `approvals_changed` only asks for the waiting approvals to be read again. */
+interface ApprovalsChangedStatusEvent {
+	type: "approvals_changed";
+}
+
+/** The session was replaced, or a finished turn has been on screen long enough. */
+interface ResetStatusEvent {
+	type: "reset";
 }
 
 interface RunAbortedStatusEvent {
@@ -107,8 +113,9 @@ interface CancelSettledStatusEvent {
 export type StatusInputEvent =
 	| ChatLoopEvent
 	| WatchdogTickEvent
-	| OverlayPushEvent
-	| OverlayPopEvent
+	| CompactionStatusEvent
+	| ApprovalsChangedStatusEvent
+	| ResetStatusEvent
 	| RunAbortedStatusEvent
 	| ForceCanceledStatusEvent
 	| DispatchProgressStatusEvent
@@ -119,9 +126,9 @@ export type StatusInputEvent =
 	| ToolJudgingStatusEvent
 	| ToolJudgedStatusEvent;
 
-const OVERLAY_PHASES = new Set<StatusPhase>(["tool_blocked", "retrying", "compacting", "dispatching", "stuck"]);
+const OVERLAY_PHASES = new Set<StatusPhase>(["retrying", "compacting", "stuck"]);
 const CORE_ACTIVE_PHASES = new Set<StatusPhase>(["preparing", "waiting_model", "thinking", "writing", "tool_running"]);
-const OVERLAY_PRECEDENCE: readonly OverlayPhase[] = ["stuck", "tool_blocked", "retrying", "compacting", "dispatching"];
+const OVERLAY_PRECEDENCE: readonly OverlayPhase[] = ["stuck", "retrying", "compacting"];
 
 function isOverlayPhase(phase: StatusPhase): phase is OverlayPhase {
 	return OVERLAY_PHASES.has(phase);
@@ -165,7 +172,6 @@ function overlayFrame(status: AgentStatus): OverlayFrame {
 		resumePhase: status.resumePhase ?? "preparing",
 		retry: status.retry,
 		tool: status.tool,
-		dispatch: status.dispatch,
 	};
 }
 
@@ -215,7 +221,6 @@ function statusForVisibleOverlay(
 		resumePhase: base,
 		retry: visible.retry,
 		tool: visible.tool,
-		dispatch: visible.dispatch,
 		activePhases: new Set(frames.keys()),
 		overlayStack: overlayStackWithoutVisible(frames, visible),
 	};
@@ -243,50 +248,18 @@ function mapToolOverlays(prev: AgentStatus, toolCallId: string, map: (tool: Tool
 	};
 }
 
-function pushOverlay(prev: AgentStatus, phase: OverlayPhase, ctx: ReduceContext, data?: unknown): AgentStatus {
+function pushOverlay(prev: AgentStatus, phase: OverlayPhase, ctx: ReduceContext, retry?: RetryOverlay): AgentStatus {
 	if (!isActive(prev.phase)) return prev;
 	const frames = overlayFrames(prev);
 	const resumePhase = baseResumePhase(prev);
-	const nextFrame = overlayFrame(
-		overlayData(
-			{
-				...prev,
-				phase,
-				resumePhase,
-			},
-			phase,
-			data,
-		),
-	);
-	frames.set(phase, nextFrame);
+	frames.set(phase, overlayFrame({ ...prev, phase, resumePhase, ...(phase === "retrying" ? { retry } : {}) }));
 	const nextVisible = visibleOverlay(frames);
 	if (!nextVisible) return refreshMeaningful(prev, ctx);
 	return statusForVisibleOverlay(refreshMeaningful(prev, ctx), nextVisible, frames);
 }
 
-function overlayData(status: AgentStatus, phase: OverlayPhase, data?: unknown): AgentStatus {
-	if (phase === "retrying") {
-		const retry = data as RetryOverlay | undefined;
-		return { ...status, retry };
-	}
-	if (phase === "dispatching") {
-		const obj = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
-		const agentName =
-			typeof obj.agentName === "string"
-				? obj.agentName
-				: typeof obj.agentId === "string"
-					? obj.agentId
-					: typeof obj.runId === "string"
-						? obj.runId
-						: "";
-		return { ...status, dispatch: { agentName } };
-	}
-	return status;
-}
-
 function popOverlay(prev: AgentStatus, overlay: OverlayPhase, ctx: ReduceContext): AgentStatus {
 	const frames = overlayFrames(prev);
-	// A worker ask the person never saw resolves too, and must not end a phase it did not start.
 	if (!frames.has(overlay)) return prev;
 	const restore = baseResumePhase(prev);
 	frames.delete(overlay);
@@ -299,7 +272,6 @@ function popOverlay(prev: AgentStatus, overlay: OverlayPhase, ctx: ReduceContext
 		activePhases: undefined,
 		overlayStack: [],
 		retry: undefined,
-		dispatch: undefined,
 	};
 }
 
@@ -309,21 +281,38 @@ function activePhaseAfterStuck(prev: AgentStatus): StatusPhase {
 }
 
 function isAwaitingDispatch(prev: AgentStatus): boolean {
-	if (activePhaseAfterStuck(prev) === "tool_running" && prev.tool?.toolName === ToolNames.Dispatch) return true;
-	if (prev.phase === "dispatching") return true;
-	if (prev.activePhases?.has("dispatching")) return true;
-	return (prev.overlayStack ?? []).some((frame) => frame.phase === "dispatching");
+	return activePhaseAfterStuck(prev) === "tool_running" && prev.tool?.toolName === ToolNames.Dispatch;
+}
+
+/**
+ * While a request waits on the operator the status never reads idle, finished or working, and it reads
+ * `tool_blocked` for nothing else. Only a stop the operator asked for shows over the card. The turn goes on under it in
+ * `coveredPhase`: every event moves that phase, and it shows again once nothing waits.
+ */
+function approvalShows(turn: AgentStatus, ctx: ReduceContext): boolean {
+	return ctx.approvalWaiting === true && turn.phase !== "cancelling";
+}
+
+function underApproval(status: AgentStatus): AgentStatus {
+	return status.coveredPhase === undefined ? status : { ...status, phase: status.coveredPhase, coveredPhase: undefined };
+}
+
+/**
+ * The turn that is over, whether an approval card covers its end or not; null while one runs. Each turn's end is one
+ * summary object, so a reader that acts once per turn compares it with the last one it took.
+ */
+export function finishedTurn(status: AgentStatus): TurnSummary | null {
+	return (status.coveredPhase ?? status.phase) === "ended" ? (status.summary ?? null) : null;
 }
 
 /**
  * The next step belongs to a person: an approval card or an interview is open. Silence here is not evidence about the
  * agent, so it never reaches the watchdog, and the time it takes is the operator's rather than the turn's work.
  */
-function isWaitingForOperator(status: AgentStatus): boolean {
+function isWaitingForOperator(status: AgentStatus, ctx: ReduceContext): boolean {
 	if (!isActive(status.phase)) return false;
-	if (status.phase === "tool_blocked" || status.activePhases?.has("tool_blocked")) return true;
-	if ((status.overlayStack ?? []).some((frame) => frame.phase === "tool_blocked")) return true;
 	return (
+		approvalShows(status, ctx) ||
 		status.tool?.toolName === ToolNames.AskUser ||
 		(status.activeTools ?? []).some((tool) => tool.toolName === ToolNames.AskUser)
 	);
@@ -335,8 +324,9 @@ export function humanWaitTotalMs(status: AgentStatus, now: number): number {
 	return (status.humanWaitMs ?? 0) + open;
 }
 
-function withHumanWait(next: AgentStatus, now: number): AgentStatus {
-	const waiting = isWaitingForOperator(next);
+function withHumanWait(next: AgentStatus, ctx: ReduceContext): AgentStatus {
+	const now = ctx.now;
+	const waiting = isWaitingForOperator(next, ctx);
 	let status = next;
 	if (waiting && next.humanWaitSince === undefined) status = { ...next, humanWaitSince: now };
 	else if (!waiting && next.humanWaitSince !== undefined) {
@@ -496,14 +486,19 @@ function advanceCallMarkup(
 }
 
 export function reduceStatus(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceContext): AgentStatus {
-	const reduced = reduceEvent(prev, event, ctx);
-	if (reduced === prev) return prev;
+	const turn = underApproval(prev);
+	const moved = reduceEvent(turn, event, ctx);
+	const covered = approvalShows(moved, ctx);
+	if (moved === turn && covered === (prev.coveredPhase !== undefined)) return prev;
+	// An answer is news about the turn, so its silence counts from there.
+	const answered = prev.coveredPhase !== undefined && !covered && isActive(moved.phase);
+	const reduced = withHumanWait(answered ? refreshMeaningful(moved, ctx) : moved, ctx);
+	const shown = covered ? { ...reduced, phase: "tool_blocked" as const, coveredPhase: reduced.phase } : reduced;
 	// A new phase, or a tool's arguments starting to stream inside `writing`, starts a new phase clock.
-	const next =
-		reduced.phase !== prev.phase || (reduced.preparingToolCall === true) !== (prev.preparingToolCall === true)
-			? { ...reduced, phaseSince: ctx.now }
-			: reduced;
-	const waited = withHumanWait(next, ctx.now);
+	const waited =
+		shown.phase !== prev.phase || (shown.preparingToolCall === true) !== (prev.preparingToolCall === true)
+			? { ...shown, phaseSince: ctx.now }
+			: shown;
 	const awaitingModel =
 		waited.phase === "waiting_model" ||
 		(waited.phase === "stuck" && waited.resumePhase === "waiting_model") ||
@@ -536,7 +531,6 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 				tool: undefined,
 				toolStartedAt: undefined,
 				retry: undefined,
-				dispatch: undefined,
 				humanWaitMs: undefined,
 				humanWaitSince: undefined,
 				modelRequest: undefined,
@@ -641,8 +635,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 					activeTools: [],
 				};
 			}
-			// A blocked call's end can land while an overlay is still visible
-			// (permission prompt not yet resolved, retry or dispatch in front).
+			// A call's end can land while an overlay is still visible (a retry or a compaction in front).
 			// Without scrubbing the stashed frames, the eventual overlay pop
 			// restores phase tool_running with this already-finished call's
 			// overlay, leaving a perpetual "running tool" display.
@@ -858,9 +851,11 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			if (!isActive(prev.phase) || !isAwaitingDispatch(prev)) return prev;
 			return refreshMeaningful(prev, ctx);
 		case "overlay_push":
-			return pushOverlay(prev, event.overlay, ctx, event.data);
+			return pushOverlay(prev, event.overlay, ctx);
 		case "overlay_pop":
 			return popOverlay(prev, event.overlay, ctx);
+		case "reset":
+			return { ...INITIAL_STATUS, localRuntime: ctx.localRuntime };
 		case "run_aborted":
 			if (!isActive(prev.phase) || prev.phase === "cancelling") return prev;
 			// The request is not the stop. The turn reads as cancelling until its stream or child process has
@@ -887,6 +882,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 				activeTools: [],
 			};
 		case "force_cancelled":
+			if (prev.phase !== "cancelling") return prev;
 			return {
 				...refreshMeaningful(prev, ctx),
 				phase: "ended",
@@ -897,7 +893,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 			};
 		case "watchdog_tick": {
 			if (!isActive(prev.phase)) return prev;
-			if (isWaitingForOperator(prev)) {
+			if (isWaitingForOperator(prev, ctx)) {
 				const held = prev.phase === "stuck" ? popOverlay(prev, "stuck", ctx) : prev;
 				return { ...held, watchdogTier: 0, localRuntime: ctx.localRuntime };
 			}

@@ -25,8 +25,13 @@ export function createEditorBash(scope: EditorSubmitScope) {
 		const parsed = parseEditorBashCommand(text);
 		if (!parsed) return false;
 		if (scope.shuttingDown) return true;
-		if (deps.chat.isStreaming()) {
-			deps.io.stderr("[bash] response in progress. Press Esc to cancel the active run before running a local command.\n");
+		const { kind } = deps.chat.turnPhase();
+		if (kind !== "idle") {
+			deps.io.stderr(
+				kind === "settling"
+					? "[bash] the last turn is still settling. Press Enter again in a moment.\n"
+					: "[bash] response in progress. Press Esc to cancel the active run before running a local command.\n",
+			);
 			return true;
 		}
 		if (scope.activeEditorBash) {
@@ -140,15 +145,10 @@ export function createEditorBash(scope: EditorSubmitScope) {
 				// the leaf. The refresh resets the chat loop, which aborts a live
 				// turn, so a turn that started during the line finishes first.
 				const refresh = () => deps.sessionTranscript.refreshChatContextFromSession(deps.session?.leafId() ?? parentTurnId);
-				if (!deps.chat.isStreaming()) refresh();
+				if (deps.chat.turnPhase().kind === "idle") refresh();
 				else
 					void (async () => {
-						// A macrotask between checks: a stream not owned by a submit
-						// would otherwise spin on an already settled promise.
-						while (deps.chat.isStreaming()) {
-							await deps.chat.whenSettled();
-							await new Promise((resolve) => setTimeout(resolve, 50));
-						}
+						while (deps.chat.turnPhase().kind !== "idle") await deps.chat.whenIdle();
 						if (!scope.shuttingDown) refresh();
 					})().catch((err) => {
 						deps.io.stderr(`[bash] context refresh failed: ${err instanceof Error ? err.message : String(err)}\n`);

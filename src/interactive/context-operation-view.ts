@@ -11,7 +11,7 @@ import { formatCount } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { ContextActivityKind } from "../core/telemetry/live-events.js";
 import { stripTerminalSequences } from "../engine/tui.js";
-import type { TurnPreparationPhase } from "../session-control/turn-state.js";
+import type { TurnPhase } from "../session-control/turn-state.js";
 
 export const CONTEXT_KIND_TITLES: Record<ContextActivityKind, string> = {
 	"context-init": "Context init",
@@ -115,10 +115,10 @@ export function splitWarnings(operation: ContextOperation): { cause: string | nu
  */
 export function admissionHint(
 	activity: { kind: ContextActivityKind; completedAtMs: number | null },
-	chat: { streaming: boolean; preparation: TurnPreparationPhase },
+	turn: TurnPhase["kind"],
 ): string | null {
 	if (activity.kind !== "compaction" || activity.completedAtMs !== null) return null;
-	if (chat.streaming) return "typed messages queue";
-	if (chat.preparation !== "idle") return "Enter holds your message";
+	if (turn === "streaming") return "typed messages queue";
+	if (turn === "preparing") return "Enter holds your message";
 	return null;
 }

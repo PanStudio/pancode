@@ -114,7 +114,7 @@ export interface OverlayGeneralOpenersDeps {
 			| "moveQueuedEntry"
 			| "setQueuedEntryKind"
 			| "isStreaming"
-			| "turnPreparation"
+			| "turnPhase"
 			| "interruptRefusal"
 		>;
 		toEditor(entry: QueuedChatMessage): void;
@@ -127,11 +127,11 @@ export interface OverlayGeneralOpenersDeps {
 	/** Session budget state the run would be admitted under; absent leaves it unknown. */
 	getBudgetPreflight?: () => BudgetPreflight;
 	/**
-	 * True while a turn is streaming. `/fleet run` is refused then, never
-	 * queued: an approved plan describes the workspace as it stands, and a turn
-	 * still in flight is about to change it.
+	 * What keeps the session busy, in the words a refusal opens with, or false.
+	 * `/fleet run` is refused then, never queued: an approved plan describes the
+	 * workspace as it stands, and a turn still in flight is about to change it.
 	 */
-	isTurnInFlight?: () => boolean;
+	isTurnInFlight?: () => string | false;
 	/**
 	 * The session's `--allow-tools`/`--delegate-tools` limits. Every worker a
 	 * fleet run starts carries them, as a `/run` worker does.

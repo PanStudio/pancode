@@ -229,7 +229,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 	await startInteractive({
 		jobs: jobHost.operations,
 		getConnections: () => ({
-			mcp: toolBootstrap.mcpCapabilities?.connectedIds({ readyOnly: true }) ?? [],
+			mcp: toolBootstrap.mcpCapabilities?.connectedIds() ?? [],
 			plugins: dashboardPlugins,
 		}),
 		...(mcpSubmit ? { mcpSubmit } : {}),

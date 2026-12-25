@@ -39,7 +39,7 @@ export interface ModelRequestFacts extends ModelAdmissionFacts {
 }
 
 export type { RetryWaitCause } from "../domains/session/retry.js";
-export type OverlayPhase = "tool_blocked" | "retrying" | "compacting" | "dispatching" | "stuck";
+export type OverlayPhase = "retrying" | "compacting" | "stuck";
 export type TurnStopReason =
 	| "stop"
 	| "length"
@@ -84,10 +84,6 @@ export interface ToolOverlay {
 	judging?: boolean | undefined;
 	/** Safety judge verdict recorded when `safety.judged` fires for this main-session tool call. */
 	admission?: { readonly verdict: "allow" | "block" | "none" | "escalated"; readonly latencyMs?: number } | undefined;
-}
-
-interface DispatchOverlay {
-	agentName: string;
 }
 
 export interface TurnSummary {
@@ -161,7 +157,6 @@ export interface OverlayFrame {
 	resumePhase: StatusPhase;
 	retry?: RetryOverlay | undefined;
 	tool?: ToolOverlay | undefined;
-	dispatch?: DispatchOverlay | undefined;
 }
 
 export interface AgentStatus {
@@ -190,6 +185,8 @@ export interface AgentStatus {
 	cancelRequestedAt?: number | undefined;
 	runId?: string | null | undefined;
 	resumePhase?: StatusPhase | undefined;
+	/** What the turn is doing under a waiting approval, while `phase` reads `tool_blocked`. */
+	coveredPhase?: StatusPhase | undefined;
 	activePhases?: ReadonlySet<OverlayPhase> | undefined;
 	overlayStack?: OverlayFrame[] | undefined;
 	tool?: ToolOverlay | undefined;
@@ -202,7 +199,6 @@ export interface AgentStatus {
 	toolStartedAt?: number | undefined;
 	activeTools?: readonly ToolOverlay[];
 	retry?: RetryOverlay | undefined;
-	dispatch?: DispatchOverlay | undefined;
 	/**
 	 * Set while the `preparing` phase belongs to a consumed prompt that has not
 	 * yet been admitted, rather than to a run the engine has started. It is what

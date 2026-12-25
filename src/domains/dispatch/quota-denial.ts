@@ -66,17 +66,3 @@ function resetAhead(resetsAt: string, nowMs: number): string | undefined {
 	const resetMs = Date.parse(resetsAt);
 	return Number.isFinite(resetMs) && resetMs > nowMs ? new Date(resetMs).toISOString() : undefined;
 }
-
-/** Whether a window's stated model scope covers this model; a window without a scope covers every model. */
-export function windowAppliesToModel(window: { scope?: string | undefined }, wireModelId: string): boolean {
-	const rawScope = window.scope?.trim();
-	if (rawScope === undefined || rawScope.length === 0) return true;
-	const model = wireModelId.trim().toLowerCase();
-	if (model.length === 0) return false;
-	const scope = rawScope.toLowerCase();
-	if (model === scope) return true;
-	const scopeTokens = scope.split(/[^a-z0-9]+/u).filter((token) => token.length > 0);
-	if (scopeTokens.length === 0) return false;
-	const modelTokens = new Set(model.split(/[^a-z0-9]+/u).filter((token) => token.length > 0));
-	return scopeTokens.every((token) => modelTokens.has(token));
-}

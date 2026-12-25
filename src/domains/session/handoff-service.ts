@@ -53,7 +53,8 @@ export interface HandoffServiceDeps {
 	/** One model round. The second call carries the repair request. */
 	extract(goal: string, options?: { repair?: HandoffRepairRequest }): Promise<HandoffExtractionRound>;
 	readEntries(sessionId: string): ReadonlyArray<SessionEntry>;
-	isTurnInFlight(): boolean;
+	/** What keeps the session busy, in the words a refusal opens with, or false. */
+	isTurnInFlight(): string | false;
 	/** The host's one session-creation path, the same hook `/new` uses; a successor joins its source's goal. */
 	createSession?: (input?: { threadId?: string }) => void;
 	/** The settled decision board, which wins over extracted decisions. */
@@ -150,13 +151,9 @@ export function admitHandoff(
 	if (!deps.createSession) return refuse("error", "unavailable", "no session-creation path is wired in this session");
 	// Refused, never queued. The document describes a session that has stopped;
 	// a turn still in flight is about to change what it would say.
-	if (deps.isTurnInFlight()) {
-		return refuse(
-			"warn",
-			"turn_in_flight",
-			"a turn is in flight; /handoff cannot summarize a session that is still moving",
-		);
-	}
+	const inFlight = deps.isTurnInFlight();
+	if (inFlight)
+		return refuse("warn", "turn_in_flight", `${inFlight}; /handoff cannot summarize a session that is still moving`);
 	const fromSessionId = deps.session.current()?.id ?? null;
 	if (fromSessionId === null) {
 		return refuse("warn", "no_session", "no current session to hand off; start one with /new or /resume");
@@ -317,9 +314,8 @@ export function commitHandoff(
 	if (!session || !deps.createSession) return refuse("error", "unavailable", "session contract unavailable");
 	// A document describes the session it was drawn from. Anything that moved
 	// the conversation since then makes it describe a session that is gone.
-	if (deps.isTurnInFlight()) {
-		return refuse("warn", "turn_in_flight", "a turn is in flight; nothing was written");
-	}
+	const inFlight = deps.isTurnInFlight();
+	if (inFlight) return refuse("warn", "turn_in_flight", `${inFlight}; nothing was written`);
 	if (session.current()?.id !== draft.fromSessionId) {
 		return refuse("warn", "stale", "the conversation changed since this document was drawn; nothing was written");
 	}

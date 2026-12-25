@@ -115,7 +115,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		...(deps.openPromptTemplate ? { openPromptTemplate: deps.openPromptTemplate } : {}),
 		// `/oracle` is refused, never queued, while a turn streams: the digest it
 		// packs describes the record as it stands.
-		isTurnInFlight: () => deps.chat.isStreaming(),
+		isTurnInFlight: () => deps.chat.turnInFlight(),
 		// `--allow-tools`/`--delegate-tools` bound every dispatch a command starts, as they bound turns.
 		standingTurnConstraints: () => deps.chat.toolLimits?.(),
 		oracleBriefing: oracleBriefingSources,

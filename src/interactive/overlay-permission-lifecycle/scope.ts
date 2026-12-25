@@ -158,6 +158,8 @@ export interface OverlayPermissionLifecycle {
 	notePresence(): void;
 	/** Every decision waiting on the operator, the card on screen first, for the rail's chips. */
 	waitingViews(): ApprovalRequestView[];
+	/** Whether `waitingViews` has any. */
+	isWaiting(): boolean;
 	/** The card on screen now, main or worker, or null. */
 	cardOnScreen(): ApprovalRequestView | null;
 	/**

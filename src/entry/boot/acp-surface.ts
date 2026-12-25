@@ -15,7 +15,11 @@ import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { routedAgents } from "../../domains/agents/spec.js";
 import { ATTACH_CEILING } from "../../domains/attach/protocol.js";
-import { createMeasuredRouteOrderer, DispatchEngineUnavailableError } from "../../domains/dispatch/index.js";
+import {
+	createMeasuredRouteOrderer,
+	createRouteQuotaDenial,
+	DispatchEngineUnavailableError,
+} from "../../domains/dispatch/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import { pickerRowsForJobs, routeTableOptions } from "../../domains/providers/index.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -72,6 +76,7 @@ function createAcpRoutesControl(input: {
 			...routeTableOptions(
 				{ settings, statuses: input.providers.list(), agents, knowledgeBase: input.providers.knowledgeBase },
 				breakers(),
+				createRouteQuotaDenial(input.providers),
 			),
 			connectionFor: routeConnectionLookup(settings.connections, (id) => input.providers.getRuntime(id)?.tier),
 			orderMeasured: createMeasuredRouteOrderer(),
@@ -308,7 +313,7 @@ export async function runAcpSurface(
 							session,
 							extract: (goal, extractOptions) => chat.extractHandoff(goal, extractOptions ?? {}),
 							readEntries: readSessionEntriesForCompact,
-							isTurnInFlight: () => chat.isStreaming(),
+							isTurnInFlight: () => chat.turnInFlight(),
 							createSession: createRoutedSession,
 							getDecisionBoard: () => decisionBoard.snapshot(),
 							absorbFlow: (set) => flowLedger.absorb(set, { tool: "handoff" }),
@@ -445,7 +450,7 @@ export async function runAcpSurface(
 			...(contextDomain
 				? {
 						cancelContextOperation: (sessionId: string, cwd: string, operationId?: string) =>
-							contextDomain.cancelOperation?.(sessionId, cwd, operationId) ?? false,
+							contextDomain.cancelOperation?.(sessionId, cwd, operationId) || wikiRuntime.cancelOperation(operationId),
 					}
 				: {}),
 			// The plan rows the standard `plan` update carries, and the Git facts

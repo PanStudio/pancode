@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomUUID } from "node:crypto";
 import type { Static, TSchema } from "typebox";
 import { ACP_MAX_JOBS } from "../../../contracts/runtime.js";
-import type { SessionSnapshot } from "../../../contracts/sessions.js";
 import { ACP_JOBS_LIST_METHOD, type AcpJob, AcpJobList } from "../../../contracts/wire.js";
+import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
+import { DROPPED_FRAMES_PER_TURN, TURN_UNREADABLE } from "../child-lifecycle.js";
 import { JOB_QUIET_MS, jobChangeIsStructural, scheduledTurnPrompt } from "../jobs.js";
-import { begin, finish, type TurnSlotsHost } from "./turn-slots.js";
+import { begin, failTurn, finish, type TurnSlotsHost } from "./turn-slots.js";
 
 /** The Supervisor members the job projection reads and writes. */
 export interface JobProjectionHost extends TurnSlotsHost {
-	readonly snapshots: Map<string, SessionSnapshot>;
 	projected<S extends TSchema>(
 		id: string,
 		method: string,
@@ -27,12 +28,18 @@ export interface JobProjectionHost extends TurnSlotsHost {
  * projection, held back when it only moved a counter or a clock.
  */
 export function jobChanged(host: JobProjectionHost, entry: Entry, job: AcpJob) {
-	if (job.turn && entry.turnId === null && entry.scheduled === undefined && entry.replay === null) {
-		entry.scheduled = job.jobId;
-		entry.activeAt = performance.now();
-		begin(host, entry, scheduledTurnPrompt(job), "live");
-	} else if (!job.turn && entry.scheduled === job.jobId) {
-		finish(host, entry, "end_turn", null, null, new Date().toISOString());
+	if (job.turn) {
+		if (begin(host, entry, scheduledTurnPrompt(job), { kind: "scheduled", turnId: randomUUID(), jobId: job.jobId }))
+			entry.activeAt = performance.now();
+	} else if (entry.turn.kind === "scheduled" && entry.turn.jobId === job.jobId) {
+		if ((entry.droppedFrames ?? 0) > DROPPED_FRAMES_PER_TURN)
+			failTurn(host, entry, entry.turn.turnId, new AppProblem("upstream_acp", TURN_UNREADABLE));
+		else {
+			// The bracket closes before the run settles, so `last` still names the run before this one.
+			const stopped = entry.turn.stop !== undefined || job.cancelRequested;
+			const stopReason = stopped ? "cancelled" : "end_turn";
+			finish(host, entry, entry.turn.turnId, stopReason, null, null, new Date().toISOString());
+		}
 	}
 	const held = host.snapshots.get(entry.id)?.jobs?.find((row) => row.jobId === job.jobId);
 	const now = performance.now();

@@ -13,7 +13,7 @@ import { createExtensionHostServices, type ExtensionHostServicesDeps } from "../
 import { cancelUnansweredInterview, runParkedInterview } from "../tools/extension-interview.js";
 import {
 	createTurnObservations,
-	observeChatTurns,
+	observeChatTools,
 	subscribeExtensionObservations,
 } from "../tools/extension-observations.js";
 
@@ -34,7 +34,7 @@ export interface ExtensionHostOptions {
 	list: NonNullable<OperatorExtensionsOptions["list"]>;
 	runtimeHooks: ExtensionRuntimeHookBridge;
 	bus: TelemetryHub;
-	chat: Pick<ChatLoop, "isStreaming" | "turnPreparation" | "onEvent"> &
+	chat: Pick<ChatLoop, "turnPhase" | "onTurnPhase" | "onEvent"> &
 		Partial<Pick<ChatLoop, "toolLimits" | "currentTurnConstraints">>;
 	sessionId: () => string | null;
 	connectionId: () => string;
@@ -66,10 +66,7 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 	// nothing to swap out from under it; the next generation must not wait for
 	// that turn to end, or every gate would fail closed until it is over.
 	let starting = true;
-	const isIdle = (): boolean =>
-		starting ||
-		operator.v2.awaitingGeneration ||
-		(!options.chat.isStreaming() && options.chat.turnPreparation().phase === "idle");
+	const isIdle = (): boolean => starting || operator.v2.awaitingGeneration || options.chat.turnPhase().kind === "idle";
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let disposed = false;
 	const readOnly = (): boolean =>
@@ -116,7 +113,7 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 		for (const { sessionId, observation } of pending)
 			if (sessionId === null || sessionId === current) operator.observeV2(observation);
 	});
-	const turns = createTurnObservations(observeV2);
+	const turns = createTurnObservations(observeV2, options.connectionId);
 	// A hook registered with the generation answers only once its runtime runs;
 	// until startup or a session change's reload settles it would read as not
 	// running and fail closed.
@@ -124,7 +121,8 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 	options.runtimeHooks.bind({
 		hook: (extensionId, event, timeoutMs, signal) => settled(() => operator.hook(extensionId, event, timeoutMs, signal)),
 		notify: (message) => options.notify(message),
-		observeTurnStart: (text) => turns.turnStart(text),
+		observeTurnOver: turns.turnOver,
+		observeTurnStart: turns.turnStart,
 		tool: (extensionId, name, input, signal) => settled(() => operator.tool(extensionId, name, input, signal)),
 		interview: (extensionId, interview, signal) => {
 			const ask = options.ask;
@@ -146,8 +144,10 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 			options.bus.subscribe(channel, () => operator.invalidateContext(channel === "session.reattached")),
 		),
 		subscribeExtensionObservations(options.bus, observeV2),
-		observeChatTurns((handler) => options.chat.onEvent(handler), turns, options.connectionId),
+		options.chat.onTurnPhase(turns.turnPhase),
 		options.chat.onEvent((event) => {
+			turns.chatEvent(event);
+			observeChatTools(event, turns);
 			if (event.type !== "agent_end") return;
 			schedule();
 		}),

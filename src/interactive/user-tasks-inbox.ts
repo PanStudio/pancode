@@ -26,10 +26,7 @@ import type { ChatLoop } from "../session-control/chat-loop.js";
 interface UserTasksInboxDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
 	watcher: Pick<UserTasksInboxWatcher, "current" | "subscribe">;
-	chat: Pick<
-		ChatLoop,
-		"submit" | "queueFollowUp" | "isStreaming" | "turnPreparation" | "getSessionId" | "onSessionReset"
-	>;
+	chat: Pick<ChatLoop, "submit" | "queueFollowUp" | "turnPhase" | "getSessionId" | "onSessionReset">;
 	/** Paint a task that starts a fresh turn into the transcript; called only once the turn is admitted. */
 	showTurn: (text: string, origin: string) => void;
 	/** The inbox changed: the footer count may have moved. */
@@ -84,7 +81,9 @@ export function createUserTasksInbox(deps: UserTasksInboxDeps): UserTasksInbox {
 	const state = (): ReceiverState => {
 		if (disposed) return "unknown";
 		if (lastPhase === "tool_blocked") return "blocked";
-		if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle") return "busy";
+		// A settling submit may have read the queue for the last time, so a task then starts a turn of its own.
+		const { kind } = deps.chat.turnPhase();
+		if (kind !== "idle" && kind !== "settling") return "busy";
 		return lastPhase === null || lastPhase === "idle" || lastPhase === "ended" ? "idle" : "unknown";
 	};
 

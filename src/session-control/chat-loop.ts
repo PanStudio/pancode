@@ -76,7 +76,6 @@ import { createChatLoopComposition } from "./chat-loop/composition.js";
 import { createChatLoopContextCommands } from "./chat-loop/context-commands.js";
 import { createChatLoopMachineTurn } from "./chat-loop/machine-turn.js";
 import { createChatLoopNotices } from "./chat-loop/notices.js";
-import { createTurnPreparation } from "./chat-loop/preparation.js";
 import { createChatLoopRouteMove } from "./chat-loop/route-move.js";
 import type { ChatLoopBase, ChatLoopLate, ChatLoopScope } from "./chat-loop/scope.js";
 import { createChatLoopSessionCommands } from "./chat-loop/session-commands.js";
@@ -86,6 +85,7 @@ import { createChatLoopStateMachine } from "./chat-loop/state-machine.js";
 import { createChatLoopSteering } from "./chat-loop/steering.js";
 import { createChatLoopSubmit } from "./chat-loop/submit.js";
 import { createChatLoopToolOptions, toolInvokeOptions } from "./chat-loop/tool-options.js";
+import { createTurnPhase, type TurnPhaseListener, turnInFlight } from "./chat-loop/turn-phase.js";
 import type { HandoffRepairInput } from "./handoff-round.js";
 import type { TeamRouteSeat } from "./mail-delivery.js";
 import type { NoticeSource } from "./notice-source.js";
@@ -107,13 +107,7 @@ import type {
 } from "./turn-queues.js";
 import type { RetryForecast, RetryStatusEvent } from "./turn-recovery.js";
 import type { AssistantDeltaEvent } from "./turn-runtime/types.js";
-import {
-	type AgentRuntime,
-	type ChatLoopRunSnapshot,
-	createTurnState,
-	type TurnPreparationPhase,
-	type TurnPreparationStep,
-} from "./turn-state.js";
+import { type AgentRuntime, type ChatLoopRunSnapshot, createTurnState, type TurnPhase } from "./turn-state.js";
 
 export type { PendingOperatorMessage, QueuedChatMessage } from "./turn-queues.js";
 export type { MovedRoute, RetryStatusPayload, RetryStatusPhase } from "./turn-recovery.js";
@@ -586,20 +580,21 @@ export interface ChatLoop {
 	lastTurnCompletion?(): SealedCompletion | null;
 	/** How the last step pipeline ended, or null when the last prompt ran none (bt-15). */
 	stepPipeline?(): StepPipelineEnd | null;
+	/** What the conversation is doing. Whether PanCode is busy is `kind !== "idle"`, and nothing else. */
+	turnPhase(): TurnPhase;
+	/** Why a command that needs the session at rest is refused now, in words, or false when it may run. */
+	turnInFlight(): string | false;
+	/** Whether a run owns the stream, so text sent now steers it. Not whether PanCode is busy. */
 	isStreaming(): boolean;
 	/** Tool calls the run has started and not yet finished. */
 	runningToolCalls(): number;
+	/** The preparation window alone, for the detached-batch wake. */
+	turnPreparation(): { phase: "idle" | "preparing" };
 	/**
-	 * Where a consumed prompt currently is between the editor and the stream.
-	 * The composer and the footer read it so the window in which the prompt has
-	 * been taken but the turn has not been admitted is never rendered as idle
-	 * (issue #251).
+	 * How often the conversation was stopped, and how many turns a person started have ended. Two readings tell what
+	 * they did in between. A guard's stop counts too, but it can only land on a run that already streams.
 	 */
-	turnPreparation(): {
-		phase: TurnPreparationPhase;
-		since: number;
-		stage?: { step: TurnPreparationStep; since: number } | null;
-	};
+	personActivity(): { stops: number; turnsEnded: number };
 	/** Evidence about the newest model request, for a surface that reports a silent wait. */
 	modelRequest(): ModelRequestFacts | null;
 	/** What the running turn is waiting on, which decides whether a route pick moves its request. */
@@ -610,8 +605,10 @@ export interface ChatLoop {
 	routeLeavesCache?(route: { connection: string; model: string }): boolean;
 	/** Send the waiting request to the route settings now name, if it still can go. Call after the pick is applied. */
 	moveWaitingRequest?(): RouteMoveResult;
-	/** Fires on every preparation transition, including back to `idle`. */
-	onTurnPreparation(handler: (phase: TurnPreparationPhase) => void): () => void;
+	/** Fires on every change of the turn phase, its counts included. */
+	onTurnPhase(handler: TurnPhaseListener): () => void;
+	/** Resolves once the turn read `idle`, after every submit's own promise; another turn may have started since. */
+	whenIdle(): Promise<void>;
 	contextUsage(): LiveContextUsage;
 	/**
 	 * Categorized context-window ledger for the `/context` overlay: where every
@@ -739,7 +736,7 @@ export interface CreateChatLoopDeps {
 	/** The registration capability the loop's own outcome collector needs; only its constructor holds it. */
 	middlewareRegistrar?: Pick<MiddlewareRegistrar, "registerHook">;
 	getTaskEstablished?: () => boolean;
-	outcomeDispatch?: Pick<DispatchContract, "getRun">;
+	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorker">;
 	memoryCommitBridge?: MemoryInterventionRegistration | undefined;
 	interactiveGuidance?: boolean;
 	/** An ACP client that advertised interviews: the prompt offers ask_user without the TUI-only guidance. */
@@ -1027,15 +1024,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	const toolStartTimes = new Map<string, number>();
 
 	const unsubscribeEggSession = deps.bus?.subscribe("session.parked", () => eggs.reset());
-	const {
-		preparationListeners,
-		setTurnPreparation,
-		markPreparationStep,
-		enterPreparation,
-		leavePreparation,
-		endPreparationCompaction,
-		preparingSubmits,
-	} = createTurnPreparation(state);
+	const { phaseListeners, ...turnPhase } = createTurnPhase(state);
 
 	// Filled once just before createChatLoop returns; only closures that run after that read it.
 	const late = {} as ChatLoopLate;
@@ -1045,18 +1034,13 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		middlewareToolChoice,
 		noteTurnControlCollection,
 		toolStartTimes,
-		setTurnPreparation,
-		markPreparationStep,
-		endPreparationCompaction,
+		...turnPhase,
 		...createChatLoopNotices(deps, state, listeners),
 		...createChatLoopToolOptions(deps, state),
 		sideQuestionRound: deps.runSideQuestion ?? runSideQuestion,
-		enterPreparation,
-		leavePreparation,
 		eggs,
 		sessionResetListeners,
 		operatorToolLimits,
-		preparingSubmits,
 		currentToolInvokeOptions: (toolCallId) => toolInvokeOptions(loop, state, toolCallId),
 		late,
 	};
@@ -1101,6 +1085,11 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		workerReceipts,
 	} = machine;
 
+	// Once a run leaves the stream, however it ended, its last request is no prefix anything will extend.
+	phaseListeners.add((next, prev) => {
+		if (prev.kind === "streaming" && next.kind !== "streaming") keepalive.cancel();
+	});
+
 	const steering = createChatLoopSteering(afterMachine, state);
 	const loop: ChatLoopScope = Object.assign(afterMachine, steering);
 	const { cancelTriage, queuedForTriage } = steering;
@@ -1125,7 +1114,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		takeQueuedBatch: (expectedHeadId) => queues.takeLeadingBatch(expectedHeadId),
 		moveQueuedEntry: (id, delta) => queues.moveEntry(id, delta),
 		setQueuedEntryKind: (id, kind) => queues.setEntryKind(id, kind),
-		interruptRefusal: () => (state.streaming ? interruptRefusalReason() : null),
+		interruptRefusal: () => (state.phase.kind === "streaming" ? interruptRefusalReason() : null),
 		...createChatLoopSessionCommands(loop, state),
 		autonomyStatus: () => deps.autonomy?.status?.() ?? null,
 		activeSkillSurface: () => skillSurfaceNames(state.activeSkillSurface),
@@ -1155,7 +1144,10 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		lastRunSnapshot: () => (state.lastRunSnapshot ? structuredClone(state.lastRunSnapshot) : null),
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
-		isStreaming: () => state.streaming,
+		turnPhase: () => state.phase,
+		whenIdle: turnPhase.whenIdle,
+		turnInFlight: () => turnInFlight(state.phase),
+		isStreaming: () => state.phase.kind === "streaming",
 		runningToolCalls: () => toolStartTimes.size,
 
 		modelRequest() {
@@ -1168,13 +1160,15 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		...createChatLoopRouteMove(loop, state),
 
 		turnPreparation() {
-			return { phase: state.turnPreparation, since: state.turnPreparationSince, stage: state.turnPreparationStage };
+			return { phase: state.phase.kind === "preparing" ? "preparing" : "idle" };
 		},
 
-		onTurnPreparation(handler) {
-			preparationListeners.add(handler);
+		personActivity: () => ({ stops: state.operatorStopSerial, turnsEnded: state.personTurnsEnded }),
+
+		onTurnPhase(handler) {
+			phaseListeners.add(handler);
 			return () => {
-				preparationListeners.delete(handler);
+				phaseListeners.delete(handler);
 			};
 		},
 
@@ -1234,7 +1228,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		...createChatLoopContextCommands(loop, state),
 	};
 
-	const { submitTracked, submit } = createChatLoopAdmission(loop, state, api.submit.bind(api), () => state.streaming);
+	const { submitTracked, submit } = createChatLoopAdmission(loop, state, api.submit.bind(api));
 	api.submit = submit;
 	late.api = api;
 	late.submitTracked = submitTracked;

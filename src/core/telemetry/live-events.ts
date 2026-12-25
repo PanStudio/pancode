@@ -961,7 +961,6 @@ export type StatusPhase =
 	| "tool_blocked"
 	| "retrying"
 	| "compacting"
-	| "dispatching"
 	| "stuck"
 	| "cancelling"
 	| "ended";

@@ -14,7 +14,7 @@
 import type { TSchema } from "typebox";
 import { neutralizeFraming } from "../../core/reminder-framing.js";
 import { type DynamicToolName, MCP_RESOURCE_CAPABILITIES, mcpToolName } from "../../core/tool-names.js";
-import { errorText, isRecord } from "../../core/type-guards.js";
+import { isRecord } from "../../core/type-guards.js";
 import type {
 	McpCachedPrompt,
 	McpClient,
@@ -46,6 +46,7 @@ import {
 	offloadedBinaryText,
 } from "./mcp-call-results.js";
 import type { McpLaunchOptions, McpPromptCommand, McpSourceAnswer, ServerState } from "./mcp-capability-types.js";
+import { abortable } from "./mcp-file-transfer.js";
 
 /** How long a legacy server's resource list answers completion; a modern one says itself with ttlMs. */
 const LEGACY_RESOURCE_LIST_FRESH_MS = 60_000;
@@ -61,14 +62,13 @@ export function isMcpPromptCommandName(name: string): boolean {
 	return PROMPT_COMMAND_NAME.test(name);
 }
 
-/** What the gateway lends this module: its discovery, its surface gate and its teardown. */
+/** What the gateway lends this module: its discovery and its surface gate. */
 export interface McpResourceHost {
 	admitted: WorkerMcpAttestation | undefined;
 	discover(state: ServerState, signal?: AbortSignal): Promise<void>;
 	surfaceRefusal(state: ServerState, name: string): string | null;
 	/** Why a read-only turn may not start this server, or null. */
 	launchRefusal(state: ServerState, options: McpLaunchOptions | undefined): string | null;
-	closeClient(state: ServerState): Promise<unknown> | undefined;
 	/** Write the catalog again after the prompt list changed. */
 	publish(state: ServerState): void;
 	/** Called after a server's visible live prompt list arrives, updates, or clears. */
@@ -209,31 +209,22 @@ async function connectedClient(
 	if (declaration.trust.status !== "trusted") {
 		return `${name}: mcp server ${declaration.id} is ${declaration.trust.status}; it is never launched until trusted: run pancode mcp trust ${declaration.id}`;
 	}
-	if (state.client === null) {
+	if (!state.connection.started()) {
 		const refusal = host.launchRefusal(state, options);
 		if (refusal !== null) return `${name}: ${refusal}`;
 	}
 	await host.discover(state, options?.signal);
-	const client = state.client as McpClient | null;
-	if (client === null || client.state().status !== "ready") {
-		return `${name}: mcp server ${declaration.id} is not connected${state.failure ? `: ${state.failure}` : ""}; the next use starts it again`;
+	const client = state.connection.client();
+	if (client === null) {
+		const failure = state.connection.failure();
+		return `${name}: mcp server ${declaration.id} is not connected${failure !== null ? `: ${failure}` : ""}; the next use starts it again`;
 	}
 	return host.surfaceRefusal(state, name) ?? client;
 }
 
-/** A failed request as its cause and next step; a client that died with it is closed, as after a tool call. */
-async function failureText(
-	host: McpResourceHost,
-	state: ServerState,
-	client: McpClient,
-	name: string,
-	error: unknown,
-): Promise<string> {
+/** A failed request as its cause and next step. */
+function failureText(state: ServerState, client: McpClient, name: string, error: unknown): string {
 	const stopped = client.state().status === "failed" || client.state().status === "closed";
-	if (stopped) {
-		state.failure = errorText(error);
-		await host.closeClient(state);
-	}
 	return `${name}: ${neutralizeFraming(mcpCallFailureText(state.declaration, error, stopped))}`;
 }
 
@@ -255,7 +246,7 @@ function admissionRefusal(host: McpResourceHost, state: ServerState, tool: strin
 export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerState): ToolSpec[] {
 	const { declaration } = state;
 	const names = resourceCapabilityNames(declaration.id);
-	if (names === null || !declares(state.client, "resources")) return [];
+	if (names === null || !declares(state.connection.client(), "resources")) return [];
 	const actionClass = mcpToolActionClass(declaration, { name: MCP_RESOURCE_CAPABILITIES.read, annotations: null });
 	const base = (which: "list" | "read", name: DynamicToolName) => {
 		const shape = resourceCapabilityShape(declaration.id, which);
@@ -293,7 +284,7 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			try {
 				listing = await client.listResources(invokeOptions?.signal);
 			} catch (error) {
-				return { kind: "error", message: await failureText(host, state, client, names.list, error) };
+				return { kind: "error", message: failureText(state, client, names.list, error) };
 			}
 			state.resourceList = { listing, atMs: performance.now() };
 			host.publish(state);
@@ -342,7 +333,7 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			} catch (error) {
 				const message = isMcpResourceNotFound(error)
 					? notFoundText(state, names.read, uri)
-					: await failureText(host, state, client, names.read, error);
+					: failureText(state, client, names.read, error);
 				return { kind: "error", message, details: { server: declaration.id, tool: MCP_RESOURCE_CAPABILITIES.read, uri } };
 			}
 			const readable = contents.filter((entry) => !isMcpAppResource(entry.uri, entry.mimeType));
@@ -406,26 +397,6 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 	return [listSpec, readSpec];
 }
 
-/** Race a shared discovery wait against an ephemeral signal without aborting the server launch itself. */
-function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-	if (signal === undefined) return promise;
-	if (signal.aborted) return Promise.reject(new Error("MCP resource listing aborted"));
-	return new Promise<T>((resolve, reject) => {
-		const onAbort = (): void => reject(new Error("MCP resource listing aborted"));
-		signal.addEventListener("abort", onAbort, { once: true });
-		promise.then(
-			(value) => {
-				signal.removeEventListener("abort", onAbort);
-				resolve(value);
-			},
-			(error) => {
-				signal.removeEventListener("abort", onAbort);
-				reject(error);
-			},
-		);
-	});
-}
-
 /** The resource listing completion offers, within the server's ttlMs and dropped on its list_changed. */
 export async function listResourcesFor(
 	host: McpResourceHost,
@@ -438,7 +409,7 @@ export async function listResourcesFor(
 	let client: McpClient | string;
 	try {
 		// Completion aborts on every keystroke: stop waiting immediately without tearing down a starting server.
-		client = await raceAbort(connectedClient(host, state, name, launchOnly), options?.signal);
+		client = await abortable(connectedClient(host, state, name, launchOnly), options?.signal);
 	} catch {
 		return { ok: false, error: `${name} aborted` };
 	}
@@ -459,7 +430,7 @@ export async function listResourcesFor(
 		host.publish(state);
 		return { ok: true, value: visibleResources(listing) };
 	} catch (error) {
-		return { ok: false, error: await failureText(host, state, client, name, error) };
+		return { ok: false, error: failureText(state, client, name, error) };
 	}
 }
 
@@ -485,9 +456,7 @@ export async function readResourceFor(
 	} catch (error) {
 		return {
 			ok: false,
-			error: isMcpResourceNotFound(error)
-				? notFoundText(state, name, uri)
-				: await failureText(host, state, client, name, error),
+			error: isMcpResourceNotFound(error) ? notFoundText(state, name, uri) : failureText(state, client, name, error),
 		};
 	}
 }
@@ -497,7 +466,7 @@ export async function readResourceFor(
  * effort: a server whose prompts/list fails keeps the last list it gave.
  */
 export function refreshPrompts(host: McpResourceHost, state: ServerState): Promise<void> {
-	const client = state.client;
+	const client = state.connection.client();
 	if (client === null || !declares(client, "prompts")) {
 		const hadPrompts = (state.prompts?.prompts.length ?? 0) > 0 || (state.catalog?.prompts?.prompts.length ?? 0) > 0;
 		delete state.prompts;
@@ -509,7 +478,7 @@ export function refreshPrompts(host: McpResourceHost, state: ServerState): Promi
 		client.acknowledgeListChanged("prompts");
 		try {
 			const prompts = await client.listPrompts();
-			if (state.client !== client) return;
+			if (state.connection.client() !== client) return;
 			const hadPrompts = (state.prompts?.prompts.length ?? 0) > 0 || (state.catalog?.prompts?.prompts.length ?? 0) > 0;
 			state.prompts = prompts;
 			state.promptsObservedAt = Date.now();
@@ -526,13 +495,13 @@ export function refreshPrompts(host: McpResourceHost, state: ServerState): Promi
 
 /** The first resource listing of a connection, recorded so `/mcp` can count it without a launch. Best effort. */
 export function refreshResources(host: McpResourceHost, state: ServerState): Promise<void> {
-	const client = state.client;
+	const client = state.connection.client();
 	if (client === null || !declares(client, "resources") || state.resourceList !== undefined) return Promise.resolve();
 	state.resourcesListing ??= (async () => {
 		client.acknowledgeListChanged("resources");
 		try {
 			const listing = await client.listResources();
-			if (state.client !== client || state.resourceList !== undefined) return;
+			if (state.connection.client() !== client || state.resourceList !== undefined) return;
 			state.resourceList = { listing, atMs: performance.now() };
 			host.publish(state);
 		} catch {
@@ -572,7 +541,7 @@ export function promptCommandsOf(
 	catalog: McpServerCatalog | null,
 ): McpPromptCommand[] {
 	if (state.declaration.trust.status !== "trusted") return [];
-	const client = state.client;
+	const client = state.connection.client();
 	if (client?.listChanged("prompts")) void refreshPrompts(host, state);
 	const live = client !== null ? state.prompts : undefined;
 	if (live !== undefined) {
@@ -602,6 +571,6 @@ export async function getPromptFor(
 		const value = await client.getPrompt(name, args, options?.signal ? { signal: options.signal } : {});
 		return { ok: true as const, value };
 	} catch (error) {
-		return { ok: false as const, error: await failureText(host, state, client, label, error) };
+		return { ok: false as const, error: failureText(state, client, label, error) };
 	}
 }

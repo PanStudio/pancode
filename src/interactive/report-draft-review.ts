@@ -61,7 +61,7 @@ export function registerReportDraftReview(scope: ApplicationScope): (() => void)
 		if (tui instanceof TuiAltScreen && tui.isSearchFocused) return "search is open";
 		if (editorSubmit.hasActiveEditorBash()) return "a shell command is running";
 		if (editor.getText().length > 0) return "composer has draft text";
-		if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle") return "another turn is running";
+		if (deps.chat.turnPhase().kind !== "idle") return "another turn is running";
 		const queue = deps.chat.queuedMessages();
 		if (queue.steer.length + queue.followUp.length > 0) return "turns are queued";
 		if (deps.getSettings?.().safety.autonomy === "yolo" && Date.now() - scope.lastOperatorInputAt >= REPORT_OFFER_AWAY_MS)
@@ -111,7 +111,7 @@ export function registerReportDraftReview(scope: ApplicationScope): (() => void)
 				},
 			});
 		};
-		const inFlight = deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle";
+		const inFlight = deps.chat.turnPhase().kind !== "idle";
 		if (!inFlight) {
 			queueMicrotask(attempt);
 			return;

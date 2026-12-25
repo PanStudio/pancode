@@ -148,8 +148,7 @@ export function createAppStartup(scope: ApplicationScope) {
 			editorSubmit.hasActiveEditorBash() ||
 			(deps.session?.current()?.id ?? null) !== (startupSession?.id ?? null) ||
 			editor.getText().length > 0 ||
-			deps.chat.isStreaming() ||
-			deps.chat.turnPreparation().phase !== "idle" ||
+			deps.chat.turnPhase().kind !== "idle" ||
 			deps.dispatch.snapshot().running.length > 0;
 		if (isBusy()) return;
 		const inventory = welcomeSeen() && !deps.startsResumed && !deps.startupAttach;
@@ -400,7 +399,7 @@ function startReportOffers(scope: ApplicationScope): void {
 				version: readPancodeVersion(),
 				sessionId: () => scope.deps.session?.current()?.id ?? null,
 				offers: () => scope.deps.getSettings?.().report?.offers ?? "ask",
-				turnRunning: () => scope.deps.chat.isStreaming() || scope.deps.chat.turnPreparation().phase !== "idle",
+				turnRunning: () => scope.deps.chat.turnPhase().kind !== "idle",
 				// At yolo the operator may have walked away; an offer waits for a key pressed in the last two minutes.
 				attended: () =>
 					scope.deps.getSettings?.().safety.autonomy !== "yolo" ||

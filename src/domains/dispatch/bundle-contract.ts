@@ -31,6 +31,7 @@ import { isSafeRunId } from "./run-id.js";
 import { subscribeRunRegistry } from "./state.js";
 import { type RunResult, runKindSupportsLiveSteering } from "./types.js";
 import { cleanupWorkerControlDir, initWorkerControlDir } from "./worker-control-mailbox.js";
+import { spawnNativeWorker, warmNativeWorker } from "./worker-spawn.js";
 
 /**
  * Verify that the resolved target run belongs to `sessionId` (and to this process when checked via ledger),
@@ -362,6 +363,10 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			return !listDetachedBatches().some((batch) => batch.runs.some((entry) => entry.assignmentId === assignmentId));
 		},
 		holdWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.hold(requestId),
+		warmWorker() {
+			if (rt.drain.draining || rt.core.spawnWorker !== spawnNativeWorker) return;
+			if (getEffectiveSettings()?.safety.workerIsolation !== "process") warmNativeWorker();
+		},
 		workerRunShellConfined: (runId) => rt.control.currentAssignmentRun(runId)?.shellConfined === true,
 		restartWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.restart(requestId),
 		grants: {

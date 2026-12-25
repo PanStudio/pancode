@@ -653,13 +653,13 @@ function createHostLane(state: TurnQueuesState) {
 			peerData.clear();
 		},
 		queueHostMessage(text: string, source: HostInsertSource, rule?: string): boolean {
-			if (text.trim().length === 0 || !state.streaming || !state.runtime) return false;
+			if (text.trim().length === 0 || state.phase.kind !== "streaming" || !state.runtime) return false;
 			if (hostQueue.some((entry) => entry.text === text)) return false;
 			hostQueue.push({ text, source, ...(rule !== undefined ? { rule } : {}) });
 			return true;
 		},
 		queuePeerData(deliveries: readonly LedgerDelivery[]): number {
-			if (deliveries.length === 0 || !state.streaming || !state.runtime) return 0;
+			if (deliveries.length === 0 || state.phase.kind !== "streaming" || !state.runtime) return 0;
 			peerData.push(deliveries);
 			return deliveries.length;
 		},
@@ -965,7 +965,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		// emptiness test reads a trimmed copy. A queued turn that shortened its own
 		// text here would land in the ledger disagreeing with the expansion that
 		// produced it, which is the same defect the persisted echo had (issue #244).
-		if (text.trim().length === 0 || !state.streaming || !state.runtime) return null;
+		if (text.trim().length === 0 || state.phase.kind !== "streaming" || !state.runtime) return null;
 		sequence += 1;
 		const entry = buildOwnedEntry(text, kind, sequence, () => ++shortIdSeq, now, display, options);
 		if (options?.continues?.id !== undefined) pending.finish([options.continues.id]);
@@ -1230,12 +1230,12 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			}
 			// Preservation must not clear an interrupt or a stop that already owns the queue (#411).
 			if (hold) {
-				holdState.mode = queue.length > 0 || state.streaming ? "interrupt" : null;
+				holdState.mode = queue.length > 0 || state.phase.kind === "streaming" ? "interrupt" : null;
 				holdState.reportHeld("interrupt");
 			} else if (!preserve && !settle) {
 				// Armed even with an empty queue: what arrives while the run dies must not
 				// reach a hand-over, and the settle clears an arm that caught nothing.
-				holdState.mode = queue.length > 0 || state.streaming ? "operator" : null;
+				holdState.mode = queue.length > 0 || state.phase.kind === "streaming" ? "operator" : null;
 				holdState.clearTypedAfterStop();
 				holdState.reportHeld("operator-stop");
 			}
