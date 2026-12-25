@@ -455,6 +455,7 @@ export type TurnRuntimeState = TurnStateView<
 	| "activeUserTurnId"
 	| "continuation"
 	| "currentAskUserPolicy"
+	| "currentTurnConstraints"
 	| "currentTurnOrigin"
 	| "promptOrigin"
 	| "lastRunSnapshot"

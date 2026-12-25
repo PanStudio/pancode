@@ -1111,26 +1111,29 @@ const WARM_WORKER_MAX_MS = 60_000;
 
 /**
  * Start a worker process while the model is still writing the dispatch call, so its modules are loaded by the time a
- * run is admitted. A call that is refused, or goes to another directory or host, leaves it unused until it expires.
+ * run is admitted. A call that is refused, or goes to another host, leaves it unused until it expires.
  */
-export function warmNativeWorker(cwd: string): void {
-	if (warm?.cwd === cwd) return;
-	discardWarmWorker();
+export function warmNativeWorker(): void {
+	if (warm !== null) return;
+	const cwd = process.cwd();
 	warm = { cwd, worker: launchAhead(cwd), expiry: setTimeout(discardWarmWorker, WARM_WORKER_MAX_MS) };
 	warm.expiry.unref();
 }
 
 export function discardWarmWorker(): void {
-	if (warm !== null) clearTimeout(warm.expiry);
+	clearTimeout(warm?.expiry);
 	warm?.worker.discard();
 	warm = null;
 }
 
-/** The worker process of an admitted run, loading its modules while the parent builds the spec: the warm one if it fits. */
+/**
+ * The worker process of an admitted run, loading its modules while the parent builds the spec: the warm one if it fits.
+ * A run in another directory, such as a task worktree, discards it: the call it was started for has come.
+ */
 export function prelaunchNativeWorker(cwd: string): PrelaunchedWorker {
-	if (warm?.cwd !== cwd) return launchAhead(cwd);
-	clearTimeout(warm.expiry);
-	const { worker } = warm;
+	if (warm?.cwd !== cwd) discardWarmWorker();
+	const worker = warm?.worker ?? launchAhead(cwd);
+	clearTimeout(warm?.expiry);
 	warm = null;
 	return worker;
 }

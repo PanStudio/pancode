@@ -117,7 +117,7 @@ export function createDeferredDispatchContract(
 		warmWorker: () => {
 			// The call itself reports an engine that does not load.
 			void engine.load().then(
-				(loaded) => loaded.warmWorker?.(),
+				(loaded) => loaded.warmWorker(),
 				() => undefined,
 			);
 		},

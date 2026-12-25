@@ -364,8 +364,8 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		},
 		holdWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.hold(requestId),
 		warmWorker() {
-			if (rt.core.spawnWorker === spawnNativeWorker && getEffectiveSettings()?.safety.workerIsolation !== "process")
-				warmNativeWorker(process.cwd());
+			if (rt.drain.draining || rt.core.spawnWorker !== spawnNativeWorker) return;
+			if (getEffectiveSettings()?.safety.workerIsolation !== "process") warmNativeWorker();
 		},
 		workerRunShellConfined: (runId) => rt.control.currentAssignmentRun(runId)?.shellConfined === true,
 		restartWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.restart(requestId),

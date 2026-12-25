@@ -93,8 +93,8 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			assertWorkerIsolationAdmitted(isolation, { connection: lifecycle.connection, localPlacement });
 			modelRoute = await openWorkerModelRoute(rt.core.providers, lifecycle.connection, preparation?.signal);
 		} else if ((placement?.spawn ?? rt.core.spawnWorker) === spawnNativeWorker) {
-			// The run holds its capacity lease, so its process may start and load its modules while the spec is built, and
-			// while it waits for a shared prompt prefix: every process of the batch lives at once right after that anyway.
+			// The run holds its capacity lease, so its process may start and load its modules while the spec is built.
+			// A batch follower's loads during its prefix hold: the same peak memory, up to 15 s longer, for a sooner request.
 			attempt.prelaunched = prelaunchNativeWorker(lifecycle.cwd);
 		}
 		const routeBinding = modelRoute?.binding;
