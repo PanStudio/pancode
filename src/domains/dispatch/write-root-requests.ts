@@ -7,6 +7,7 @@ import {
 	resolvePathBoundary,
 	writeRootsCover,
 } from "../../core/path-boundary.js";
+import { controlTreeOf } from "../../core/sandbox/worker-policy.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -156,8 +157,9 @@ export function recordedLimitationsFromEntries(
 
 /**
  * Check a request against the run it came from: each path must name a place
- * inside the run's working directory that its write roots do not already
- * cover, and the widened roots must still fit the boundary grammar.
+ * inside the run's working directory, outside its control trees, that its
+ * write roots do not already cover, and the widened roots must still fit the
+ * boundary grammar.
  */
 export function resolveWriteRootRequest(
 	req: Pick<DispatchRequest, "cwd" | "intent" | "task" | "briefing">,
@@ -182,7 +184,13 @@ export function resolveWriteRootRequest(
 			const why = error instanceof Error ? error.message.replace(/^write boundary: /u, "") : String(error);
 			return { ok: false, reason: `'${raw}' cannot be a write root: ${why}` };
 		}
-		if (!writeRootsCover(current, resolvePathBoundary(cwd, entry)) && !wanted.includes(entry)) wanted.push(entry);
+		const root = resolvePathBoundary(cwd, entry);
+		const tree = controlTreeOf(cwd, root);
+		if (tree !== null) {
+			const why = tree === ".git" ? "git's own files" : "PanCode's own project files, except .pancode/artifacts/,";
+			return { ok: false, reason: `'${raw}' cannot be a write root: ${why} stay read-only to a worker's commands` };
+		}
+		if (!writeRootsCover(current, root) && !wanted.includes(entry)) wanted.push(entry);
 	}
 	if (wanted.length === 0) {
 		return { ok: false, reason: `the write roots already cover ${request.paths.join(", ")}` };
