@@ -344,18 +344,28 @@ export interface BackgroundWorkSources {
 	backgroundWork?: Pick<BackgroundWork, "views" | "subscribe">;
 }
 
-/** The wake over all of a session's background work: detached batches, fleet roots and background commands. */
+/** All of a session's background work nothing has collected yet: detached batches, fleet roots and background commands. */
+export function openBackgroundWork({
+	dispatch,
+	fleetRuns,
+	backgroundWork,
+}: BackgroundWorkSources): DetachedBatchNudgeView[] {
+	return [
+		...openDetachedBatchViews(dispatch),
+		...uncollectedFleetRootViews(fleetRuns),
+		...(backgroundWork?.views() ?? []),
+	];
+}
+
+/** The wake over all of a session's background work. */
 export function createBackgroundWorkWake(
-	{ dispatch, fleetRuns, backgroundWork }: BackgroundWorkSources,
+	sources: BackgroundWorkSources,
 	surface: Pick<DetachedBatchWakeDeps, "chat" | "operatorIdle" | "showTurn">,
 ): DetachedBatchWake {
+	const { dispatch, fleetRuns, backgroundWork } = sources;
 	const wake = createDetachedBatchWake({
 		...surface,
-		openBatches: () => [
-			...openDetachedBatchViews(dispatch),
-			...uncollectedFleetRootViews(fleetRuns),
-			...(backgroundWork?.views() ?? []),
-		],
+		openBatches: () => openBackgroundWork(sources),
 		pendingDecisions: () => detachedBatchDecisions(dispatch),
 		...(fleetRuns ? { onUnsavedNotified: fleetRuns.markCollected } : {}),
 	});
