@@ -752,6 +752,8 @@ export function renderDeckDrawer(
 		const loopRow = formatLoopRow(theme, activeLoops, state.now);
 		rows.push(taggedRow(theme, "LOOP", loopRow.tone, loopRow.body, loopRow.right, innerW));
 	}
+	// The command a second `x` stops is always named, on a short terminal in the last row's place.
+	if (state.stopPick !== undefined) rows.length = Math.min(rows.length, preTraceLimit - 1);
 	if (activeShells.length > 0 && rows.length < preTraceLimit) {
 		const tagW = innerW < 68 ? TAG_COL_NARROW : TAG_COL_WIDTH;
 		const shellRow = formatShellRow(theme, activeShells, state.now, Math.max(8, innerW - tagW), state.stopPick);

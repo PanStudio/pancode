@@ -694,9 +694,9 @@ function createExpandedFooterFocusOwner(controls: {
 	readonly stopShell: (id: string) => void;
 }): RailFocusOwner & { stopPick(): string | undefined } {
 	let picked: string | undefined;
-	/** The command picked to stop; losing the focus drops the pick. */
+	/** The command picked to stop; losing the focus, or the command's own end, drops the pick. */
 	const stopPick = (): string | undefined => {
-		if (!controls.isFocused()) picked = undefined;
+		if (!controls.isFocused() || !controls.runningShells().includes(picked ?? "")) picked = undefined;
 		return picked;
 	};
 	/** `x` picks a command and `x` again stops it; Left and Right pick another, and any other key lets it run. */
