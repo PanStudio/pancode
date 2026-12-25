@@ -128,6 +128,8 @@ export function createChatLoopMachineTurn(
 				...(request.operatorAuthored === true ? { operatorAuthored: true } : {}),
 				...(request.constraints === undefined ? {} : { constraints: request.constraints }),
 				...(request.titleText === undefined ? {} : { titleText: request.titleText }),
+				...(request.display === undefined ? {} : { display: request.display }),
+				...(request.announcedWork === undefined ? {} : { announcedWork: request.announcedWork }),
 				isAdmissionCurrent: current,
 				machineTurn: {
 					preparationToken: token,
@@ -149,6 +151,7 @@ export function createChatLoopMachineTurn(
 						type: "queued_user_turn",
 						text: request.text,
 						kind: "follow-up",
+						...(request.display === undefined ? {} : { display: request.display }),
 						origin: request.origin,
 						clientOwnedPrompt: false,
 					});

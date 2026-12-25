@@ -103,8 +103,11 @@ export interface DetachedBatchWakeDeps {
 		Partial<Pick<ChatLoop, "personActivity">>;
 	/** True while the operator has nothing in progress on this surface, such as a draft or an open dialog. */
 	operatorIdle(): boolean;
-	/** Paint the wake turn's line for the person once it is admitted, as the composer does for typed text. */
-	showTurn(text: string, origin: string): void;
+	/**
+	 * Paint the wake turn's line for the person once it is admitted, as the composer does for typed text. Absent on a
+	 * surface that draws the turn from the chat's own events.
+	 */
+	showTurn?(text: string, origin: string): void;
 	/** Called once a wake turn warning about an unsaved fleet root is admitted, so turn-end nudges do not repeat it. */
 	onUnsavedNotified?(rootId: string): void;
 	pollMs?: number;
@@ -272,7 +275,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 				onAdmitted: () => {
 					moveDecisions(decisionIds, "admitted");
 					for (const id of unsavedIds) deps.onUnsavedNotified?.(id);
-					deps.showTurn(line, origin);
+					deps.showTurn?.(line, origin);
 				},
 			})
 			.catch(() => {})
@@ -337,8 +340,8 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 /** What a session can leave running after its turn ends. */
 export interface BackgroundWorkSources {
 	dispatch: Pick<DispatchContract, "detached" | "grants" | "owner" | "getRun" | "assignments">;
-	fleetRuns?: Pick<FleetRunLauncher, "uncollected" | "markCollected"> | undefined;
-	backgroundWork?: Pick<BackgroundWork, "views" | "subscribe"> | undefined;
+	fleetRuns?: Pick<FleetRunLauncher, "uncollected" | "markCollected"> | null;
+	backgroundWork?: Pick<BackgroundWork, "views" | "subscribe">;
 }
 
 /** The wake over all of a session's background work: detached batches, fleet roots and background commands. */
@@ -354,7 +357,7 @@ export function createBackgroundWorkWake(
 			...(backgroundWork?.views() ?? []),
 		],
 		pendingDecisions: () => detachedBatchDecisions(dispatch),
-		...(fleetRuns !== undefined ? { onUnsavedNotified: fleetRuns.markCollected } : {}),
+		...(fleetRuns ? { onUnsavedNotified: fleetRuns.markCollected } : {}),
 	});
 	// Poke only on finish so a shell that settled inside its own turn stays with the turn-end nudge (#58).
 	const unsubscribe = backgroundWork?.subscribe((_shell, change) => {
