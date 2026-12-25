@@ -9,7 +9,7 @@
 
 import type { ColorDepth } from "../../core/terminal-preferences.js";
 import { hexRgb, rgbXterm } from "../../core/theme-sgr.js";
-import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { GLYPH } from "../theme/glyphs.js";
 
 type Ink = readonly [number, number, number];
@@ -30,6 +30,16 @@ export interface StoneColours {
 	readonly shape: boolean;
 }
 
+/** Who wants what, and the keys that answer right now. */
+export interface StoneAsk {
+	readonly who: string;
+	/** `wants to push the branch`, which follows the name. */
+	readonly wants: string;
+	/** `push the branch?`, for a narrow footer. */
+	readonly brief: string;
+	readonly keys: ReadonlyArray<{ readonly key: string; readonly long: string; readonly short: string }>;
+}
+
 export interface StoneFacts {
 	readonly tasks: { readonly done: number; readonly total: number } | null;
 	/** Stands in the place of the tasks' words while it lasts. */
@@ -39,13 +49,7 @@ export interface StoneFacts {
 	/** The time of the turn at work; null on the operator's turn. */
 	readonly clock: string | null;
 	/** A decision the operator owes, which opens the point. */
-	readonly ask: {
-		readonly who: string;
-		/** `wants to push the branch`, and the same without its verb for the narrow form. */
-		readonly wants: string;
-		readonly what: string;
-		readonly keys: ReadonlyArray<{ readonly key: string; readonly long: string; readonly short: string }>;
-	} | null;
+	readonly ask: StoneAsk | null;
 	readonly model: string;
 	readonly level: string;
 	readonly autonomy: string;
@@ -179,7 +183,7 @@ class Sheet {
 
 const wide = (runs: readonly Run[]): number => runs.reduce((sum, [text]) => sum + visibleWidth(text), 0);
 const cut = (text: string, room: number): string =>
-	room < 1 ? "" : truncateToWidth(text, room, GLYPH.ellipsis, false).trimEnd();
+	room < 1 ? "" : stripTerminalSequences(truncateToWidth(text, room, GLYPH.ellipsis, false)).trimEnd();
 /** The first form that fits. */
 const fitting = (forms: ReadonlyArray<readonly Run[]>, room: number): readonly Run[] =>
 	forms.find((form) => wide(form) <= room) ?? [];
@@ -211,15 +215,14 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 		const keys = small
 			? ask.keys.map(({ key, short }) => `  ${key} ${short}`).join("")
 			: ` ${ask.keys.map(({ key, long }) => `   ${key} ${long}`).join("")}`;
-		// The point never reaches the clock or the percent beside it.
-		const ends = Math.max(wide(beside) + 5, visibleWidth(percent) + 5);
+		// The point never reaches the clock or the percent beside it, so the words between the name and the keys give way.
+		const ends = Math.max(wide(beside), visibleWidth(percent)) + 5;
 		const room = 2 * Math.floor(middle - ends - 5) - visibleWidth(keys);
-		const who = cut(small ? `${ask.who}: ` : `${ask.who} `, Math.floor(room / 2));
-		const lead = `${who} `;
-		const what = small ? (ask.what === "" ? "" : `${ask.what}?`) : ask.wants;
+		const what = small ? ask.brief : ask.wants;
+		const who = cut(ask.who, what === "" ? room : Math.floor(room / 2)) + (what === "" ? "" : small ? ": " : " ");
 		said = [
-			[lead, k.dark, true],
-			[cut(what, room - visibleWidth(lead)), k.dark],
+			[who, k.dark, true],
+			[cut(what, room - visibleWidth(who)), k.dark],
 			[keys, k.dark, true],
 		];
 	}
@@ -273,7 +276,7 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	const yields = facts.notice !== null && clock === null && wide(end) > room;
 	if (!yields) word(beside, near - wide(beside));
 	const [first] = end;
-	if (first && facts.notice) word([[cut(first[0], yields ? near - 3 : room), first[1], first[2]]], 3);
+	if (first && facts.notice) word([[cut(first[0], yields ? near - 3 : room), first[1], facts.notice.alarm]], 3);
 	else if (wide(end) <= room) word(end, 3);
 
 	const ink = yolo ? k.dark : k.ink;

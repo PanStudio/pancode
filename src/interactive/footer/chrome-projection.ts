@@ -25,27 +25,15 @@ import { thinkingNoteWords } from "../thinking-note.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import type { ExtensionFact } from "./extension-facts.js";
-import type { ComposerKeyContext, KeyHintFacts } from "./key-hints.js";
 import { routeFirstOutput, silenceNoteForms } from "./silence-note.js";
 import { footerTelemetry } from "./spend.js";
 import type { WorkspaceFacts } from "./widgets.js";
 
 export interface FooterRenderUiContext {
-	readonly width: number;
 	readonly now: number;
-	readonly welcomeVisible: boolean;
-	readonly deckOpen?: boolean;
 	readonly readiness?: HarnessRouteReadinessData | null;
-	readonly compactKeysDoor?: boolean;
-	readonly fleetBandVisible?: boolean;
-	readonly fleetBoardOpen?: boolean;
-	readonly fleetDenied?: boolean;
-	readonly whisper?: string | null;
-	readonly contextualMoment?: string | null;
 	readonly extensionFacts?: ReadonlyArray<ExtensionFact>;
 	readonly workspaceLine?: string | null;
-	readonly keyContext?: ComposerKeyContext;
-	readonly keyHintFacts?: KeyHintFacts;
 }
 
 /** Minimal harness-backed callbacks remaining on `EditorChrome` (approval actor and composer surface mode). */
@@ -199,11 +187,7 @@ export function projectFooterRenderState(
 			...(work.operatorInboxWaiting ? { operatorInboxWaiting: work.operatorInboxWaiting } : {}),
 		},
 		silenceNotes,
-		...(ui.fleetDenied === true ? { fleetDenied: true } : {}),
-		...(ui.keyContext ? { keyContext: ui.keyContext } : {}),
-		...(ui.keyHintFacts ? { keyHintFacts: ui.keyHintFacts } : {}),
 		background: activity.backgroundCalls,
-		welcomeVisible: ui.welcomeVisible,
 		notices: notices.live,
 		endedNotices: notices.ended,
 		...(notices.dismissKeyLabel ? { dismissKeyLabel: notices.dismissKeyLabel } : {}),
@@ -218,16 +202,9 @@ export function projectFooterRenderState(
 		tick: frame,
 		now: ui.now,
 		factsRevision: snapshot.revision,
-		...(ui.deckOpen ? { deckOpen: true } : {}),
 		thinking: projectThinkingRail(snapshot.thinking),
 		loops: snapshot.work.loops,
 		...(ui.readiness !== undefined ? { readiness: ui.readiness } : {}),
-		learned: snapshot.learned,
-		...(ui.compactKeysDoor ? { compactKeysDoor: true } : {}),
-		...(ui.fleetBandVisible ? { fleetBandVisible: true } : {}),
-		...(ui.fleetBoardOpen ? { fleetBoardOpen: true } : {}),
-		...(ui.whisper !== undefined ? { whisper: ui.whisper } : {}),
-		...(ui.contextualMoment !== undefined ? { contextualMoment: ui.contextualMoment } : {}),
 	};
 }
 

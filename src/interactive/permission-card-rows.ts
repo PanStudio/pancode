@@ -361,7 +361,10 @@ function splitShellFields(text: string): { command: string; fields: string[] } {
 	};
 }
 
-function verdictAct(view: ApprovalRequestView, plan: PlanSummary | null): string {
+export function verdictAct(
+	view: ApprovalRequestView,
+	plan: PlanSummary | null = cachedDispatchPlan(view, process.cwd()).plan,
+): string {
 	const ruleId = view.axis.kind === "net" ? view.axis.ruleId : null;
 	if (view.escapeReason !== undefined || ruleId === SANDBOX_ESCAPE_RULE_ID)
 		return "to run a command outside the sandbox";

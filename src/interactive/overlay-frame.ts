@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { UNICODE_GLYPH } from "../core/glyphs.js";
 import type { RuntimeResolutionDiagnostic } from "../domains/providers/index.js";
 import {
@@ -31,6 +32,7 @@ import {
 	dockUnmount,
 	dockViewportRows,
 } from "./dock.js";
+import type { StoneAsk } from "./footer/stone.js";
 import { keyboardOwner, localKey } from "./keyboard-owner.js";
 import { enterModal, type ModalMarkerSink } from "./modal-marker.js";
 import {
@@ -1102,6 +1104,8 @@ export class PancodeOverlayFrame implements Component {
 		return visibleWidth(fitted) <= maxWidth ? fitted : truncateToWidth(fitted, maxWidth, GLYPH.ellipsis, false);
 	}
 
+	dockAsk?: () => StoneAsk | null;
+
 	dockTone(): PancodeToken | undefined {
 		return resolveTone(this.tone);
 	}
@@ -1186,6 +1190,8 @@ export type PancodeOverlayFrameOptions = Pick<OverlayOptions, "visible" | "nonCa
 	size?: DockSizeTier;
 	/** Only unanswered decisions receive the small attention cue. */
 	awaitingInput?: boolean | (() => boolean);
+	/** The decision this surface waits for, which the footer says while it is on top. */
+	asks?: () => StoneAsk | null;
 	/** The body states the run's lifecycle itself, so no live-work line joins it. */
 	ownsStatus?: boolean;
 	/** The body is a decision island (`decision-island.ts`): its own frame and wait, no rule above it. */
@@ -1208,6 +1214,7 @@ export function showPancodeOverlayFrame(
 		canvas,
 		size,
 		awaitingInput,
+		asks,
 		approval,
 		ownsStatus,
 		island,
@@ -1217,6 +1224,7 @@ export function showPancodeOverlayFrame(
 	const resolvedAdaptive =
 		size === "half" || size === "small" ? true : size === "full" ? false : adaptiveHeight === true;
 	const frame = new PancodeOverlayFrame(child, title, footerHint, 0, "left", tone, awaitingInput);
+	if (asks) frame.dockAsk = asks;
 	const entry = dockMount(
 		tui,
 		frame,

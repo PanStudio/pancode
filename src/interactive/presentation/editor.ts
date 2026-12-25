@@ -6,7 +6,6 @@ import { setPresentationTier, tierPolicy } from "../../core/presentation-tier.js
 import { mainRoute } from "../../core/route-layers.js";
 import { resolveSteerTarget } from "../editor-steer.js";
 import { harnessEditorChrome, projectThinkingRail } from "../footer/chrome-projection.js";
-import { COMPACT_KEYS_DOOR_LIFETIME } from "../footer/teaching.js";
 import { formatKeyLabel } from "../keybinding-manager.js";
 import type { PancodeEditor } from "../pancode-editor.js";
 import type { EditorChrome, EditorSuggestionChrome } from "../pancode-editor-model.js";
@@ -14,6 +13,9 @@ import type { SuggestionController } from "../suggestion-controller.js";
 import { GLYPH } from "../theme/index.js";
 import { draftOperator } from "./draft.js";
 import type { PresentationScope } from "./scope.js";
+
+/** How many sessions the compact `?` door is offered in before it retires. */
+const COMPACT_KEYS_DOOR_LIFETIME = 3;
 
 export function createPresentationEditor(scope: PresentationScope) {
 	const { deps, factories } = scope;

@@ -18,6 +18,7 @@ import {
 	islandFrame,
 } from "./decision-island.js";
 import { planDetailText } from "./dispatch-plan-summary.js";
+import type { StoneAsk } from "./footer/stone.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPreview } from "./mutation-preview.js";
 import { pageStep, type RowBudgetedBody } from "./overlay-frame.js";
 import {
@@ -26,6 +27,7 @@ import {
 	islandCallRows,
 	islandParts,
 	planTextRows,
+	verdictAct,
 	verdictRows,
 } from "./permission-card-rows.js";
 import {
@@ -41,7 +43,7 @@ import { permissionInspectionLines, permissionTermsRows, windowReadingRows } fro
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
 import { isWorkerWindow, permissionDecisionPresentation, standingGrantWords } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
-import { choiceRows, pancodeTheme, sectionRule } from "./theme/index.js";
+import { choiceRows, GLYPH, pancodeTheme, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Guard per-frame getters so a throwing callback never breaks an active approval dialog. */
@@ -95,6 +97,8 @@ export interface PermissionOverlayBodyHandle extends Component, RowBudgetedBody 
 	openReview(): boolean;
 	closeReview(): void;
 	isReviewing(): boolean;
+	/** The card's verdict for the footer, with the keys that answer it in the view that is open. */
+	ask(): StoneAsk;
 	/** The review is open and its confirmation rows have been on screen, so `y` may commit. */
 	reviewReady(): boolean;
 	isCardScrollable(): boolean;
@@ -171,6 +175,26 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	closeReview(): void {
 		this.reviewing = false;
 		this.reviewSeen = false;
+	}
+
+	ask(): StoneAsk {
+		const { origin } = this.view;
+		const act = verdictAct(this.view);
+		const inner = this.reviewing || this.terms || this.isInspecting();
+		const enter = this.reviewing
+			? { key: REVIEW_CONFIRM_KEY, long: "allow", short: "yes" }
+			: this.reviewsStandingGrant()
+				? { key: GLYPH.enterKey, long: "review", short: "review" }
+				: { key: GLYPH.enterKey, long: "allow", short: "yes" };
+		return {
+			who: origin.kind === "worker" ? origin.agentId : "Panos",
+			wants: `wants ${act}`,
+			brief: `${act.replace(/^to /u, "")}?`,
+			keys: [
+				...(this.choicesOutOfView() ? [] : [enter]),
+				inner ? { key: "Esc", long: "back", short: "back" } : { key: "Esc", long: "deny", short: "no" },
+			],
+		};
 	}
 
 	isReviewing(): boolean {

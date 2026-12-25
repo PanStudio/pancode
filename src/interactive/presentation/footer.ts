@@ -6,35 +6,34 @@
  * subscriptions that repaint it.
  */
 
-import { peekHarnessProfile, subscribeHarnessProfile } from "../../core/harness-profile.js";
-import { TuiAltScreen } from "../../engine/tui.js";
+import { subscribeHarnessProfile } from "../../core/harness-profile.js";
 import { dockTop, setDockFooterRows } from "../dock.js";
 import type { FooterDashboardDeps } from "../footer/dashboard.js";
-import type { KeyHintFacts } from "../footer/key-hints.js";
 import { createDropAlerts } from "../telemetry-drops.js";
-import { draftKeyContext } from "./draft.js";
+import { GLYPH } from "../theme/index.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationFooter(scope: PresentationScope) {
 	const { deps, factories, requestRender } = scope;
-	const railFacts = (): Pick<KeyHintFacts, "focus" | "edges"> => {
-		const focus = deps.focusedRailHint?.() ?? null;
-		const edges = deps.edgeTargets?.();
-		return { ...(focus ? { focus } : {}), ...(edges ? { edges } : {}) };
-	};
-	const { banner, dispatchBoardStore } = scope.panelsStage;
-	const { currentAgentStatus, fleetBand, harnessFacts, notify } = scope.factsStage;
+	const { fleetBand, harnessFacts, notify } = scope.factsStage;
 	const footerDeps: FooterDashboardDeps = {
 		facts: harnessFacts,
 		providers: deps.providers,
 		fleetBand,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
-		isApprovalDocked: () => dockTop(deps.tui)?.approval === true,
-		getComposerVoice: () => scope.composerEditor?.composerVoice?.() ?? null,
-		isScrolledBack: () => deps.tui instanceof TuiAltScreen && !deps.tui.isFollowingOutput,
+		getAsk: () => {
+			const ask = dockTop(deps.tui)?.frame.dockAsk?.() ?? null;
+			if (ask === null || deps.isApprovalSteerFocused?.() !== true) return ask;
+			// Under a note typed on the card, Enter and Esc work on the note.
+			const keys = [
+				{ key: GLYPH.enterKey, long: "send note", short: "send" },
+				{ key: "Esc", long: "back", short: "back" },
+			];
+			return { ...ask, keys };
+		},
+		isSurfaceOpen: () => dockTop(deps.tui) !== null || scope.composerEditor?.isShowingAutocomplete() === true,
 		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		getWelcomeVisible: () => banner.isLaunchpadVisible?.() === true,
 		...(deps.workspaceSurfaces
 			? {
 					getExtensionFacts: () => deps.workspaceSurfaces?.statusFacts() ?? [],
@@ -51,44 +50,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
 		onHeightChange: (rows) => {
 			if (setDockFooterRows(deps.tui, rows)) requestRender();
-		},
-		getKeyContext: () => {
-			if (dockTop(deps.tui) !== null || scope.composerEditor?.isShowingAutocomplete()) return "surface";
-			if ((deps.getOverlayState?.() ?? "closed") === "closed" && deps.focusedRailHint?.()) return "focus";
-			const submitted = scope.composerEditor?.getTextForSubmit() ?? "";
-			const localShell = scope.localBashStartedAt !== null;
-			// The rail under a draft addressed to a worker already names its Enter and Esc.
-			if (scope.composerEditor?.steerTarget(submitted)) return "surface";
-			// A stop already asked for owns an empty composer's hint until the work has exited.
-			if (submitted.length === 0 && (scope.localBashCancelledAt !== null || currentAgentStatus().phase === "cancelling"))
-				return "stopping";
-			const context = draftKeyContext(
-				submitted,
-				deps.chat.turnPhase().kind,
-				localShell,
-				(token) => deps.extensionCommands?.().some((row) => row.available && row.invocation === token) ?? false,
-			);
-			// A failed turn is the newest thing on screen until a shell line or another turn follows it.
-			return context === "idle" && scope.lastShell === null && scope.lastTurnSummary?.stopReason === "error"
-				? "recover"
-				: context;
-		},
-		getKeyHintFacts: (snapshot) => {
-			const hasBoardRows =
-				(snapshot !== undefined
-					? snapshot.work.liveRows.length > 0 || snapshot.work.settledWorkerRows.length > 0
-					: dispatchBoardStore.activeRows().length > 0) ||
-				(dispatchBoardStore.plans?.live().length ?? 0) > 0 ||
-				scope.panelsStage.hasPlanHistory?.() === true ||
-				(dispatchBoardStore.workerRows?.() ?? dispatchBoardStore.rows()).length > 0;
-			const fg = deps.backgroundWork?.foreground();
-			return {
-				...(deps.getQueuedMessageCount ? { queued: deps.getQueuedMessageCount() } : {}),
-				workers: hasBoardRows ? 1 : 0,
-				backgroundable: fg !== null && fg !== undefined,
-				learned: (feature: string) => (peekHarnessProfile().profile.features[feature] ?? 0) > 0,
-				...railFacts(),
-			};
 		},
 	};
 	scope.footer = factories.buildFooter(footerDeps);
@@ -169,13 +130,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 	// A compaction's end is the rail's newest fact until a turn or shell line replaces it.
 	if (typeof deps.bus?.subscribe === "function") {
 		unsubscribeTelemetry.push(
-			deps.bus.subscribe("approval.resolved", (payload) => {
-				if (payload.status !== "granted" || scope.footer.decisionHistory?.pinned() !== true) return;
-				queueMicrotask(() => {
-					scope.footer.refresh();
-					requestRender();
-				});
-			}),
 			deps.bus.subscribe("context.activity_changed", repaintSpend),
 			deps.bus.subscribe("compaction.started", (_payload, context) => {
 				if (foreignSession(context)) return;

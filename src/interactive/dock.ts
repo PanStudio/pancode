@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TUI, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
+import type { StoneAsk } from "./footer/stone.js";
 
 /**
  * The dock: the composer's own slot, where every modal surface now lives.
@@ -29,6 +30,8 @@ export interface DockFrame {
 	dockTone(): import("./theme/index.js").PancodeToken | undefined;
 	/** A decision needs the operator's answer, rather than an ordinary open menu. */
 	dockAwaitingInput?(): boolean;
+	/** That decision for the footer: who wants what, and the keys that answer it now. */
+	dockAsk?(): StoneAsk | null;
 	/** The body asked for more than the shared height, such as a run detail the operator opened; it takes up to `dockGrowthRows`. */
 	dockWantsGrowth?(): boolean;
 	/** Cells the rail has for this frame's keys; told before the body renders so the body can carry what the rail drops. */

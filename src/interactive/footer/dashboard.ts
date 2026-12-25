@@ -3,7 +3,6 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { OutputStyle } from "../../core/defaults.js";
-import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { asciiOnly } from "../../core/terminal-preferences.js";
@@ -33,32 +32,25 @@ import type { BackgroundCall } from "../background-calls.js";
 import type { ContextActivitySnapshot } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, type FooterPanel } from "../footer-panel.js";
-import type {
-	HarnessFactsSnapshot,
-	HarnessFactsSource,
-	HarnessLearnedFacts,
-	HarnessRouteReadinessData,
-} from "../harness-facts.js";
+import type { HarnessFactsSnapshot, HarnessFactsSource, HarnessRouteReadinessData } from "../harness-facts.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusHint, RailFocusOwner } from "../keyboard-owner.js";
 import { continuousMotionAllowed } from "../motion.js";
-import type { ComposerVoice } from "../pancode-editor-model.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
 import { animationStep, GLYPH, onRaisedTheme, paintRaisedSurfaceRow, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { projectFooterRenderState } from "./chrome-projection.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
-import { renderDecisionHistory, renderDecisionHistoryRows } from "./decision-history.js";
+import { renderDecisionHistoryRows } from "./decision-history.js";
 import { renderDeckDrawer } from "./deck-drawer.js";
 import { type ExtensionFact, extensionFactsKey } from "./extension-facts.js";
 import type { FleetBand } from "./fleet-band.js";
-import type { ComposerKeyContext, KeyHintFacts } from "./key-hints.js";
 import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
-import { renderFooterRows } from "./status-line.js";
-import { COMPACT_KEYS_DOOR_LIFETIME, selectContextualMoment, selectWhisperCue } from "./teaching.js";
+import { footerFacts, footerMoves, renderFooterRows } from "./status-line.js";
+import type { StoneAsk } from "./stone.js";
 import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot, WorkspaceFacts } from "./widgets.js";
 import { fitDashboardLine } from "./widgets.js";
 
@@ -97,8 +89,6 @@ const EXPANDED_FOOTER_BOARDS: readonly ExpandedFooterBoard[] = ["details", "flee
 export interface FooterDashboardDeps {
 	/** Shared harness facts source; when supplied, all harness facts read from it. */
 	facts?: HarnessFactsSource;
-	/** Suppress idle teaching when the welcome already owns it. */
-	getWelcomeVisible?: () => boolean;
 	getQuotaSnapshots?: () => QuotaProviders;
 	getConnections?: () => { mcp: string[]; plugins: string[] };
 	/** Live extension status facts for row 2 and the Alt+U deck. */
@@ -138,9 +128,10 @@ export interface FooterDashboardDeps {
 	getBackgroundShells?: () => ReadonlyArray<BackgroundShell>;
 	/** Stop the running background command the operator picked in that row. */
 	stopBackgroundShell?: (id: string) => void;
-	/** Who answers the keyboard right now; the hint row follows it. Absent reads as the idle composer. */
-	getKeyContext?: () => ComposerKeyContext;
-	getKeyHintFacts?: (snapshot?: HarnessFactsSnapshot) => KeyHintFacts;
+	/** A card or a menu owns the keyboard, so the deck stays shut. */
+	isSurfaceOpen?: () => boolean;
+	/** The decision a docked card waits for; it opens the footer's point. */
+	getAsk?: () => StoneAsk | null;
 	/** Whether the Ctrl+G leader is armed and waiting for its next key. */
 	getLeaderArmed?: () => boolean;
 	/** Whether a Ctrl+C armed the double tap and its window is still open. */
@@ -154,15 +145,8 @@ export interface FooterDashboardDeps {
 	getAutonomyStatus?: () => AutonomyStatus | null;
 	/** Transient Fleet & Loop band mounted between the Alert row and the Deck / Status bar. */
 	fleetBand?: FleetBand;
-	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
+	/** True while `/fleet` owns the dock, which hides the deck. */
 	isFleetBoardOpen?: () => boolean;
-	isApprovalDocked?: () => boolean;
-	/** What the input box has to say, as of its last render. */
-	getComposerVoice?: () => ComposerVoice | null;
-	/** Whether the fullscreen chat stands above its newest rows. */
-	isScrolledBack?: () => boolean;
-	/** True when local PanTerm quick-shell split (`Alt+~`) is available for Row 2 `Shell` chip. */
-	isPantermShellAvailable?: () => boolean;
 	/** Handler for clickable footer status-line and Expanded Footer actions (#56). */
 	onFooterAction?: (action: FooterClickAction) => void;
 	/** Notified when Expanded Footer rail focus changes so the host can repaint Row 2 focus hints. */
@@ -187,15 +171,9 @@ export interface FooterDashboardRenderState {
 	quotaRoute?: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "host">;
 	/** What a long silence owes the operator, widest form first; the row shows the first that fits. */
 	silenceNotes?: readonly string[] | null;
-	/** The effective `fleet.permissions.mode` is `deny` (a project that keeps workers off), so no tip teaches dispatch, loops or task boards. */
-	fleetDenied?: boolean;
-	keyContext?: ComposerKeyContext;
-	approvalDocked?: boolean;
-	composer?: ComposerVoice | null;
-	scrolledBack?: boolean;
-	keyHintFacts?: KeyHintFacts;
+	/** The decision a docked card waits for. */
+	ask?: StoneAsk | null;
 	background?: ReadonlyArray<BackgroundCall>;
-	welcomeVisible?: boolean;
 	connections?: { mcp: string[]; plugins: string[] };
 	costCeilingUsd?: number;
 
@@ -216,8 +194,6 @@ export interface FooterDashboardRenderState {
 	now: number;
 	/** Revision from `HarnessFactsSnapshot` for width x tier x revision memoization. */
 	factsRevision?: number;
-	/** True while the Alt+U deck/drawer is open so the bottom bar renders in slimmed anchor mode. */
-	deckOpen?: boolean;
 	/** Projected thinking effort facts for Row 1. */
 	thinking?: ThinkingRailFacts;
 	/** Session-scoped scheduled loops for Row 2 / compact busy Row 1. */
@@ -228,26 +204,12 @@ export interface FooterDashboardRenderState {
 	stopPick?: string;
 	/** Route readiness data for idle blocker/fault display on Row 1. */
 	readiness?: HarnessRouteReadinessData | null;
-	/** Learned capabilities snapshot (with hydration flag) for quieting cues. */
-	learned?: HarnessLearnedFacts;
-	/** True when the compact idle new-user `?` door is eligible (hydration-guarded). */
-	compactKeysDoor?: boolean;
-	/** True while the transient Fleet & Loop band is visible above Row 1 (suppresses duplicate worker count). */
-	fleetBandVisible?: boolean;
-	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
-	fleetBoardOpen?: boolean;
-	/** Optional whisper cue for idle Row 2 right slot. */
-	whisper?: string | null;
-	/** Optional one-time contextual moment for Row 2 (takes precedence over whisper cue). */
-	contextualMoment?: string | null;
 	/** This session's settled worker runs for classifying unresolved vs. recovered failures. */
 	settledWorkerRows?: ReadonlyArray<DispatchBoardRow>;
 	/** Timestamp of the most recent parent turn that settled cleanly (`end_turn`). */
 	lastCleanTurnSettledAt?: number | null;
 	/** Live semantic session title produced asynchronously by the `memory` role route. */
 	semanticTitle?: { readonly title: string; readonly state?: string } | null;
-	/** True when local PanTerm quick-shell split (`Alt+~`) is available for Row 2 `Shell` chip. */
-	pantermShellAvailable?: boolean;
 }
 
 export interface FooterDashboardPanel extends Omit<FooterPanel, "view"> {
@@ -264,11 +226,8 @@ export interface FooterDashboardPanel extends Omit<FooterPanel, "view"> {
 	setActionHandler(handler: (action: FooterClickAction) => void): void;
 	/** Late-bind the focus-change callback so Row 2 focus hints repaint immediately (#56). */
 	setFocusChangedHandler(handler: () => void): void;
-	/** Late-bind the local PanTerm shell availability probe for Row 2 `Shell` chip (#56). */
-	setPantermShellAvailable(probe: () => boolean): void;
 	/** Last composed footer stack height in terminal rows (for screen-space pointer gating). */
 	renderedHeight(): number;
-	decisionHistory?: { available(): boolean; pinned(): boolean; toggle(): void };
 	dispose(): void;
 }
 
@@ -309,37 +268,18 @@ function factsSourceFromDeps(deps: FooterDashboardDeps): HarnessFactsSource {
 	});
 }
 
-/**
- * Direct-line footer component memoized by `(width, rows, tier, skinEpoch, factsRevision,
- * owner, welcome, fleetBoard, deckOverrideRev, timeBucket)`. Returning the cached `string[]`
- * reference directly avoids `Text.setText` / `wrapTextWithAnsi` and lets `RegularRoot` skip
- * `visibleWidth` on unchanged footer rows on every keystroke and stream delta.
- */
+/** The footer's rows, drawn again only when what they show has changed: an unchanged frame is the same array. */
 class FooterView extends Text {
-	private composedWidth: number | null = null;
-	private composedRows: number | null = null;
-	private composedLines: string[] = [];
-	private composedEpoch = -1;
-	private composedOwner: string | undefined;
-	private composedFactsRev = -1;
-	private composedTierRev = -1;
-	private composedWelcome = false;
-	private composedFleetBoard = false;
-	private composedDeckRev = -1;
-	private composedTimeBucket = "";
-	private composedExtKey = "";
+	private lines: string[] = [];
+	private revision = -1;
+	private shown: string | null = null;
 	private dirty = true;
 
 	constructor(
 		private readonly compose: (width: number, refreshFacts: boolean) => string[],
-		private readonly getRows: () => number,
-		private readonly getOwner: () => string | undefined = () => undefined,
-		private readonly getFactsRev: () => number = () => 0,
-		private readonly getWelcome: () => boolean = () => false,
-		private readonly getFleetBoard: () => boolean = () => false,
-		private readonly getDeckRev: () => number = () => 0,
-		private readonly getTimeBucket: () => string = () => "0",
-		private readonly getExtKey: (width: number) => string = () => "",
+		private readonly getRevision: () => number,
+		/** Everything besides the facts that the rows depend on. */
+		private readonly getKey: (width: number) => string,
 	) {
 		super("", 0, 0);
 	}
@@ -348,53 +288,22 @@ class FooterView extends Text {
 		this.dirty = true;
 	}
 
-	composeAt(width: number, refreshFacts = true): void {
-		this.dirty = false;
-		const next = this.compose(width, refreshFacts);
-		// Capture facts revision and time bucket AFTER `compose` so any revision bump or
-		// `lastTimeKind` transition performed during composition matches on the very next render.
-		this.composedWidth = width;
-		this.composedEpoch = skinEpoch();
-		this.composedRows = this.getRows();
-		this.composedOwner = this.getOwner();
-		this.composedFactsRev = this.getFactsRev();
-		this.composedTierRev = tierRevision();
-		this.composedWelcome = this.getWelcome();
-		this.composedFleetBoard = this.getFleetBoard();
-		this.composedDeckRev = this.getDeckRev();
-		this.composedTimeBucket = this.getTimeBucket();
-		this.composedExtKey = this.getExtKey(width);
-		if (next.length === this.composedLines.length && next.every((line, index) => line === this.composedLines[index])) {
-			return;
-		}
-		this.composedLines = next;
-	}
-
 	override render(width: number): string[] {
-		const factsRev = this.getFactsRev();
-		const factsChanged = this.dirty || factsRev !== this.composedFactsRev;
-		if (
-			factsChanged ||
-			this.composedEpoch !== skinEpoch() ||
-			width !== this.composedWidth ||
-			this.getRows() !== this.composedRows ||
-			this.getOwner() !== this.composedOwner ||
-			this.composedTierRev !== tierRevision() ||
-			this.getWelcome() !== this.composedWelcome ||
-			this.getFleetBoard() !== this.composedFleetBoard ||
-			this.getDeckRev() !== this.composedDeckRev ||
-			this.getTimeBucket() !== this.composedTimeBucket ||
-			this.getExtKey(width) !== this.composedExtKey
-		) {
-			// Pure clock/spinner ticks, extension status updates, or keyContext changes reuse the cached
-			// facts snapshot without re-running `facts.snapshot()` (`contextUsage` / `#historyBudget` / `providers.list`).
-			this.composeAt(width, factsChanged);
+		const factsChanged = this.dirty || this.getRevision() !== this.revision;
+		if (factsChanged || this.getKey(width) !== this.shown) {
+			this.dirty = false;
+			// Clock ticks reuse the last facts instead of reading the context, history and providers again.
+			const next = this.compose(width, factsChanged);
+			// Read after composing, which can move both.
+			this.revision = this.getRevision();
+			this.shown = this.getKey(width);
+			if (next.length !== this.lines.length || next.some((line, index) => line !== this.lines[index])) this.lines = next;
 		}
-		return this.composedLines;
+		return this.lines;
 	}
 
 	override invalidate(): void {
-		this.composedWidth = null;
+		this.shown = null;
 		super.invalidate();
 	}
 }
@@ -853,14 +762,8 @@ function createFooterMouseHandler(controls: {
 export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboardPanel {
 	const facts = factsSourceFromDeps(deps);
 	const terminalRows = () => deps.getTerminalRows?.() ?? process.stdout.rows ?? 40;
-	const welcomeOpen = () => deps.getWelcomeVisible?.() === true;
 	const fleetBoardOpenProbe = () => deps.isFleetBoardOpen?.() === true;
-	let pinnedHistorySession: string | null = null;
-	const historySession = (): string | null => {
-		if (pinnedHistorySession !== null && pinnedHistorySession !== deps.getHistorySessionId?.())
-			pinnedHistorySession = null;
-		return pinnedHistorySession;
-	};
+	const surfaceOpen = (): boolean => deps.isSurfaceOpen?.() === true || fleetBoardOpenProbe();
 	let deckOverrideRev = 0;
 	// Tracks whether the last composed state had any time-driven element (busy spinner/clock, loop countdown,
 	// background call, expiring notice, or transient Fleet failure) so idle keystrokes return `"0"` in O(1)
@@ -890,7 +793,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		}
 		return frameMonoNow;
 	};
-	let lastTimeKind: "none" | "second" | "step" | "frame" = "none";
+	let lastTimeKind: "none" | "second" | "step" = "none";
 	let lastFleetExpiryAt: number | null = null;
 	// Check Fleet failure expiry on the monotonic clock so a wall-clock rollback cannot keep a stale footer
 	// cache entry alive past the transient deadline (#70).
@@ -901,27 +804,26 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const now = currentNow();
 		const sec = Math.floor(now / 1000);
 		if (lastTimeKind === "second" || !continuousMotionAllowed()) return `${sec}${expired}`;
-		return `${sec}:${lastTimeKind === "frame" ? now : animationStep(now)}${expired}`;
+		return `${sec}:${animationStep(now)}${expired}`;
 	};
-	const extKey = (width: number): string => {
-		const extFacts = deps.getExtensionFacts?.();
-		const ws = deps.getWorkspaceLine?.(width);
-		const history = historySession() !== null && deps.isApprovalDocked?.() !== true;
-		const said = deps.getComposerVoice?.() ?? null;
-		const back = deps.isScrolledBack?.() === true;
-		if ((!extFacts || extFacts.length === 0) && !ws && !history && said === null && !back) return "";
-		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}\x1d${history}\x1d${back}\x1d${said?.text}\x1d${said?.place}`;
-	};
+	const askKey = (ask: StoneAsk | null | undefined): string =>
+		ask ? [ask.who, ask.wants, ...ask.keys.map(({ key, long }) => `${key} ${long}`)].join("\x1e") : "";
 	const view = new FooterView(
 		(width, refreshFacts) => composeFooter(width, refreshFacts),
-		terminalRows,
-		() => deps.getKeyContext?.(),
 		() => facts.currentRevision,
-		welcomeOpen,
-		fleetBoardOpenProbe,
-		() => deckOverrideRev,
-		timeBucket,
-		extKey,
+		(width) =>
+			[
+				width,
+				terminalRows(),
+				skinEpoch(),
+				tierRevision(),
+				deckOverrideRev,
+				surfaceOpen(),
+				timeBucket(),
+				askKey(deps.getAsk?.()),
+				deps.getWorkspaceLine?.(width) ?? "",
+				extensionFactsKey(deps.getExtensionFacts?.()),
+			].join("\x1d"),
 	);
 	let branchSlot: string | null = null;
 	// Cached snapshot & readiness so pure clock/spinner ticks and keyContext switches never
@@ -949,15 +851,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	let lastComposedHeight = 1;
 	let actionHandler: ((action: FooterClickAction) => void) | undefined = deps.onFooterAction;
 	let focusChangedHandler: (() => void) | undefined = deps.onFocusChanged;
-	let pantermShellProbe: (() => boolean) | undefined = deps.isPantermShellAvailable;
 	let disposed = false;
-	let compactDoorCounted = false;
-	// Whisper rotation advances calmly after each completed turn (never on a timer).
-	let whisperSeed = 0;
-	let seenLastTurn: TurnSummary | null = null;
-	// Active one-time contextual moment kept visible for its triggering turn/state, then permanently retired.
-	let activeMoment: { id: string; turn: TurnSummary | null; busy: boolean } | null = null;
-	const recordedMoments = new Set<string>();
 
 	const notifyFocusChanged = (): void => {
 		deckOverrideRev += 1;
@@ -965,8 +859,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		focusChangedHandler?.();
 	};
 	const desiredDeckOpen = (): boolean => explicitDeckOpen;
-	const isDeckSuppressedByDock = (keyContext: ComposerKeyContext | undefined): boolean =>
-		keyContext === "surface" || fleetBoardOpenProbe();
 	const isViewportTooSmallForDeck = (width: number, rows: number): boolean =>
 		rows < DECK_MIN_ROWS || width < DECK_MIN_COLS;
 	const explicitDeckRequested = (): boolean => explicitDeckOpen;
@@ -974,9 +866,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	function composeFooter(width: number, refreshFacts = true): string[] {
 		const now = currentNow();
 		const second = Math.floor(now / 1000);
-		const keyContext = deps.getKeyContext?.();
 		const rows = terminalRows();
-		const suppressed = isDeckSuppressedByDock(keyContext);
+		const suppressed = surfaceOpen();
 		const tooSmall = isViewportTooSmallForDeck(width, rows);
 		const deckOpen = desiredDeckOpen() && !suppressed && !tooSmall;
 		let snapshot = cachedSnapshot;
@@ -995,23 +886,12 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			cachedReadiness = facts.routeReadiness();
 			cachedProjected = null;
 		}
-		const welcomeVisible = welcomeOpen();
-		const settings = deps.getSettings?.();
 		const status = snapshot.activity.status;
 		const notices = snapshot.notices.live;
 		const dispatch = snapshot.work.liveRows;
-		const profile = peekHarnessProfile().profile;
-		const fleetBoardOpen = fleetBoardOpenProbe();
 		if (!deckOpen && deckFocused) deckFocused = false;
 		const smallViewportHint = explicitDeckRequested() && !suppressed && tooSmall;
 		const mainBusy = status.phase !== "idle" && status.phase !== "ended";
-		if (snapshot.activity.lastTurn !== null && snapshot.activity.lastTurn !== seenLastTurn) {
-			if (seenLastTurn !== null) whisperSeed += 1;
-			seenLastTurn = snapshot.activity.lastTurn;
-		}
-		if (activeMoment !== null && (activeMoment.busy !== mainBusy || activeMoment.turn !== snapshot.activity.lastTurn)) {
-			activeMoment = null;
-		}
 		const backgroundShells = deps.getBackgroundShells?.() ?? [];
 		const stopPick = focusOwner.stopPick();
 		const hasTimed =
@@ -1021,38 +901,11 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			backgroundShells.some((shell) => shell.state === "running") ||
 			notices.some((notice) => notice.expiresAt !== null) ||
 			dispatch.some((row) => ACTIVE_DISPATCH_STATUSES.has(row.status));
-		lastTimeKind = mainBusy && status.phase !== "tool_blocked" ? "step" : hasTimed ? "second" : "none";
-		const compactKeysDoor =
-			snapshot.learned.hydrated &&
-			(snapshot.learned.features["?"]?.count ?? 0) === 0 &&
-			(compactDoorCounted || (profile.lessons["compact:keys"]?.shown ?? 0) < COMPACT_KEYS_DOOR_LIFETIME);
-		if (compactKeysDoor && !compactDoorCounted && !tierPolicy(snapshot.tier).hintRow) {
-			compactDoorCounted = true;
-			setImmediate(() => recordLessonShown("compact:keys"));
-		}
-		// Collapsed worker count & pending approvals (#56): when `renderPendingApprovals` is available,
-		// only pending-approval workers expand above the status line, so `fleetBandVisible` stays false
-		// and non-waiting running workers remain visible as `[● N]` on Row 1.
-		const fleetBandVisible =
-			deps.fleetBand?.renderPendingApprovals !== undefined ? false : deps.fleetBand?.isVisible() === true;
-		const pantermShellAvailable = pantermShellProbe?.() === true;
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
 		const extensionFacts = deps.getExtensionFacts?.() ?? [];
-		const approvalDocked = deps.isApprovalDocked?.() === true;
-		const composer = deps.getComposerVoice?.() ?? null;
-		const scrolledBack = deps.isScrolledBack?.() === true;
-		const fleetDenied = settings?.fleet.permissions.mode === "deny";
-		const rawKeyHintFacts = deps.getKeyHintFacts?.(snapshot);
-		const effectiveKeyContext: ComposerKeyContext | undefined =
-			deckFocused && deckOpen && keyContext !== "surface" ? "focus" : keyContext;
-		const keyHintFacts: KeyHintFacts | undefined =
-			deckFocused && deckOpen && keyContext !== "surface"
-				? { ...rawKeyHintFacts, focus: focusOwner.focusHint() }
-				: rawKeyHintFacts;
+		const ask = deps.getAsk?.() ?? null;
 		const uiKey =
-			backgroundShells.length === 0
-				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${activeBoard}|${deckFocused ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${pantermShellAvailable ? 1 : 0}|${effectiveKeyContext ?? ""}|${workspace ?? ""}|${composer?.text}|${composer?.place}|${scrolledBack}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ? `${keyHintFacts.focus.owner}:${keyHintFacts.focus.enter ?? ""}` : ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}` : ""}`
-				: null;
+			backgroundShells.length === 0 ? `${askKey(ask)}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}` : null;
 		let current: FooterDashboardRenderState;
 		if (
 			uiKey !== null &&
@@ -1063,51 +916,22 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		) {
 			current = { ...cachedProjected.state, now, tick: animationStep(now) };
 		} else {
-			const projected = projectFooterRenderState(snapshot, {
-				width,
-				now,
-				welcomeVisible,
-				...(fleetDenied ? { fleetDenied: true } : {}),
-				deckOpen,
-				readiness: cachedReadiness,
-				compactKeysDoor,
-				fleetBandVisible,
-				fleetBoardOpen,
-				...(extensionFacts.length > 0 ? { extensionFacts } : {}),
-				...(workspace ? { workspaceLine: workspace } : {}),
-				...(effectiveKeyContext ? { keyContext: effectiveKeyContext } : {}),
-				...(keyHintFacts ? { keyHintFacts } : {}),
-			});
-			const baseState: FooterDashboardRenderState = {
-				...projected,
-				...(approvalDocked ? { approvalDocked: true } : {}),
-				composer,
-				scrolledBack,
-				...(pantermShellAvailable ? { pantermShellAvailable: true } : {}),
+			current = {
+				...projectFooterRenderState(snapshot, {
+					now,
+					readiness: cachedReadiness,
+					...(extensionFacts.length > 0 ? { extensionFacts } : {}),
+					...(workspace ? { workspaceLine: workspace } : {}),
+				}),
+				ask,
 				...(backgroundShells.length > 0 ? { backgroundShells } : {}),
 				...(stopPick !== undefined ? { stopPick } : {}),
 			};
-			const moment = !deckOpen
-				? selectContextualMoment(baseState, width, profile.lessons, activeMoment?.id ?? null)
-				: null;
-			if (moment !== null && !recordedMoments.has(moment.id)) {
-				recordedMoments.add(moment.id);
-				activeMoment = { id: moment.id, turn: snapshot.activity.lastTurn, busy: mainBusy };
-				setImmediate(() => recordLessonShown(moment.id));
-			}
-			const whisper =
-				moment === null && !deckOpen && keyContext !== "surface" ? selectWhisperCue(baseState, width, whisperSeed) : null;
-			current =
-				moment !== null || whisper !== null
-					? {
-							...baseState,
-							...(whisper !== null ? { whisper } : {}),
-							...(moment !== null ? { contextualMoment: moment.text } : {}),
-						}
-					: baseState;
 			cachedProjected = uiKey !== null ? { snapshot, second, uiKey, state: current } : null;
 		}
-		const bodyRows = renderFooterRows(current, width);
+		const said = footerFacts(current);
+		lastTimeKind = footerMoves(said) ? "step" : hasTimed ? "second" : "none";
+		const bodyRows = renderFooterRows(said, now, width);
 		let nextExpiry: number | null = null;
 		const nextHits: FooterHitSpan[] = [];
 		const panelRowStart = 0;
@@ -1136,13 +960,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		}
 		lastFleetExpiryAt = nextExpiry;
 
-		const historyId = historySession();
-		const history =
-			!deckOpen && historyId !== null && rows >= 20 && width >= 40 && current.approvalDocked !== true
-				? renderDecisionHistory(historyId, width)
-				: [];
 		composedHits = nextHits;
-		const lines = [...panel, ...history, ...bodyRows];
+		const lines = [...panel, ...bodyRows];
 		lastComposedHeight = Math.max(1, lines.length);
 		// Report combined footer stack height (alert + fleet band + deck + status line) so docks above size accurately.
 		deps.onHeightChange?.(lastComposedHeight);
@@ -1155,8 +974,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	const isExpanded = (): boolean => {
 		const width = deps.getTerminalColumns?.() ?? process.stdout.columns ?? 80;
 		const rows = terminalRows();
-		const keyContext = deps.getKeyContext?.();
-		if (isDeckSuppressedByDock(keyContext)) return false;
+		if (surfaceOpen()) return false;
 		if (isViewportTooSmallForDeck(width, rows)) return explicitDeckRequested();
 		return desiredDeckOpen();
 	};
@@ -1179,7 +997,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (disposed) return false;
 		const width = deps.getTerminalColumns?.() ?? process.stdout.columns ?? 80;
 		const rows = terminalRows();
-		return !isDeckSuppressedByDock(deps.getKeyContext?.()) && !isViewportTooSmallForDeck(width, rows);
+		return !surfaceOpen() && !isViewportTooSmallForDeck(width, rows);
 	};
 	const blurDeck = (): void => {
 		if (!deckFocused) return;
@@ -1295,20 +1113,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		setFocusChangedHandler(handler) {
 			focusChangedHandler = handler;
 		},
-		setPantermShellAvailable(probe) {
-			pantermShellProbe = probe;
-			refresh();
-		},
 		renderedHeight() {
 			return lastComposedHeight;
-		},
-		decisionHistory: {
-			available: () => (deps.getHistorySessionId?.() ?? null) !== null,
-			pinned: () => historySession() !== null,
-			toggle() {
-				pinnedHistorySession = historySession() === null ? (deps.getHistorySessionId?.() ?? null) : null;
-				refresh();
-			},
 		},
 		dispose() {
 			disposed = true;

@@ -84,6 +84,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 				approval: true,
 				markerId: "permission-confirm",
 				awaitingInput: true,
+				asks: () => body.ask(),
 				title: (context) =>
 					permissionRailTitle(view, {
 						room: context?.room ?? Number.POSITIVE_INFINITY,

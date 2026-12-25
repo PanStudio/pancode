@@ -140,6 +140,11 @@ export function modelNickname(modelId: string | null | undefined): string {
 		.replaceAll("_", "-")
 		// Publisher names in a wire id are redundant in the narrow activity rail.
 		.replace(/^(?:nvidia|openai|google|meta)-/iu, "");
+	const claude = /^claude-([a-z]+)-(\d+)(?:[-.](\d{1,2}))?(?:-\d{8})?$/iu.exec(name);
+	if (claude) {
+		const [, family = "", major = "", minor] = claude;
+		return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? "" : `.${minor}`}`;
+	}
 	if (/^gpt(?:-|\d)/iu.test(name)) return name.replace(/^gpt/iu, "GPT");
 	if (name !== leaf && /^[a-z]+-\d+(?:\.\d+)?(?:-[a-z]+)+$/iu.test(name))
 		return name

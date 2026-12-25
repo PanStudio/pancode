@@ -21,6 +21,7 @@ import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
 import { type IslandClock, islandVerdict, timerFill } from "../decision-island.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
+import type { StoneAsk } from "../footer/stone.js";
 import { isTypedText, localKey, type OwnerMenuRow } from "../keyboard-owner.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { motionClockFor } from "../motion.js";
@@ -30,7 +31,7 @@ import { dotSep, GLYPH, type PancodeTheme, pancodeTheme, sectionLabel, selection
 import { skinEpoch } from "../theme/tokens.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
 import { renderBody, textCaption, verdictFacts } from "./ask-user/body-layout.js";
-import { footerHint, ledgerEntries, railHint } from "./ask-user/hints.js";
+import { askKeys, footerHint, ledgerEntries, railHint } from "./ask-user/hints.js";
 import { DEFAULT_ASK_USER_PRESENTATION, requestFactsShown, timeoutWord } from "./ask-user/presentation.js";
 import { AnswerEditor, InputTextControl, type TextControl } from "./ask-user/text-controls.js";
 import type { Mode, QuestionState } from "./ask-user-model.js";
@@ -561,6 +562,18 @@ class AskUserOverlayView implements Component {
 	}
 
 	/** The rail hint for a rail of `cells`; the legend in the body draws what this drops. */
+	/** The open question for the footer, with the keys that answer and leave it. */
+	ask(): StoneAsk | null {
+		const question = this.currentQuestion();
+		if (question === null || !this.isDecisionPending()) return null;
+		return {
+			who: this.interviewTitle() ?? "Panos",
+			wants: `asks: ${question.question}`,
+			brief: question.question,
+			keys: askKeys(this),
+		};
+	}
+
 	railHint(cells: number): string {
 		return railHint(this, cells);
 	}
@@ -976,6 +989,7 @@ export function openAskUserOverlay(tui: ApplicationInputTui, deps: OpenAskUserOv
 		// decision it is. A harness interview and a confirmation keep their own titles.
 		title: () => view.interviewTitle() ?? "Interview",
 		awaitingInput: () => view.isDecisionPending(),
+		asks: () => view.ask(),
 		footerHint: (innerWidth) => view.railHint(Math.max(1, innerWidth - 3)),
 	});
 	const selectionTui = tui as TUI & { useTerminalSelection?: () => () => void };
