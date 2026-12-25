@@ -24,6 +24,7 @@ import {
 	type PluginListOptions,
 	type PluginManifest,
 	type PluginScope,
+	passDerived,
 	pluginBaseDir,
 	pluginContentDigest,
 	readPluginInstallRecord,
@@ -87,7 +88,10 @@ export function extensionHubCopy(entry: InstalledExtension): HubInstalledPack {
 	};
 }
 export function listInstalledHubPacks(cwd = process.cwd(), options: PluginListOptions = {}): HubInstalledPack[] {
-	return [...listInstalledPlugins(cwd, options), ...listExtensionEntries(cwd, options).map(extensionHubCopy)];
+	const extensions = passDerived(`hub-extensions\0${cwd}\0${JSON.stringify(options)}`, () =>
+		listExtensionEntries(cwd, options).map(extensionHubCopy),
+	);
+	return [...listInstalledPlugins(cwd, options), ...extensions];
 }
 /**
  * Plugin-format packages share one id space per scope; a standalone extension

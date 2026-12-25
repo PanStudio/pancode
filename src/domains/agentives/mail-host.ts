@@ -17,6 +17,7 @@
 import { randomUUID } from "node:crypto";
 import type { RouteEntryValue } from "../../core/route-layers.js";
 import type { TeamRouteTable, TeamRouting } from "../../core/session-routing.js";
+import { runInOwnTurn } from "../../core/timers.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import {
 	type LiveSessionView,
@@ -1260,7 +1261,7 @@ export async function openMailHost(options: MailHostOptions): Promise<MailHost> 
 	const pending = openingHosts.get(options.sessionId);
 	if (pending !== undefined) return pending;
 	const run = (closingHosts.get(options.sessionId)?.catch(() => undefined) ?? Promise.resolve())
-		.then(() => openMailHostNow(options))
+		.then(() => runInOwnTurn(() => openMailHostNow(options)))
 		.finally(() => {
 			if (openingHosts.get(options.sessionId) === run) openingHosts.delete(options.sessionId);
 		});
