@@ -217,7 +217,7 @@ export function appendTurn(state: SessionManagerState, input: TurnInput, onAppen
 	};
 	state.writer.appendEntry(entry, {
 		onAppend: (observation) => {
-			state.entriesIndex?.noteAppend(observation);
+			state.entriesIndex?.noteAppend(observation, entry);
 			onAppend?.();
 		},
 	});
@@ -237,7 +237,7 @@ export function appendEntry(state: SessionManagerState, input: SessionEntryInput
 	// shape is preserved because `input` is SessionEntryInput (distributed).
 	const entry = { ...input, turnId, timestamp } as SessionEntry;
 	if (!isSessionEntry(entry)) throw new Error(`session.appendEntry: invalid ${String(input.kind)} entry`);
-	state.writer.appendEntry(entry, { onAppend: (observation) => state.entriesIndex?.noteAppend(observation) });
+	state.writer.appendEntry(entry, { onAppend: (observation) => state.entriesIndex?.noteAppend(observation, entry) });
 	return entry;
 }
 

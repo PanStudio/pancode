@@ -83,32 +83,31 @@ interface ActivePathState {
 }
 
 const ACTIVE_PATH_CACHE_SIZE = 8;
-const activePathCache: ActivePathState[] = [];
+/**
+ * The states of each ledger, most recent first, held by its first entry: every snapshot of one ledger starts with that
+ * same object, so a session nothing else holds any more takes its states with it.
+ */
+const activePathCache = new WeakMap<SessionEntry, ActivePathState[]>();
 
 function cachedActivePath(entries: ReadonlyArray<SessionEntry>, leafTurnId: string | undefined): ActivePathState {
-	for (let index = 0; index < activePathCache.length; index += 1) {
-		const state = activePathCache[index] as ActivePathState;
-		if (state.entries !== entries || state.leafTurnId !== leafTurnId) continue;
-		if (index > 0) {
-			activePathCache.splice(index, 1);
-			activePathCache.unshift(state);
-		}
+	const first = entries[0];
+	if (first === undefined) return computeActivePath(entries, leafTurnId);
+	const states = activePathCache.get(first) ?? [];
+	activePathCache.set(first, states);
+	const keep = (state: ActivePathState, replaced: number): ActivePathState => {
+		states.splice(replaced, 1);
+		states.unshift(state);
 		return state;
-	}
-	for (let index = 0; index < activePathCache.length; index += 1) {
-		const prior = activePathCache[index] as ActivePathState;
-		if (!extendsSnapshot(prior.entries, entries)) continue;
-		const next = extendActivePath(prior, entries, leafTurnId);
-		if (next === null) continue;
-		activePathCache.splice(index, 1);
-		activePathCache.unshift(next);
-		return next;
+	};
+	const same = states.findIndex((state) => state.entries === entries && state.leafTurnId === leafTurnId);
+	if (same >= 0) return keep(states[same] as ActivePathState, same);
+	for (const [index, prior] of states.entries()) {
+		const next = extendsSnapshot(prior.entries, entries) ? extendActivePath(prior, entries, leafTurnId) : null;
+		if (next !== null) return keep(next, index);
 	}
 	const state = computeActivePath(entries, leafTurnId);
 	if (state.path !== entries) state.path = Object.freeze(state.path as SessionEntry[]);
-	activePathCache.unshift(state);
-	if (activePathCache.length > ACTIVE_PATH_CACHE_SIZE) activePathCache.length = ACTIVE_PATH_CACHE_SIZE;
-	return state;
+	return keep(state, ACTIVE_PATH_CACHE_SIZE - 1);
 }
 
 /** True when `next` holds every entry of `prior`, the same objects in the same slots, and more. */

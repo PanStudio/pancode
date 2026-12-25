@@ -31,6 +31,7 @@ import {
 	type TranscriptViewport,
 	viewportWindow,
 } from "../transcript-runs.js";
+import { dropLayouts, ENTRY_RENDER_CACHE } from "./cache.js";
 import { EMPTY_TAIL_ROWS } from "./queue-tail.js";
 import type { ChatPanelScope } from "./scope.js";
 
@@ -194,7 +195,7 @@ function armReceiptSettle(scope: ChatPanelScope, deadline: number): void {
  */
 function createIdleLayout(scope: ChatPanelScope) {
 	const { options, transcript, entryRenderCache, runs, now } = scope;
-	const { entryCacheCapacity, syncSkin, rememberRender } = scope.cache;
+	const { syncSkin, rememberRender } = scope.cache;
 	const { workerRenderOptions, queuedRows } = scope.workers;
 	const { refreshReceipts } = scope.receipts;
 	const unboundedToolBodies = options.unboundedToolBodies === true;
@@ -213,7 +214,6 @@ function createIdleLayout(scope: ChatPanelScope) {
 		if (job === null) return false;
 		const deadline = performance.now() + PRERENDER_STEP_MS;
 		const stale = (run: EntryRun): boolean => run.key !== job.key && run.key !== job.heightKey;
-		const capacity = entryCacheCapacity();
 		for (const run of runs.list) {
 			if (!stale(run) || job.replacements.has(run)) continue;
 			if (job.building?.run !== run) job.building = { run, next: run.from, parts: [], starts: [], rows: 0, key: job.key };
@@ -243,7 +243,8 @@ function createIdleLayout(scope: ChatPanelScope) {
 						undefined,
 						queuedRows,
 					);
-					if (index >= transcript.length - capacity) rememberRender(entry, key, rows);
+					if (index >= transcript.length - ENTRY_RENDER_CACHE) rememberRender(entry, key, rows);
+					else dropLayouts(entry);
 				}
 				const gap = previous !== undefined && rows.length > 0 && !stacksUnder(entry, previous, job.detail);
 				building.starts.push(building.rows);
@@ -283,7 +284,7 @@ function createIdleLayout(scope: ChatPanelScope) {
 			return false;
 		}
 		const deadline = performance.now() + PRERENDER_STEP_MS;
-		let index = Math.max(job.next, transcript.length - entryCacheCapacity());
+		let index = Math.max(job.next, transcript.length - ENTRY_RENDER_CACHE);
 		let blocked = false;
 		for (; index < transcript.length; index += 1) {
 			if (performance.now() >= deadline) break;
@@ -351,7 +352,7 @@ function createIdleLayout(scope: ChatPanelScope) {
 
 export function createChatFrame(scope: ChatPanelScope) {
 	const { options, transcript, entryRenderCache, runs, liveReplayBlocks, now, currentDetail } = scope;
-	const { entryCacheCapacity, syncSkin, rememberRender } = scope.cache;
+	const { syncSkin, rememberRender } = scope.cache;
 	const { workerRenderOptions, queuedRows } = scope.workers;
 	const { refreshReceipts } = scope.receipts;
 	let cachedWidth: number | undefined;
@@ -473,7 +474,6 @@ export function createChatFrame(scope: ChatPanelScope) {
 		// Stable entries cache by width, height budget, and preset; a replay block and a run holding one by height too.
 		const baseKey = `${width}|${rowsBudget(detail, terminalRows)}|${detail.style}|${day}`;
 		const heightKey = `${baseKey}|${terminalRows}`;
-		const capacity = entryCacheCapacity();
 		const valid = (run: EntryRun): boolean => run.key === baseKey || run.key === heightKey;
 		// The one switch for a layout change: viewport-first while idle steps can catch the rest up, else every entry.
 		const deferring = deferRelayout && !unboundedToolBodies;
@@ -654,13 +654,12 @@ export function createChatFrame(scope: ChatPanelScope) {
 			// A newly settled live receipt bypasses the cache for its 220 ms OKLCH settle, then caches permanently.
 			let stableBefore: boolean | undefined;
 			let cacheable = false;
-			if (!settlingReceipt && i >= transcript.length - capacity) {
-				if (entry.role === "worker") {
-					cacheable = true;
-				} else {
-					stableBefore = entryIsStable(entry);
-					cacheable = stableBefore;
-				}
+			const recent = i >= transcript.length - ENTRY_RENDER_CACHE;
+			// A worker card may still run far above the tail, where every frame asks for it.
+			if (!settlingReceipt && entry.role === "worker") cacheable = true;
+			else if (!settlingReceipt && recent) {
+				stableBefore = entryIsStable(entry);
+				cacheable = stableBefore;
 			}
 			let rows: string[];
 			if (cacheable && cached !== undefined) {
@@ -683,6 +682,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 					queuedRows,
 				);
 				if (cacheable) rememberRender(entry, renderKey, rows);
+				else if (!recent && entryIsStable(entry)) dropLayouts(entry);
 			}
 			const heads = split.heads;
 			let headRows = 0;
@@ -877,13 +877,7 @@ function stageScrollbackRender(
 	entryRenderCache.delete(entry);
 	const index = transcript.lastIndexOf(entry);
 	if (scope.prerender !== null && index >= 0 && index < scope.prerender.next) scope.prerender.next = index;
-	if (
-		frame === null ||
-		index < 0 ||
-		!entryIsStable(entry) ||
-		index < transcript.length - scope.cache.entryCacheCapacity()
-	)
-		return;
+	if (frame === null || index < 0 || !entryIsStable(entry) || index < transcript.length - ENTRY_RENDER_CACHE) return;
 	const nowMs = now();
 	if (dateLocal(nowMs) !== frame.day) return;
 	const bareFences = options.bareCodeFences === true;
@@ -921,17 +915,16 @@ function coldTail(
 	viewport: TranscriptViewport,
 ): { tail: number; rendered: number } {
 	const { options, transcript, entryRenderCache } = scope;
-	const { entryCacheCapacity, rememberRender } = scope.cache;
+	const { rememberRender } = scope.cache;
 	const { workerRenderOptions, queuedRows } = scope.workers;
 	const wanted = viewport.fromEnd + 2 * Math.max(viewport.rows, terminalRows);
-	const capacity = entryCacheCapacity();
 	let rendered = 0;
 	let rows = 0;
 	let tail = transcript.length;
 	while (tail > 0 && rows < wanted) {
 		tail -= 1;
 		const entry = transcript[tail] as TranscriptEntry;
-		if (!entryIsStable(entry) || tail < transcript.length - capacity) continue;
+		if (!entryIsStable(entry) || tail < transcript.length - ENTRY_RENDER_CACHE) continue;
 		const previous = previousVisibleEntry(transcript, tail);
 		const key = entry.role === "replayBlock" ? heightKey : baseKey;
 		let lines = entryRenderCache.get(entry)?.get(key);
