@@ -127,17 +127,17 @@ export async function fitSubmittedTurn(
 		if (generation !== state.submitGeneration || state.disposed) return null;
 		const tokens = context.contextUsage().tokens;
 		// The cheaper stages run before the summary and may have applied, so the size is stated, not "unchanged".
-		const size = tokens !== null ? `; context at ${formatCount(tokens)} tokens` : "";
+		const size = tokens !== null ? `context at ${formatCount(tokens)} tokens` : "";
 		const aborted = err instanceof Error && err.name === "AbortError";
-		// Worded as the operator's /context compact failure is: the size, why in words, and the way on (HS14).
+		// The transcript cuts a notice to one row, so the way on comes first, then the size and why in words (HS14).
 		// A failure here does not stop the turn, which goes out without a summary. A settled card already states a cancel.
 		if (!aborted) {
 			emitNotice(
-				`[PanCode] auto-compaction failed${size}. ${compactionFailureReason(err)}. This turn goes on without it; ${compactCommandHint(deps.headless === true, deps.session?.current()?.id)} tries again; ${routeCommandHint(deps.headless === true)} picks another route to summarize on.`,
+				`[PanCode] auto-compaction failed: ${compactCommandHint(deps.headless === true, deps.session?.current()?.id)} retries, ${routeCommandHint(deps.headless === true)} picks another route. This turn goes on without it${size && `, ${size}`}. ${compactionFailureReason(err)}.`,
 				"warning",
 			);
 		} else if (!context.lastCompactionCardSettled()) {
-			emitNotice(`[PanCode] auto-compaction cancelled${size}`);
+			emitNotice(`[PanCode] auto-compaction cancelled${size && `; ${size}`}`);
 		}
 		if (aborted) {
 			await recordCanceledBeforeAdmission({
