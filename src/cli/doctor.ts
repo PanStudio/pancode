@@ -806,16 +806,17 @@ async function repairUnknownKeysForDoctor(
 	options: Pick<DoctorCollectOptions, "fix" | "confirm">,
 	workspaceRoot: string,
 ): Promise<DoctorFinding[]> {
-	if (options.fix !== true) return [];
-	const userFindings = await repairUnknownKeysInFile(
-		"settings.yaml unknown keys",
-		listUnknownSettingsKeys(),
-		options.confirm,
-		(paths) => removeUnknownSettingsKeys(paths),
-	);
+	// Without --fix the settings.yaml row names the user file's keys; no other row names the project's.
+	const userFindings =
+		options.fix === true
+			? await repairUnknownKeysInFile("settings.yaml unknown keys", listUnknownSettingsKeys(), options.confirm, (paths) =>
+					removeUnknownSettingsKeys(paths),
+				)
+			: [];
 	const projectRow = "project settings.yaml unknown keys";
 	const project = listUnknownSettingsKeys(projectSettingsPath(workspaceRoot));
-	const projectFindings = await repairUnknownKeysInFile(projectRow, project, options.confirm, (paths) =>
+	const confirm = options.fix === true ? options.confirm : undefined;
+	const projectFindings = await repairUnknownKeysInFile(projectRow, project, confirm, (paths) =>
 		removeUnknownProjectSettingsKeys(workspaceRoot, paths, { renameSuggested: true }),
 	);
 	// The user file's own row names its unknown safety keys, since they keep that file refused.
