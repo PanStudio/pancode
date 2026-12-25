@@ -66,17 +66,31 @@ async function win32CommandPids(bash: string, commandId: string): Promise<number
 	return (said ?? "").split(/\s+/u).filter(Boolean).map(Number);
 }
 
+const killing = new WeakMap<ChildProcess, Promise<void>>();
+
+/**
+ * Whether the child still runs, or a kill of its tree does. The child is the first to go and Git Bash programs the
+ * last, so a caller that took the child's exit for the end let PanCode exit before the kill had reached them.
+ */
+export function win32TreeAlive(child: ChildProcess): boolean {
+	return killing.has(child) || (child.exitCode === null && child.signalCode === null);
+}
+
 /**
  * Kill a command and all it started. `taskkill /T` follows Windows parent ids, which a Git Bash program loses: bash
  * forks, the fork starts the program and exits, so `sleep`, `tail -f` or `make` outlived the command and held its
  * pipes. Git Bash's own `ps` still knows the family. Always forced, because a console program has no window to take the
  * polite request; `signal` goes to the child alone, when taskkill.exe cannot be started.
  */
-export async function killWin32ProcessTree(
-	child: ChildProcess,
-	signal: NodeJS.Signals,
-	commandId?: string,
-): Promise<void> {
+export function killWin32ProcessTree(child: ChildProcess, signal: NodeJS.Signals, commandId?: string): Promise<void> {
+	const kill = killTree(child, signal, commandId).finally(() => {
+		if (killing.get(child) === kill) killing.delete(child);
+	});
+	killing.set(child, kill);
+	return kill;
+}
+
+async function killTree(child: ChildProcess, signal: NodeJS.Signals, commandId: string | undefined): Promise<void> {
 	const bash = bashShellPath();
 	const table = (bash !== null && (await toolOutput(path.join(path.dirname(bash), "ps.exe"), []))) || "";
 	// Asked after the wait: Windows gives the pid of a child that has exited to the next program, which can be the user's.
