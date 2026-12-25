@@ -45,6 +45,9 @@ const MESSAGE_ROWS = 4;
 /** How long the line takes to rise, and the shortest time between two pictures of it. */
 const RISE_MS = 300;
 const RISE_STEP_MS = 16;
+/** While something holds the event loop the line waits: one picture moves it on by at most the first, and after the second it stands. */
+const RISE_JUMP_MS = 40;
+const RISE_LAST_MS = 600;
 const DAY_MS = 86_400_000;
 
 interface WelcomeLastSession {
@@ -272,13 +275,15 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 			const was = launchpad;
 			launchpad = false;
 			if (was && pictured && !scrollsAway && deps.motionClock && tuiMotionAllowed()) {
-				const start = performance.now();
+				let last = performance.now();
+				const latest = last + RISE_LAST_MS;
 				risen = 0;
 				deps.motionClock.start("first-light", {
 					kind: "oneshot",
 					intervalMs: RISE_STEP_MS,
-					onTick() {
-						risen = Math.min(1, (performance.now() - start) / RISE_MS);
+					onTick(at) {
+						risen = at < latest ? Math.min(1, risen + Math.min(at - last, RISE_JUMP_MS) / RISE_MS) : 1;
+						last = at;
 						return risen < 1;
 					},
 					onFinish() {
