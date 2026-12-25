@@ -47,6 +47,7 @@ export const RUN_FLAGS: ReadonlyArray<ManifestFlag> = [
 	{ name: "--full-usage", value: "boolean" },
 	{ name: "--output", value: "path", repeatable: true, appliesTo: main },
 	{ name: "--dry-run", value: "boolean", appliesTo: main },
+	{ name: "--show-system-prompt", value: "boolean", appliesTo: main },
 	{ name: "--timeout", value: "duration" },
 	{ name: "--max-cost-usd", value: "number" },
 	{ name: "--require-priced", value: "boolean" },
