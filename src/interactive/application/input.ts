@@ -574,7 +574,6 @@ function wireFooterAndDockChrome(params: {
 		footer.refresh();
 		tui.requestRender();
 	});
-	footer.setPantermShellAvailable(isLocalPantermShellAvailable);
 	footer.setActionHandler((action) => {
 		switch (action.kind) {
 			case "dismiss-alert":

@@ -86,7 +86,7 @@ function authoritativeContextTotals(context: ContextOccupancyFacts): { used: num
 }
 
 /** The share of the context window currently occupied, in percent; null when either number is unknown. */
-function contextUsagePercent(context: ContextOccupancyFacts): number | null {
+export function contextUsagePercent(context: ContextOccupancyFacts): number | null {
 	const { used, window } = authoritativeContextTotals(context);
 	return used === null || !window ? null : (used / window) * 100;
 }

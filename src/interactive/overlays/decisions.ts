@@ -6,16 +6,7 @@ import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { escapeTerminalControls } from "../../core/terminal-controls.js";
 import { classifyDecisionPresentation, decisionFactsForAnswer } from "../../domains/safety/decision-presentation.js";
 import type { DecisionLedgerEntry, DecisionRecord } from "../../domains/session/entries.js";
-import {
-	type Component,
-	Input,
-	isKeyRelease,
-	isKeyRepeat,
-	matchesKey,
-	type OverlayHandle,
-	type TUI,
-	wrapTextWithAnsi,
-} from "../../engine/tui.js";
+import { type Component, Input, matchesKey, type OverlayHandle, type TUI, wrapTextWithAnsi } from "../../engine/tui.js";
 import type { DecisionSelection } from "../../session-control/decision-correction.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
 import {
@@ -54,7 +45,6 @@ export interface OpenDecisionsOverlayOptions {
 	onSupersede: (selection: DecisionSelection) => void;
 	onCorrection: (selection: DecisionSelection, correction: string) => void;
 	onClose: () => void;
-	history?: { available(): boolean; pinned(): boolean; toggle(): void };
 	requestRender?: () => void;
 	now?: () => number;
 }
@@ -323,7 +313,6 @@ class DecisionsOverlayBody implements Component {
 						this.expandedKey ?? "",
 						this.armedSupersede ?? "",
 						this.status ? `${this.status.kind}:${this.status.text}` : "",
-						this.historyEntry()?.verb ?? "",
 						interviews.length > 0 ? Math.floor(now / 1000) : 0,
 						interviews
 							.map(
@@ -387,9 +376,6 @@ class DecisionsOverlayBody implements Component {
 		if (this.status) {
 			tail.push(...wrapTextWithAnsi(statusChip(theme, this.status.kind, this.status.text), Math.max(1, width)));
 		}
-		if (this.historyEntry() !== null) {
-			tail.push(fitRow(theme.fg("annotation", "Approvals: this process since start."), width));
-		}
 		const dropped = this.droppedKeys();
 		if (dropped.length > 0) {
 			tail.push(
@@ -431,11 +417,6 @@ class DecisionsOverlayBody implements Component {
 		this.armedSupersede = null;
 		if (matchesKey(data, "esc")) {
 			backOutOneLayer(this.escapeLayers());
-			this.requestRender();
-			return;
-		}
-		if (matchesKey(data, "p") && !isKeyRelease(data) && !isKeyRepeat(data) && this.historyEntry() !== null) {
-			this.options.history?.toggle();
 			this.requestRender();
 			return;
 		}
@@ -515,19 +496,12 @@ class DecisionsOverlayBody implements Component {
 		];
 	}
 
-	private historyEntry(): HintEntry | null {
-		const history = this.options.history;
-		if (!history?.available()) return null;
-		return { key: "p", verb: history.pinned() ? "unpin history" : "pin history", critical: true };
-	}
-
 	private railEntries(): HintEntry[] {
 		const esc = escapeHintEntry(this.escapeLayers()) ?? { key: "Esc", verb: "close" };
 		if (this.correctionInput) return [{ key: "Enter", verb: "send", critical: true }, esc];
 		const rows = selectableRows(this.readInterviews());
 		const selected = rows[this.selectedIndex];
-		const history = this.historyEntry();
-		if (selected === undefined) return history === null ? [esc] : [history, esc];
+		if (selected === undefined) return [esc];
 		const rowKey = decisionRowKey(selected.interview.interviewId, selected.decision.key);
 		if (this.armedSupersede === rowKey)
 			return confirmOnceRail("x", "supersede", escapeTerminalControls(selected.decision.key));
@@ -539,7 +513,6 @@ class DecisionsOverlayBody implements Component {
 			...(whole ? [] : [{ key: "Enter", verb: this.expandedKey === rowKey ? "fold" : "expand" }]),
 			...(selected.decision.status === "active" ? [{ key: "x", verb: "supersede" }] : []),
 			{ key: "c", verb: drafted ? "resume draft" : "correct" },
-			...(history === null ? [] : [history]),
 			esc,
 		];
 	}
