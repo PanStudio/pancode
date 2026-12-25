@@ -100,7 +100,7 @@ export interface MeteredApprovalGuard {
 	/** Re-verify signal, session generation, target identity and policy after a post-approval wait (e.g. ceiling wait). */
 	reverifyAfterWait(target: MeteredTarget, receipt: MeteredApprovalReceipt): void;
 	/** Invalidate all grants and abort outstanding cards (session switch/park/end, policy change). */
-	invalidateAll(reason?: MeteredDenialReason): void;
+	invalidateAll(): void;
 	/** React to a settings change (policy change or connection runtime/endpoint/billing replacement). */
 	onSettingsChanged(previous: Readonly<PancodeSettings> | undefined, next: Readonly<PancodeSettings>): void;
 	/** Stop the guard and abort every pending card/waiter. */
@@ -496,7 +496,7 @@ function rejectCohortWaiters(cohort: ConnectionCohort, reason: MeteredDenialReas
 	}
 }
 
-function invalidateAllGrants(state: GuardRuntimeState, reason: MeteredDenialReason = "approval unavailable"): void {
+function invalidateAllGrants(state: GuardRuntimeState, reason: MeteredDenialReason): void {
 	state.generation += 1;
 	state.grants.clear();
 	const live = state.options.getSessionId();
@@ -1006,7 +1006,7 @@ export function createMeteredApprovalGuard(options: MeteredApprovalGuardOptions)
 	return {
 		admit,
 		reverifyAfterWait,
-		invalidateAll: (reason) => invalidateAllGrants(state, reason),
+		invalidateAll: () => invalidateAllGrants(state, "approval unavailable"),
 		onSettingsChanged: (previous, next) => applyGuardSettingsChange(state, previous, next),
 		stop: () => {
 			state.stopped = true;
