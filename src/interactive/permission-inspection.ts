@@ -11,7 +11,6 @@ import { targetRows } from "./island-command.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationPreview, mutationFactsLine } from "./mutation-preview.js";
 import { fitRow, windowRows } from "./overlay-frame.js";
 import { CARD_FACT_ROWS, verdictRows } from "./permission-card-rows.js";
-import { MUTATION_PREVIEW_KEY, permissionKeyLabel } from "./permission-hint.js";
 import { actionConsequence, permissionDecisionPresentation, taskRowValue } from "./permission-overlay-model.js";
 import type { Fact, PancodeTheme } from "./theme/index.js";
 import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
@@ -123,9 +122,7 @@ export function permissionInspectionLines(
 	if (preview.tabsExpanded) notes.push("tabs shown as spaces");
 	const [verdictLead, verdictRest] = splitFirstRow(verdictRows(theme, view, content));
 	const target = view.target !== undefined && view.target.length > 0 ? targetRows(theme, view.target, content) : [];
-	const rule = sectionRule(theme, content, previewLabel(preview.heading), {
-		meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
-	});
+	const rule = sectionRule(theme, content, previewLabel(preview.heading));
 	const facts: Fact[] = [
 		...(view.netReason ? [{ label: "why", value: view.netReason }] : []),
 		{ label: "mutation", value: mutationFactsLine(preview.facts) },

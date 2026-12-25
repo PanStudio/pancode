@@ -20,16 +20,7 @@ import type {
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import {
-	ISLAND_FRAME,
-	ISLAND_MAX_WIDTH,
-	type IslandRisk,
-	type IslandWindow,
-	islandButtons,
-	islandFace,
-	islandFrame,
-	islandVerdict,
-} from "../decision-island.js";
+import { type IslandRisk, type IslandWindow, islandButtons, islandFace, islandVerdict } from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
 import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
@@ -346,7 +337,7 @@ function buildRewindIslandParts(
 		...(actionable ? [{ label: ["Restore", "Restore"] as const, key: "Enter" }] : []),
 		{ label: ["Back to snapshots", "Back"] as const, key: "Esc" },
 	];
-	const { rows: buttons } = islandButtons(theme, entries, risk, [], inner);
+	const buttons = islandButtons(theme, entries, risk, [], inner);
 	return { verdict, body, buttons };
 }
 
@@ -382,12 +373,7 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 
 	render(width: number): string[] {
 		const theme = pancodeTheme();
-		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const inner = Math.max(8, island - ISLAND_FRAME);
-		const innerBudget = this.rows > 0 ? Math.max(1, this.rows - 2) : 0;
-		const parts = buildRewindIslandParts(this.record, this.plan, inner);
-		const face = islandFace(theme, parts, inner, innerBudget, this.window);
-		return islandFrame(theme, face, island, null);
+		return islandFace(theme, buildRewindIslandParts(this.record, this.plan, width), width, this.rows, this.window);
 	}
 
 	invalidate(): void {}
@@ -429,12 +415,10 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 	});
 	return showPancodeOverlayFrame(tui, focus, {
 		markerId: "rewind-confirm",
-		size: "half",
-		island: true,
+		card: true,
 		title: `Rewind to snapshot #${options.record.n}`,
 		...(actionable
 			? {
-					approval: true,
 					awaitingInput: true,
 					tone: "decisionCue" as const,
 					asks: () => ({

@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { DecisionPresentation } from "../../../domains/safety/decision-presentation.js";
-import { getKeybindings, stripTerminalSequences, type TUI, visibleWidth } from "../../../engine/tui.js";
+import { getKeybindings, type TUI } from "../../../engine/tui.js";
 import type { AskUserAnswer, AskUserQuestion } from "../../../tools/ask-user.js";
+import { islandButtons } from "../../decision-island.js";
 import { type EscapeLayers, escapeHintEntry } from "../../escape-layers.js";
 import { formatKeyLabel } from "../../keybinding-manager.js";
-import { fitHintEntries, fitHintEntryList, type HintEntry, keyLegendRows } from "../../overlay-frame.js";
-import { GLYPH } from "../../theme/index.js";
+import { GLYPH, pancodeTheme } from "../../theme/index.js";
 import { decisionKeys, type StoneAsk } from "../../theme/stone.js";
 import { type QuestionState, SEP } from "../ask-user-model.js";
 
-/** The key that moves between a round's questions, spelled once for the rail, the legend and the position row. */
-export const MOVE_KEY = "Tab/Shift+Tab";
-/** The key that moves between a question's options; the rail names it when it fits, and the option pointer stands in for it otherwise. */
-const OPTION_MOVE_KEY = `${GLYPH.up}${GLYPH.down}`;
-
-/** With no legend row at all, the Other row is the last place the option keys can be named. */
+/** With no room on the row of keys, the Other row is the last place the option keys can be named. */
 export const OTHER_POINTER_ALL_KEYS = `[t]${SEP}[+] note${SEP}[?] details`;
 export const OTHER_ROW_ALL_KEYS_MIN_WIDTH = 38;
 
@@ -27,13 +21,8 @@ interface AskUserHintState {
 	readonly states: ReadonlyArray<QuestionState>;
 	readonly history: ReadonlyArray<AskUserAnswer>;
 	readonly confirmation: boolean;
-	readonly presentation: DecisionPresentation;
-	readonly questionOverflows: boolean;
 	readonly ledgerExpanded: boolean;
-	readonly railRoom: number;
 	readonly deps: { readonly tui?: TUI };
-	/** While a round's timer runs the island's edge names `?`, so the rail and the legend do not. */
-	readonly countdown: object | null;
 	currentQuestion(): AskUserQuestion | null;
 	currentState(): QuestionState | null;
 	escapeLayers(): EscapeLayers;
@@ -57,35 +46,6 @@ export function ledgerEntries(
 	return entries;
 }
 
-/** The key that moves between this round's questions, as the rail would name it; null with one question. */
-export function moveKey(ctx: Pick<AskUserHintState, "questions">): string | null {
-	if (ctx.questions.length <= 1) return null;
-	// One spelling on every row and at every width: the rail, the legend and this pointer all say Tab/Shift+Tab,
-	// which moves in a text field and in a list alike. The arrows still move in a list, unnamed.
-	return `[${MOVE_KEY}]`;
-}
-
-/** The rail and the legend as plain text, to tell which keys they already name. */
-export function keysOnScreen(ctx: AskUserHintState, legend: ReadonlyArray<string>): string {
-	const rail = ctx.railRoom > 0 ? railHint(ctx, ctx.railRoom) : "";
-	return stripTerminalSequences([rail, ...legend].join(" "));
-}
-
-/** The keys the rail cannot hold, so every control stays on screen when there is a row for it. */
-export function renderKeyLegend(ctx: AskUserHintState, width: number, maxRows: number): string[] {
-	if (ctx.railRoom <= 0) return [];
-	const entries = railEntries(ctx);
-	const kept = railKept(entries, ctx.railRoom);
-	// The fit keeps entries from the end, so the keys with another home give way first:
-	// the question's position row can point at the move key, and the count stands in for `a`.
-	const givesWayFirst = (entry: HintEntry): boolean => entry.key === MOVE_KEY || entry.key === "a";
-	// The option pointer already shows what the arrows do, so the move key never costs the body a legend row.
-	const dropped = entries
-		.filter((entry) => !kept.includes(entry) && entry.key !== OPTION_MOVE_KEY)
-		.sort((left, right) => Number(givesWayFirst(right)) - Number(givesWayFirst(left)));
-	return keyLegendRows(dropped, width, maxRows);
-}
-
 export function scrollIndicator(above: number, total: number, viewRows: number): string {
 	const below = Math.max(0, total - viewRows - above);
 	const parts: string[] = [];
@@ -95,83 +55,53 @@ export function scrollIndicator(above: number, total: number, viewRows: number):
 	return parts.join("  ");
 }
 
-function hintEntries(ctx: AskUserHintState): { entries: HintEntry[]; esc: HintEntry } {
+/**
+ * The question's one row of keys, which is the card's last: the answer, what the list or the field takes, the way out,
+ * and at the right what else this question has now. The most guessable of those give way first, and `t`, `+` and `?`
+ * then stand on the Other row.
+ */
+export function keyRow(ctx: AskUserHintState, width: number): string {
+	const { enter, esc } = answerWords(ctx);
 	const question = ctx.currentQuestion();
-	const state = ctx.currentState();
-	const esc = escapeHintEntry(ctx.escapeLayers()) ?? { key: "Esc", verb: "cancel interview", short: "cancel" };
-	if (ctx.phase !== "asking" || !question || !state) return { entries: [], esc };
-	const recordAnswer = ctx.confirmation
-		? "choose"
-		: (ctx.presentation.requiredActions.find((action) => action.id === "record-answer")?.label.toLowerCase() ??
-			"record answer");
-	// Back on an answered question, Enter swaps the answer rather than adding one.
-	const record: HintEntry =
-		state.answer.trim().length > 0
-			? { key: "Enter", verb: "replace answer", short: "replace" }
-			: { key: "Enter", verb: recordAnswer, short: recordAnswer.split(" ")[0] ?? recordAnswer };
-	const scroll: HintEntry[] = ctx.questionOverflows ? [{ key: "PgUp/PgDn", verb: "scroll", critical: false }] : [];
-	if (state.mode === "text") {
-		const entries: HintEntry[] = [];
-		if (ctx.deps.tui)
-			entries.push({
-				key: formatKeyLabel(getKeybindings().getKeys("tui.input.newLine")[0], "Ctrl+J"),
-				verb: "newline",
-				critical: false,
-			});
-		entries.push(...scroll);
-		if (ctx.questions.length > 1) entries.push({ key: MOVE_KEY, verb: "question", critical: false });
-		entries.push(record);
-		return { entries, esc };
-	}
-	// Moving between options is the most guessable key, so it stands first among the extras and a narrow rail drops it first.
-	const entries: HintEntry[] = [
-		{ key: OPTION_MOVE_KEY, verb: "move", critical: false },
-		...(ctx.countdown === null ? [{ key: "?", verb: "details" }] : []),
+	const entry = (key: string, word: string) => ({ key, label: [word, word] as const });
+	const text = ctx.currentState()?.mode === "text";
+	const free = question?.fixedChoices !== true;
+	const newLine = formatKeyLabel(getKeybindings().getKeys("tui.input.newLine")[0], "Ctrl+J");
+	const reading = [
+		...(text
+			? ctx.deps.tui
+				? [{ key: newLine, verb: "newline" }]
+				: []
+			: [
+					{ key: GLYPH.upDown, verb: "move" },
+					{ key: "?", verb: "details" },
+					...(ledgerEntries(ctx).length > 0 ? [{ key: "a", verb: ctx.ledgerExpanded ? "hide answers" : "answers" }] : []),
+					...(free
+						? [
+								{ key: "+", verb: "note" },
+								{ key: "t", verb: "other" },
+							]
+						: []),
+				]),
+		...(ctx.questions.length > 1 ? [{ key: "Tab", verb: "question" }] : []),
 	];
-	if (ledgerEntries(ctx).length > 0)
-		entries.push(ctx.ledgerExpanded ? { key: "a", verb: "hide answers", short: "hide" } : { key: "a", verb: "answers" });
-	if (question.fixedChoices !== true) {
-		entries.push({ key: "+", verb: "note on option", short: "note" });
-		entries.push({ key: "t", verb: "other answer", short: "other" });
-	}
-	entries.push(...scroll);
-	// Tab moves between questions in the list and in the text field alike, so both rails name the same key.
-	if (ctx.questions.length > 1) entries.push({ key: MOVE_KEY, verb: "question" });
-	if (question.multi_select === true) entries.push({ key: "Space", verb: "toggle" });
-	entries.push(record);
-	return { entries, esc };
+	const entries = [
+		entry("Enter", enter),
+		...(!text && question?.multi_select === true ? [entry("Space", "toggle")] : []),
+		entry("Esc", esc),
+	];
+	return islandButtons(pancodeTheme(), entries, "info", reading, width).join("");
 }
 
-export function footerHint(ctx: AskUserHintState): string {
-	const { entries, esc } = hintEntries(ctx);
-	return fitHintEntries([...entries, esc], Number.POSITIVE_INFINITY);
-}
-
-/** The rail's order: the verb that records leads, and the way out closes it. */
-function railEntries(ctx: AskUserHintState): HintEntry[] {
-	const { entries, esc } = hintEntries(ctx);
-	const record = entries.at(-1);
-	if (!record) return [esc];
-	return [record, ...entries.slice(0, -1), esc];
-}
-
-/** The shared rule lets the way out stand last, but a rail with room for one key here keeps the key that records. */
-function railKept(entries: ReadonlyArray<HintEntry>, cells: number): HintEntry[] {
-	const { kept } = fitHintEntryList(entries, cells);
-	const primary = entries[0];
-	return primary === undefined || kept.includes(primary) ? kept : [primary];
-}
-
-/** The rail hint for a rail of `cells`; the legend in the body draws what this drops. */
-export function railHint(ctx: AskUserHintState, cells: number): string {
-	const fitted = fitHintEntries(railKept(railEntries(ctx), cells), cells);
-	const withDrag = `${fitted}${SEP}drag to select/copy`;
-	return visibleWidth(withDrag) <= cells ? withDrag : fitted;
+/** What Enter and Esc do now, in the words the card and the footer share. */
+function answerWords(ctx: AskUserHintState): { enter: string; esc: string } {
+	const esc = escapeHintEntry(ctx.escapeLayers());
+	const answered = Boolean(ctx.currentState()?.answer.trim());
+	return { enter: ctx.confirmation ? "choose" : answered ? "replace" : "answer", esc: esc?.short ?? "cancel" };
 }
 
 /** The key that takes the answer and the one that leaves, for the footer. */
 export function askKeys(ctx: AskUserHintState): StoneAsk["keys"] {
-	const { entries, esc } = hintEntries(ctx);
-	const enter = ctx.confirmation ? "choose" : "answer";
-	return decisionKeys(entries.length > 0 ? enter : null, esc.short ?? esc.verb);
+	const { enter, esc } = answerWords(ctx);
+	return decisionKeys(ctx.currentQuestion() === null ? null : enter, esc);
 }

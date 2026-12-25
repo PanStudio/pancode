@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TUI, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
+import type { IslandClock } from "./decision-island.js";
 import { FIRST_LIGHT_ROWS } from "./theme/first-light.js";
 import type { StoneAsk } from "./theme/stone.js";
 
@@ -14,10 +15,9 @@ import type { StoneAsk } from "./theme/stone.js";
  * box's rows too.
  */
 
-/** What the composer knows and a title may use: the columns the rail has and who is asking. */
+/** What a title may use: the columns its row has. */
 export interface DockTitleContext {
 	room: number;
-	actor: string;
 }
 
 export interface DockFrame {
@@ -28,6 +28,8 @@ export interface DockFrame {
 	dockTone(): import("./theme/index.js").PancodeToken | undefined;
 	/** A decision needs the operator's answer, rather than an ordinary open menu. */
 	dockAwaitingInput?(): boolean;
+	/** Time left for that decision, which the rule over the input box shows. */
+	dockClock?(): IslandClock | null;
 	/** That decision for the footer: who wants what, and the keys that answer it now. */
 	dockAsk?(): StoneAsk | null;
 	/** The body asked for more than the shared height, such as a run detail the operator opened; it takes up to `dockGrowthRows`. */
@@ -66,16 +68,12 @@ export interface DockEntry {
 	rowsUsed?: number;
 	/** The width, row budget and tier `rowsUsed` was measured in; a change starts the count again. */
 	rowsUsedLayout?: string;
-	/** An approval owns the editor: the rails take the attention tone until it resolves. */
-	approval?: boolean;
-	/** The body states the run's lifecycle itself, so no live-work line joins it (the interview). */
-	ownsStatus?: boolean;
 	/** Stable surface marker id when mounted through `showPancodeOverlayFrame`. */
 	markerId?: string;
 	/** A page uses the whole editor viewport even when its contents are short. */
 	canvas?: boolean;
-	/** A decision island draws its own frame and its own wait, so the dock adds no rule above it. */
-	island?: boolean;
+	/** A decision over the input box (`decision-island.ts`): between rules on the terminal's own ground, as tall as its words. */
+	card?: boolean;
 }
 
 /** The input box at rest: one line between two rules. */
@@ -115,10 +113,8 @@ export function dockMount(
 	frame: DockFrame,
 	keepComposer: boolean,
 	adaptive = false,
-	approval = false,
-	ownsStatus = false,
 	markerId?: string,
-	island = false,
+	card = false,
 	canvas = false,
 	size?: DockSizeTier,
 ): DockEntry {
@@ -128,10 +124,8 @@ export function dockMount(
 		order: ++orderCounter,
 		keepComposer,
 		...(adaptive ? { adaptive } : {}),
-		...(approval ? { approval } : {}),
-		...(ownsStatus ? { ownsStatus } : {}),
 		...(markerId ? { markerId } : {}),
-		...(island ? { island } : {}),
+		...(card ? { card } : {}),
 		...(canvas ? { canvas } : {}),
 		...(size !== undefined ? { size } : {}),
 	};

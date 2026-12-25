@@ -21,6 +21,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
+import type { IslandClock } from "./decision-island.js";
 import {
 	type DockSizeTier,
 	type DockTitleContext,
@@ -1105,6 +1106,7 @@ export class PancodeOverlayFrame implements Component {
 	}
 
 	dockAsk?: () => StoneAsk | null;
+	dockClock?: () => IslandClock | null;
 
 	dockTone(): PancodeToken | undefined {
 		return resolveTone(this.tone);
@@ -1180,8 +1182,6 @@ export type PancodeOverlayFrameOptions = Pick<OverlayOptions, "visible" | "nonCa
 	markerId: string;
 	/** Keep the composer's draft editable beneath the body (the permission card). */
 	keepComposer?: boolean;
-	/** An approval: the editor's rails take the attention tone while it is open. */
-	approval?: boolean;
 	/** Size the dock to the body between the compact floor and half the terminal (option-heavy lists). */
 	adaptiveHeight?: boolean;
 	/** A full-height editor page, distinct from a content-sized menu. */
@@ -1192,10 +1192,10 @@ export type PancodeOverlayFrameOptions = Pick<OverlayOptions, "visible" | "nonCa
 	awaitingInput?: boolean | (() => boolean);
 	/** The decision this surface waits for, which the footer says while it is on top. */
 	asks?: () => StoneAsk | null;
-	/** The body states the run's lifecycle itself, so no live-work line joins it. */
-	ownsStatus?: boolean;
-	/** The body is a decision island (`decision-island.ts`): its own frame and wait, no rule above it. */
-	island?: boolean;
+	/** The body is a decision's words (`decision-island.ts`); the composer rules it off over the input box. */
+	card?: boolean;
+	/** Time left for that decision. */
+	clock?: () => IslandClock | null;
 };
 
 export function showPancodeOverlayFrame(
@@ -1215,9 +1215,8 @@ export function showPancodeOverlayFrame(
 		size,
 		awaitingInput,
 		asks,
-		approval,
-		ownsStatus,
-		island,
+		card,
+		clock,
 		nonCapturing,
 	} = options;
 	const resolvedCanvas = size === "full" || (size === undefined && canvas === true);
@@ -1225,15 +1224,14 @@ export function showPancodeOverlayFrame(
 		size === "half" || size === "small" ? true : size === "full" ? false : adaptiveHeight === true;
 	const frame = new PancodeOverlayFrame(child, title, footerHint, 0, "left", tone, awaitingInput);
 	if (asks) frame.dockAsk = asks;
+	if (clock) frame.dockClock = clock;
 	const entry = dockMount(
 		tui,
 		frame,
 		keepComposer === true,
 		resolvedAdaptive,
-		approval === true,
-		ownsStatus === true,
 		markerId,
-		island === true,
+		card === true,
 		resolvedCanvas,
 		size,
 	);
