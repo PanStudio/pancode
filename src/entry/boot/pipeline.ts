@@ -27,6 +27,7 @@ import type { ConfigContract } from "../../domains/config/contract.js";
 import { createWorktreeBootRecovery } from "../../domains/dispatch/index.js";
 import { ensurePancodeState } from "../../domains/install/index.js";
 import { recordProductStart } from "../../domains/install/product-analytics.js";
+import { primeMemoryRepositoryFingerprintAsync } from "../../domains/memory/index.js";
 import { createCapabilityGate } from "../../domains/middleware/capability-gate.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { LlmRequestAdmission, OneShotPort } from "../../domains/providers/one-shot.js";
@@ -262,6 +263,7 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 	// domain loading so none of them blocks the event loop on it.
 	void prewarmSandboxAvailability();
 	const hookBaseline = startGitHooksBaseline(process.cwd());
+	const memoryFingerprint = primeMemoryRepositoryFingerprintAsync(process.cwd());
 	// A hard-killed coordinator leaves compete groups and task worktrees behind.
 	// Their recovery starts once the first frame is up; dispatch holds its ledger
 	// scan and every admission until it settles.
@@ -280,6 +282,7 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 		heldTrustNotices,
 		hookBaseline,
 		lease,
+		memoryFingerprint,
 		recordBoot,
 		termination,
 		timer,
@@ -521,6 +524,7 @@ async function runBootFoundation(
 		},
 	});
 
+	await preamble.memoryFingerprint;
 	const memory = wireBootMemory({
 		admitModelFlow: sessionStart.admitModelFlow,
 		bus,

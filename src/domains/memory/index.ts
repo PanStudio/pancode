@@ -36,7 +36,7 @@ export {
 	type ClearedMemoryRegressions,
 	canonicalMemoryRepositoryIdentity,
 	eligibleMemoryRecords,
-	primeMemoryRepositoryFingerprint,
+	primeMemoryRepositoryFingerprintAsync,
 	readClearedMemoryRegressions,
 	rejectMemoryRecord,
 } from "./operations.js";

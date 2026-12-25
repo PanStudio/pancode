@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { canonicalProjectRoot, checkoutHead, repositoryRoot } from "../../core/project-root.js";
 import {
@@ -290,13 +290,20 @@ function reachableRootCommits(key: string): ReadonlySet<string> {
 	return roots;
 }
 
+const ROOT_COMMITS = ["rev-list", "--max-parents=0"];
+
 function rootCommits(cwd: string, revisions: ReadonlyArray<string>): string[] {
-	const out = gitExecFileSync(["rev-list", "--max-parents=0", ...revisions], {
-		cwd,
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "ignore"],
-		timeout: 5000,
-	});
+	return rootCommitLines(
+		gitExecFileSync([...ROOT_COMMITS, ...revisions], {
+			cwd,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 5000,
+		}),
+	);
+}
+
+function rootCommitLines(out: string): string[] {
 	return out
 		.split("\n")
 		.map((line) => line.trim())
@@ -309,17 +316,38 @@ function rootCommits(cwd: string, revisions: ReadonlyArray<string>): string[] {
  * records. Shallow clones, empty repositories and non-repositories get none and keep path-only matching.
  */
 export function primeMemoryRepositoryFingerprint(cwd: string): void {
-	const identity = canonicalMemoryRepositoryIdentity(cwd);
-	if (identity === null || repositoryFingerprints.has(identity.key)) return;
+	const key = unreadFingerprintKey(cwd);
+	if (key === null) return;
 	let fingerprint: string | null = null;
 	try {
-		if (existsSync(join(identity.key, ".git")) && !existsSync(join(identity.key, ".git", "shallow"))) {
-			fingerprint = rootCommits(identity.key, ["HEAD"])[0] ?? null;
-		}
+		fingerprint = rootCommits(key, ["HEAD"])[0] ?? null;
 	} catch {
 		// No git, no commits, or a broken repository: path-only matching.
 	}
-	repositoryFingerprints.set(identity.key, fingerprint);
+	repositoryFingerprints.set(key, fingerprint);
+}
+
+/** The same read beside the rest of boot, which waits for it before anything builds an identity. */
+export async function primeMemoryRepositoryFingerprintAsync(cwd: string): Promise<void> {
+	const key = unreadFingerprintKey(cwd);
+	if (key === null) return;
+	let fingerprint: string | null = null;
+	try {
+		const { stdout } = await gitExecFileAsync([...ROOT_COMMITS, "HEAD"], { cwd: key, encoding: "utf8", timeout: 5000 });
+		fingerprint = rootCommitLines(stdout)[0] ?? null;
+	} catch {
+		// No git, no commits, or a broken repository: path-only matching.
+	}
+	repositoryFingerprints.set(key, fingerprint);
+}
+
+/** The repository key whose root commit is still to be read; null once read, or where only the path can match. */
+function unreadFingerprintKey(cwd: string): string | null {
+	const key = canonicalMemoryRepositoryIdentity(cwd)?.key;
+	if (key === undefined || repositoryFingerprints.has(key)) return null;
+	if (existsSync(join(key, ".git")) && !existsSync(join(key, ".git", "shallow"))) return key;
+	repositoryFingerprints.set(key, null);
+	return null;
 }
 
 /** Linked worktrees a repository may have before the guardian stops listing them. */
