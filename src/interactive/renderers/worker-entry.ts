@@ -810,7 +810,7 @@ function recordWord(result: WorkerRunResultSummary | undefined): string {
 			? "grounded"
 			: "unverified";
 	if (verdict === "compromised") return "not trusted";
-	// A sealed record that nothing checked is not adverse; the check fact beside it says no check ran.
+	// A sealed record that nothing checked is not adverse; the check fact beside it says so.
 	return verdict === "unverified" ? trustStateWord("artifactIntegrity", "verified") : verdict;
 }
 
@@ -831,7 +831,7 @@ function changeWords(entry: WorkerEntryState): string | null {
 
 /**
  * Whether anything checked the work, in plain words. A worker's own passing check names whose word it is instead
- * of denying it ran; no check ran is a fact, not an adverse verdict.
+ * of denying it ran; no recognized check is a fact, not an adverse verdict.
  */
 function checkWords(entry: WorkerEntryState): string | null {
 	const result = entry.result;
@@ -844,7 +844,7 @@ function checkWords(entry: WorkerEntryState): string | null {
 		if (result.outcome !== "succeeded") return null;
 		if (answersByDesign(entry)) return null;
 		const passing = reportedPassingCheck(entry);
-		return passing !== null ? `${passing} passed on the worker's own report` : "no check ran";
+		return passing !== null ? `${passing} passed on the worker's own report` : "no recognized check ran";
 	}
 	// A failed validation is the row's own reason; the facts row does not say it twice.
 	if (grounding.state === "failed") return null;

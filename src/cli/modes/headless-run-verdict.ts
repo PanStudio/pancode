@@ -196,7 +196,8 @@ export function prefixHeadlessFailure(
 /**
  * Reconcile the pre-verify `turn_end` completion seal against settled host `--verify` results.
  * Every `--verify` check executes after the turn and its dispatched runs settle, so a full pass
- * clears `unvalidated_mutation`, while any failing check replaces it with `failed_check`.
+ * clears `unvalidated_mutation` and `no_checks_declared`, while any failing check replaces it with `failed_check`.
+ * A check that could not run settles nothing: what was open stays open, beside `unavailable_check`.
  * Reuses `sealCompletion` so `assessed` follows the single completion assessment rule.
  */
 function reconcileCompletionWithVerify(
@@ -205,14 +206,16 @@ function reconcileCompletionWithVerify(
 	requestedCount: number,
 ): SealedCompletion {
 	if (verify === null || verify.length === 0 || requestedCount <= 0) return sealed;
-	const anyFailed = verify.some((check) => !check.passed);
-	const allPassed = !anyFailed && verify.length >= requestedCount;
-	if (!anyFailed && !allPassed) return sealed;
-	const withoutUnvalidated = sealed.facts.filter((fact) => fact !== "unvalidated_mutation");
-	const nextFacts =
-		anyFailed && !withoutUnvalidated.includes("failed_check")
-			? [...withoutUnvalidated, "failed_check" as const]
-			: withoutUnvalidated;
+	const unavailable = verify.some((check) => check.unavailable !== undefined);
+	const anyFailed = verify.some((check) => !check.passed && check.unavailable === undefined);
+	const settled = anyFailed || (!unavailable && verify.length >= requestedCount);
+	const nextFacts = [
+		...new Set([
+			...sealed.facts.filter((fact) => !settled || (fact !== "unvalidated_mutation" && fact !== "no_checks_declared")),
+			...(anyFailed ? ["failed_check" as const] : []),
+			...(unavailable ? ["unavailable_check" as const] : []),
+		]),
+	];
 	if (nextFacts.length === sealed.facts.length && nextFacts.every((fact, index) => fact === sealed.facts[index])) {
 		return sealed;
 	}
@@ -409,7 +412,11 @@ export function resolveHeadlessTerminalVerdict(params: {
 			const failedChecks = verify
 				.filter((check) => !check.passed)
 				.map((check) =>
-					verifyNotImplicated(check) ? `${check.command} (already failing at the run's start)` : check.command,
+					check.unavailable !== undefined
+						? `${check.command} (could not run: ${check.unavailable})`
+						: verifyNotImplicated(check)
+							? `${check.command} (already failing at the run's start)`
+							: check.command,
 				);
 			const failureMessage = `pancode run: --fail-on-verify: ${failedChecks.length} check(s) did not pass: ${failedChecks.join("; ")}`;
 			terminal = failed(failureMessage, "verify_failed");

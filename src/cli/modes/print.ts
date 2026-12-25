@@ -648,6 +648,8 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		observed !== null && mode === "text"
 			? formatHeadlessObservedLine({
 					...observed,
+					noChecksDeclared: sealedCompletion.facts.includes("no_checks_declared"),
+					unvalidated: sealedCompletion.facts.includes("unvalidated_mutation"),
 					...(sealedCompletion.assessed !== "unknown" ? { completion: sealedCompletion.assessed } : {}),
 				})
 			: null;

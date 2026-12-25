@@ -19,12 +19,12 @@ import {
 	acceptanceValidationCommand,
 	asRecord,
 	capabilityEntries,
+	packageScriptId,
 	pushEvidence,
 	stringFromFirst,
 	successfulToolResultId,
 	turnIdOf,
 	validationCheckFields,
-	validationCheckId,
 } from "./finish-entries.js";
 import { runScriptCommand } from "./run-script-command.js";
 
@@ -642,12 +642,7 @@ function packageCommandExecution(
 	cwd: unknown,
 	workspaceRoot: string | undefined,
 ): ValidationExecutionEvidence {
-	if (
-		!workspaceRoot ||
-		!/^(?:npm|pnpm|yarn|bun) /u.test(command.trim()) ||
-		validationCheckId(command.trim()) === undefined
-	)
-		return {};
+	if (!workspaceRoot || packageScriptId(command.trim()) === undefined) return {};
 	const executionCwd = resolve(workspaceRoot, typeof cwd === "string" ? cwd : ".");
 	return {
 		source: { kind: "package.json", path: resolve(executionCwd, "package.json") },

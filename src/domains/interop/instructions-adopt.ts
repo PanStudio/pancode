@@ -10,6 +10,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { sha256Hex } from "../../core/hash.js";
+import { instructionFindings } from "../../core/instruction-lint.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeUserHandbookPath, USER_HANDBOOK_MAX_BYTES } from "../../core/user-handbook.js";
 import { inventoryText } from "./inventory.js";
@@ -19,7 +20,15 @@ const HEADER =
 	"# User handbook\n\nPanCode loads this file ahead of project handbooks in every session. Sections between pancode markers were adopted from other coding agents; `pancode interop adopt` replaces only its own sections.\n";
 
 type InstructionsAdoption =
-	| { ok: true; destination: string; digest: string; section: string; replaces: boolean; notes: string[] }
+	| {
+			ok: true;
+			destination: string;
+			digest: string;
+			section: string;
+			replaces: boolean;
+			notes: string[];
+			wording: string[];
+	  }
 	| { ok: false; reason: string };
 
 function escapeRegExp(text: string): string {
@@ -48,12 +57,13 @@ export function planInstructionsAdoption(item: InteropInventoryItem, host: Inter
 			ok: false,
 			reason: "Project instruction files reach PanCode through the compiled handbook or `pancode context init --adopt`.",
 		};
-	let body: string;
+	let text: string;
 	try {
-		body = inventoryText(item.path).trim();
+		text = inventoryText(item.path);
 	} catch (error) {
 		return { ok: false, reason: `Cannot read ${item.path}: ${error instanceof Error ? error.message : String(error)}` };
 	}
+	const body = text.trim();
 	if (body.length === 0) return { ok: false, reason: "Empty; nothing to adopt." };
 	if (body.includes("<!-- pancode:"))
 		return { ok: false, reason: "Contains pancode section markers; adopt it by hand." };
@@ -84,6 +94,7 @@ export function planInstructionsAdoption(item: InteropInventoryItem, host: Inter
 		section,
 		replaces: previous !== null,
 		notes: imports > 0 ? [`${imports} @import line(s) are copied as text; the files they name are not read`] : [],
+		wording: instructionFindings(text),
 	};
 }
 

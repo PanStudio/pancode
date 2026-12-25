@@ -8,6 +8,7 @@ import {
 	FINISH_CONTRACT_DECLARED_CHECKS_PREFIX,
 	FINISH_CONTRACT_EVIDENCE_SCOPE_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE,
+	FINISH_CONTRACT_NO_CHECKS_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_RAN_CHANGED_PREFIX,
 	FINISH_CONTRACT_RUN_CHECKS_PREFIX,
 	retiredChecksNote,
@@ -20,11 +21,13 @@ import type { TurnMiddlewareScope } from "./scope.js";
 /** What a sealed fact still leaves open, in plain words, when no continuation note names it. */
 const COMPLETION_FACT_NOTES: Record<CompletionFact, string> = {
 	unvalidated_mutation: "the change has no validation evidence yet",
+	no_checks_declared: "no check is declared in this workspace, so PanCode did not judge the change",
 	failed_check: "a check failed after the last change",
 	uncollected_run: "detached runs are still uncollected",
 	open_task: "tasks are still open",
 	observation_budget: "the observation pool refused the last reads, so what they would return was not read",
 	missing_output: "a file the operator asked for does not exist",
+	unavailable_check: "a check could not run because its program is not installed",
 };
 
 /** The transcript level of a reminder: advice informs, a warning or a hard stop warns. */
@@ -114,7 +117,7 @@ export function createEffectAppliers(
 						? `PanCode changed files; ${retiredChecksNote(retired)}${hint}`
 						: ran.length > 0
 							? `PanCode changed files and ran ${ran[0]}${more(ran)} afterwards, but no recognized check covered the change${hint}`
-							: `PanCode changed files but ran no check on them afterwards${hint}`,
+							: `PanCode changed files, but no recognized check covered the change${hint}`,
 				"finish.unverified",
 			);
 			return false;
@@ -137,6 +140,10 @@ export function createEffectAppliers(
 						: "validation evidence recorded; coverage of the change not measured",
 				"finish.coverage-unverified",
 			);
+			return false;
+		}
+		if (message === FINISH_CONTRACT_NO_CHECKS_ADVISORY_MESSAGE) {
+			deps.emitFooterNotice("info", COMPLETION_FACT_NOTES.no_checks_declared, "finish.no-checks");
 			return false;
 		}
 		const buffered = bufferReminder(message, severity, false, undefined, firingId);
@@ -176,7 +183,12 @@ export function createEffectAppliers(
 	 */
 	const announceAssessment = (effects: ReadonlyArray<MiddlewareEffect>): void => {
 		const sealed = state.turnSealedCompletion;
-		if (!sealed?.declared || sealed.claimed !== "done" || sealed.assessed === "done") return;
+		if (!sealed?.declared || sealed.claimed !== "done") return;
+		if (sealed.assessed === "done") {
+			if (sealed.facts.includes("no_checks_declared"))
+				deps.emitFooterNotice("info", COMPLETION_FACT_NOTES.no_checks_declared, "finish.no-checks");
+			return;
+		}
 		const noteOf = (fact: CompletionFact): string => {
 			for (const effect of effects)
 				if (effect.kind === "request_continuation" && effect.fact === fact && effect.note) return effect.note;

@@ -14,6 +14,7 @@ import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import type { FinishContractEvidence, SessionVerifier } from "./finish-contract.js";
 import { validationCheckId } from "./finish-entries.js";
+import { packageScriptRun } from "./validation-check-match.js";
 
 /** A declared check as the `&&` segments a shell run must contain, in the cwd it must run from. */
 export interface DeclaredVerifierCommand {
@@ -72,7 +73,7 @@ export function declaredVerifierCommands(
  * Any word the shell would expand ($, backticks, substitutions, `~`, globs) is
  * refused too, since its literal text is not what ran.
  */
-function shellAndSegments(command: string): string[][] | null {
+export function shellAndSegments(command: string): string[][] | null {
 	const segments: string[][] = [[]];
 	for (const token of readCommand(command).tokens) {
 		const current = segments[segments.length - 1] as string[];
@@ -236,13 +237,15 @@ export function declaredCheckRuns(
 	return matches;
 }
 
-const PACKAGE_SCRIPT_RUNNERS = new Set(["npm", "pnpm", "yarn"]);
-
-/** `npm run test` runs the same script as `npm test` (likewise pnpm and yarn), so both read as the shorthand. */
+/**
+ * One spelling for one package script: `npm test`, `pnpm run test` and `node --run test` run the same one. A run with
+ * arguments keeps its runner, since each forwards them differently, and `bun test` is bun's own runner, not the script.
+ */
 function packageScriptWords(words: ReadonlyArray<string>): ReadonlyArray<string> {
-	const [runner, verb, script] = words;
-	if (runner === undefined || !PACKAGE_SCRIPT_RUNNERS.has(runner) || verb !== "run" || script !== "test") return words;
-	return [runner, "test", ...words.slice(3)];
+	const [runner = "", verb] = words;
+	const run = runner === "bun" && verb === "test" ? null : packageScriptRun(runner, words.slice(1));
+	if (run === null || run.selectors.length > 0) return words;
+	return run.forwarded.length === 0 ? ["run", run.script] : [runner, "run", run.script, ...run.forwarded];
 }
 
 export function isPancodeConfigurationPath(path: string, workspaceRoot: string | undefined): boolean {

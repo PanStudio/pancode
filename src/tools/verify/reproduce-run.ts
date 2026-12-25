@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import type { Dirent } from "node:fs";
+import { type Dirent, existsSync } from "node:fs";
 import { copyFile, lstat, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { release, tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFile } from "../../core/internal-git-run.js";
+import { jsToolchainUnavailable, notOnPath, withNodeFallback } from "../../core/js-toolchain.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { resolveSafeCwd, runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
@@ -423,6 +424,16 @@ function notLaunchedFacts(argv: ReadonlyArray<string>, cwd: string): ReproduceRu
 	};
 }
 
+/** Why the run's program could not start and the remedy, when PATH lacks it; a missing file of the project is a failure. */
+function missingProgram(argv: ReadonlyArray<string>, result: SafeCommandResult): string | null {
+	const [program = ""] = argv;
+	const said = (result.stderr || result.failure || "").trim();
+	const refused =
+		/^(?:spawn |bwrap: execvp |sandbox-exec: execvp\(\) of )['‘"]?([^\s'’":]+).*(?:ENOENT|No such file)/u.exec(said)?.[1];
+	const own = refused === program && !program.includes("/") && (result.launched !== true || !said.startsWith("spawn "));
+	return own ? notOnPath(program) : jsToolchainUnavailable(argv, said, result.launched === true);
+}
+
 function runFailure(result: SafeCommandResult, timeoutMs: number, shellSandbox?: MainSandboxPolicy): string | null {
 	if (result.launched !== true)
 		return `could not start: ${(result.stderr || result.failure || "no process was created").trim()}`;
@@ -618,6 +629,7 @@ async function runReproduceIn(input: ReproduceRunInput, scratchRoot: string): Pr
 			};
 		}
 		let result: SafeCommandResult;
+		let missing: string | null = null;
 		const [file, ...rest] = argv;
 		try {
 			const cwd = resolveSafeCwd(input.cwd, environment.root);
@@ -626,11 +638,17 @@ async function runReproduceIn(input: ReproduceRunInput, scratchRoot: string): Pr
 				workspaceRoot: environment.root,
 				timeoutMs: input.timeoutMs,
 				maxOutputBytes: REPRODUCE_MAX_OUTPUT_BYTES,
-				...(spec.seed !== undefined ? { env: { [spec.seed.env]: spec.seed.value } } : {}),
+				env: {
+					PATH: withNodeFallback(process.env).PATH ?? "",
+					...(spec.seed !== undefined ? { [spec.seed.env]: spec.seed.value } : {}),
+				},
 				...(input.signal !== undefined ? { signal: input.signal } : {}),
 				...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
 				...(input.resourceLimits !== undefined ? { resourceLimits: input.resourceLimits } : {}),
 			});
+			// Before a first run launched, a program this machine lacks is a check that could not run, not one that failed.
+			// A cwd that is gone fails the spawn with the program's name too, and that is the check's failure.
+			if (facts.length === 0 && existsSync(cwd)) missing = missingProgram(argv, result);
 		} catch (error) {
 			return {
 				kind: "run-failed",
@@ -642,6 +660,8 @@ async function runReproduceIn(input: ReproduceRunInput, scratchRoot: string): Pr
 		} finally {
 			await environment.dispose();
 		}
+		if (missing !== null)
+			return { kind: "refused", refusal: { reason: "interpreter-unavailable", message: `${missing}; nothing ran` } };
 		const fact = runFacts(result, [...argv], input.cwd);
 		const failure = runFailure(result, input.timeoutMs, input.shellSandbox);
 		if (failure !== null)
