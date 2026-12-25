@@ -25,6 +25,7 @@ import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { tryWithStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
+import { verifiedCandidate } from "../../core/verified-tree.js";
 import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { evaluatePancodeCompatibility } from "../extensions/compatibility.js";
@@ -63,7 +64,6 @@ import type {
 	PluginScope,
 } from "./types.js";
 import { FOREIGN_PACKAGE_FORMATS, isForeignPluginOrigin } from "./types.js";
-import { verifiedPluginCandidate } from "./verified-tree.js";
 
 /** sourcePath is a prepared package root containing plugin.json for the declared kind. */
 export function installHubPack(input: HubPackInstallInput): PluginMutationResult {
@@ -414,7 +414,7 @@ function scopeEntries(scope: PluginScope, cwd: string, onlyId?: string): Install
 	const revoked = revokedHubDigests();
 	for (const id of names) {
 		const rootPath = path.join(base, id);
-		const candidate = passPluginCandidate(rootPath, (root) => verifiedPluginCandidate(root, readPluginManifest));
+		const candidate = passPluginCandidate(rootPath, (root) => verifiedCandidate("plugin", root, readPluginManifest));
 		const manifest = candidate.manifest;
 		const diagnostics = [...candidate.diagnostics];
 		const saved = state.installed[id];

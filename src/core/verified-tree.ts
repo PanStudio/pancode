@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
-import type { PluginCandidate } from "./types.js";
+import { deserialize, serialize } from "node:v8";
+import { runningBuildId } from "./build-id.js";
+import { ownerIdentity } from "./process-identity.js";
+import { safeResourceWrite } from "./safe-resource-write.js";
+import { pancodeCacheDir, pancodeCachePath } from "./xdg.js";
 
 /**
- * A verified plugin tree stays verified while nothing in it has changed.
+ * A verified plugin or extension tree stays verified while nothing in it has changed.
  *
  * Every listing re-verifies each installed tree against its recorded digest: it reads and hashes every file and
  * canonicalizes every directory, about 5 ms a plugin. Listings happen on every discovery, every reload and every
@@ -19,13 +23,18 @@ import type { PluginCandidate } from "./types.js";
  *
  * The stamp names every entry by path with its device, inode, mode, link count, size, mtime and ctime, and a link
  * by its target. ctime cannot be set from userland, so a rewrite that puts the old mtime back is still caught, and
- * an added, removed or renamed entry moves its directory. Nothing is kept across processes: each process hashes a
- * tree in full the first time it verifies it.
+ * an added, removed or renamed entry moves its directory.
+ *
+ * A terminal session leaves its verdicts for the next start (`keepVerifiedPackages`), which took 55 ms of 850 to hash
+ * the same trees again. They hold for one build, whose manifest reader they carry, and one boot of the machine: only a
+ * disk edited while the system was down could show an old ctime on new bytes. They lie in PanCode's cache root, which
+ * no sandboxed command or file tool may write, beside the bytecode PanCode runs from there. Installs, enablement,
+ * revocations and trust are never kept: every listing reads those from their own records.
  */
 
 interface Verified {
 	stamp: string;
-	candidate: PluginCandidate;
+	candidate: unknown;
 }
 
 /**
@@ -36,7 +45,42 @@ const SETTLED_NS = 3_000_000_000n;
 /** Installs are few; a process that walks many scratch homes just verifies again. */
 const MAX_KEPT = 512;
 
-const verified = new Map<string, Verified>();
+const KEPT_FILE = "verified-packages.v8";
+
+let verified: Map<string, Verified> | null = null;
+let unsaved = false;
+
+/** What a kept verdict depends on besides its tree; null for a source run and where the system names no boot. */
+function keptUnder(): string | null {
+	const { bootId } = ownerIdentity();
+	return runningBuildId === null || bootId === null ? null : `${runningBuildId} ${bootId}`;
+}
+
+function verifiedTrees(): Map<string, Verified> {
+	if (verified) return verified;
+	const under = keptUnder();
+	if (under !== null)
+		try {
+			const kept = deserialize(readFileSync(path.join(pancodeCachePath(), KEPT_FILE)));
+			if (kept.under === under && kept.trees instanceof Map) verified = kept.trees;
+		} catch {
+			// Nothing kept, or nothing readable: every tree is verified from its bytes.
+		}
+	verified ??= new Map();
+	return verified;
+}
+
+/** Leave this process's verdicts for the next start, if it reached one the file lacks. */
+export function keepVerifiedPackages(): void {
+	const under = keptUnder();
+	if (under === null || !unsaved || !verified) return;
+	unsaved = false;
+	safeResourceWrite(path.join(pancodeCacheDir(), KEPT_FILE), serialize({ under, trees: verified }), {
+		durable: false,
+		mode: 0o600,
+	});
+}
+
 /**
  * Trees seen with an entry still settling, and when that entry will have been still long enough. Until then a
  * listing hashes without walking for a stamp nobody could use: a tree installed a moment ago costs one `lstat` more
@@ -85,25 +129,27 @@ function treeStamp(root: string, now: bigint): string | bigint | null {
 
 /**
  * `read(root)`, skipped when the tree is entry-for-entry the one a previous read verified. Only a valid candidate
- * is kept: a failure may not last, and its diagnostics should come from the disk each time.
+ * is kept: a failure may not last, and its diagnostics should come from the disk each time. `read` is a function of
+ * the tree alone, and `kind` tells the two package readers' answers for one root apart.
  */
-export function verifiedPluginCandidate(
+export function verifiedCandidate<T extends { valid: boolean }>(
+	kind: "plugin" | "extension",
 	root: string,
-	read: (root: string) => PluginCandidate,
-	/** The clock the settle window is measured on; a contract test moves it instead of waiting. */
-	nowMs: number = Date.now(),
-): PluginCandidate {
-	const key = path.resolve(root);
-	const now = BigInt(Math.trunc(nowMs)) * 1_000_000n;
+	read: (root: string) => T,
+): T {
+	const tree = path.resolve(root);
+	const key = `${kind}:${tree}`;
+	const verified = verifiedTrees();
+	const now = BigInt(Date.now()) * 1_000_000n;
 	const until = settling.get(key);
 	if (until !== undefined && now < until) {
 		verified.delete(key);
 		return read(root);
 	}
 	settling.delete(key);
-	const before = treeStamp(key, now);
+	const before = treeStamp(tree, now);
 	const kept = verified.get(key);
-	if (typeof before === "string" && kept?.stamp === before) return structuredClone(kept.candidate);
+	if (typeof before === "string" && kept?.stamp === before) return structuredClone(kept.candidate) as T;
 	verified.delete(key);
 	if (typeof before === "bigint") {
 		settling.set(key, before);
@@ -111,8 +157,9 @@ export function verifiedPluginCandidate(
 	}
 	const candidate = read(root);
 	// Taken on both sides of the read: a tree that moved while it was hashed is not kept under either stamp.
-	if (candidate.valid && typeof before === "string" && treeStamp(key, now) === before) {
+	if (candidate.valid && typeof before === "string" && treeStamp(tree, now) === before) {
 		verified.set(key, { stamp: before, candidate: structuredClone(candidate) });
+		unsaved = true;
 		bounded(verified);
 	}
 	return candidate;

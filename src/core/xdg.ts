@@ -167,6 +167,7 @@ const PANCODE_CACHE_ENTRIES: { names: ReadonlySet<string>; prefixes: ReadonlyArr
 		"run",
 		"mcp-catalogs",
 		"skill-frontmatter.json",
+		"verified-packages.v8",
 		"provider-connection-models",
 		"provider-connection-checks",
 		"store",
