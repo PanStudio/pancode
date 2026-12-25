@@ -357,7 +357,6 @@ function createMcpHttpClient(spec: McpHttpServerSpec, options: McpClientOptions)
 				{
 					maxMessageBytes: options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES,
 					maxOutboundBytes: Math.max(MIN_OUTBOUND_BYTES, options.maxOutboundBytes ?? DEFAULT_MAX_OUTBOUND_BYTES),
-					teardownBoundMs: clampTimerDelayMs(options.teardownBoundMs ?? DEFAULT_TEARDOWN_BOUND_MS),
 					...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
 				},
 				events,

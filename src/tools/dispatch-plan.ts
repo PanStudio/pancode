@@ -29,6 +29,7 @@ import { sha256Hex } from "../core/hash.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { splitRouteReason } from "../core/routes.js";
 import { isRecord } from "../core/type-guards.js";
+import { refusedTaskLines } from "../core/views/approval-words.js";
 import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import type { ResultContract } from "../domains/agents/result-contract-types.js";
 import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../domains/agents/spec.js";
@@ -45,7 +46,7 @@ import {
 import { isRoutingIntent, type RoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchPlanTopology, RunPlanProvenance } from "../domains/dispatch/types.js";
 import type { DispatchFailoverCandidate, DispatchFailoverMode } from "../domains/dispatch/validation.js";
-import { prepareDispatchArguments } from "./dispatch-arguments.js";
+import { type DispatchRejectedTask, prepareDispatchArguments } from "./dispatch-arguments.js";
 
 export type { DispatchPlanTopology };
 
@@ -152,6 +153,8 @@ export interface DispatchPlanView {
 	 */
 	readOnlyPlan?: true;
 	tasks: DispatchPlanTaskView[];
+	/** What the call also asked for and admission refused, one line per reason; `text` carries the same lines. */
+	refused?: string[];
 	/**
 	 * Rendered plan artifact, deterministic for identical arguments against an
 	 * unchanged working tree. The tree is an input because an intent-less task's scope
@@ -539,6 +542,7 @@ function winnerLandPreview(
 function renderPlanText(
 	topology: DispatchPlanTopology,
 	tasks: ReadonlyArray<DispatchPlanTaskView>,
+	refused: ReadonlyArray<string>,
 	costCeilingUsd: number | undefined,
 	deadlineMs: number | null,
 	source: DispatchPlanSource,
@@ -550,6 +554,7 @@ function renderPlanText(
 	const isWinnerLand = confirmation !== undefined && tasks.length === 0;
 	const lines = [
 		`dispatch plan: topology=${topology} tasks=${tasks.length}`,
+		...refused,
 		...(isWinnerLand
 			? []
 			: [
@@ -1234,6 +1239,7 @@ function declaresWriteScope(args: Record<string, unknown>): boolean {
 export function describeDispatchPlan(
 	rawArgs: Record<string, unknown> | undefined,
 	hostSealed = false,
+	rejectedTasks: ReadonlyArray<DispatchRejectedTask> = [],
 ): DispatchPlanView {
 	const args = prepareDispatchArguments(rawArgs ?? {});
 	const preparationFailed = typeof args[DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT] === "string";
@@ -1258,9 +1264,11 @@ export function describeDispatchPlan(
 			tasks.some((task) => task.failover === "approved") ||
 			confirmation !== undefined ||
 			isRecord(args.apply_winner));
+	const refused = refusedTaskLines(rejectedTasks).map((line) => safeField(line, false));
 	const text = renderPlanText(
 		topology,
 		tasks,
+		refused,
 		costCeilingUsd,
 		deadlineMs,
 		source,
@@ -1283,6 +1291,7 @@ export function describeDispatchPlan(
 			? { readOnlyPlan: true as const }
 			: {}),
 		tasks,
+		...(refused.length > 0 ? { refused } : {}),
 		text,
 		hash: sha256Hex(text),
 		...(costCeilingUsd !== undefined ? { costCeilingUsd } : {}),

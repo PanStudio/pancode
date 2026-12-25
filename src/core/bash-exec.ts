@@ -21,6 +21,7 @@ import {
 import {
 	applyWin32PythonUtf8,
 	combineSafeOutput,
+	GROUP_POLL_INTERVAL_MS,
 	planContainedLaunch,
 	SAFE_EXEC_PIPE_DRAIN_BOUND_MS,
 } from "./safe-exec.js";
@@ -907,7 +908,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		let killGraceTimer: ReturnType<typeof setTimeout> | null = null;
 		let drainTimer: ReturnType<typeof setTimeout> | null = null;
 		let killSent = false;
-		let pendingClose: (() => void) | null = null;
 		// Checked immediately before spawn: a run deadline spent by preparation starts no command (XR-12).
 		if (armedTimeoutLimit(timeout, options.deadlineAt)?.ms === 0) {
 			deliver(contained.cancelBeforeSpawn(deadlinePassedResult()));
@@ -1049,14 +1049,19 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		const resolveAfterCancellation = (result: BashCommandResult, outcome: "ran" | "launch-failed"): void => {
 			// A TERM handler can exit while a same-group child ignores TERM and
 			// holds no pipes. Keep the original result, but do not let close discard
-			// the escalation that still owns that child's cancellation.
-			const finish = () => contained.settleAndDeliver(result, { outcome }, notSpawnedResult, deliver);
+			// the escalation that still owns that child's cancellation. A member that is
+			// only slower to end, as bwrap's own init under load, costs that moment and
+			// not the whole grace.
 			if (killGraceTimer !== null && hasOwnedProcesses()) {
-				pendingClose = finish;
+				setTimeout(resolveAfterCancellation, GROUP_POLL_INTERVAL_MS, result, outcome);
 				return;
 			}
-			if (killGraceTimer !== null) clearTimeout(killGraceTimer);
-			killGraceTimer = null;
+			if (killGraceTimer !== null) {
+				clearTimeout(killGraceTimer);
+				killGraceTimer = null;
+				if (groupId !== undefined) liveCommandGroups.delete(groupId);
+			}
+			const finish = () => contained.settleAndDeliver(result, { outcome }, notSpawnedResult, deliver);
 			// PanCode may exit once this settles, and the kill of what outlived the shell would end with it.
 			if (win32Kill !== null) void win32Kill.then(finish);
 			else finish();
@@ -1072,9 +1077,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				killGraceTimer = null;
 				if (hasOwnedProcesses() || (process.platform === "win32" && !settled)) sendSignal("SIGKILL");
 				if (groupId !== undefined) liveCommandGroups.delete(groupId);
-				const finish = pendingClose;
-				pendingClose = null;
-				finish?.();
 				// A descendant outside the group (setsid; or a detached Windows grandchild
 				// that survived taskkill /T) can hold the output pipes past the kill, and
 				// without this `close` waits for it however long it runs, so neither an

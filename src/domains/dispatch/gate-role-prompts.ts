@@ -3,6 +3,7 @@
 /** Bounded role prompts shared by dispatch topology construction and ACP admission. */
 
 import { createHash } from "node:crypto";
+import { COUNCIL_VOTE_DIRECTIVE_OPENING } from "../../core/views/approval-words.js";
 import {
 	COUNCIL_BALLOT_SHAPE,
 	COUNCIL_BALLOT_VERDICT_MAX_BYTES,
@@ -10,10 +11,6 @@ import {
 	isCouncilBallotOption,
 } from "../agents/result-contract-council.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
-
-/** The first line of every vote member's ballot directive, which `fleetNodeTaskBrief` cuts at to show the question. */
-export const COUNCIL_VOTE_DIRECTIVE_OPENING =
-	"This council round is a vote. Do the work the task asks for, then cast one ballot on it.";
 
 /**
  * Roster bounds for a council. Two is the point of the topology: one seated

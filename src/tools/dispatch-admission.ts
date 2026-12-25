@@ -323,7 +323,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			planView: {
 				// The snapshot is the view admission reads on the prepared path, so the read-only judgement is made
 				// here, on arguments whose resolved artifact this controller sealed (`markPrepared`).
-				...describeDispatchPlan(running, state.trustedResolvedPlans.has(args)),
+				...describeDispatchPlan(running, state.trustedResolvedPlans.has(args), fields.rejectedTasks),
 				...(fields.requests.some((request) => request.externalReadRoot !== undefined) &&
 				fields.requests.every((request) =>
 					isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === request.agentId)),

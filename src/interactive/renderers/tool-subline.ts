@@ -46,6 +46,7 @@ import {
 	optionalCompactMs,
 	presentedCall,
 	red,
+	refusedTasksOf,
 	SEP,
 	STATUS_ERROR_GLYPH,
 	STATUS_OK_GLYPH,
@@ -690,7 +691,7 @@ export function sublineParts(
 					: // A failed or partial batch keeps its elapsed at every tier too, then ends on its state.
 						statusGlyph(
 							status,
-							(status === "error" || status === "partial") && tallied
+							(status === "error" || status === "partial" || status === "unfinished") && tallied
 								? { ...meta, policy: undefined, timeoutStated }
 								: { ...meta, exitStated: failedExit, timeoutStated },
 							useOutcomeLead,
@@ -706,23 +707,27 @@ export function sublineParts(
 		: { lead: `${head}${local}${reason}`, tail, head: `${head}${local}${reason}`, facts: "" };
 }
 
-/** True when a dispatch result has partial work, no rejected tasks, and no other unsuccessful run. */
-function isPartialOnlyDispatch(details: Record<string, unknown> | null): boolean {
-	if (details === null || !Array.isArray(details.runs) || details.runs.length === 0) return false;
-	if (Array.isArray(details.rejectedTasks) && details.rejectedTasks.length > 0) return false;
+/**
+ * What a dispatch that returned an error came to: `partial` when no run did worse than keep unfinished work, and
+ * `unfinished` when no run did worse than succeed and only the tasks admission refused make it an error.
+ */
+function dispatchErrorStatus(finished: ToolExecutionFinished): "error" | "partial" | "unfinished" {
+	const runs = detailsOf(finished.result)?.runs;
+	if (!Array.isArray(runs) || runs.length === 0) return "error";
 	let partials = 0;
-	for (const run of details.runs) {
-		if (!isRecord(run)) return false;
+	for (const run of runs) {
+		if (!isRecord(run)) return "error";
 		const outcome = typeof run.outcome === "string" ? run.outcome : undefined;
 		const unsuccessful =
 			(typeof run.exitCode === "number" && run.exitCode !== 0) || (outcome !== undefined && outcome !== "succeeded");
 		if (!unsuccessful) continue;
-		if (outcome === "canceled" || outcome === "cancelled") return false;
+		if (outcome === "canceled" || outcome === "cancelled") return "error";
 		const code = typeof run.outcomeCode === "string" ? run.outcomeCode : undefined;
-		if (!isPartialWorkOutcomeCode(code)) return false;
+		if (!isPartialWorkOutcomeCode(code)) return "error";
 		partials += 1;
 	}
-	return partials > 0;
+	if (partials > 0) return "partial";
+	return refusedTasksOf(finished.result).length > 0 ? "unfinished" : "error";
 }
 
 /** A question the operator dismissed finished cleanly, but nothing was answered, so its mark is not a success. */
@@ -735,12 +740,11 @@ export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
 	if (finished.isError) {
 		const details = detailsOf(finished.result);
 		if (details?.outcome === "canceled" || finished.cardsSettled === "canceled") return "cancelled";
-		if (resolveRow(finished).spec.class === "delegate" && isPartialOnlyDispatch(details)) return "partial";
 		// A command the run ended under, by a stop or the host, did not fail on its own: it wears ⊘ like the turn's
 		// receipt beside it rather than ✗. Its own timeout is still a failure.
 		if (details?.aborted === true && details.timedOut !== true && resolveRow(finished).spec.class === "execute")
 			return "cancelled";
-		return "error";
+		return resolveRow(finished).spec.class === "delegate" ? dispatchErrorStatus(finished) : "error";
 	}
 	const details = detailsOf(finished.result);
 	if (resolveRow(finished).spec.class === "interaction" && details?.cancelled === true) return "cancelled";

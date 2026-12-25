@@ -25,6 +25,7 @@ import {
 	observationOf,
 	optionalCompactMs,
 	red,
+	refusedTasksOf,
 	SEP,
 	stringField,
 	type ToolExecutionFinished,
@@ -177,6 +178,8 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 			break;
 		}
 		case "delegate": {
+			const refused = refusedTasksOf(finished.result).length;
+			if (refused > 0) parts.push(`${refused} refused`);
 			// A detached batch runs on after the call returns, until its cards settle; its id is provenance, which detailed
 			// states.
 			if (row.toolName === ToolNames.Dispatch && details?.mode === "detached") {
