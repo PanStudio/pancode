@@ -31,7 +31,7 @@ import { settleStarted } from "./started-request.js";
 import { reconcileFirstSession, useFirstSession } from "./use-first-session.js";
 import "../chat/composer-box.css";
 import "./home.css";
-import { metaQuery, workspacesQuery } from "../api/queries.js";
+import { hubQuery, metaQuery, workspacesQuery } from "../api/queries.js";
 import { setupLink, useSetupStatus } from "./connection-onboarding.js";
 
 const TASK_STARTERS = [
@@ -219,6 +219,24 @@ export function Home({ client }: { client: Client }) {
 	const setup = useSetupStatus(client, true, setupWorkspaceId(workspaceId, list));
 	const ready = setup.data?.state === "ready";
 	const meta = useQuery(metaQuery(client));
+	const blank = !!workspaceId && !pending && !text;
+	// No event tells of a pack disabled or revoked in a terminal, so the screen asks again when it opens or gets the
+	// focus, and on a clock while it stays in view (#117). A failed read offers nothing.
+	const hub = useQuery({
+		...hubQuery(client, workspaceId ?? ""),
+		meta: { errorSurface: "inline" },
+		enabled: blank,
+		staleTime: 0,
+		refetchInterval: 5_000,
+	});
+	const packStarters = hub.isSuccess ? hub.data.starters : [];
+	const fill = (prompt: string) => {
+		setText(prompt);
+		requestAnimationFrame(() => {
+			field.current?.focus();
+			field.current?.setSelectionRange(prompt.length, prompt.length);
+		});
+	};
 	const send = useFirstSession(client);
 	const reconcile = useMutation({
 		mutationFn: async () => {
@@ -507,23 +525,25 @@ export function Home({ client }: { client: Client }) {
 							{send.error.message}
 						</p>
 					) : null}
-					{workspaceId && !pending && !text ? (
+					{blank ? (
 						<ul className="newtask__starters" aria-label="Ways to start">
 							{TASK_STARTERS.map((starter) => (
 								<li key={starter.title}>
-									<button
-										type="button"
-										onClick={() => {
-											setText(starter.prompt);
-											requestAnimationFrame(() => {
-												field.current?.focus();
-												field.current?.setSelectionRange(starter.prompt.length, starter.prompt.length);
-											});
-										}}
-									>
+									<button type="button" onClick={() => fill(starter.prompt)}>
 										<Icon name={starter.icon} />
 										<strong>{starter.title}</strong>
 										<span>{starter.detail}</span>
+									</button>
+								</li>
+							))}
+						</ul>
+					) : null}
+					{blank && packStarters.length > 0 ? (
+						<ul className="newtask__asks" aria-label="Try asking, from your skills and plugins">
+							{packStarters.map(({ text: prompt, from }) => (
+								<li key={`${from} ${prompt}`}>
+									<button type="button" onClick={() => fill(prompt)}>
+										{prompt} <span>{from}</span>
 									</button>
 								</li>
 							))}

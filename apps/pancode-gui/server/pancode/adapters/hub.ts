@@ -3,7 +3,7 @@
 import { homedir } from "node:os";
 import { listInstalledExtensions } from "../../../../../src/domains/extensions/state.js";
 import { readHubInventory } from "../../../../../src/domains/hub/hub-inventory.js";
-import { readServedPlugins } from "../../../../../src/domains/plugins/index.js";
+import { offeredStarters, readServedPlugins } from "../../../../../src/domains/plugins/index.js";
 
 /**
  * The home to pin for compatibility roots, or none so the loaders resolve it as they do for the CLI and TUI.
@@ -21,7 +21,12 @@ function workerHome(): string | undefined {
 
 export function readHub(input: { cwd: string; kind: "inventory" | "extensions" }) {
 	const home = workerHome();
-	if (input.kind === "inventory") return readHubInventory({ cwd: input.cwd, ...(home ? { home } : {}) });
+	// The inventory is also what the model's hub tool reads, so the starters join it here and not in the core.
+	if (input.kind === "inventory")
+		return {
+			...readHubInventory({ cwd: input.cwd, ...(home ? { home } : {}) }),
+			starters: offeredStarters(input.cwd),
+		};
 	return {
 		extensions: listInstalledExtensions(readServedPlugins, input.cwd, { all: true }).map((row) => ({
 			id: row.id,

@@ -3,8 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId } from "react";
 import { Link, useSearchParams } from "react-router";
-import { routes } from "../../contracts/runtime-routes.js";
-import { type Client, emptyInput } from "../api/client.js";
+import type { Client } from "../api/client.js";
+import { hubQuery } from "../api/queries.js";
 import { RetryAlert } from "../design/run-inspection.js";
 import { StatusMark } from "../design/status.js";
 import { setPageTitle } from "../interaction/announcer.js";
@@ -108,10 +108,9 @@ export function SkillsPage({ client }: { client: Client }) {
 			return next;
 		});
 	const inventory = useQuery({
+		...hubQuery(client, id),
 		meta: { errorSurface: "inline" },
-		queryKey: ["hub", id],
 		enabled: id !== "",
-		queryFn: () => client.call(routes.hub, { ...emptyInput, params: { id } }),
 	});
 	const { skills, shown, origins, counts } = discoverSkills(inventory.data?.resources ?? [], filter, access, origin);
 
