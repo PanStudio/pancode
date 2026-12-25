@@ -6,56 +6,42 @@ import { expandHome } from "../expand-home.js";
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { shellQuote } from "../shell-quote.js";
 
-export function isDirectory(entry: string): boolean {
+/** What `read` returns, or `otherwise` when the file system refuses. */
+export function readOr<T>(otherwise: T, read: () => T): T {
 	try {
-		return lstatSync(entry, { throwIfNoEntry: false })?.isDirectory() === true;
+		return read();
 	} catch {
-		return false;
+		return otherwise;
 	}
+}
+
+export function isDirectory(entry: string): boolean {
+	return readOr(false, () => lstatSync(entry, { throwIfNoEntry: false })?.isDirectory() === true);
 }
 
 export function pathExists(entry: string): boolean {
-	try {
-		return lstatSync(entry, { throwIfNoEntry: false }) !== undefined;
-	} catch {
-		return false;
-	}
+	return readOr(false, () => lstatSync(entry, { throwIfNoEntry: false }) !== undefined);
 }
 
 export function realDir(entry: string): string | null {
-	try {
-		const real = realpathSync(entry);
-		return isDirectory(real) ? real : null;
-	} catch {
-		return null;
-	}
+	const real = readOr(null, () => realpathSync(entry));
+	return real !== null && isDirectory(real) ? real : null;
 }
 
 /** Whether git could open what lies below `entry`, by the access check git makes itself. */
 export function searchable(entry: string): boolean {
-	try {
-		accessSync(entry, constants.X_OK);
-		return true;
-	} catch {
-		return false;
-	}
+	return readOr(false, () => accessSync(entry, constants.X_OK) === undefined);
 }
 
 /** What git would read at `file`, a link followed. Null for anything but a readable regular file: a pipe would block. */
 export function readFollowedFile(file: string): string | null {
-	try {
-		return statSync(file).isFile() ? readFileSync(file, "utf8") : null;
-	} catch {
-		return null;
-	}
+	return readOr(null, () => (statSync(file).isFile() ? readFileSync(file, "utf8") : null));
 }
 
 export function readRegularFile(file: string): string | null {
-	try {
-		return lstatSync(file, { throwIfNoEntry: false })?.isFile() === true ? readFileSync(file, "utf8") : null;
-	} catch {
-		return null;
-	}
+	return readOr(null, () =>
+		lstatSync(file, { throwIfNoEntry: false })?.isFile() === true ? readFileSync(file, "utf8") : null,
+	);
 }
 
 /**
@@ -65,12 +51,8 @@ export function readRegularFile(file: string): string | null {
 function pointedDir(base: string, text: string): string | null {
 	const name = text.replace(/[\r\n]+$/u, "").split("\0", 1)[0] ?? "";
 	if (name === "") return null;
-	try {
-		const real = realpathSync.native(path.isAbsolute(name) ? name : `${base}/${name}`);
-		return isDirectory(real) ? real : null;
-	} catch {
-		return null;
-	}
+	const real = readOr(null, () => realpathSync.native(path.isAbsolute(name) ? name : `${base}/${name}`));
+	return real !== null && isDirectory(real) ? real : null;
 }
 
 /** The git dir `dotGit` is, links to it, or names in a `gitdir: ` line. */
@@ -215,14 +197,10 @@ function linkedWorkTree(gitDir: string): string | null {
 	return path.basename(dotGit) === ".git" ? path.resolve(gitDir, path.dirname(dotGit)) : null;
 }
 
-/**
- * A work tree whose `.git` names a git dir that does not name it back, as `git init --separate-git-dir` leaves it, or
- * `mv` a linked worktree: then the git dir still names the folder it `movedFrom`.
- */
+/** A work tree whose `.git` names a git dir that does not name it back: `git init --separate-git-dir` leaves one, or mv. */
 interface SeparateGitDir {
 	workTree: string;
 	gitDirs: ReadonlyArray<string>;
-	movedFrom: string | null;
 	/** The operator said no, so the sandbox keeps it read-only and nobody is asked again. */
 	declined?: true;
 }
@@ -258,7 +236,7 @@ function gitDirsNow(root: string): HeldGitDirs {
 	const held = isSameOrDescendant(gitDir, commonDir) && (folder || pointsBack(gitDir, top));
 	if (held || gitDirs.every((dir) => isSameOrDescendant(dir, root))) return { own: [root, ...gitDirs], separate: null };
 	if (!folder && realDir(dotGit) !== null) return { own: [root], separate: null };
-	return { own: [root], separate: { workTree: top, gitDirs: [...new Set(gitDirs)], movedFrom: linkedWorkTree(gitDir) } };
+	return { own: [root], separate: { workTree: top, gitDirs: [...new Set(gitDirs)] } };
 }
 
 /**
@@ -285,17 +263,22 @@ export function answerSeparateGitDir(workspace: string, allowed: boolean): void 
 	firstGitDirs.set(root, allowed ? answered : { own, separate: { ...separate, declined: true } });
 }
 
-/** Pure: what an operator needs to know to answer, both folders named, and what ends the question. */
-export function separateGitDirText({ workTree, gitDirs, movedFrom }: SeparateGitDir): string {
+/** Impure: what an operator needs to know to answer, both folders named, and what ends the question. */
+export function separateGitDirText({ workTree, gitDirs }: SeparateGitDir): string {
 	const elsewhere = gitDirs.filter((dir) => !isSameOrDescendant(dir, workTree)).join(" and ");
-	const [how, fix] =
+	const [gitDir = "", commonDir] = gitDirs;
+	const movedFrom = commonDir !== undefined && isSameOrDescendant(gitDir, commonDir) ? linkedWorkTree(gitDir) : null;
+	const how =
 		movedFrom === null
-			? [
-					"and nothing there names this folder back. That is how git init --separate-git-dir leaves it",
-					`git config core.worktree ${shellQuote(workTree)}`,
-				]
-			: [`where this worktree is still in ${movedFrom}. That is how mv leaves a git worktree`, "git worktree repair"];
-	return `The .git of ${workTree} says that this folder's repository is kept in ${elsewhere}, ${how}, and what a command in an earlier session could have written to reach another repository. If it was you, ${fix}, run in this folder, ends the question for good.`;
+			? "and nothing there names this folder back. That is how git init --separate-git-dir leaves it"
+			: `where this worktree is still in ${movedFrom}. That is how mv leaves a git worktree`;
+	const repair = movedFrom === null ? `git config core.worktree ${shellQuote(workTree)}` : "git worktree repair";
+	// A git dir that only borrows a common dir elsewhere is no layout git makes, so no command settles it.
+	const end =
+		commonDir !== undefined && movedFrom === null
+			? ""
+			: ` If it was you, ${repair}, run in this folder, ends the question for good.`;
+	return `The .git of ${workTree} says that this folder's repository is kept in ${elsewhere}, ${how}, and what a command in an earlier session could have written to reach another repository.${end}`;
 }
 
 /**

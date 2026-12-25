@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
 import {
+	byPlace,
 	diffGitHookFiles,
 	type GitHookChange,
 	type GitHookFile,
@@ -127,11 +128,11 @@ function changeKey(change: GitHookChange): string {
 	return `${gitHookEntryId(change)}\0${change.kind}\0${change.hash}`;
 }
 
-function realOrSelf(entry: string): string {
+export function realOrResolved(entry: string): string {
 	try {
 		return realpathSync(entry);
 	} catch {
-		return entry;
+		return path.resolve(entry);
 	}
 }
 
@@ -140,9 +141,13 @@ export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGua
 	const { files: start, nestedBare } = deps.baseline ?? deps.fingerprint();
 	// A clone can bring a bare repository with hooks and programs of its own, which nobody has seen yet.
 	const baseline = new Map([...start].filter(([id]) => !nestedBare.has(id)));
-	const found = (id: string, change: GitHookChange): boolean => {
-		const first = start.get(id);
-		return change.kind === "added" && first?.hash === change.hash && first.executable === change.executable;
+	/** Tells what the clone brought from what a command added; a hook taken away and put back is still an added one. */
+	const named = (change: GitHookChange): GitHookChange => {
+		const id = gitHookEntryId(change);
+		const first = nestedBare.has(id) && change.kind === "added" ? start.get(id) : undefined;
+		if (first === undefined) return change;
+		const same = first.hash === change.hash && first.executable === change.executable;
+		return { ...change, kind: same ? "found" : "changed" };
 	};
 	const limit = (entry: GitHookFile | undefined): boolean => entry?.kind === "unread" && entry.key !== undefined;
 	const reported = new Set<string>();
@@ -154,7 +159,7 @@ export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGua
 			// A removed hook adds no code; drift is what git would now run that the operator has not seen.
 			let changes = diffGitHookFiles(baseline, current)
 				.filter((change) => change.kind !== "removed")
-				.map((change) => (found(gitHookEntryId(change), change) ? { ...change, kind: "found" as const } : change));
+				.map(named);
 			if (changes.length > 0 && options?.runsIn !== undefined && takesListedRepository(options.runsIn, now)) {
 				changes = changes.filter((change) => change.kind !== "found" && !limit(current.get(gitHookEntryId(change))));
 			}
@@ -187,9 +192,9 @@ export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGua
 		},
 		refresh(targets) {
 			if (targets.length === 0) return;
-			const scopes = [...new Set(targets.flatMap((target) => [path.resolve(target), realOrSelf(target)]))];
+			const scopes = [...new Set(targets.flatMap((target) => [path.resolve(target), realOrResolved(target)]))];
 			const inScope = (file: string): boolean => {
-				const forms = [file, realOrSelf(file)];
+				const forms = [file, realOrResolved(file)];
 				return scopes.some((scope) => forms.some((form) => isSameOrDescendant(form, scope)));
 			};
 			const current = deps.fingerprint().files;
@@ -205,38 +210,22 @@ export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGua
 		configDrift(dir) {
 			if (deps.config === undefined) return [];
 			const current = deps.config(dir);
-			const changes: GitHookChange[] = [];
-			for (const [id, file] of current) {
-				const prior = baseline.get(id);
-				if (prior !== undefined && prior.hash === file.hash) continue;
-				const change: GitHookChange = {
-					path: file.path,
-					kind: prior === undefined ? "added" : "changed",
-					...(file.key !== undefined ? { key: file.key } : {}),
-					size: file.size,
-					firstLine: file.firstLine,
-					executable: file.executable,
-					hash: file.hash,
-				};
-				changes.push(change);
-				detected.set(id, change);
-			}
-			return changes.sort((a, b) => a.path.localeCompare(b.path) || (a.key ?? "").localeCompare(b.key ?? ""));
+			const changes = diffGitHookFiles(new Map([...baseline].filter(([id]) => current.has(id))), current);
+			for (const change of changes) detected.set(gitHookEntryId(change), change);
+			return changes;
 		},
 		executableConfig(dir) {
 			return deps.config === undefined ? [] : [...deps.config(dir).values()];
 		},
 		sessionChanges() {
 			const current = deps.fingerprint().files;
-			const changes = new Map(
-				diffGitHookFiles(start, current)
-					.map((change) => [gitHookEntryId(change), change] as const)
-					.filter(([id]) => !limit(current.get(id) ?? start.get(id))),
-			);
-			for (const [id, change] of detected) if (!changes.has(id)) changes.set(id, change);
-			return [...changes.values()].sort(
-				(a, b) => a.path.localeCompare(b.path) || (a.key ?? "").localeCompare(b.key ?? ""),
-			);
+			// A walk limit is no hook that changed.
+			const changes = diffGitHookFiles(start, current).filter((change) => {
+				const id = gitHookEntryId(change);
+				return !limit(current.get(id) ?? start.get(id));
+			});
+			const ids = new Set(changes.map(gitHookEntryId));
+			return [...changes, ...[...detected].flatMap(([id, change]) => (ids.has(id) ? [] : [change]))].sort(byPlace);
 		},
 	};
 }

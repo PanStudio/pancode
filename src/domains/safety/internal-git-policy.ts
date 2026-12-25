@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdirSync, realpathSync, rmSync } from "node:fs";
-import path from "node:path";
+import { readdirSync, rmSync } from "node:fs";
 import { sha256Hex } from "../../core/hash.js";
 import type { InternalGitOperation, InternalGitPolicy } from "../../core/internal-git.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -19,6 +18,7 @@ import {
 	describeGitHookChange,
 	type GitHookDriftGuard,
 	type GitHookDriftReport,
+	realOrResolved,
 } from "./hook-drift.js";
 
 /**
@@ -204,14 +204,6 @@ function neutralizingConfig(key: string): string[] | null {
 	}
 }
 
-function realOrResolved(entry: string): string {
-	try {
-		return realpathSync(entry);
-	} catch {
-		return path.resolve(entry);
-	}
-}
-
 /** Impure: `dir`, created and emptied, or null when it cannot be. */
 function emptyDirectory(dir: string): string | null {
 	try {
@@ -256,53 +248,36 @@ function noticeFor(record: Omit<InternalGitDriftRecord, "message" | "announce">,
 /** Impure: the policy, holding the session guard and the guards it makes for outside repositories. */
 export function createInternalGitPolicy(deps: InternalGitPolicyDeps): InternalGitPolicy {
 	const workspace = realOrResolved(deps.workspace);
-	const outside = new Map<string, GitHookDriftGuard>();
-	const outsideConfig = new Map<string, GitHookDriftGuard>();
 	const told = new Set<string>();
 	const announced = new Set<string>();
 
-	/** A guard for a repository the session guard does not fingerprint, baselined the first time PanCode runs git there. */
-	const outsideGuard = (repository: string): GitHookDriftGuard | null => {
-		const real = realOrResolved(repository);
-		// The session guard covers the repository holding the workspace and every one nested in it.
-		if (isSameOrDescendant(real, workspace) || isSameOrDescendant(workspace, real)) return null;
-		let guard = outside.get(real);
-		if (guard === undefined) {
-			const fingerprinter = createGitHooksFingerprinter(real);
-			guard = createGitHookDriftGuard({ workspace: real, fingerprint: () => fingerprinter.fingerprint() });
-			if (outside.size >= OUTSIDE_GUARDS_KEPT) {
-				const oldest = outside.keys().next().value;
-				if (oldest !== undefined) outside.delete(oldest);
-			}
-			outside.set(real, guard);
-		}
-		return guard;
+	/** Guards for the repositories the session guard does not cover, each baselined the first time PanCode runs git there. */
+	const outsideGuards = (make: (repository: string) => GitHookDriftGuard) => {
+		const kept = new Map<string, GitHookDriftGuard>();
+		return (repository: string): GitHookDriftGuard | null => {
+			const real = realOrResolved(repository);
+			// The session guard covers the repository holding the workspace and every one nested in it.
+			if (isSameOrDescendant(real, workspace) || isSameOrDescendant(workspace, real)) return null;
+			const guard = kept.get(real) ?? make(real);
+			if (!kept.has(real) && kept.size >= OUTSIDE_GUARDS_KEPT) kept.delete([...kept.keys()][0] ?? "");
+			kept.set(real, guard);
+			return guard;
+		};
 	};
-
-	/**
-	 * A config-only guard for reads in a repository outside the workspace,
-	 * baselined at PanCode's first read there without a fingerprint walk.
-	 */
-	const outsideConfigGuard = (repository: string): GitHookDriftGuard | null => {
-		const real = realOrResolved(repository);
-		if (isSameOrDescendant(real, workspace) || isSameOrDescendant(workspace, real)) return null;
-		let guard = outsideConfig.get(real);
-		if (guard === undefined) {
-			const fingerprinter = createGitHooksFingerprinter(real);
-			const config = (dir: string) => fingerprinter.config(dir);
-			guard = createGitHookDriftGuard({
-				workspace: real,
-				fingerprint: () => ({ directories: [], files: config(real), nestedBare: new Set(), repositories: new Set() }),
-				config,
-			});
-			if (outsideConfig.size >= OUTSIDE_GUARDS_KEPT) {
-				const oldest = outsideConfig.keys().next().value;
-				if (oldest !== undefined) outsideConfig.delete(oldest);
-			}
-			outsideConfig.set(real, guard);
-		}
-		return guard;
-	};
+	const outsideGuard = outsideGuards((repository) => {
+		const fingerprinter = createGitHooksFingerprinter(repository);
+		return createGitHookDriftGuard({ workspace: repository, fingerprint: () => fingerprinter.fingerprint() });
+	});
+	/** For reads: config only, without a fingerprint walk. */
+	const outsideConfigGuard = outsideGuards((repository) => {
+		const { config } = createGitHooksFingerprinter(repository);
+		const fingerprint = () => ({
+			files: config(repository),
+			nestedBare: new Set<string>(),
+			repositories: new Set<string>(),
+		});
+		return createGitHookDriftGuard({ workspace: repository, fingerprint, config });
+	});
 
 	/** The overrides for the changed config keys, and the keys no command-line value turns off. */
 	const neutralize = (changes: ReadonlyArray<{ key?: string }>): { overrides: string[]; unneutralized: string[] } => {

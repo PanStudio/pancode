@@ -23,7 +23,7 @@ import { isStrictDescendant } from "../path-containment.js";
 import { taskWorktreeClaimParent } from "../task-worktree-claim.js";
 import { bareGitDirLayout, gitConfigScopeFiles, mainSandboxGitLayout, unreadGitPointer } from "./main-session.js";
 import type { WorkerSandboxSpec } from "./types.js";
-import { endsGitSearch, pathExists, searchable } from "./worktree-git.js";
+import { endsGitSearch, pathExists, readOr, searchable } from "./worktree-git.js";
 
 /**
  * What git would run outside PanCode's sandbox. A hook runs with the full
@@ -33,14 +33,15 @@ import { endsGitSearch, pathExists, searchable } from "./worktree-git.js";
  * PanCode), the hook drift guard (src/domains/safety/hook-drift.ts) compares
  * what these directories hold before a git command runs outside the sandbox.
  *
- * The scope is the repository holding the workspace and every repository
- * nested in it that a bounded walk finds, each resolved by the main-session
- * sandbox's git layout: linked worktrees, submodules, a `.git` file naming a
- * separate git dir, and every core.hooksPath value. A folder laid out as a
- * bare repository is one too: git takes it with no `.git` to name it. Once
- * the caches are warm a fingerprint costs a stat per workspace directory and
- * per hook file: a directory is read again only when its mtime or ctime moved,
- * and a hook file is hashed again only when its stat identity changed.
+ * The scope is the repository holding the workspace, every repository a
+ * bounded walk finds nested in it, and the one holding each folder a link
+ * leads to, each resolved by the main-session sandbox's git layout: linked
+ * worktrees, submodules, a `.git` file naming a separate git dir, and every
+ * core.hooksPath value. A folder laid out as a bare repository is one too:
+ * git takes it with no `.git` to name it. Once the caches are warm a
+ * fingerprint costs a stat per workspace directory, link and hook file: a
+ * directory is read again only when its mtime or ctime moved, and a hook file
+ * is hashed again only when its stat identity changed.
  *
  * Git configuration can name programs too (core.fsmonitor, core.sshCommand,
  * diff.external, filter drivers, credential helpers, `!` aliases and the
@@ -79,8 +80,6 @@ export interface GitHookFile {
 }
 
 export interface GitHooksFingerprint {
-	/** Hooks directories scanned, present or not. */
-	directories: ReadonlyArray<string>;
 	/** Hook files and executable config values, by {@link gitHookEntryId}. */
 	files: ReadonlyMap<string, GitHookFile>;
 	/**
@@ -95,17 +94,9 @@ export interface GitHooksFingerprint {
 /** `found`: in {@link GitHooksFingerprint.nestedBare} since the session started, and not accepted yet. */
 type GitHookChangeKind = "added" | "changed" | "removed" | "found";
 
-export interface GitHookChange {
-	path: string;
+/** What a file or config value is now, or was when last seen for a removed one, whose hash is empty. */
+export interface GitHookChange extends Omit<GitHookFile, "kind"> {
 	kind: GitHookChangeKind;
-	/** As in {@link GitHookFile}. */
-	key?: string;
-	/** The file now, or as last seen for a removed one. */
-	size: number;
-	firstLine: string;
-	executable: boolean;
-	/** Empty for a removed file. */
-	hash: string;
 }
 
 /** Directory levels below the workspace the nested-repository walk descends. */
@@ -331,11 +322,7 @@ function buildListedDirectory(dir: string, key: string, entries: ReadonlyArray<D
 }
 
 function realFolder(link: string): string {
-	try {
-		return realpathSync.native(link);
-	} catch {
-		return link;
-	}
+	return readOr(link, () => realpathSync.native(link));
 }
 
 /**
@@ -410,13 +397,8 @@ function walkRepositoriesSync(root: string, memory: Pick<GitHooksMemory, "walked
 	for (let step = walk.next(); ; ) {
 		if (step.done === true) return step.value;
 		const { dir, read } = step.value;
-		let found: Stats | Dirent[] | null = null;
-		try {
-			found = read === "stat" ? statSync(dir) : readdirSync(dir, { withFileTypes: true });
-		} catch {
-			// Gone, or not readable: the walk decides which of the two matters.
-		}
-		step = walk.next(found);
+		// Null when it is gone or not readable: the walk decides which of the two matters.
+		step = walk.next(readOr(null, () => (read === "stat" ? statSync(dir) : readdirSync(dir, { withFileTypes: true }))));
 	}
 }
 
@@ -544,12 +526,10 @@ function statStamp(files: ReadonlyArray<string>, requiredDirs: ReadonlyArray<str
 
 /** Whether git reading `file` could wait for ever: a pipe, or a device other than the null one. */
 function mayBlock(file: string): boolean {
-	try {
+	return readOr(false, () => {
 		const stat = statSync(file);
 		return stat.isFIFO() || (stat.isCharacterDevice() && realpathSync(file) !== devNull);
-	} catch {
-		return false;
-	}
+	});
 }
 
 /** Variables that would point a listing at another repository than the one in its directory. */
@@ -851,7 +831,6 @@ export function createGitHooksFingerprinter(
 			const walked = walkRepositoriesSync(root, memory);
 			const { unread } = walked;
 			const scopes = repositoryScopes(root, walked);
-			const directories = hooksDirectoriesOf(scopes);
 			const nextListings = new Map<string, ListedHooks>();
 			const nextHashed = new Map<string, HashedFile>();
 			const files = new Map<string, GitHookFile>();
@@ -859,7 +838,7 @@ export function createGitHooksFingerprinter(
 				for (const entry of scope.unread)
 					noteUnread(unread, entry, [".git", "commondir"].includes(path.basename(entry)) ? UNREAD_POINTER : UNREAD_FOLDER);
 			}
-			for (const dir of directories) {
+			for (const dir of hooksDirectoriesOf(scopes)) {
 				let stat: Stats;
 				try {
 					stat = statSync(dir);
@@ -911,7 +890,7 @@ export function createGitHooksFingerprinter(
 			memory.listings = nextListings;
 			memory.hashed = nextHashed;
 			memory.configs = nextConfigs;
-			return { directories, files, nestedBare, repositories };
+			return { files, nestedBare, repositories };
 		},
 		config(dir) {
 			// The scope is derived again each time: a command may have made or reshaped the repository since the last call.
@@ -936,13 +915,9 @@ export function diffGitHookFiles(
 ): GitHookChange[] {
 	const changes: GitHookChange[] = [];
 	const change = (file: GitHookFile, kind: GitHookChangeKind): GitHookChange => ({
-		path: file.path,
+		...file,
 		kind,
-		...(file.key !== undefined ? { key: file.key } : {}),
-		size: file.size,
-		firstLine: file.firstLine,
-		executable: file.executable,
-		hash: kind === "removed" ? "" : file.hash,
+		...(kind === "removed" ? { hash: "" } : {}),
 	});
 	for (const [id, file] of after) {
 		const prior = before.get(id);
@@ -952,5 +927,10 @@ export function diffGitHookFiles(
 		}
 	}
 	for (const [id, file] of before) if (!after.has(id)) changes.push(change(file, "removed"));
-	return changes.sort((a, b) => a.path.localeCompare(b.path) || (a.key ?? "").localeCompare(b.key ?? ""));
+	return changes.sort(byPlace);
+}
+
+/** Orders changes by path, then by key. */
+export function byPlace(a: GitHookChange, b: GitHookChange): number {
+	return a.path.localeCompare(b.path) || (a.key ?? "").localeCompare(b.key ?? "");
 }
