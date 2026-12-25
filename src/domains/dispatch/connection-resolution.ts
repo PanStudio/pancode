@@ -261,7 +261,8 @@ function callRouteLayerForRequest(
 		hosts !== undefined
 			? { ...(to !== undefined ? { to } : {}), host: hosts.length === 1 ? (hosts[0] as string) : hosts }
 			: (to as string | string[]);
-	return buildRouteLayer("call", { [req.agentId]: entry }, routeSets);
+	const layer = buildRouteLayer("call", { [req.agentId]: entry }, routeSets);
+	return singleTo !== undefined ? { ...layer, pinned: true } : layer;
 }
 
 /**
@@ -293,11 +294,17 @@ interface TargetEvaluation {
 	resolutionWarnings: string[];
 }
 
+interface TargetOptions {
+	applyRequestModelOverrides?: boolean;
+	/** The user named the target for this call; without a model a coding CLI then runs its own default one. */
+	namedForCall?: boolean;
+}
+
 function evaluateNativeTarget(
 	target: RouteTarget,
 	req: Pick<DispatchRequest, "model" | "thinkingLevel" | "workerRuntime" | "requiredCapabilities">,
 	providers: ProvidersContract,
-	options: { applyRequestModelOverrides?: boolean } = {},
+	options: TargetOptions = {},
 ): TargetVerdict {
 	const connectionId = target.connection;
 	if (connectionId.startsWith("acp:")) {
@@ -329,9 +336,12 @@ function evaluateNativeTarget(
 		return { ok: false, reason: statusProblem };
 	}
 	const requestedWireModelId =
-		(options.applyRequestModelOverrides ? req.model : undefined) ?? target.model ?? connection.defaultModel;
+		(options.applyRequestModelOverrides ? req.model : undefined) ??
+		target.model ??
+		connection.defaultModel ??
+		(options.namedForCall && runtime.kind === "subprocess" ? runtime.defaultModel : undefined);
 	if (!requestedWireModelId) {
-		return { ok: false, reason: `no model for connection '${connectionId}'` };
+		return { ok: false, reason: `no model for connection '${connectionId}'; name one as ${connectionId}/<model>` };
 	}
 	const wireModelId = status ? canonicalizeWireModelId(status, requestedWireModelId) : requestedWireModelId;
 	const rawThinking = (options.applyRequestModelOverrides ? req.thinkingLevel : undefined) ?? target.thinkingLevel;
@@ -377,7 +387,7 @@ export function nativeTargetUsabilityProblem(
 	target: RouteTarget,
 	req: Pick<DispatchRequest, "model" | "thinkingLevel" | "workerRuntime" | "requiredCapabilities">,
 	providers: ProvidersContract,
-	options: { applyRequestModelOverrides?: boolean } = {},
+	options: TargetOptions = {},
 ): string | null {
 	const result = evaluateNativeTarget(target, req, providers, options);
 	return result.ok ? null : result.reason;
@@ -417,11 +427,13 @@ export function resolveDispatchRoute(
 	const applyRequestModelOverrides = !options.ignoreSinglePin && req.route === undefined && req.connection === undefined;
 	const rawResolution = resolveRoute(role, {
 		layers,
-		unusable(target) {
+		unusable(target, _spec, origin) {
+			const namedForCall = origin?.scope === "call";
 			const key = formatRouteTarget(target);
-			const shared = JSON.stringify(target);
+			const shared = JSON.stringify([target, namedForCall]);
 			const result =
-				options.verdicts?.get(shared) ?? evaluateNativeTarget(target, req, providers, { applyRequestModelOverrides });
+				options.verdicts?.get(shared) ??
+				evaluateNativeTarget(target, req, providers, { applyRequestModelOverrides, namedForCall });
 			options.verdicts?.set(shared, result);
 			if (!result.ok) return result.reason;
 			evaluated.set(key, result.value);
