@@ -273,12 +273,6 @@ function renderCommandReport(report: TranscriptReport, width: number, style: Out
 }
 
 /**
- * The session entry that records an operator command's echo, so `/resume`
- * states the `/run` above the card it started. Display only: the model's
- * context is built from message entries, and this is never one.
- */
-export const OPERATOR_COMMAND_ENTRY = "operatorCommand";
-/**
  * Session entry holding a settled run's measured duration and operator wait, and the state the host's seal lowered a
  * declared `done` to. A resumed receipt states the figures and the end state the live one did, rather than the gap
  * between ledger rows or the claim the seal overrode. Never model context.

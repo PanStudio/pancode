@@ -314,8 +314,8 @@ function renderCompactPosition(
 					: [...narrow, keepsCounted]
 				: full;
 		// What the question under the row already explains fits whole or gives way.
-		const optional = [...(ctx.roundsAnswered > 0 ? [`Round ${ctx.roundsAnswered + 1}`] : [])];
-		for (const part of optional) if (fits([...parts, part])) parts.push(part);
+		const round = `Round ${ctx.roundsAnswered + 1}`;
+		if (ctx.questions.length > 1 && ctx.roundsAnswered > 0 && fits([...parts, round])) parts.push(round);
 	}
 	if (parts.length === 0) return [];
 	return [fitRow(theme.style("positionCount", parts.join(SEP), { bold: true }), width)];
@@ -361,16 +361,13 @@ export function verdictFacts(ctx: AskUserBodyLayoutState, stripNamesIt: boolean)
  * Where the operator is in the set: which question, how many are answered,
  * and the round only once there has been more than one, since `Round 1` on an
  * interview that never has a second says nothing. A lone question has no
- * position, so `Question 1 of 1` is not drawn.
+ * position, so `Question 1 of 1` is not drawn and the verdict names its round.
  */
 function positionWords(ctx: AskUserBodyLayoutState): string {
 	const total = ctx.questions.length;
+	if (total <= 1) return "";
 	const answered = ctx.states.filter((state) => Boolean(state?.answer.trim())).length;
-	const parts: string[] = [];
-	if (total > 1) {
-		parts.push(`Question ${ctx.index + 1} of ${total}`);
-		parts.push(answered === total ? "all answered" : `${answered} answered`);
-	}
+	const parts = [`Question ${ctx.index + 1} of ${total}`, answered === total ? "all answered" : `${answered} answered`];
 	if (ctx.roundsAnswered > 0) parts.push(`Round ${ctx.roundsAnswered + 1}`);
 	return parts.join(SEP);
 }
@@ -466,11 +463,9 @@ function renderQuestionStrip(ctx: AskUserBodyLayoutState, width: number, spacing
 			: theme.fg(answered ? "menuDescription" : "annotation", name);
 		return `${mark}${title}`;
 	});
-	const round = ctx.roundsAnswered > 0 ? [theme.fg("annotation", `Round ${ctx.roundsAnswered + 1}`)] : [];
-	const full = wrapTextWithAnsi([...round, ...parts].join(sep), safeWidth);
+	const full = wrapTextWithAnsi(parts.join(sep), safeWidth);
 	if (full.length <= 2) return spacing ? [...full, ""] : full;
-	// Once the full strip exceeds two rows, drop any duplicate round prefix (the position row states it)
-	// and pack whole atoms around the active question so `❯ Qn` is never split across lines.
+	// Once the full strip exceeds two rows, pack whole atoms around the active question so `❯ Qn` is never split.
 	const activeIndex = Math.max(0, Math.min(ctx.index, parts.length - 1));
 	const activeQuestion = ctx.questions[activeIndex];
 	const activeFull = parts[activeIndex] ?? "";

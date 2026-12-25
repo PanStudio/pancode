@@ -260,7 +260,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 			if (options !== undefined) parkedCall.options = options;
 			if (options?.signal) {
 				const onAbort = (): void => {
-					reg.cancelParkedCallById(meta.requestId, abortReason);
+					reg.cancelParkedCallById(parkedCall.meta.requestId, abortReason);
 				};
 				options.signal.addEventListener("abort", onAbort, { once: true });
 				parkedCall.abortCleanup = () => {

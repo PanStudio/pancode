@@ -37,7 +37,7 @@ import type {
 	ThinkingLevelChangeEntry,
 	WorkerRunEntry,
 } from "../domains/session/entries.js";
-import { BUDGET_BLOCK_ENTRY, OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
+import { BUDGET_BLOCK_ENTRY, OPERATOR_COMMAND_ENTRY, OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
 import {
 	HANDOFF_NOTE_CUSTOM_TYPE,
 	HANDOFF_SEED_CUSTOM_TYPE,
@@ -72,7 +72,7 @@ import { readWorkerRunResultFactsForReplay } from "../session-control/worker-run
 import { toolResultPresentationText } from "../tools/result-disposition.js";
 import { budgetAlertNotice } from "./bus-notices.js";
 import type { ChatPanel, ReplayedRunFacts } from "./chat-panel.js";
-import { OPERATOR_COMMAND_ENTRY, recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
+import { recordedTurnTimings, renderOperatorCommandRows } from "./command-output.js";
 import { showsContextResult } from "./context-operation-view.js";
 import { renderBranchSummaryEntry } from "./renderers/branch-summary.js";
 import { renderContextOperationResult } from "./renderers/context-operation.js";

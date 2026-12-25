@@ -707,7 +707,7 @@ export function inspectRunTrustStatus(
 			reason: open
 				? "the run is pending"
 				: record === null
-					? "its telemetry is not on this host"
+					? "it has no telemetry on this host"
 					: "the run has not settled",
 		};
 		return { integrity, status: adaptRunTrustStatus(null, integrity) };

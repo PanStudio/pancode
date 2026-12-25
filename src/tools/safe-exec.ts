@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { realpathSync } from "node:fs";
 import { Type } from "typebox";
 import type { PancodeSettings } from "../core/config.js";
 import { checkGitFields, GIT_OPS, gitInspectArgv, isGitInspectOp } from "../core/git-inspect.js";
+import { gitVia } from "../core/internal-git-run.js";
 import {
 	combineSafeOutput,
 	resolveSafeCwd,
@@ -30,6 +32,7 @@ import { workerSandboxApplies, workerSandboxConfigured } from "../core/sandbox/w
 import { layeredConfineList, layeredMainHomeReads } from "../core/settings-layers.js";
 import { ToolNames } from "../core/tool-names.js";
 import { gitArgvCommand } from "../domains/safety/git-policy.js";
+import { standaloneGitRead } from "../domains/safety/internal-git-policy.js";
 import { StringEnum } from "../engine/ai.js";
 import { effectiveScratchRoots } from "../lib/scratch-roots/scratch-roots.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -363,7 +366,6 @@ export function createGitTool(deps: { getSettings?: () => Readonly<PancodeSettin
 			const launch = typedGitLaunch(process.cwd(), deps.getSettings);
 			if ("refused" in launch) return { kind: "error", message: `git: ${launch.refused}; nothing ran` };
 			if (isGitInspectOp(check.op)) {
-				// Inspection never runs an external diff, a text conversion filter, or a pager.
 				const inspect = {
 					...(options?.signal !== undefined ? { signal: options.signal } : {}),
 					...(launch.policy !== undefined ? { shellSandbox: launch.policy } : {}),
@@ -371,7 +373,17 @@ export function createGitTool(deps: { getSettings?: () => Readonly<PancodeSettin
 					env: typedGitInspectEnv(),
 					truncateOutputOnly: true,
 				};
-				return runVectorTool("git", "git", gitInspectArgv(check.op, check.args), check.args, inspect);
+				try {
+					const cwd = realpathSync(resolveSafeCwd(cwdArg(check.args)));
+					return gitVia(
+						(file, argv) => runVectorTool("git", file, argv, check.args, inspect),
+						gitInspectArgv(check.op, check.args),
+						{ cwd },
+						standaloneGitRead,
+					);
+				} catch (err) {
+					return { kind: "error", message: `git: ${err instanceof Error ? err.message : String(err)}; nothing ran` };
+				}
 			}
 			const built = typedGitMutationArgv(check.op, check.args);
 			if (built === null) return { kind: "error", message: `git: op ${check.op} has no argv; nothing ran` };

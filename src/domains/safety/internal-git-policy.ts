@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdirSync, realpathSync, rmSync } from "node:fs";
-import path from "node:path";
+import { readdirSync, rmSync } from "node:fs";
 import { sha256Hex } from "../../core/hash.js";
 import type { InternalGitOperation, InternalGitPolicy } from "../../core/internal-git.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
@@ -19,6 +18,7 @@ import {
 	describeGitHookChange,
 	type GitHookDriftGuard,
 	type GitHookDriftReport,
+	realOrResolved,
 } from "./hook-drift.js";
 
 /**
@@ -68,7 +68,7 @@ function repositoryFilter(entry: GitHookFile): boolean {
 /**
  * How an internal operation ran after drift: a mutation with hooks off and
  * the changed config overridden, a read with the changed config overridden,
- * a read skipped because a changed key cannot be overridden, or a mutation
+ * an operation skipped because a changed key cannot be overridden, or a mutation
  * under yolo, as configured.
  */
 type InternalGitOutcome = "hooks-off" | "overridden" | "skipped" | "yolo";
@@ -204,12 +204,23 @@ function neutralizingConfig(key: string): string[] | null {
 	}
 }
 
-function realOrResolved(entry: string): string {
-	try {
-		return realpathSync(entry);
-	} catch {
-		return path.resolve(entry);
+/** The overrides for the changed config keys, and the keys no command-line value turns off. */
+const neutralize = (changes: ReadonlyArray<{ key?: string }>): { overrides: string[]; unneutralized: string[] } => {
+	const overrides: string[] = [];
+	const unneutralized: string[] = [];
+	for (const key of new Set(changes.flatMap((change) => (change.key === undefined ? [] : [change.key])))) {
+		const words = neutralizingConfig(key);
+		if (words === null) unneutralized.push(key);
+		else overrides.push(...words);
 	}
+	return { overrides, unneutralized };
+};
+
+/** A worker has no session baseline, but its inspection still cannot trust repository filters. */
+export function standaloneGitRead({ repository }: InternalGitOperation): string[] | null {
+	const config = createGitHooksFingerprinter(repository).config(repository);
+	const { overrides, unneutralized } = neutralize([...config.values()].filter(repositoryFilter));
+	return unneutralized.length === 0 ? overrides : null;
 }
 
 /** Impure: `dir`, created and emptied, or null when it cannot be. */
@@ -232,89 +243,53 @@ function noticeFor(record: Omit<InternalGitDriftRecord, "message" | "announce">,
 		record.changes.length > NOTICE_MAX_CHANGES ? `; and ${record.changes.length - NOTICE_MAX_CHANGES} more` : "";
 	const changed = `${named.join("; ")}${more}`;
 	if (record.outcome === "yolo")
-		return `[safety] PanCode ran ${record.operation} under yolo with changed git hooks or config: ${changed}.`;
-	if (record.changes.length === 0 && record.unneutralized.includes(UNLISTED_GIT_CONFIG_KEY)) {
-		const ran =
-			record.outcome === "skipped"
-				? `does not run its own status and diff probes in ${record.repository}`
-				: `ran ${record.operation} with hooks off`;
-		return `[safety] PanCode ${ran}, because git cannot list the repository's git config within its time and size bounds, so a filter driver or hook it sets could run unseen. This lasts until the config lists again.`;
-	}
+		return `[safety] PanCode ran ${record.operation} under yolo with git hooks or config you have not accepted: ${changed}.`;
+	if (record.outcome === "skipped" && record.unneutralized.includes(UNLISTED_GIT_CONFIG_KEY))
+		return `[safety] PanCode skipped ${record.operation} in ${record.repository} because git cannot list the repository's git config within its time and size bounds. A filter driver or hook could run unseen.`;
+	if (record.outcome === "skipped" && record.operation !== INTERNAL_GIT_READS)
+		return `[safety] PanCode skipped ${record.operation} in ${record.repository} because it cannot override changed executable git config: ${changed}.`;
 	if (record.outcome === "skipped" && record.changes.length === 0)
 		return `[safety] PanCode does not run its own status and diff probes in ${record.repository}, because the repository's own config sets a filter driver or git-lfs extension command whose key cannot be overridden from the command line: ${record.unneutralized.join(", ")}. They resume once it is removed or renamed.`;
 	if (record.outcome === "skipped")
 		return `[safety] PanCode stopped running its own status and diff probes in ${record.repository}, because executable git config changed during this session and cannot be overridden from the command line: ${changed}. They resume once the change is reverted or you approve it on the agent's next git command.`;
 	if (record.outcome === "overridden")
-		return `[safety] PanCode's own status and diff probes in ${record.repository} now override executable git config that changed during this session: ${changed}.`;
-	const kept =
-		record.unneutralized.length > 0
-			? ` These keys could not be overridden and still apply: ${record.unneutralized.join(", ")}.`
-			: "";
-	return `[safety] PanCode ran ${record.operation} with hooks off and changed git config overridden, because these changed during this session: ${changed}.${kept} Review them; the agent's next git command outside the sandbox asks you first.`;
+		return `[safety] PanCode overrides executable git config that changed during this session for ${record.operation} in ${record.repository}: ${changed}.`;
+	return `[safety] PanCode ran ${record.operation} with hooks off and git config you have not accepted overridden: ${changed}. Review them; the agent's next git command that could run them outside the sandbox asks you first.`;
 }
 
 /** Impure: the policy, holding the session guard and the guards it makes for outside repositories. */
 export function createInternalGitPolicy(deps: InternalGitPolicyDeps): InternalGitPolicy {
 	const workspace = realOrResolved(deps.workspace);
-	const outside = new Map<string, GitHookDriftGuard>();
-	const outsideConfig = new Map<string, GitHookDriftGuard>();
 	const told = new Set<string>();
 	const announced = new Set<string>();
 
-	/** A guard for a repository the session guard does not fingerprint, baselined the first time PanCode runs git there. */
-	const outsideGuard = (repository: string): GitHookDriftGuard | null => {
-		const real = realOrResolved(repository);
-		// The session guard covers the repository holding the workspace and every one nested in it.
-		if (isSameOrDescendant(real, workspace) || isSameOrDescendant(workspace, real)) return null;
-		let guard = outside.get(real);
-		if (guard === undefined) {
-			const fingerprinter = createGitHooksFingerprinter(real);
-			guard = createGitHookDriftGuard({ workspace: real, fingerprint: () => fingerprinter.fingerprint() });
-			if (outside.size >= OUTSIDE_GUARDS_KEPT) {
-				const oldest = outside.keys().next().value;
-				if (oldest !== undefined) outside.delete(oldest);
-			}
-			outside.set(real, guard);
-		}
-		return guard;
+	/** Guards for the repositories the session guard does not cover, each baselined the first time PanCode runs git there. */
+	const outsideGuards = (make: (repository: string) => GitHookDriftGuard) => {
+		const kept = new Map<string, GitHookDriftGuard>();
+		return (repository: string): GitHookDriftGuard | null => {
+			const real = realOrResolved(repository);
+			// The session guard covers the repository holding the workspace and every one nested in it.
+			if (isSameOrDescendant(real, workspace) || isSameOrDescendant(workspace, real)) return null;
+			const guard = kept.get(real) ?? make(real);
+			if (!kept.has(real) && kept.size >= OUTSIDE_GUARDS_KEPT) kept.delete([...kept.keys()][0] ?? "");
+			kept.set(real, guard);
+			return guard;
+		};
 	};
-
-	/**
-	 * A config-only guard for reads in a repository outside the workspace,
-	 * baselined at PanCode's first read there without a fingerprint walk.
-	 */
-	const outsideConfigGuard = (repository: string): GitHookDriftGuard | null => {
-		const real = realOrResolved(repository);
-		if (isSameOrDescendant(real, workspace) || isSameOrDescendant(workspace, real)) return null;
-		let guard = outsideConfig.get(real);
-		if (guard === undefined) {
-			const fingerprinter = createGitHooksFingerprinter(real);
-			const config = (dir: string) => fingerprinter.config(dir);
-			guard = createGitHookDriftGuard({
-				workspace: real,
-				fingerprint: () => ({ directories: [], files: config(real), capped: false }),
-				config,
-			});
-			if (outsideConfig.size >= OUTSIDE_GUARDS_KEPT) {
-				const oldest = outsideConfig.keys().next().value;
-				if (oldest !== undefined) outsideConfig.delete(oldest);
-			}
-			outsideConfig.set(real, guard);
-		}
-		return guard;
-	};
-
-	/** The overrides for the changed config keys, and the keys no command-line value turns off. */
-	const neutralize = (changes: ReadonlyArray<{ key?: string }>): { overrides: string[]; unneutralized: string[] } => {
-		const overrides: string[] = [];
-		const unneutralized: string[] = [];
-		for (const key of new Set(changes.flatMap((change) => (change.key === undefined ? [] : [change.key])))) {
-			const words = neutralizingConfig(key);
-			if (words === null) unneutralized.push(key);
-			else overrides.push(...words);
-		}
-		return { overrides, unneutralized };
-	};
+	const outsideGuard = outsideGuards((repository) => {
+		const fingerprinter = createGitHooksFingerprinter(repository);
+		return createGitHookDriftGuard({ workspace: repository, fingerprint: () => fingerprinter.fingerprint() });
+	});
+	/** For reads: config only, without a fingerprint walk. */
+	const outsideConfigGuard = outsideGuards((repository) => {
+		const { config } = createGitHooksFingerprinter(repository);
+		const fingerprint = () => ({
+			files: config(repository),
+			nestedBare: new Set<string>(),
+			repositories: new Set<string>(),
+		});
+		return createGitHookDriftGuard({ workspace: repository, fingerprint, config });
+	});
 
 	const unlistedConfig = (repository: string): boolean => {
 		try {
@@ -354,62 +329,66 @@ export function createInternalGitPolicy(deps: InternalGitPolicyDeps): InternalGi
 			try {
 				yolo = deps.autonomy() === "yolo";
 				// Yolo asks nothing, so its check neither notifies nor marks the drift reported.
-				const own = deps.guard.check({ silent: yolo });
-				const theirs = outsideGuard(operation.repository)?.check({ silent: true }) ?? null;
+				const runsIn = operation.repository;
+				const outsideOwn = outsideGuard(runsIn);
+				// Nothing a walk of the workspace left out runs in a repository outside it.
+				const own = deps.guard.check({ silent: yolo, runsIn: outsideOwn === null ? runsIn : workspace });
+				const theirs = outsideOwn?.check({ silent: true, runsIn }) ?? null;
 				reports = [own, theirs].filter((entry): entry is GitHookDriftReport => entry !== null);
 			} catch {
-				// A drift check that fails cannot clear the operation: at default it runs without hooks.
-				return yolo ? [] : hooksOff();
+				// An incomplete check cannot rule out a configured program.
+				return yolo ? [] : null;
 			}
 			const changes = [
 				...new Map(reports.flatMap((entry) => entry.changes).map((change) => [gitHookEntryId(change), change])).values(),
 			];
-			if (changes.length === 0) {
-				// Config git cannot list may set a hook path the guard never saw, baseline or not.
-				if (yolo || !unlistedConfig(operation.repository)) return [];
-				report({ ...operation, hardened: true, outcome: "hooks-off", changes, unneutralized: [UNLISTED_GIT_CONFIG_KEY] });
-				return hooksOff();
-			}
 			if (yolo) {
-				report({ ...operation, hardened: false, outcome: "yolo", changes, unneutralized: [] });
+				if (changes.length > 0) report({ ...operation, hardened: false, outcome: "yolo", changes, unneutralized: [] });
 				return [];
 			}
 			const { overrides, unneutralized } = neutralize(changes);
+			// Even a baseline listing failure can conceal a driver, including alongside unrelated drift.
+			if (!unneutralized.includes(UNLISTED_GIT_CONFIG_KEY) && unlistedConfig(operation.repository))
+				unneutralized.push(UNLISTED_GIT_CONFIG_KEY);
+			if (unneutralized.length > 0) {
+				report({ ...operation, hardened: true, outcome: "skipped", changes, unneutralized });
+				return null;
+			}
+			if (changes.length === 0) return [];
 			report({ ...operation, hardened: true, outcome: "hooks-off", changes, unneutralized });
 			return [...hooksOff(), ...overrides];
 		},
 		read(operation: InternalGitOperation) {
+			const yolo = deps.autonomy() === "yolo";
+			if (operation.writes && yolo) return [];
 			const guard = outsideConfigGuard(operation.repository) ?? deps.guard;
 			// A status or diff passes any racily dirty file through its clean filter, so a driver the
 			// repository's own config names, there before the session or not, never runs from PanCode's
 			// probes, at any autonomy. A checkout PanCode writes still smudges through it, or a git-crypt or
 			// git-annex file would land as ciphertext or a pointer.
-			const local = operation.writes === true ? [] : guard.executableConfig(operation.repository).filter(repositoryFilter);
+			const local = guard
+				.executableConfig(operation.repository)
+				.filter((entry) => (operation.writes === true ? entry.key === UNLISTED_GIT_CONFIG_KEY : repositoryFilter(entry)));
 			const filters = neutralize(local);
-			// Such a filter has no -c that turns it off, so the read is refused, drift or not.
+			const record = {
+				repository: operation.repository,
+				operation: operation.writes ? operation.operation : INTERNAL_GIT_READS,
+				hardened: true,
+			};
 			if (filters.unneutralized.length > 0) {
-				report({
-					repository: operation.repository,
-					operation: INTERNAL_GIT_READS,
-					hardened: true,
-					outcome: "skipped",
-					changes: [],
-					unneutralized: filters.unneutralized,
-				});
+				report({ ...record, outcome: "skipped", changes: [], unneutralized: filters.unneutralized });
 				return null;
 			}
 			// Yolo trusts the run otherwise; its drift check is skipped outright, so the footer pays nothing more.
-			if (deps.autonomy() === "yolo") return filters.overrides;
+			if (yolo) return filters.overrides;
 			const changes = guard.configDrift(operation.repository);
 			if (changes.length === 0) return filters.overrides;
 			const { overrides, unneutralized } = neutralize([...local, ...changes]);
-			const record = { repository: operation.repository, operation: INTERNAL_GIT_READS, hardened: true, changes };
-			// A planted command no -c can reach must not run from PanCode's own probes: the read is refused instead.
 			if (unneutralized.length > 0) {
-				report({ ...record, outcome: "skipped", unneutralized });
+				report({ ...record, changes, outcome: "skipped", unneutralized });
 				return null;
 			}
-			report({ ...record, outcome: "overridden", unneutralized: [] });
+			report({ ...record, changes, outcome: "overridden", unneutralized: [] });
 			return overrides;
 		},
 	};

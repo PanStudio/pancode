@@ -30,7 +30,10 @@ import { parseCompeteBranch } from "../compete-worktrees.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import {
 	councilMemberPersona,
+	type DispatchRejectedTask,
 	type dispatchRequestsFromArgs,
+	RefusedTasksError,
+	resolveEachTask,
 	stringArg,
 	taskForbidsWritesRefusal,
 	timeoutMsArg,
@@ -77,26 +80,23 @@ import {
 	reviewSettingsFromArgs,
 } from "./settings.js";
 
-function validateWorktreeRequests(
-	requests: ReadonlyArray<DispatchRequest>,
+function worktreeRefusal(
+	request: DispatchRequest,
 	mode: DispatchMode,
 	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>,
 ): string | null {
-	if (!requests.some((request) => request.worktree === true)) return null;
+	if (request.worktree !== true) return null;
+	if (mode === "compete")
+		return "worktree_compete_incompatible: compete gives every candidate its own worktree; drop worktree.";
 	const parentCheckout = gitCheckoutRoot(process.cwd());
-	for (const request of requests) {
-		if (request.worktree !== true) continue;
-		if (mode === "compete") return "worktree_compete_incompatible";
-		if (parentCheckout === null) return "worktree_non_git_checkout";
-		if (gitHeadIsUnborn(parentCheckout)) return WORKTREE_UNBORN_HEAD_MESSAGE;
-		if (specs.find((candidate) => candidate.id === request.agentId)?.capabilityClass === "read-only") {
-			return "worktree_read_only_agent";
-		}
-		if (request.cwd !== undefined && relativePathEscapes(relative(parentCheckout, resolve(request.cwd)))) {
-			return "worktree_cwd_outside_checkout";
-		}
-	}
-	return null;
+	if (parentCheckout === null)
+		return "worktree_non_git_checkout: the workspace is not a git checkout, so there is nothing to branch a worktree from; drop worktree.";
+	if (gitHeadIsUnborn(parentCheckout)) return WORKTREE_UNBORN_HEAD_MESSAGE;
+	if (specs.find((candidate) => candidate.id === request.agentId)?.capabilityClass === "read-only")
+		return `worktree_read_only_agent: ${request.agentId} writes nothing, so it takes no worktree; drop worktree from this task.`;
+	return request.cwd !== undefined && relativePathEscapes(relative(parentCheckout, resolve(request.cwd)))
+		? `worktree_cwd_outside_checkout: cwd ${request.cwd} is outside the checkout ${parentCheckout}; drop worktree or name a cwd inside it.`
+		: null;
 }
 
 function parseBatchSelect(
@@ -128,7 +128,10 @@ export interface StrippedArgumentScope {
 	readonly deps: DispatchToolDeps;
 	readonly dependencyPlans: DependencyPlanAdmission;
 	readonly roleFacts: AgentRoleFactsResolver;
-	parseRequests(args: Record<string, unknown>): ReturnType<typeof dispatchRequestsFromArgs>;
+	parseRequests(
+		args: Record<string, unknown>,
+		refused: ReadonlyArray<DispatchRejectedTask>,
+	): ReturnType<typeof dispatchRequestsFromArgs>;
 	shapeRejection(args: Record<string, unknown>, message: string): Record<string, unknown>;
 	trustExecution: DependencyPlanAdmission["trustExecution"];
 	markPrepared: DependencyPlanAdmission["markPrepared"];
@@ -196,19 +199,17 @@ function envelopeRefusal(
 
 function resolveParallelBatchTasks(input: {
 	args: Record<string, unknown>;
-	requests: ReadonlyArray<DispatchRequest>;
-	positions: ReadonlyArray<number>;
+	parsed: { requests: ReadonlyArray<DispatchRequest>; positions: ReadonlyArray<number> };
 	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>;
 	openWave: (width: number) => DispatchPreviewWave | undefined;
 	resolveTask: StrippedArgumentScope["resolveTask"];
 }): ResolvedDispatchPlanArtifact["tasks"] {
-	const { args, requests, positions, specs, openWave, resolveTask } = input;
-	const tasks: ResolvedDispatchPlanArtifact["tasks"] = [];
+	const { args, parsed, specs, openWave, resolveTask } = input;
 	const isWriterRequest = (request: DispatchRequest): boolean =>
 		request.readOnly !== true && specs.find((spec) => spec.id === request.agentId)?.capabilityClass === "workspace-edit";
 	if (args.writers === 1) {
 		let countedFirstWriter = false;
-		const simultaneousWidth = requests.filter((request) => {
+		const simultaneousWidth = parsed.requests.filter((request) => {
 			if (!isWriterRequest(request)) return true;
 			if (!countedFirstWriter) {
 				countedFirstWriter = true;
@@ -218,21 +219,17 @@ function resolveParallelBatchTasks(input: {
 		}).length;
 		const batchWave = openWave(simultaneousWidth);
 		let firstWriterScheduled = false;
-		for (const [index, request] of requests.entries()) {
+		return resolveEachTask(args, parsed, (request, position) => {
 			let taskWave = batchWave;
 			if (isWriterRequest(request)) {
 				if (!firstWriterScheduled) firstWriterScheduled = true;
 				else taskWave = undefined;
 			}
-			tasks.push(resolveTask(request, "task", positions[index] ?? index + 1, taskWave));
-		}
-		return tasks;
+			return resolveTask(request, "task", position, taskWave);
+		});
 	}
-	const batchWave = openWave(requests.length);
-	for (const [index, request] of requests.entries()) {
-		tasks.push(resolveTask(request, "task", positions[index] ?? index + 1, batchWave));
-	}
-	return tasks;
+	const batchWave = openWave(parsed.requests.length);
+	return resolveEachTask(args, parsed, (request, position) => resolveTask(request, "task", position, batchWave));
 }
 
 function resolveCouncilBatchTasks(input: {
@@ -332,9 +329,29 @@ function resolveCouncilBatchTasks(input: {
 	return { ok: true, tasks, downSeats };
 }
 
+/**
+ * Prepare a call for admission. A batch that loses tasks starts over without them, so width, answer budget, writer
+ * conflicts and the plan are judged on the tasks that run.
+ */
 export function prepareStrippedArguments(
 	scope: StrippedArgumentScope,
 	args: Record<string, unknown>,
+): Record<string, unknown> {
+	const refused: DispatchRejectedTask[] = [];
+	for (;;) {
+		try {
+			return prepareWithoutRefused(scope, args, refused);
+		} catch (error) {
+			if (!(error instanceof RefusedTasksError)) throw error;
+			refused.push(...error.tasks);
+		}
+	}
+}
+
+function prepareWithoutRefused(
+	scope: StrippedArgumentScope,
+	args: Record<string, unknown>,
+	refused: ReadonlyArray<DispatchRejectedTask>,
 ): Record<string, unknown> {
 	const {
 		deps,
@@ -412,7 +429,7 @@ export function prepareStrippedArguments(
 			return preparationFailure(args, error);
 		}
 	}
-	const parsed = parseRequests(args);
+	const parsed = parseRequests(args, refused);
 	if (!parsed.ok) return shapeRejection(args, parsed.message);
 	try {
 		const inheriting = parsed.requests.filter((request) => request.context && request.context.mode !== "isolated");
@@ -492,25 +509,26 @@ export function prepareStrippedArguments(
 		mode,
 		specs,
 	});
-	const writesArtifact = (agentId: string): boolean =>
-		specs.find((spec) => spec.id === agentId)?.capabilityClass === "artifact-write";
-	for (const [index, request] of parsed.requests.entries()) {
-		const refusal = taskForbidsWritesRefusal(request, writesArtifact);
-		if (refusal !== null) {
-			const pos = parsed.positions[index] ?? index + 1;
-			return shapeRejection(
-				args,
-				parsed.requests.length > 1 ? `dispatch: task ${pos}: ${refusal}` : `dispatch: ${refusal}`,
-			);
+	const writesArtifact = (id: string) => specs.find((spec) => spec.id === id)?.capabilityClass === "artifact-write";
+	try {
+		resolveEachTask(args, parsed, (request) => {
+			const refusal = taskForbidsWritesRefusal(request, writesArtifact) ?? worktreeRefusal(request, mode, specs);
+			if (refusal !== null) throw new Error(`dispatch: ${refusal}`);
+		});
+		if (mode === "parallel" && args.writers !== 1) {
+			const conflict = writerSetConflict(parsed.requests, specs);
+			if (conflict !== null && !confineGrantOnlyWriters(parsed.requests, specs)) {
+				// Only tasks that would run can conflict, so one refused on its own is refused first.
+				if (deps.dispatch.preview !== undefined)
+					resolveEachTask(args, parsed, (request, position) => resolveTask(request, "task", position));
+				return shapeRejection(args, conflict);
+			}
+			announceOverlappingWriteRoots(deps, args, parsed.requests, parsed.positions);
 		}
+	} catch (error) {
+		if (error instanceof RefusedTasksError) throw error;
+		return preparationFailure(args, error);
 	}
-	if (mode === "parallel" && args.writers !== 1) {
-		const conflict = writerSetConflict(parsed.requests, specs);
-		if (conflict !== null && !confineGrantOnlyWriters(parsed.requests, specs)) return shapeRejection(args, conflict);
-		announceOverlappingWriteRoots(deps, args, parsed.requests, parsed.positions);
-	}
-	const worktreeRejection = validateWorktreeRequests(parsed.requests, mode, specs);
-	if (worktreeRejection !== null) return shapeRejection(args, worktreeRejection);
 	const reviewResult = reviewSettingsFromArgs(args);
 	if (!reviewResult.ok) return shapeRejection(args, reviewResult.message);
 	if (reviewResult.review !== undefined) {
@@ -699,16 +717,14 @@ export function prepareStrippedArguments(
 			tasks.push(
 				...resolveParallelBatchTasks({
 					args,
-					requests: parsed.requests,
-					positions: parsed.positions,
+					parsed,
 					specs,
 					openWave,
 					resolveTask,
 				}),
 			);
 		} else {
-			for (const [index, request] of parsed.requests.entries())
-				tasks.push(resolveTask(request, "task", parsed.positions[index] ?? index + 1));
+			tasks.push(...resolveEachTask(args, parsed, (request, position) => resolveTask(request, "task", position)));
 		}
 		// The preview cannot see the call's timeout_ms, the only timer that stops a whole run (M6).
 		const effectiveTimeoutMs = effectiveDispatchTimeoutMs(timeoutMsArg(args), envelopeResult.envelope);
@@ -760,6 +776,7 @@ export function prepareStrippedArguments(
 			),
 		);
 	} catch (error) {
+		if (error instanceof RefusedTasksError) throw error;
 		return preparationFailure(args, error);
 	}
 }
