@@ -115,6 +115,10 @@
 			"title": "Page not found · PanCode",
 			"description": "Search the PanCode guides for a command or setting, find a tutorial or look up a package in PanHub."
 		},
+		"/about.html": {
+			"title": "About Panmorphic, the publisher of PanCode",
+			"description": "Panmorphic publishes PanCode, a source-available coding agent. Anthony Kougkas founded the company and writes PanCode. Find its other tools and where to write."
+		},
 		"/thanks.html": {
 			"title": "PanCode acknowledgments: research on task memory",
 			"description": "Read the paper that shaped task memory in PanCode and check the requirements and past attempts available to Panos with /memory."

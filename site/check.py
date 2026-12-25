@@ -33,7 +33,7 @@ for private in ('content/docs', 'content/doc-summaries', 'content/tutorials', 'c
 for private in ('assets/brand/provenance.json', 'assets/banner.webp'):
     if (root / private).exists():
         errors.append(f'Private or legacy brand asset entered the public output: {private}')
-public_copyright = json.loads((site / 'design-system.json').read_text())['copyright']
+public_copyright = '© 2026 <a href="https://akougkas.io/">Anthony Kougkas</a>'
 
 
 def png_size(path):
