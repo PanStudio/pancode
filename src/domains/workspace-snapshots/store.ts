@@ -338,7 +338,7 @@ interface WorkspaceReading {
 	stamp: string;
 	staged: StagedWorkspace;
 	refs: { state: RefState | null; note: string | null };
-	/** Already made while a ready snapshot was compared. */
+	/** Already made for a snapshot made ready. */
 	commit?: string;
 }
 
@@ -494,19 +494,9 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		return { repo, log, n, stamp, staged, refs };
 	};
 
-	const commitReading = async (
-		{ repo, n, staged }: WorkspaceReading,
-		{ reason, tool }: WorkspaceSnapshotRequest,
-		deadline: number,
-	): Promise<string> => {
-		const message = [
-			`PanCode snapshot ${n} (${reason})`,
-			"",
-			`Session: ${sessionId}`,
-			...(tool !== undefined ? [`Tool: ${tool}`] : []),
-			"",
-		].join("\n");
-		const call = objects(repo, { cwd: repo.root, deadline, input: message, env: SNAPSHOT_IDENTITY });
+	const commitReading = async ({ repo, n, staged }: WorkspaceReading, deadline: number): Promise<string> => {
+		const input = `PanCode snapshot ${n}\n\nSession: ${sessionId}\n`;
+		const call = objects(repo, { cwd: repo.root, deadline, input, env: SNAPSHOT_IDENTITY });
 		return (await runGit(["commit-tree", "--no-gpg-sign", staged.tree], call)).stdout.trim();
 	};
 
@@ -546,7 +536,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 					unpinned: unpinnedRefs(request.refs, heldState, pinsAt(last.n), last.pins),
 				};
 		}
-		const commit = reading.commit ?? (await commitReading(reading, request, deadline));
+		const commit = reading.commit ?? (await commitReading(reading, deadline));
 		if (isPrivate) {
 			// Staging reuses objects the repository already has, which its gc may
 			// prune once nothing there reaches them, so each private snapshot copies
@@ -637,12 +627,8 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		try {
 			const current = ready !== undefined && performance.now() - ready.staged.at < READY_MS;
 			if (current && request.refs === undefined && repositoryStamp(ready.repo) === ready.stamp) {
-				const [stands, commit] = await Promise.all([
-					ready.staged.at >= arrived || stillStaged(ahead, ready.repo, ready.staged, deadline),
-					commitReading(ready, request, deadline),
-				]);
-				if (stands) {
-					const taken = await recordSnapshot(request, { ...ready, commit }, deadline);
+				if (ready.staged.at >= arrived || (await stillStaged(ahead, ready.repo, ready.staged, deadline))) {
+					const taken = await recordSnapshot(request, ready, deadline);
 					renameSync(ahead.indexFile, indexFile);
 					return taken;
 				}
@@ -693,9 +679,11 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 				rmSync(ahead.indexFile, { force: true });
 				if (existsSync(indexFile)) nameIndex(indexFile, ahead.indexFile);
 				// A quarter of a call's time: a call that comes while a slow one still runs has enough left for its own.
-				const reading = await readWorkspace([], performance.now() + timeoutMs / 4, ahead);
+				const deadline = performance.now() + timeoutMs / 4;
+				const reading = await readWorkspace([], deadline, ahead);
 				// Without its refs it is no use: the call's own reading may still pin them.
-				if (reading.refs.state !== null) readySnapshots.set(dir, reading);
+				if (reading.refs.state === null) return;
+				readySnapshots.set(dir, { ...reading, commit: await commitReading(reading, deadline) });
 			}).catch(() => neverReady.add(dir));
 		},
 		async snapshot(request) {

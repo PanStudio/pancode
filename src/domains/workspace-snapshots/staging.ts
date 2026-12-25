@@ -32,8 +32,6 @@ export interface Repository {
 export interface StagedWorkspace {
 	tree: string;
 	skipped: SnapshotSkip[];
-	/** The untracked paths Git listed, from which `skipped` was chosen. */
-	untracked: ReadonlyArray<string>;
 	/** `performance.now()` before the first file was read. */
 	at: number;
 }
@@ -356,15 +354,15 @@ export function repositoryStamp({ commonDir, realIndex }: Repository): string {
 export async function stillStaged(
 	ctx: StagingContext,
 	repo: Repository,
-	{ skipped, untracked }: StagedWorkspace,
+	{ skipped }: StagedWorkspace,
 	deadline: number,
 ): Promise<boolean> {
-	const [listed, differences] = await Promise.all([
-		listUntracked(repo, deadline),
+	const [skips, differences] = await Promise.all([
+		// Only what was left out needs a listing: Git names any other file that came, went, changed or grew.
+		skipped.length === 0 ? skipped : listUntracked(repo, deadline).then((listed) => skipsAmong(ctx, repo, listed)),
 		addAll(ctx, repo, skipped, deadline, ["--dry-run"]),
 	]);
-	const now = [listed, skipsAmong(ctx, repo, listed)];
-	return differences.length === 0 && JSON.stringify(now) === JSON.stringify([untracked, skipped]);
+	return differences.length === 0 && JSON.stringify(skips) === JSON.stringify(skipped);
 }
 
 /**
@@ -394,8 +392,7 @@ export async function stageWorkspace(
 	const seed = existsSync(ctx.indexFile) ? "existing" : await seedIndex(ctx, repo, deadline);
 	const config = await plumbingConfig(repo, deadline);
 	const at = performance.now();
-	const untracked = await listUntracked(repo, deadline);
-	const skipped = skipsAmong(ctx, repo, untracked);
+	const skipped = skipsAmong(ctx, repo, await listUntracked(repo, deadline));
 	try {
 		await addAll(ctx, repo, skipped, deadline);
 	} catch (error) {
@@ -433,5 +430,5 @@ export async function stageWorkspace(
 	}
 	if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new SnapshotUnavailableError("git write-tree returned no tree");
 	if (seed !== "existing" || !existsSync(firstIndex(ctx))) nameIndex(ctx.indexFile, firstIndex(ctx));
-	return { tree, skipped, untracked, at };
+	return { tree, skipped, at };
 }
