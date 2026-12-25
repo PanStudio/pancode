@@ -46,7 +46,6 @@ import {
 import { open as fsOpen } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { type BuildStamp, readBuildStamp } from "../core/build-info.js";
 import { cwdHash } from "../core/cwd-hash.js";
