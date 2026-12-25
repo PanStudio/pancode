@@ -159,6 +159,7 @@ export async function runAcpSurface(
 		selectAtScope,
 		session,
 		startSessionExtensionHost,
+		stopCommands,
 		taskBoard,
 		taskMemoryBank,
 		taskMemoryTier,
@@ -579,6 +580,8 @@ export async function runAcpSurface(
 		// settlement here makes a session append after session stop impossible
 		// by ordering rather than by timing.
 		await beginChatSettlement();
+		// Awaited last: the GUI ends this process half a second after it closed stdin, and the writes below come first.
+		const commandsStopped = stopCommands();
 		// The drain hook that disposes the extension host never runs on this
 		// path either, and its runtime children would keep the process alive
 		// after the client left. Disposal is idempotent.
@@ -594,6 +597,7 @@ export async function runAcpSurface(
 		// bounds itself by EXIT_RELEASE_MS and never throws.
 		await releasePancodeLoadedModelsOnExit();
 		await result.stop();
+		await commandsStopped;
 		return { exitCode: code, bootTimeMs: timer.snapshot().totalMs };
 	} finally {
 		// A throw from the serve loop or settlement skips the disposal above,
