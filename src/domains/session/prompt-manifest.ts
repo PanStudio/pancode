@@ -3,7 +3,7 @@
 
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { ProjectPreloadClass } from "../context/index.js";
-import { readSessionPromptCompiles } from "../telemetry/index.js";
+import { newestSessionPromptCompile, readSessionPromptCompiles } from "../telemetry/index.js";
 import type { SessionMeta } from "./contract.js";
 
 /** Compiled prompt layout, independent of the version 1 journal format (#434). */
@@ -60,6 +60,10 @@ export function readPromptCompileManifest(meta: SessionMeta, stateDir = pancodeS
 	return readSessionPromptCompiles(stateDir, meta.id);
 }
 
-export function readPromptCompileRecords(meta: SessionMeta): SessionPromptCompileRecord[] {
-	return readPromptCompileManifest(meta).records;
+/** The newest compile `wanted` takes, found from the journal's end, so a long session answers without a full read. */
+export function newestPromptCompile(
+	meta: SessionMeta,
+	wanted: (compile: SessionPromptCompileRecord) => boolean = () => true,
+): SessionPromptCompileRecord | null {
+	return newestSessionPromptCompile(pancodeStateDir(), meta.id, wanted);
 }

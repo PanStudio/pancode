@@ -51,7 +51,7 @@ import {
 import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
-import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
+import { attestedToolNames, attestedToolSchemaSignature, bareWorkerToolRegistry } from "../engine/worker-tools.js";
 import { canonicalDeliveryJson, maskDeliveryDiagnostics } from "../lib/worker-wire/delivery-codec.js";
 import {
 	configureStdoutSpool,
@@ -402,6 +402,8 @@ async function main(): Promise<number> {
 	process.stdin.on("error", linkEnded);
 	process.stdin.resume();
 
+	// The announcement reads this registry, and a worker started ahead of its run has the time to build it now.
+	bareWorkerToolRegistry();
 	const spec = await demux.readSpec();
 	const diagnosticSecrets = collectDiagnosticSecrets(spec);
 	activeSecrets = spec.detach !== undefined ? diagnosticSecrets : [];

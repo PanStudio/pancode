@@ -298,6 +298,22 @@ export function createPromptsBundle(
 		};
 	}
 
+	function pinWorkspaceFacts(key: string, snapshot: SessionPromptSourceSnapshot): void {
+		const { capturedAt, workspaceRoot, sessionContext } = snapshot;
+		pinnedWorkspaceRoots.set(key, { capturedAt, workspaceRoot, sessionContext });
+	}
+
+	/** A reload while the git probe ran found no snapshot to drop, so what was read before it serves this compile only. */
+	function keepSessionSources(
+		key: string,
+		epoch: number,
+		captured: SessionPromptSourceSnapshot,
+	): SessionPromptSourceSnapshot {
+		if (epoch === sessionSourceEpoch) sessionSourceSnapshots.set(key, captured);
+		else pinWorkspaceFacts(key, captured);
+		return captured;
+	}
+
 	async function sessionSourceSnapshot(
 		sessionId: string,
 		cwd: string,
@@ -309,11 +325,10 @@ export function createPromptsBundle(
 		// and adopted by the session created after it, which keeps turns one and
 		// two byte-identical instead of re-probing a tree turn one may have changed.
 		const pendingKey = sessionSourceKey("", cwd);
+		const epoch = sessionSourceEpoch;
 		if (sessionId.length === 0) {
 			pinnedWorkspaceRoots.delete(pendingKey);
-			const captured = await captureSessionSourceSnapshot(sessionId, cwd, sessionStartedAt);
-			sessionSourceSnapshots.set(pendingKey, captured);
-			return captured;
+			return keepSessionSources(pendingKey, epoch, await captureSessionSourceSnapshot(sessionId, cwd, sessionStartedAt));
 		}
 		const key = sessionSourceKey(sessionId, cwd);
 		const existing = sessionSourceSnapshots.get(key);
@@ -342,8 +357,7 @@ export function createPromptsBundle(
 			pin === undefined
 				? fresh
 				: { ...fresh, capturedAt: pin.capturedAt, workspaceRoot: pin.workspaceRoot, sessionContext: pin.sessionContext };
-		sessionSourceSnapshots.set(key, captured);
-		return captured;
+		return keepSessionSources(key, epoch, captured);
 	}
 
 	function invalidateSessionSources(cwd?: string): void {
@@ -353,11 +367,7 @@ export function createPromptsBundle(
 			// sessions captured before that ancestor had a handbook at all.
 			const descendant = workspace === undefined ? "" : relative(workspace, snapshot.cwd);
 			if (!relativePathEscapes(descendant)) {
-				pinnedWorkspaceRoots.set(key, {
-					capturedAt: snapshot.capturedAt,
-					workspaceRoot: snapshot.workspaceRoot,
-					sessionContext: snapshot.sessionContext,
-				});
+				pinWorkspaceFacts(key, snapshot);
 				sessionSourceSnapshots.delete(key);
 			}
 		}

@@ -18,7 +18,7 @@ import {
 	telemetrySegmentFile,
 	telemetrySegmentSequence,
 } from "../../../core/telemetry/paths.js";
-import type { TelemetryChain } from "../../../core/telemetry/segment.js";
+import type { SegmentScan, TelemetryChain } from "../../../core/telemetry/segment.js";
 import {
 	chainTelemetryBytes,
 	EMPTY_TELEMETRY_CHAIN,
@@ -29,13 +29,13 @@ import {
 } from "../../../core/telemetry/segment.js";
 import { runInTurns } from "../../../core/telemetry/turns.js";
 import type { JournalPosition, WrittenTelemetry } from "../call-journal.js";
-import type { ScopeFileEntry } from "../seal.js";
+import type { ChainWalk, ScopeFileEntry } from "../seal.js";
 import {
 	describeSealMismatch,
 	readTelemetryScopeFiles,
 	removeInterruptedObjectWrites,
-	verifyTelemetryScope,
-	walkTelemetryChain,
+	verifyTelemetryScopeParts,
+	walkTelemetryChainParts,
 } from "../seal.js";
 import {
 	appendAll,
@@ -106,13 +106,15 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 		// An unreadable rotated segment leaves research capture at its cap, and the scope cannot be sealed.
 		rotatedRead = false;
 	}
-	const rotatedScans = rotated.map((segment) => scanTelemetrySegment(segment.bytes));
+	const rotatedScans: SegmentScan[] = [];
+	for (const segment of rotated) rotatedScans.push(await runInTurns(scanTelemetrySegmentParts(segment.bytes)));
 	// A damaged segment cannot be chained or sealed; its records still read, and new calls still journal.
 	let intact = rotatedRead && rotatedScans.every((rotatedScan) => rotatedScan.corruptOffset === null);
 	const bundlePath = telemetryBundlePath(deps.directory);
 	const markerPath = telemetrySealMarkerPath(deps.directory);
 	// An object write a stopped process left half done is not an object; the lock makes it abandoned (#434).
 	await removeInterruptedObjectWrites(deps.directory);
+	let walk: ChainWalk | null = null;
 	// A sealed scope must still verify before this writer makes it live, so reopening never launders an edit; a
 	// scope that lost its bundle is held to the seal its marker names (RL-7).
 	if (existsSync(bundlePath) || existsSync(markerPath)) {
@@ -124,7 +126,13 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 			const index = known.findIndex((file) => file.name === segment.name && file.bytes.equals(segment.bytes));
 			return knownScans[index] ?? scanTelemetrySegment(segment.bytes);
 		});
-		const verdict = verifyTelemetryScope(files, scans);
+		const verdict = await runInTurns(
+			verifyTelemetryScopeParts(files, scans, (verified) => {
+				// The files read back are the bytes read above, so their chain is the one this writer continues.
+				if (scans.length === known.length && scans.every((given) => knownScans.includes(given as SegmentScan)))
+					walk = verified;
+			}),
+		);
 		if (verdict.status === "failed")
 			throw new Error(`sealed telemetry scope does not verify: ${describeSealMismatch(verdict.mismatch)}`);
 	}
@@ -132,13 +140,17 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 	const prefix = damaged ? Buffer.alloc(0) : bytes.subarray(0, scan.validBytes);
 	// Every earlier seal must still match the history it covers, with or without a manifest (#434).
 	// A prefix that is the whole file was scanned above; one cut before a torn tail is scanned again.
-	const walk = intact
-		? walkTelemetryChain([...rotated, ...(prefix.length > 0 ? [{ name: TELEMETRY_JOURNAL_FILE, bytes: prefix }] : [])], {
-				scans: prefix.length === bytes.length ? [...rotatedScans, scan] : rotatedScans,
-			})
-		: null;
-	if (walk && "mismatch" in walk)
-		throw new Error(`telemetry chain does not verify: ${describeSealMismatch(walk.mismatch)}`);
+	if (intact && walk === null) {
+		const replayed = await runInTurns(
+			walkTelemetryChainParts(
+				[...rotated, ...(prefix.length > 0 ? [{ name: TELEMETRY_JOURNAL_FILE, bytes: prefix }] : [])],
+				{ scans: prefix.length === bytes.length ? [...rotatedScans, scan] : rotatedScans },
+			),
+		);
+		if ("mismatch" in replayed)
+			throw new Error(`telemetry chain does not verify: ${describeSealMismatch(replayed.mismatch)}`);
+		walk = replayed;
+	}
 	let chain: TelemetryChain = walk ? walk.chain : EMPTY_TELEMETRY_CHAIN;
 	const segments: ScopeFileEntry[] = walk ? walk.segments.slice(0, rotated.length) : [];
 	let sequence = rotated.reduce((max, { name }) => Math.max(max, telemetrySegmentSequence(name) ?? 0), 0);
@@ -190,7 +202,7 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 			: { kind: "appended", lines: openingLines, origin: header.clockOrigin, at: { sequence, size } },
 	);
 	chain = chainTelemetryBytes(chain, opening);
-	const live = createHash("sha256").update(prefix).update(opening);
+	const live = (walk && prefix.length > 0 ? walk.content : createHash("sha256").update(prefix)).update(opening);
 	const researchCap = deps.researchBytes ?? RESEARCH_SESSION_BYTES;
 	const researchBytes = rotatedRead ? researchBytesIn([scan, ...rotatedScans]) : researchCap;
 	const skipped = scan.rows.filter((row) => row.kind === "skipped").length;

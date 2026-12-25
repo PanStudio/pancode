@@ -86,44 +86,89 @@ export interface SegmentLineScan extends Omit<SegmentScan, "rows"> {
 const BACKSLASH = 0x5c;
 const SEGMENT_OPEN = "segment.open";
 
-/**
- * Pure scan: only the adjudicated writer may repair a tail; read-only queries never mutate (#434).
- *
- * `wanted` is for a reader that consumes only records whose line holds one of those strings: their kinds, or an id
- * their context names. A checksummed line that holds no backslash, no wanted string and no `segment.open` is left out
- * of `rows` without being parsed: without a backslash JSON can spell no key or value through an escape, so such a
- * line's `k` is no header's and it holds no wanted record; it would decode to another record or a skipped line
- * with no `segment` flag, none of which yields a wanted record or moves the
- * clock origin later records take. Headers and every line that might be one are still parsed. The checksum runs
- * first, so `validBytes`, `tornTailBytes`, `corruptOffset` and every `damaged` row are as an unfiltered scan's;
- * only `rows` loses those lines, so a fold over it counts fewer `skipped` and holds no record of an unwanted kind.
- */
-export function scanTelemetrySegment(bytes: Buffer, wanted?: readonly string[]): SegmentScan {
-	return runWhole(scanTelemetrySegmentParts(bytes, wanted));
+/** Pure scan: only the adjudicated writer may repair a tail; read-only queries never mutate (#434). */
+export function scanTelemetrySegment(bytes: Buffer): SegmentScan {
+	return runWhole(scanTelemetrySegmentParts(bytes));
 }
 
 /** `scanTelemetrySegment` for a reader that shares its thread: it yields after every `SCAN_PART_BYTES` it read. */
-export function scanTelemetrySegmentParts(bytes: Buffer, wanted?: readonly string[]): Parts<SegmentScan> {
-	// Without `keepPlace` the scan never pushes a null row.
-	return scanSegment(bytes, wanted, false) as Parts<SegmentScan>;
+export function scanTelemetrySegmentParts(bytes: Buffer): Parts<SegmentScan> {
+	// Without `wanted` the scan never pushes a null row.
+	return scanSegment(bytes) as Parts<SegmentScan>;
 }
 
 /**
- * `scanTelemetrySegment(bytes, wanted)` that keeps each line's place: a line the filter leaves unparsed is a null row
- * where its record would be, so `rows[n]` is line `n + 1` for a reader that walks the bytes line by line.
+ * `scanTelemetrySegment` for a reader that decodes only some records and keeps each line's place: a line it leaves
+ * unparsed is a null row where its record would be, so `rows[n]` is line `n + 1` for a reader that walks the bytes
+ * line by line. `wanted` names strings the wanted lines hold: their kinds, or an id their context names. A checksummed
+ * line that holds no backslash, no wanted string and no `segment.open` is left unparsed: without a backslash JSON can
+ * spell no key or value through an escape, so such a line is neither a header nor a wanted record. The checksum runs
+ * first, so everything but those rows is as an unfiltered scan's.
  */
 export function scanTelemetrySegmentLines(bytes: Buffer, wanted: readonly string[]): SegmentLineScan {
-	return runWhole(scanSegment(bytes, wanted, true));
+	return runWhole(scanSegment(bytes, wanted));
+}
+
+/**
+ * The rows of every header and of every line holding one of `wanted`, in order, found by searching the bytes instead of
+ * walking the lines: a journal is megabytes, and a reader after one kind needs a few of its lines. The lines between are
+ * neither checksummed nor counted, so this is for a reader of records alone, and it finds a kind as this product's
+ * writers spell it, never one written through a JSON escape. A row it returns passed the checks an unfiltered scan's does.
+ */
+export function* seekTelemetryRows(bytes: Buffer, wanted: readonly string[]): Parts<RecordRead[]> {
+	const rows: RecordRead[] = [];
+	const needles = [SEGMENT_OPEN, ...wanted];
+	const next = needles.map(() => -1);
+	let offset = 0;
+	for (;;) {
+		for (const [index, needle] of needles.entries()) {
+			if ((next[index] as number) >= offset) continue;
+			const found = bytes.indexOf(needle, offset);
+			next[index] = found < 0 ? Number.POSITIVE_INFINITY : found;
+			yield;
+		}
+		const at = Math.min(...next);
+		// A line without its newline is still being written, or was torn: not a record.
+		const newline = at === Number.POSITIVE_INFINITY ? -1 : bytes.indexOf(0x0a, at);
+		if (newline < 0) return rows;
+		const json = unframeLine(bytes.subarray(bytes.lastIndexOf(0x0a, at) + 1, newline));
+		rows.push(json === null ? { kind: "damaged" } : readFramedJson(json));
+		offset = newline + 1;
+	}
+}
+
+/** The newest record that `accept` takes among the lines holding `wanted`, searched from the end of the bytes back. */
+export function newestTelemetryRecord<T>(
+	bytes: Buffer,
+	wanted: string,
+	accept: (record: TelemetryRecord) => T | null,
+): T | null {
+	for (let end = bytes.lastIndexOf(0x0a); end > 0; ) {
+		const at = bytes.lastIndexOf(wanted, end);
+		if (at < 0) return null;
+		const start = bytes.lastIndexOf(0x0a, at) + 1;
+		const json = unframeLine(bytes.subarray(start, bytes.indexOf(0x0a, at)));
+		const row = json === null ? null : readFramedJson(json);
+		const taken = row?.kind === "record" ? accept(row.record) : null;
+		if (taken !== null) return taken;
+		end = start - 1;
+	}
+	return null;
+}
+
+function readFramedJson(json: Buffer): RecordRead {
+	try {
+		return readTelemetryLine(json.toString("utf8"));
+	} catch {
+		// A complete checksummed but invalid JSON record is skipped and counted, never truncated (#434).
+		return { kind: "skipped", reason: "invalid-record" };
+	}
 }
 
 /** About 40 records, one to three milliseconds of schema checks. */
 const SCAN_PART_BYTES = 32 * 1024;
 
-function* scanSegment(
-	bytes: Buffer,
-	wanted: readonly string[] | undefined,
-	keepPlace: boolean,
-): Parts<SegmentLineScan> {
+function* scanSegment(bytes: Buffer, wanted?: readonly string[]): Parts<SegmentLineScan> {
 	const result: SegmentLineScan = { rows: [], validBytes: 0, tornTailBytes: 0, corruptOffset: null };
 	let offset = 0;
 	let part = SCAN_PART_BYTES;
@@ -158,17 +203,8 @@ function* scanSegment(
 			!json.includes(SEGMENT_OPEN) &&
 			!json.includes(BACKSLASH)
 		) {
-			if (keepPlace) result.rows.push(null);
-			offset = newline + 1;
-			result.validBytes = offset;
-			continue;
-		}
-		try {
-			result.rows.push(readTelemetryLine(json.toString("utf8")));
-		} catch {
-			// A complete checksummed but invalid JSON record is skipped and counted, never truncated (#434).
-			result.rows.push({ kind: "skipped", reason: "invalid-record" });
-		}
+			result.rows.push(null);
+		} else result.rows.push(readFramedJson(json));
 		offset = newline + 1;
 		result.validBytes = offset;
 	}

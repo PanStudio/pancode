@@ -326,16 +326,30 @@ export function redactSecretsPreservingMarkers(text: string, tally: RedactionTal
 		: out.replace(RESTORE_MARKER_RE, (w, ch: string) => markers[ch.charCodeAt(0) - 0xe100] ?? w);
 }
 
+const CLEAN_LEAF_MAX_CHARS = 128;
+const CLEAN_LEAVES_MAX = 8192;
+
 /**
  * Deep-redact every string in a JSON-shaped value. Arrays and plain objects
  * are walked; other object types (dates, buffers) pass through untouched.
+ * `clean` is the caller's memo of short strings found to hold no secret. A hit returns the string itself, and only the
+ * fixed patterns above decide what a secret is, so no entry goes stale.
  */
-export function redactSecretsDeep<T>(value: T, tally: RedactionTally): T {
-	if (typeof value === "string") return redactSecretsText(value, tally) as unknown as T;
-	if (Array.isArray(value)) return value.map((item) => redactSecretsDeep(item, tally)) as unknown as T;
+export function redactSecretsDeep<T>(value: T, tally: RedactionTally, clean?: Set<string>): T {
+	if (typeof value === "string") {
+		if (clean?.has(value)) return value;
+		const before = tally.count;
+		const out = redactSecretsText(value, tally);
+		if (clean && out === value && tally.count === before && value.length <= CLEAN_LEAF_MAX_CHARS) {
+			if (clean.size >= CLEAN_LEAVES_MAX) clean.clear();
+			clean.add(value);
+		}
+		return out as unknown as T;
+	}
+	if (Array.isArray(value)) return value.map((item) => redactSecretsDeep(item, tally, clean)) as unknown as T;
 	if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
 		return Object.fromEntries(
-			Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, redactSecretsDeep(v, tally)]),
+			Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, redactSecretsDeep(v, tally, clean)]),
 		) as unknown as T;
 	}
 	return value;

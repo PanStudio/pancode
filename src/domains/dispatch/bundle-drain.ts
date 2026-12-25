@@ -7,6 +7,7 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { BatchVerificationGate } from "./host-verification.js";
+import { discardWarmWorker } from "./worker-spawn.js";
 
 export function createDrainMachine(rt: DispatchRuntime) {
 	let draining = false;
@@ -53,6 +54,7 @@ export function createDrainMachine(rt: DispatchRuntime) {
 		drainController.abort(new AdmissionCanceledError());
 		rt.capacity.capacityAdmission.drain();
 		rt.heartbeat.stopHeartbeatWatchdog();
+		discardWarmWorker();
 		void (async () => {
 			rt.retry.settleQueuedAssignmentsForShutdown();
 			const canceled = new Set<string>();
