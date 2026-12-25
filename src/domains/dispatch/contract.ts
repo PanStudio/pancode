@@ -29,7 +29,11 @@ import type {
 import type { CapacityRefusal } from "./admission-error.js";
 import type { AssignmentId, DispatchAssignment } from "./assignment.js";
 import type { BreakerState } from "./connection-breaker.js";
-import type { DetachedBatchRecord, RegisterDetachedBatchInput } from "./detached-batches.js";
+import type {
+	DetachedBatchRecord,
+	ListDetachedBatchesOptions,
+	RegisterDetachedBatchInput,
+} from "./detached-batches.js";
 import type { DispatchResultSummaryAllowance, ExecutionRole } from "./execution-role.js";
 import type { GrantState } from "./grant-broker.js";
 import type { LedgerAssignment } from "./ledger-assignment.js";
@@ -465,7 +469,7 @@ export interface AbortReason {
 export interface DetachedBatchesContract {
 	register(input: RegisterDetachedBatchInput): Promise<DetachedBatchRecord>;
 	get(batchId: string): DetachedBatchRecord | null;
-	list(opts?: { includeCollected?: boolean }): ReadonlyArray<DetachedBatchRecord>;
+	list(opts?: ListDetachedBatchesOptions): ReadonlyArray<DetachedBatchRecord>;
 	/** Prepare reserves first delivery. Only a committed insert or explicit collect completes it. */
 	markCollected(
 		batchId: string,

@@ -624,7 +624,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			}),
 			context.bus.subscribe("turn.aborted", () => {
 				const sessionId = options?.getSessionId?.() ?? null;
-				const batches = listDetachedBatches().filter(
+				const batches = listDetachedBatches({ owner: { sessionId } }).filter(
 					(batch) => batch.sessionId === sessionId && (sessionId !== null || batch.cwd === process.cwd()),
 				);
 				const detachedAssignments = new Set(batches.flatMap((batch) => batch.runs.map((run) => run.assignmentId)));

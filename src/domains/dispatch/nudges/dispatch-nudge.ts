@@ -380,7 +380,7 @@ export function openDetachedBatchViews(
 		// Turn control already took a snapshot; a named wake reads only its batches.
 		records =
 			only === undefined
-				? (snapshot ?? detached.list())
+				? (snapshot ?? detached.list({ owner: dispatchOwnerOf(dispatch) }))
 				: [...only].flatMap((id) => {
 						const record = detached.get(id);
 						return record !== null ? [record] : [];

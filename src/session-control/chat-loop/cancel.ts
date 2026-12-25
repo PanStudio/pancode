@@ -119,7 +119,7 @@ export function createChatLoopCancel(
 					.then(async ({ listDetachedBatches }) => {
 						await settled;
 						if (state.disposed || loop.late.api.getSessionId() !== sessionId) return;
-						const batches = listDetachedBatches().filter(
+						const batches = listDetachedBatches({ owner: { sessionId } }).filter(
 							(batch) => batch.sessionId === sessionId && (sessionId !== null || batch.cwd === process.cwd()),
 						);
 						const shells = (deps.backgroundWork?.list() ?? []).filter((shell) => shell.state === "running");

@@ -62,7 +62,8 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 			const backgroundShells = deps.backgroundShells;
 			if (input.signal.aborted || (!dispatch && !backgroundShells)) return empty;
 			try {
-				const snapshot = dispatch?.detached?.list({ includeCollected: true }) ?? [];
+				const owner = dispatch !== undefined ? dispatchOwnerOf(dispatch, deps.getInvokeOptions?.().sessionId) : null;
+				const snapshot = owner !== null ? (dispatch?.detached?.list({ includeCollected: true, owner }) ?? []) : [];
 				// Finalize any pending ledger mark whose collector crashed after committing to its session file.
 				if (dispatch !== undefined) {
 					for (const batch of snapshot) {
@@ -77,10 +78,6 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				const ready = dispatch !== undefined && allowCollect ? deps.finishedDetachedBatchIds(snapshot) : [];
 				const readyShellViews = allowCollect ? (backgroundShells?.views().filter((view) => view.terminal >= 1) ?? []) : [];
 				if (snapshot.length === 0 && ready.length === 0 && readyShellViews.length === 0) return empty;
-				const owner =
-					dispatch !== undefined && (snapshot.length > 0 || ready.length > 0)
-						? dispatchOwnerOf(dispatch, deps.getInvokeOptions?.().sessionId)
-						: null;
 				const views =
 					dispatch !== undefined && owner !== null && snapshot.length > 0
 						? batchesCollectedElsewhere(dispatch, owner.sessionId, snapshot)

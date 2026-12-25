@@ -10,8 +10,9 @@
  *   - `collective.collect`: a session collected it first (possibly a fork; first collector wins).
  *   - `collective.told`: the owning session learned that another session collected it first.
  *
- * Reads scan agent ledgers through the barrel (`src/domains/agentives/index.ts`); callers filter ownership via
- * `ownership.ts` before surfacing or collecting.
+ * Reads scan agent ledgers through the barrel (`src/domains/agentives/index.ts`); callers name the owner whose batches
+ * they want, so the scan opens that owner's ledgers alone, and filter ownership via `ownership.ts` before surfacing or
+ * collecting.
  *
  * Append rights follow session ownership (agentives spec 7.2, D16): while another live process owns the batch's
  * session, its ledger is that process's, and a write from here would fence its writer. An explicit `monitor collect`
@@ -42,6 +43,7 @@ import {
 	tellCollectiveOwner,
 } from "../agentives/index.js";
 import type { LedgerBoardRef } from "./agent-ledger.js";
+import type { DispatchOwner } from "./ownership.js";
 
 export interface DetachedBatchRun {
 	/** First attempt id. */
@@ -289,9 +291,25 @@ export async function registerDetachedBatch(input: RegisterDetachedBatchInput): 
 	return record;
 }
 
-export function listDetachedBatches(opts?: { includeCollected?: boolean }): ReadonlyArray<DetachedBatchRecord> {
+export interface ListDetachedBatchesOptions {
+	includeCollected?: boolean;
+	/** Read only the ledgers that can hold a batch this owner owns or inherits; the caller still filters the records. */
+	owner?: Pick<DispatchOwner, "sessionId" | "ancestorSessionIds">;
+}
+
+/**
+ * A session's batches sit on the ledger named after it, and a batch with no session on a `ledger-` one of its own
+ * (`sessionLedgerId`). Every turn boundary asks, and checking each ledger on the host blocked it for 130 ms and more.
+ */
+function ownerLedgerIds(owner: NonNullable<ListDetachedBatchesOptions["owner"]>): string[] {
+	const sessions = [...(owner.sessionId === null ? [] : [owner.sessionId]), ...(owner.ancestorSessionIds ?? [])];
+	const named = new Set(sessions.map(normalizeLedgerId));
+	return listHostLedgerIds().filter((id) => named.has(id) || id.startsWith("ledger-"));
+}
+
+export function listDetachedBatches(opts?: ListDetachedBatchesOptions): ReadonlyArray<DetachedBatchRecord> {
 	const batches: DetachedBatchRecord[] = [];
-	for (const ledgerId of listHostLedgerIds()) {
+	for (const ledgerId of opts?.owner === undefined ? listHostLedgerIds() : ownerLedgerIds(opts.owner)) {
 		for (const entry of readLedgerDetachedBatches(ledgerId)) {
 			const record = deliveryView(entry.record);
 			if (opts?.includeCollected === true || record.collectedAt === null) batches.push(structuredClone(record));
