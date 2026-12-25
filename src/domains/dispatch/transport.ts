@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
-import { runCommandVector } from "../../core/safe-exec.js";
+import { type RunCommandVectorOptions, runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
@@ -295,7 +295,65 @@ export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string, tty =
  * the loss waits on the lost connection. Every other short call has its own time limit and may share.
  */
 export function buildOwnSshArgs(host: SshHostEndpoint, remoteCommand: string): string[] {
-	return ["-o", "ControlPath=none", ...buildSshArgs(host, remoteCommand)];
+	const args = buildSshArgs(host, remoteCommand);
+	// A silent loss of a shared connection is noticed late, as it was before PanCode had a connection of its own.
+	return sharedLoginHosts.has(loginKey(host)) ? args : ["-o", "ControlPath=none", ...args];
+}
+
+/** Hosts that refused PanCode a login, as one behind a second factor does, but serve it over the person's connection. */
+const sharedLoginHosts = new Set<string>();
+
+function loginKey(host: SshHostEndpoint): string {
+	return JSON.stringify([host.user, host.host, host.port, host.identityFile]);
+}
+
+/** ssh's own words before it runs anything on the host, so the refused call can be repeated. */
+export function isRefusedLogin(exitCode: number | null, stderr = ""): boolean {
+	return exitCode === 255 && stderr.includes(": Permission denied (");
+}
+
+/**
+ * After a refused login: whether the person has a shared connection to this host open, which then serves it for the
+ * life of this process. ssh answers that on this machine, so asking logs in nowhere.
+ */
+export async function sharedLoginOpen(host: SshHostEndpoint, sshBinary = "ssh"): Promise<boolean> {
+	const open = await runCommandVector(sshBinary, ["-O", "check", ...buildSshArgs(host, "")], {
+		timeoutMs: SSH_ANSWER_BOUND_MS,
+		baseEnv: process.env,
+	}).then(
+		(check) => check.exitCode === 0,
+		() => false,
+	);
+	if (open) sharedLoginHosts.add(loginKey(host));
+	return open;
+}
+
+/** Make a call that builds its arguments with {@link buildOwnSshArgs}, once more if only the shared login serves it. */
+export async function withSharedLogin<T extends { exitCode: number | null; stderr?: string; stderrTail?: string }>(
+	host: SshHostEndpoint,
+	sshBinary: string,
+	call: () => Promise<T>,
+): Promise<T> {
+	const own = !sharedLoginHosts.has(loginKey(host));
+	const result = await call();
+	const refused = own && isRefusedLogin(result.exitCode, result.stderr ?? result.stderrTail);
+	return refused && (await sharedLoginOpen(host, sshBinary)) ? call() : result;
+}
+
+/** One bounded call on a login of its own, with the person's environment, so that their ssh agent answers for it. */
+export function runOwnSsh(
+	host: SshHostEndpoint,
+	sshBinary: string,
+	remoteCommand: string,
+	options: RunCommandVectorOptions,
+) {
+	return withSharedLogin(host, sshBinary, () =>
+		runCommandVector(sshBinary, buildOwnSshArgs(host, remoteCommand), {
+			timeoutMs: SSH_ANSWER_BOUND_MS,
+			baseEnv: process.env,
+			...options,
+		}),
+	);
 }
 
 function runSshControl(
@@ -305,11 +363,9 @@ function runSshControl(
 	label: string,
 	input?: string,
 ): Promise<string | null> {
-	return runCommandVector(sshBinary, buildOwnSshArgs(host, remoteCommand), {
-		timeoutMs: SSH_ANSWER_BOUND_MS,
+	return runOwnSsh(host, sshBinary, remoteCommand, {
 		maxOutputBytes: 4096,
 		killGraceMs: 200,
-		baseEnv: process.env,
 		...(input !== undefined ? { input } : {}),
 	}).then(
 		(result) =>
@@ -392,12 +448,10 @@ async function invokeSshAttachSingleResponse(
 	sshBinary: string,
 	label: string,
 ): Promise<Record<string, unknown>> {
-	const result = await runCommandVector(sshBinary, buildOwnSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`), {
+	const result = await runOwnSsh(host, sshBinary, `exec ${remoteWorkerEntry(host)} --attach`, {
 		input: `${canonicalDeliveryJson(request)}\n`,
-		timeoutMs: SSH_ANSWER_BOUND_MS,
 		maxOutputBytes: 16 * 1024,
 		killGraceMs: 200,
-		baseEnv: process.env,
 	});
 	if (result.timedOut) {
 		throw new Error(`${label} timed out contacting pinned host '${host.id}'`);
