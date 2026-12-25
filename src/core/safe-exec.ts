@@ -152,7 +152,8 @@ export const SAFE_EXEC_DEFAULT_KILL_GRACE_MS = 3000;
 export const SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS = 1000;
 /** Maximum time to drain inherited output pipes after leader exit. */
 export const SAFE_EXEC_PIPE_DRAIN_BOUND_MS = 1000;
-const GROUP_POLL_INTERVAL_MS = 25;
+/** How often a cancelled command's process group is asked whether it is gone. */
+export const GROUP_POLL_INTERVAL_MS = 25;
 
 export interface RunCommandVectorOptions {
 	/** A host-launched stdio server owns the three descriptors and receives the host's signals and plugin environment. */
