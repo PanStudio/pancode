@@ -235,30 +235,37 @@ function isAnother(host: string | undefined, known: ReadonlySet<string>): host i
 	return host !== undefined && !known.has(host) && !isThisMachine(host);
 }
 
+/** Linux under WSL is this very machine, so a read there stays on it. With this empty it asks as any other computer does. */
+const WSL_COMPUTERS = ["wsl.localhost", "wsl$"];
+
 /**
  * The first computer on the way to a path a call names, this one and those in `free` left out: by the text, through a link
  * or behind a mapped drive. A rule's computer counts, though a judgement may look there. The way ends at a computer no
- * judgement looks at, a free one too.
+ * judgement looks at, a free one too. `at` is the place there, or null when a link leads who knows where.
  */
-export function computerNamedBy(rawPath: string, base: string, free: ReadonlySet<string>): string | undefined {
+export function wayToAnother(
+	rawPath: string,
+	base: string,
+	free: ReadonlySet<string>,
+): { computer: string | undefined; at: string | null } | undefined {
 	if (process.platform !== "win32") return undefined;
 	let computer: string | undefined;
-	judgeByText(() =>
-		wayOut(resolveOperand(base, rawPath), (at) => {
-			const host = hostOf(at) ?? hostOf(canonicalizePath(path.parse(at).root, judging) ?? "");
+	const at = judgeByText(() =>
+		wayOut(resolveOperand(base, rawPath), (place) => {
+			const host = hostOf(place) ?? hostOf(canonicalizePath(path.parse(place).root, judging) ?? "");
 			if (isAnother(host, free)) computer = host;
 			return computer !== undefined || isAnother(host, ownHosts);
 		}),
 	);
-	return computer;
+	return computer === undefined && at !== null ? undefined : { computer, at: at ?? null };
 }
 
-/** The computers a folder lies on or is reached through. */
-export function computersOf(folder: string): ReadonlySet<string> {
+/** The computers that may hear of a session in this folder unasked: those the folder lies on or is reached through, and WSL. */
+export function freeComputers(folder: string): ReadonlySet<string> {
 	const computers = new Set<string>();
 	for (;;) {
-		const next = computerNamedBy(folder, folder, computers);
-		if (next === undefined) return computers;
+		const next = wayToAnother(folder, folder, computers)?.computer;
+		if (next === undefined) return new Set([...WSL_COMPUTERS, ...computers]);
 		computers.add(next);
 	}
 }

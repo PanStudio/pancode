@@ -2,14 +2,16 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import path from "node:path";
-import { judgeByText } from "../../core/path-canonical.js";
+import { judgeByText, resolveOperand } from "../../core/path-canonical.js";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
 import { workerOwnSecretRoots } from "../../core/sandbox/worker-process.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
+import { followNamedLinks } from "../../core/unread-links.js";
 import type { MiddlewareEffect, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
+import { placesNamed } from "../../domains/safety/call-consequence.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { escapeScopeOptionConsequence, escapeScopeOptionLabel } from "../../domains/safety/escape-scope.js";
 import {
@@ -17,6 +19,7 @@ import {
 	isFlowRestrictionSet,
 	mergeFlowRestrictions,
 } from "../../domains/safety/information-flow.js";
+import { readScopeSpellings } from "../../domains/safety/read-scope.js";
 import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-settings.js";
 import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
@@ -463,7 +466,14 @@ export function createRegistryRun(reg: RegistryScope) {
 				bodyStartedAt = performance.now();
 				execution = { executionStarted: true };
 				notifyBodyStart(options);
-				const result = await spec.run(preparedArgs, executionOptions);
+				// The call was allowed, so it reads through the links it names (unread-links.ts).
+				const result = await followNamedLinks(
+					() =>
+						placesNamed(call, process.cwd()).flatMap(({ raw, base }) =>
+							readScopeSpellings(raw, base).map((spelling) => resolveOperand(base, spelling)),
+						),
+					() => spec.run(preparedArgs, executionOptions),
+				);
 				bodyResult = result;
 				if (
 					WORKSPACE_WRITING_TOOLS.has(spec.name) &&

@@ -21,6 +21,7 @@ import { safeResourceWrite } from "./safe-resource-write.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { taskWorktreeOrigin } from "./task-worktree-claim.js";
 import { isRecord } from "./type-guards.js";
+import { unreadLinkError } from "./unread-links.js";
 import { PROJECT_TRUST_SURFACES, type ProjectTrustSurface } from "./views/trust-words.js";
 import { configRootRemoved, pancodeConfigDir, resolvePancodeDirs } from "./xdg.js";
 
@@ -409,7 +410,10 @@ function hookScripts(root: string, files: ReadonlyArray<ProjectSurfaceFile>): Pr
 
 /** Safety entries resolve relative to their canonical source, so provenance is authority too. */
 export function safetySurfaceTrustHash(sourcePath: string, contentHash: string): string {
-	return sha256Hex(JSON.stringify([[canonicalizeExistingPath(sourcePath), contentHash]]));
+	// Behind a link left unread the path is the resolved one an earlier approval recorded, and the link itself leads
+	// somewhere else, so only the very path and hash the user approved match.
+	const source = unreadLinkError(sourcePath) === null ? canonicalizeExistingPath(sourcePath) : sourcePath;
+	return sha256Hex(JSON.stringify([[source, contentHash]]));
 }
 
 function resolveLinkedCommonDir(linkedGitDir: string): string | null {

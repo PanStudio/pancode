@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readlinkSync } from "node:fs";
 import { dirname } from "node:path";
+import { unreadLinkError } from "./unread-links.js";
 
 /**
  * Names the link, `path` itself or a folder above it, whose target is away; null when no link hides `path`.
@@ -9,6 +10,8 @@ import { dirname } from "node:path";
  */
 export function brokenLink(path: string): Error | null {
 	if (existsSync(path)) return null;
+	// The session names a link it left unread once, and a write there says itself why it fails.
+	if (unreadLinkError(path) !== null) return null;
 	try {
 		const target = readlinkSync(path);
 		return new Error(`${path} is a link to ${target}, which cannot be reached; put it back or remove the link`);

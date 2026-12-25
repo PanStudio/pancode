@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { computerNamedBy, computersOf, createPathWalkMemo, type PathWalkMemo } from "../../../core/path-canonical.js";
+import { createPathWalkMemo, freeComputers, type PathWalkMemo, wayToAnother } from "../../../core/path-canonical.js";
 import { projectLookupDirs } from "../../../core/project-root.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { autonomyAskRejection } from "../../../lib/autonomy/autonomy.js";
@@ -92,15 +92,12 @@ interface EngineNetDeps {
 	settleDefault: ReturnType<typeof createEngineResort>["settleDefault"];
 }
 
-/** Linux under WSL is this very machine, so a read there stays on it. With this empty it asks as any other computer does. */
-const WSL_COMPUTERS = ["wsl.localhost", "wsl$"];
-
 /**
  * Before another computer hears of a call, the user says yes, each time: Windows sends it the user's name. Free of that
  * are the workspace, the rest of the computer it lies on and the roots given to the call.
  */
 function otherComputerAsk({ cwd, writeRootCwd, writeRoots }: EngineNetDeps) {
-	const freeComputers = new Set([...WSL_COMPUTERS, ...computersOf(cwd)]);
+	const free = freeComputers(cwd);
 	const freeRoots = [
 		...readScopeExemptRoots(cwd),
 		...writeRoots.map((root) => ({ path: path.resolve(writeRootCwd, root), operatorOwned: false })),
@@ -118,7 +115,7 @@ function otherComputerAsk({ cwd, writeRootCwd, writeRoots }: EngineNetDeps) {
 		const away = placesNamed(call, cwd).find(({ raw, base: from }) =>
 			readScopeSpellings(raw, from, memo).some(
 				(spelling) =>
-					computerNamedBy(spelling, from, freeComputers) !== undefined &&
+					wayToAnother(spelling, from, free)?.computer !== undefined &&
 					readScopeEscape(spelling, from, cwd, freeRoots, memo) !== null,
 			),
 		);
