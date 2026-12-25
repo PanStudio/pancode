@@ -5,6 +5,7 @@ import { replySegment, userTurnStartIndex } from "../../core/answer-segments.js"
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
+import { onceForTools } from "../../core/once-for-tools.js";
 import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
@@ -717,9 +718,9 @@ export function pendingSkillRequestPreamble(
  * every persisted context snapshot so a cold backend cache can be traced to a
  * tool-surface change.
  */
-export function toolSignatureFromState(tools: ReadonlyArray<unknown>): string {
-	return sha256Hex(attachedToolSchemaBytes(attachedToolSchemasFromState(tools)));
-}
+export const toolSignatureFromState = onceForTools((tools: ReadonlyArray<unknown>) =>
+	sha256Hex(attachedToolSchemaBytes(attachedToolSchemasFromState(tools))),
+);
 
 /**
  * Built-in identity text used when `deps.prompts` is not wired (tests, degraded
