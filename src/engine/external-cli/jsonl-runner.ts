@@ -105,6 +105,7 @@ export function startJsonlCliRun(
 			sourceEnv,
 		),
 		detached: process.platform !== "win32",
+		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	const state: JsonlCliState = {

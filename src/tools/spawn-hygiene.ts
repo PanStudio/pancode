@@ -293,6 +293,7 @@ export async function spawnLineStream(
 						cwd,
 						env: buildSafeToolEnv(),
 						detached: process.platform !== "win32",
+						windowsHide: true,
 						stdio: ["ignore", "pipe", "pipe"],
 					}),
 				};

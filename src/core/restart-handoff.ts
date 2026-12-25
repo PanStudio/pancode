@@ -76,6 +76,7 @@ export function restartPreflight(target: RestartTarget = resolveRestartTarget(),
 	const probe = spawnSync(target.execPath, [target.probeScript, "--version"], {
 		timeout: 10_000,
 		stdio: ["ignore", "ignore", "pipe"],
+		windowsHide: true,
 		encoding: "utf8",
 		...(env ? { env } : {}),
 	});

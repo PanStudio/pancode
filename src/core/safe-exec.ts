@@ -38,6 +38,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls } from "./tool-env-controls.js";
+import { killWin32ProcessTree } from "./win32-taskkill.js";
 
 // Defaults for an internal tool subprocess whose caller names no bound; every caller with a budget passes its own (#66).
 export const SAFE_EXEC_DEFAULT_TIMEOUT_MS = 120_000;
@@ -819,6 +820,7 @@ export function runCommandVector(
 			cwd,
 			env: contained.spawnEnv,
 			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: contained.stdio(stdio),
 		});
 		contained.attach(child);
@@ -850,7 +852,11 @@ export function runCommandVector(
 
 		const groupSignal = (signalName: NodeJS.Signals): boolean => {
 			const pid = child.pid;
-			if (pid && process.platform !== "win32") {
+			if (process.platform === "win32") {
+				void killWin32ProcessTree(child, signalName);
+				return groupProbe();
+			}
+			if (pid) {
 				// A sandboxed payload sits in its own session inside the sandbox, out of
 				// the launcher's group. TERM goes to the payload alone so its own
 				// handler runs and the launcher exits after it; KILL reaches both.
@@ -1102,6 +1108,7 @@ export function runStagingCommandSync(
 		cwd,
 		env: buildSafeToolEnv(options.env),
 		detached: process.platform !== "win32",
+		windowsHide: true,
 		stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
 		encoding: "utf8" as const,
 		timeout: clampTimerDelayMs(options.timeoutMs),

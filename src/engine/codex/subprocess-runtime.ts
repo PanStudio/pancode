@@ -215,6 +215,7 @@ export function startCodexCliWorkerRun(
 		cwd,
 		env: buildSafeToolEnv(sourceEnv.CODEX_HOME ? { CODEX_HOME: sourceEnv.CODEX_HOME } : {}, sourceEnv),
 		detached: process.platform !== "win32",
+		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	const state: StreamState = {
