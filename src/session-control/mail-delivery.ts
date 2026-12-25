@@ -39,6 +39,7 @@
 import { randomUUID } from "node:crypto";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
+import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
 import { type MailDelivery, type MailHost, openMailHost } from "../domains/agentives/index.js";
 import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
@@ -49,8 +50,6 @@ const RECONCILE_MS = 1000;
 
 /** How many waiting mails the notice names before it only counts the rest: it stays one line. */
 const NOTICE_ITEMS = 4;
-
-const HOST_ORIGIN = "mail notice";
 
 /** When this process started, for telling a session it created from one it resumed. */
 const PROCESS_STARTED_MS = Date.now() - process.uptime() * 1000;
@@ -334,7 +333,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		pending.push({
 			id: randomUUID(),
 			text: `[PanCode mail host] Task ${taskIdOf(task)} is still open and still yours: PanCode stopped the turn working on it only because another task in that turn reached its deadline. Continue it and report its status.`,
-			origin: HOST_ORIGIN,
+			origin: MAIL_HOST_ORIGIN,
 			urgent: false,
 			task,
 		});
@@ -352,7 +351,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		const prior = noticeEntry !== null && queued.has(noticeEntry) ? noticeEntry : null;
 		if (prior !== null) api.removeQueuedEntry(prior, "withdrawn");
 		noticeEntry =
-			waiting.length > 0 && (arrived || prior !== null) ? deps.steer(waitingNotice(waiting), HOST_ORIGIN) : null;
+			waiting.length > 0 && (arrived || prior !== null) ? deps.steer(waitingNotice(waiting), MAIL_HOST_ORIGIN) : null;
 	};
 
 	/** The inbox action: every mail still waiting for the turn boundary, taken out of the queue and counted delivered. */
@@ -430,7 +429,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				auditReason: "agent mail task deadline passed",
 			});
 		}
-		afterCancel.push({ id: randomUUID(), text: notice, origin: HOST_ORIGIN, urgent: false });
+		afterCancel.push({ id: randomUUID(), text: notice, origin: MAIL_HOST_ORIGIN, urgent: false });
 		const owner = sessionId;
 		const detached = owner === null ? [] : await detachedBatchesOf(owner);
 		return detached.length === 0
@@ -633,7 +632,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 					waiting.push({ delivery, entry });
 					arrived = true;
 				}
-				if (entry !== null && delivery.task === undefined && delivery.origin !== HOST_ORIGIN)
+				if (entry !== null && delivery.task === undefined && delivery.origin !== MAIL_HOST_ORIGIN)
 					queuedMail.set(delivery.id, { origin: delivery.origin, entry, waits: !delivery.urgent });
 				if (entry !== null && delivery.task !== undefined) {
 					current.claimed(delivery.task);

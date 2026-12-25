@@ -47,7 +47,7 @@ const DETACHED_BATCH_WAKE_POLL_MS = 2_000;
 /** How long the first refused wake leaves the session alone; each further refusal doubles it. */
 const REFUSED_WAKE_RETRY_MS = 30_000;
 const WAKES_PER_DECISION = 4;
-export const DETACHED_BATCH_WAKE_ORIGIN = "background work ended";
+export const DETACHED_BATCH_WAKE_ORIGIN = "background work";
 
 /** A request from a worker in an open batch that waits on the main agent. */
 export interface DetachedBatchDecision {

@@ -532,8 +532,7 @@ export function renderUserLines(
 	// the live queue preview tail shows it until delivery commits the turn.
 	if (status === "queued") return [];
 	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
-	const heading = selfSentHeading(origin);
-	if (heading !== undefined && origin?.startsWith("job ")) {
+	if (origin?.startsWith("job ")) {
 		const task = sanitizeMultilineDisplayText(text).text;
 		const flat = task.replace(/\s+/gu, " ").trim();
 		const label =
@@ -542,7 +541,7 @@ export function renderUserLines(
 				: `${flat.slice(0, LOOP_LABEL_CHARS - visibleWidth(GLYPH.ellipsis)).trimEnd()}${GLYPH.ellipsis}`;
 		// Two loops can run at once, so the row says which one fired. A task the label holds whole needs no second row.
 		// A row too narrow for the hint gives `/loop status` a row of its own, so the command is never split.
-		const lead = `${heading} "${label}"`;
+		const lead = `Scheduled loop "${label}"`;
 		const hint = "/loop status";
 		const oneRow = `${lead} ${GLYPH.sep} ${hint}`;
 		const header = visibleWidth(oneRow) <= contentWidth ? [oneRow] : [...wrapTextWithAnsi(lead, contentWidth), hint];
@@ -577,9 +576,7 @@ export function renderUserLines(
 		appendUserRowTail(rendered, tail, width, marks);
 	}
 	if (origin)
-		rendered.push(
-			...wrapTextWithAnsi(`  ${pancodeTheme().fg("annotation", sanitizeCallTargetText(heading ?? origin))}`, width),
-		);
+		rendered.push(...wrapTextWithAnsi(`  ${pancodeTheme().fg("annotation", sanitizeCallTargetText(origin))}`, width));
 	return rendered;
 }
 
