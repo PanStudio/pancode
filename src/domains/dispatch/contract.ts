@@ -797,6 +797,8 @@ export interface DispatchContract {
 
 	/** The window this process runs for a worker's ask; null for a main-routed or settled ask, which cannot be held. */
 	workerPermissionWindow?(requestId: string): WorkerApprovalWindowView | null;
+	/** The model has begun to write a dispatch call: start a local worker process for it, which waits for its spec. */
+	warmWorker?(): void;
 	/** The main turn is waiting on this run, so cancelling the turn stops the worker too. */
 	workerRunEndsWithTurn?(runId: string): boolean;
 	/** Every command the worker spawns, approved shell calls included, runs inside its OS sandbox or is refused. */
