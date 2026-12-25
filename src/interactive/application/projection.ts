@@ -388,10 +388,18 @@ export function createAppProjection(scope: ApplicationScope) {
 			if (submitExpansions.size === 0) notifications.dismiss(SUBMIT_EXPANSION_STATUS);
 		}
 	};
-	const cancelSubmitExpansions = (): boolean => {
-		if (submitExpansions.size === 0) return false;
-		for (const controller of submitExpansions) controller.abort();
-		return true;
+	// `/oracle`, `/council` and `/poll` wait on their workers outside any turn, so Esc and Ctrl+C stop them here.
+	const stoppableCommands = new Set<AbortController>();
+	const beginStoppable = (): { signal: AbortSignal; end(): void } => {
+		const controller = new AbortController();
+		stoppableCommands.add(controller);
+		return { signal: controller.signal, end: () => void stoppableCommands.delete(controller) };
+	};
+	const openOperatorWaits = () => [...submitExpansions, ...stoppableCommands].filter((wait) => !wait.signal.aborted);
+	const cancelOperatorWaits = (): boolean => {
+		const waits = openOperatorWaits();
+		for (const wait of waits) wait.abort();
+		return waits.length > 0;
 	};
 	const arcadeNeedsOperator = (): boolean =>
 		scope.overlayLifecycle?.getState() === "permission-confirm" || dockTop(tui)?.frame.dockAwaitingInput?.() === true;
@@ -450,7 +458,9 @@ export function createAppProjection(scope: ApplicationScope) {
 		interopSurface,
 		recordFeature,
 		expandSubmitCancellable,
-		cancelSubmitExpansions,
+		beginStoppable,
+		openOperatorWaits,
+		cancelOperatorWaits,
 		noticeArcadePaused,
 		openArcadeEgg,
 		interactiveRestart,

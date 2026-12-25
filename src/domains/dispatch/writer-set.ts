@@ -263,6 +263,8 @@ interface WriterSetMember {
 	 * waits only on another fleet, never on a writer here.
 	 */
 	fleet?: true;
+	/** Its roots grew after its assignment (`group`) joined, so it waits as its own group and takes that membership over. */
+	widened?: true;
 }
 
 export interface WriterSetLease {
@@ -488,8 +490,16 @@ async function tryJoin(input: JoinInput, checkout: string, path: string, signal?
 	for (let attempt = 0; attempt < 32; attempt += 1) {
 		const local = held.get(checkout);
 		if (local !== undefined && localOwner) {
+			// The attempt that asked is over. Its assignment gives its roots up while the wider ones wait, or two siblings
+			// that asked for each other's roots would wait on each other, and holds the wider ones until it ends.
+			const own = member.widened ? [...local.members].find((entry) => entry.runId === member.group) : undefined;
+			if (own !== undefined) own.roots = [];
 			for (const existing of local.members)
 				if (membersConflict(existing, member)) return { waitingOn: `${describeMember(existing)} in this process` };
+			if (own !== undefined) {
+				own.group = member.group;
+				own.roots = member.roots;
+			}
 			local.members.add(member);
 			local.count += 1;
 			return makeLease(() => {

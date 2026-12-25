@@ -938,19 +938,13 @@ export function describeEndpointCapacityHolders(holders: EndpointCapacityHolders
  * is a guess about an unprobed server, and on a server started with
  * `--parallel 4` it is simply wrong. Without that sentence the denial reads as
  * a hardware limit and the operator has no reason to look for a setting.
- *
- * `rosterFloor` is the smallest same-wave width the caller's topology can have.
- * A council runs its whole roster in one wave, so "dispatch fewer at once" is
- * not a move it has; saying so keeps the remedy honest.
  */
-export function endpointCapacityRemedy(endpointKey: string, input?: { rosterFloor?: number }): string {
+export function endpointCapacityRemedy(endpointKey: string): string {
 	const raise = maxConcurrentRequestsRemedy(
 		endpointKey,
 		"set this connection's maxConcurrentRequests to the slot count the server was started with",
 	);
-	const ways = `${raise}, collect in-flight runs, or point workers at a second server`;
-	if (input?.rosterFloor === undefined) return `reduce the same-wave worker count, ${ways}`;
-	return `a council runs its whole roster in one wave and cannot go below ${input.rosterFloor} members, so ${ways}`;
+	return `reduce the same-wave worker count, ${raise}, collect in-flight runs, or point workers at a second server`;
 }
 
 function assertCapacity(

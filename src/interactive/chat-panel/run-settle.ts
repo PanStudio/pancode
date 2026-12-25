@@ -162,7 +162,10 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				scope.runStartIndex ?? runStartFallback(transcript, transcript.length),
 				row === null ? 0 : transcript.lastIndexOf(row) + 1,
 			);
-			const found = lastAssistantIndex(transcript, { withOutput: true, from }) ?? lastAssistantIndex(transcript, { from });
+			const last = lastAssistantIndex(transcript, { withOutput: true, from }) ?? lastAssistantIndex(transcript, { from });
+			// A worker's card hangs under the call that spawned it, so a run stopped there closes under the card, not between
+			// the two.
+			const found = last !== null && transcript[last + 1]?.role === "worker" ? null : last;
 			if (found === null) {
 				transcript.push({ role: "assistant", segments: [], pending: false, isError: false });
 			}

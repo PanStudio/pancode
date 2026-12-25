@@ -335,10 +335,10 @@ export type ToolSegment = {
 	 */
 	cardAttached?: true;
 	/**
-	 * Every worker card under this call settled cancelled, so the call was stopped rather than failed: the dispatch
-	 * tool reports a cancelled run as an error, and its row read ✗ above a card that read ⊘.
+	 * Every worker card under this call settled, so a detached call's row no longer says it runs. `canceled` when each
+	 * was: the dispatch tool reports a cancelled run as an error, and its row read ✗ above a card that read ⊘.
 	 */
-	cardsCancelled?: true;
+	cardsSettled?: "canceled" | "ended";
 	/**
 	 * What a finished call rendered to, by layout, so a long live turn pays only for its running calls: every settled
 	 * row re-rendered on each update cost about 5 MB per frame at 320 calls. A finished call has no clock in its rows.

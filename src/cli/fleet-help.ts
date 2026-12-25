@@ -66,7 +66,7 @@ Subcommands:
                                 leaving the root resumable with fleet run --resume; a root that already
                                 sealed exits 0 with its recorded outcome
   ${subUsage("fleet cancel")}
-                                cancel one running worker run from any terminal
+                                cancel one running worker run, or a whole fleet root as fleet stop does
   ${subUsage("fleet wait")}
                                 wait for a fleet root to seal and print its fleet result; exits with the
                                 root's exit code, 1 when its owner died unsealed, 75 when --timeout expires
@@ -135,7 +135,7 @@ Exit codes: 0 sealed (now or already), 75 stop accepted but still settling,
 `,
 	cancel: `pancode ${leafUsage(fleetLeaves, "fleet cancel")}
 
-Cancel one running worker run from any terminal.
+Cancel one running worker run, or a whole fleet root, from any terminal.
 
   --json           print the cancel report
   --reason <text>  record why the run was canceled
@@ -143,8 +143,8 @@ Cancel one running worker run from any terminal.
 A run's owning process aborts it and the command waits up to 15s for it to seal
 canceled. When the owner is gone it terminates the orphaned worker's process
 group and settles the run itself. A run that already sealed reports its
-recorded outcome. To stop a fleet root instead, use pancode fleet stop
-<fleetRootId>.
+recorded outcome. Given a fleet root id it does what pancode fleet stop does: no
+further step starts and the running steps are canceled.
 
 Exit codes: 0 sealed (now or already), 75 cancel accepted but still settling,
 1 the cancel failed or nothing matched, 2 usage.

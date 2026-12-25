@@ -8,7 +8,7 @@
 
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { WorkerEntryState } from "../../session-control/worker-stream.js";
-import { changeSettledCall, type QueuedRows, queuedRunRows, unplacedTasks } from "../chat-tool-rows.js";
+import { changeSettledCall, dispatchTasks, type QueuedRows, queuedRunRows, unplacedTasks } from "../chat-tool-rows.js";
 import {
 	findToolSegmentOwner,
 	runStartFallback,
@@ -26,16 +26,29 @@ export function createChatWorkers(scope: ChatPanelScope) {
 	/** A retry rebinds a card to a new run on the same state object, so the run id is part of what it shows. */
 	const telemetryShown = (state: WorkerEntryState, view: TelemetryView | null): string =>
 		`${state.runId}\0${options.fleetOwnsLiveProgress?.() === true ? "1" : "0"}\0${workerTelemetryDisplay(view?.run(state.runId) ?? null)}`;
-	/** A dispatch call whose every card settled cancelled reads as stopped on its own row too. */
-	const markCancelledDispatch = (toolCallId: string | undefined): void => {
-		if (toolCallId === undefined) return;
-		const cards = dispatchGroups.get(toolCallId) ?? [];
-		if (cards.length === 0 || !cards.every((card) => card.state.result?.outcome === "canceled")) return;
-		const parent = findSpawningCall(toolCallId);
-		if (parent === undefined || parent.segment.cardsCancelled === true) return;
-		parent.segment.cardsCancelled = true;
-		changeSettledCall(parent.segment);
-		invalidateEntryCache(parent.entry);
+	/**
+	 * A dispatch call whose every task has a settled card runs no more, and reads as stopped when each was cancelled. The
+	 * call may be an earlier turn's, so it is looked up from its first card and not from the current run.
+	 */
+	const markSettledDispatch = (toolCallId: string | undefined): void => {
+		const cards = toolCallId === undefined ? undefined : dispatchGroups.get(toolCallId);
+		const first = cards?.[0];
+		if (cards === undefined || first === undefined) return;
+		for (let at = transcript.lastIndexOf(first) - 1; at >= 0; at -= 1) {
+			const entry = transcript[at];
+			if (entry?.role !== "assistant") continue;
+			const call = entry.segments.find((segment) => segment.kind === "tool" && segment.id === toolCallId);
+			if (call?.kind !== "tool") continue;
+			const running = cards.length < dispatchTasks(call).length || cards.some((card) => card.state.pending);
+			const canceled = cards.every((card) => card.state.result?.outcome === "canceled");
+			const settled = running ? undefined : canceled ? "canceled" : "ended";
+			if (call.cardsSettled === settled) return;
+			if (settled === undefined) delete call.cardsSettled;
+			else call.cardsSettled = settled;
+			changeSettledCall(call);
+			invalidateEntryCache(entry);
+			return;
+		}
 	};
 	const workerRenderOptions = (
 		entry: TranscriptEntry,
@@ -132,7 +145,7 @@ export function createChatWorkers(scope: ChatPanelScope) {
 
 	return {
 		telemetryShown,
-		markCancelledDispatch,
+		markSettledDispatch,
 		workerRenderOptions,
 		queuedRows,
 		settleQueuedRows,

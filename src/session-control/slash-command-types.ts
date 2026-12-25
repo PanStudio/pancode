@@ -586,7 +586,13 @@ interface SessionCommandContext {
 	runCouncilDispatch?: (
 		args: Readonly<Record<string, unknown>>,
 		turnConstraints?: TurnConstraints,
+		signal?: AbortSignal,
 	) => Promise<CouncilDispatchOutcome>;
+	/**
+	 * Open a command's wait on its workers to the operator's stop: Esc aborts `signal` until `end` runs. Absent on a
+	 * host whose stop does not reach a command.
+	 */
+	beginStoppable?: () => { signal: AbortSignal; end(): void };
 	/**
 	 * What keeps the session busy, in the words a refusal opens with, or false.
 	 * `/oracle` is refused then, never queued: the digest describes the record as

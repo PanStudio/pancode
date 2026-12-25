@@ -27,10 +27,15 @@ export async function dispatchCouncilThroughRegistry(
 	registry: Pick<ToolRegistry, "invoke">,
 	args: Readonly<Record<string, unknown>>,
 	turnConstraints?: TurnConstraints,
+	signal?: AbortSignal,
 ): Promise<CouncilDispatchOutcome> {
 	const verdict = await registry.invoke(
 		{ tool: ToolNames.Dispatch, args: { ...args } },
-		{ operatorStarted: true, ...(turnConstraints !== undefined ? { turnConstraints } : {}) },
+		{
+			operatorStarted: true,
+			...(turnConstraints !== undefined ? { turnConstraints } : {}),
+			...(signal !== undefined ? { signal } : {}),
+		},
 	);
 	if (verdict.kind === "blocked") return { status: "blocked", reason: verdict.reason };
 	if (verdict.kind === "not_visible") return { status: "error", message: verdict.reason };

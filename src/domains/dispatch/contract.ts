@@ -247,6 +247,8 @@ export interface DispatchRequest extends JobSpec {
 	 * dispatch tool.
 	 */
 	mainGrantRoute?: { kind: "yield" } | { kind: "refused"; reason: string };
+	/** An approved write-root request widened this attempt or an earlier one, so its roots may overlap a sibling's. */
+	writeRootsWidened?: true;
 	/**
 	 * The arguments named no connection, model or host and no approval sealed the route, so admission chooses it. Set only
 	 * by the argument parser and dropped under an authenticated approval; absent means pinned.
@@ -302,7 +304,7 @@ interface MainGrantDecisionInput {
 	sessionId: string | null;
 	/** The main agent's effective autonomy, as admission runs it: contained yolo reads as default. */
 	autonomy: AutonomyLevel;
-	/** The operator's own level, so a refusal names contained yolo; it never decides. */
+	/** The operator's own level: yolo here lets the main agent widen a worker's write roots, contained or not. */
 	operatorAutonomy?: AutonomyLevel;
 	/** The main turn's host constraints; the delegation ceiling is `delegatedTools ?? allowedTools`. */
 	turnConstraints?: TurnConstraints;
@@ -628,7 +630,7 @@ export interface DispatchContract {
 	 * Start a wave-aware preview scope for a simultaneous planning group so later members see earlier tentative
 	 * placements and virtual spend before sealing the plan or reservation.
 	 */
-	beginPreviewWave?(topology: ReservationTopology, batchSize: number): DispatchPreviewWave;
+	beginPreviewWave?(batchSize: number): DispatchPreviewWave;
 	/**
 	 * Pre-dispatch advisory for visible worker recipes whose singleton native route has one slot, is full, or is near
 	 * quota; null when no visible worker route is constrained.

@@ -7,12 +7,12 @@ import {
 	resolvePathBoundary,
 	writeRootsCover,
 } from "../../core/path-boundary.js";
+import { controlTreeOf } from "../../core/sandbox/worker-policy.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { DispatchRequest, MainGrantOutcome } from "./contract.js";
-import { mainGrantBelowYolo } from "./grant-authority.js";
 import type { GrantBroker, GrantDecision, GrantRecord } from "./grant-broker.js";
 import { withDispatchIntentWriteRoots } from "./intent.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
@@ -157,8 +157,9 @@ export function recordedLimitationsFromEntries(
 
 /**
  * Check a request against the run it came from: each path must name a place
- * inside the run's working directory that its write roots do not already
- * cover, and the widened roots must still fit the boundary grammar.
+ * inside the run's working directory, outside its control trees, that its
+ * write roots do not already cover, and the widened roots must still fit the
+ * boundary grammar.
  */
 export function resolveWriteRootRequest(
 	req: Pick<DispatchRequest, "cwd" | "intent" | "task" | "briefing">,
@@ -183,7 +184,13 @@ export function resolveWriteRootRequest(
 			const why = error instanceof Error ? error.message.replace(/^write boundary: /u, "") : String(error);
 			return { ok: false, reason: `'${raw}' cannot be a write root: ${why}` };
 		}
-		if (!writeRootsCover(current, resolvePathBoundary(cwd, entry)) && !wanted.includes(entry)) wanted.push(entry);
+		const root = resolvePathBoundary(cwd, entry);
+		const tree = controlTreeOf(cwd, root);
+		if (tree !== null) {
+			const why = tree === ".git" ? "git's own files" : "PanCode's own project files, except .pancode/artifacts/,";
+			return { ok: false, reason: `'${raw}' cannot be a write root: ${why} stay read-only to a worker's commands` };
+		}
+		if (!writeRootsCover(current, root) && !wanted.includes(entry)) wanted.push(entry);
 	}
 	if (wanted.length === 0) {
 		return { ok: false, reason: `the write roots already cover ${request.paths.join(", ")}` };
@@ -254,16 +261,22 @@ type WriteRootGrantVerdict =
 	| { kind: "deny"; reason: string };
 
 /**
- * Who may widen a write root. At unconfined yolo the main agent's approval stands; below it (contained yolo included)
- * an attended operator decides, and with nobody to ask it is denied.
+ * Who may widen a write root. At the operator's yolo, contained or not, the main agent's approval stands; below it an
+ * attended operator decides, and with nobody to ask it is denied.
  */
 export function evaluateWriteRootGrant(input: {
-	autonomy: AutonomyLevel;
-	operatorAutonomy?: AutonomyLevel;
+	operatorAutonomy: AutonomyLevel;
 	attended: boolean;
 }): WriteRootGrantVerdict {
-	if (input.autonomy === "yolo") return { kind: "grant" };
-	return mainGrantBelowYolo(input);
+	if (input.operatorAutonomy === "yolo") return { kind: "grant" };
+	if (input.attended) {
+		return { kind: "ask-operator", reason: "the main agent runs at autonomy default, so the operator decides" };
+	}
+	return {
+		kind: "deny",
+		reason:
+			"the main agent runs at autonomy default with no operator to ask; an attended operator, or --autonomy yolo, can grant it",
+	};
 }
 
 /**
@@ -296,7 +309,7 @@ interface ParkableRun {
 	lineage: { rootRunId: string; attempt: number };
 }
 
-export type WriteRootContinuation = Pick<DispatchRequest, "intent" | "briefing">;
+export type WriteRootContinuation = Pick<DispatchRequest, "intent" | "briefing" | "writeRootsWidened">;
 
 interface WriteRootParkDeps<Run extends ParkableRun, Receipt> {
 	broker: Pick<GrantBroker, "open" | "markExecution" | "revokeRun">;
@@ -332,6 +345,7 @@ export function createWriteRootPark<Run extends ParkableRun, Receipt>(deps: Writ
 		await deps.continueAttempt(run, `write roots widened to ${request.paths.join(", ")}`, {
 			...widenedWriteRootFields(run.req, request.paths),
 			briefing: writeRootContinuationBriefing(run.req.briefing, { previousRunId: run.runId, request }),
+			writeRootsWidened: true,
 		});
 		deps.broker.markExecution(run.runId, WRITE_ROOTS_GRANT_TOOL, "end");
 	}

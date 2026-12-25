@@ -177,9 +177,10 @@ function classFacts(finished: ToolExecutionFinished, row: ResolvedToolRow, prove
 			break;
 		}
 		case "delegate": {
-			// A detached batch runs on after the call returns; its id is provenance, which detailed states.
+			// A detached batch runs on after the call returns, until its cards settle; its id is provenance, which detailed
+			// states.
 			if (row.toolName === ToolNames.Dispatch && details?.mode === "detached") {
-				parts.push("running in the background");
+				if (finished.cardsSettled === undefined) parts.push("running in the background");
 				const batch = stringField(details, "batchId");
 				if (batch !== null && provenance) parts.push(`batch ${batch}`);
 				break;

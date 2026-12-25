@@ -61,8 +61,8 @@ export interface ToolExecutionStart {
 	stopping?: boolean | undefined;
 	/** A worker card sits under this dispatch call and states its task and outcome. */
 	cardAttached?: boolean | undefined;
-	/** Every worker card under this dispatch call settled cancelled, so the call was stopped, not failed. */
-	cardsCancelled?: boolean | undefined;
+	/** Every worker card under this dispatch call settled; `canceled` when each was stopped, so the call did not fail. */
+	cardsSettled?: "canceled" | "ended" | undefined;
 	/**
 	 * The renderer unwrapped a gateway op=call to this capability. Callers pass
 	 * the wire call; the renderer sets this itself (see `presentedCall`).
@@ -130,8 +130,8 @@ export interface ToolExecutionFinished {
 	 * so the row does not repeat it.
 	 */
 	cardAttached?: boolean | undefined;
-	/** Every worker card under this dispatch call settled cancelled, so the call was stopped, not failed. */
-	cardsCancelled?: boolean | undefined;
+	/** Every worker card under this dispatch call settled; `canceled` when each was stopped, so the call did not fail. */
+	cardsSettled?: "canceled" | "ended" | undefined;
 	/**
 	 * The renderer unwrapped a gateway op=call to this capability. Callers pass
 	 * the wire call; the renderer sets this itself (see `presentedCall`).

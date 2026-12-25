@@ -388,7 +388,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const cache = createChatCache(scope);
 	const { markDirty, invalidateEntryCache, clearRenderCaches } = cache;
 	const workers = createChatWorkers(scope);
-	const { telemetryShown, markCancelledDispatch, findSpawningCall, workerInsertionIndex } = workers;
+	const { telemetryShown, markSettledDispatch, findSpawningCall, workerInsertionIndex } = workers;
 	const receipts = createChatReceipts(scope);
 	const { forgetPromptRecall } = receipts;
 	const segments = createChatSegments(scope);
@@ -461,7 +461,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 				if (council !== undefined)
 					for (const member of group)
 						if (member !== existing && member.state.council?.round === council.round) invalidateEntryCache(member);
-				markCancelledDispatch(state.parentToolCallId);
+				markSettledDispatch(state.parentToolCallId);
 				markDirty();
 				return;
 			}
@@ -493,6 +493,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			const at = workerInsertionIndex(state);
 			if (at === null) appendRow(entry);
 			else insertEntryAt(at, entry);
+			markSettledDispatch(state.parentToolCallId);
 			markDirty();
 		},
 		workerStates(): ReadonlyArray<WorkerEntryState> {
