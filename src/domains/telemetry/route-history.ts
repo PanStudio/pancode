@@ -16,7 +16,6 @@
 
 import { lstatSync, readdirSync, readFileSync, type Stats } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { readBuildStamp } from "../../core/build-info.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { listStateDirectorySync, withinStateRoot } from "../../core/state-boundary.js";
@@ -32,6 +31,7 @@ import {
 import type { RouteResolutionSummary, RunSettled } from "../../core/telemetry/run-schemas.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
+import { foldCode } from "./fold-code.js";
 import { readRunRecordWithSealedRecords, type SettledRunRecord } from "./run-record.js";
 
 /**
@@ -203,8 +203,8 @@ const FOLD_CACHE_FORMAT = 3;
 const FOLD_CACHE_WRITE_DELAY_MS = 2_000;
 /** A long session rewrites the file at most this often. */
 const FOLD_CACHE_WRITE_INTERVAL_MS = 60_000;
-/** The build that folded: a dev checkout and an installed PanCode of the same version fold with different code. */
-const foldCacheBuild = (): string => JSON.stringify([readPancodeVersion(), readBuildStamp() ?? null]);
+/** The code that folded, whichever build carries it; a source run names its version, which no built hash equals. */
+const foldCacheBuild = (): string => foldCode ?? JSON.stringify([readPancodeVersion(), null]);
 
 /** One sealed run as the fold cache file keeps it: what folding its scope produced, under the key it was folded at. */
 interface PersistedRun {
@@ -245,8 +245,8 @@ function isPersistedRun(value: unknown): value is PersistedRun {
 }
 
 /**
- * The sealed runs another process folded over this state root. The fold code ships with PanCode, so a file another
- * build wrote is ignored whole; a missing, unreadable or foreign file is an empty cache.
+ * The sealed runs another process folded over this state root. A file that other fold code wrote is ignored whole; a
+ * missing, unreadable or foreign file is an empty cache.
  */
 function readFoldCache(stateDir: string): Map<string, PersistedRun> {
 	const runs = new Map<string, PersistedRun>();
