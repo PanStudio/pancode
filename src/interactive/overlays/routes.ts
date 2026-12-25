@@ -304,6 +304,9 @@ function routeSetPreviews(
 	});
 }
 
+/** The jobs whose own rows decide this line: no route key stands for Small jobs, so its members speak for it. */
+const decidedJobs = (job: JobRow): ReadonlyArray<JobRow> => (job.id === "small" ? job.members : [job]);
+
 function modelRows(theme: PancodeTheme, width: number, assignments: readonly RouteSetPreviewAssignment[]): string[] {
 	const columns = width >= 88 ? 2 : 1;
 	const cellWidth = columns === 2 ? Math.floor((width - 2) / 2) : width;
@@ -505,21 +508,21 @@ class RoutesOverlayView implements Component {
 	}
 
 	private detailLines(theme: PancodeTheme, job: JobRow, width: number): string[] {
-		const { row } = job;
-		const facts = [
-			job.id === "small" ? job.members.map((member) => member.id).join(", ") : job.id,
-			jobOriginWords(row),
-			...(row.status === "routed" ? [row.targetText] : []),
-			...(row.dataClass !== undefined ? [dataClassWord(row.dataClass)] : []),
-			...(row.state !== null ? [row.state] : []),
-			...(row.hosts.length > 0 ? [`on ${row.hosts.join(", ")}`] : []),
-		];
-		return [
-			...wrapTextWithAnsi(theme.fg("annotation", facts.join(` ${GLYPH.sep} `)), width),
-			...(row.fallbacks.length > 0
-				? [truncateToWidth(theme.fg("annotation", `Backups: ${row.fallbacks.join(", ")}`), width, GLYPH.ellipsis)]
-				: []),
-		];
+		const idsByFacts = new Map<string, string[]>();
+		for (const { id, row } of decidedJobs(job)) {
+			const facts = [
+				jobOriginWords(row),
+				...(row.status === "routed" ? [row.targetText] : []),
+				...(row.dataClass !== undefined ? [dataClassWord(row.dataClass)] : []),
+				...(row.state !== null ? [row.state] : []),
+				...(row.hosts.length > 0 ? [`on ${row.hosts.join(", ")}`] : []),
+				...(row.fallbacks.length > 0 ? [`backups: ${row.fallbacks.join(", ")}`] : []),
+			].join(` ${GLYPH.sep} `);
+			idsByFacts.set(facts, [...(idsByFacts.get(facts) ?? []), id]);
+		}
+		return [...idsByFacts].flatMap(([facts, ids]) =>
+			wrapTextWithAnsi(theme.fg("annotation", `${ids.join(", ")} ${GLYPH.sep} ${facts}`), width),
+		);
 	}
 
 	private renderJobs(theme: PancodeTheme, width: number): string[] {
@@ -588,7 +591,9 @@ class RoutesOverlayView implements Component {
 			return [
 				theme.style("heading", `Why ${job.label} runs where it does`, { bold: true }),
 				"",
-				...job.row.explanation.flatMap((line) => wrapTextWithAnsi(theme.fg("body", line), safeWidth)),
+				...decidedJobs(job)
+					.flatMap(({ row }) => row.explanation)
+					.flatMap((line) => wrapTextWithAnsi(theme.fg("body", line), safeWidth)),
 			];
 		}
 		return this.subMenu ? this.renderSubMenu(theme, safeWidth, this.subMenu) : this.renderJobs(theme, safeWidth);
