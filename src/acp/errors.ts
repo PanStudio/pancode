@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { CallFailureRecord } from "../core/call-failure.js";
 import { issuesKind, SettingsValidationError, settingsFailureHeadline } from "../core/settings-issues.js";
 import { redactAllSecrets } from "../lib/secrets/redact.js";
 import type { AcpErrorDetail } from "./types.js";
@@ -57,17 +58,39 @@ export class AcpAuthRequiredError extends AcpError {
 const ACP_MAX_ERROR_MESSAGE_CHARS = 256;
 
 /**
- * The `error.message` a failed prompt turn always carries. A provider or engine
- * failure body is text this process never authored: it can name an absolute
- * path, a URL with credentials, or a token, and stdout is the one channel the
- * client parses. The client branches on `data._meta`'s `turn_failed` code; the
- * original prose goes to the diagnostics sink (stderr) instead.
+ * The `error.message` a failed prompt turn carries when nothing typed says why. A provider or engine failure body is
+ * text this process never authored: it can name an absolute path, a URL with credentials, or a token, and stdout is
+ * the one channel the client parses. The client branches on `data._meta`'s `turn_failed` code; the original prose
+ * goes to the diagnostics sink (stderr) instead.
  */
-export const ACP_TURN_FAILED_MESSAGE = "the prompt turn failed";
+const ACP_TURN_FAILED_MESSAGE = "the prompt turn failed";
+
+/** Why a turn failed and what to do, from the typed failure record alone: an editor shows its user nothing else. */
+export function acpTurnFailedMessage(failure: CallFailureRecord | undefined, connection?: string): string {
+	if (failure === undefined || failure.stage === "harness" || failure.errorClass === "credential_refused")
+		return ACP_TURN_FAILED_MESSAGE;
+	const { stage, httpStatus, errorClass } = failure;
+	const route = connection ?? "the selected connection";
+	const configure = connection === undefined ? "`pancode configure`" : `\`pancode configure --id ${connection}\``;
+	const answer = httpStatus === null ? "" : ` (HTTP ${httpStatus})`;
+	const again = "then send the message again";
+	if (stage === "auth")
+		return `The sign-in for ${route} ${httpStatus === null ? "is missing or expired" : `was not accepted${answer}`}. Set it with ${configure}, ${again}.`;
+	if (errorClass === "usage_limit_reached")
+		return `The usage limit of ${route} is reached${answer}. Wait until it resets or choose another model, ${again}.`;
+	if (httpStatus === 429)
+		return `The provider limits how fast ${route} may ask${answer}. Wait a moment or choose another model, ${again}.`;
+	if (httpStatus !== null && httpStatus >= 500)
+		return `The provider behind ${route} failed on its side${answer}. Wait a moment or choose another model, ${again}.`;
+	if (httpStatus !== null)
+		return `The provider behind ${route} rejected the request${answer}. Choose another model or check ${configure}, ${again}.`;
+	if (stage !== "transport") return ACP_TURN_FAILED_MESSAGE;
+	return `${errorClass === "timeout" ? `${route} did not answer in time` : `The connection to ${route} failed or dropped`}. Check that its server runs or choose another model, ${again}.`;
+}
 
 /**
  * The `error.message` an unclassified handler failure always carries, for the
- * same reason as {@link ACP_TURN_FAILED_MESSAGE}: the thrower did not choose
+ * same reason as the turn-failed message above: the thrower did not choose
  * this text, so nothing bounds what it might disclose.
  */
 export const ACP_INTERNAL_ERROR_MESSAGE = "internal error";
