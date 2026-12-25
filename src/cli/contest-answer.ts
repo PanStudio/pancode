@@ -149,9 +149,8 @@ function rowOf(name: string, all: ReadonlyArray<CoderRun>, reached?: ReturnType<
 	const price = (usd: FactSum): string => renderPricingSum({ ...sumRunSpend(held.flat()), usd });
 	/** The middle run's, shown as a sum so that it reads as one. A run whose own sum has a gap does not count. */
 	const measure = (key: "tokens" | "ms" | "usd", of: typeof took, show: typeof price) => {
-		const whole = held
-			.map(of)
-			.filter((each) => each.unknownCount === 0 && each.coverage.measured + each.coverage.estimated > 0);
+		const full = (sum: FactSum) => sum.unknownCount === 0 && sum.coverage.measured + sum.coverage.estimated > 0;
+		const whole = held.map(of).filter(full);
 		if (whole.length === 0) return void cells.push(lost);
 		row[key] = median(whole.map(factKnownValue));
 		const shown = show({ ...sumFactSums(whole), measured: row[key], estimated: 0 });
@@ -177,14 +176,10 @@ export function contestAnswer(view: ContestView, facts: ReadonlyArray<RoundFacts
 	if (last !== undefined) return last;
 	const ledger = [...readLedgerSnapshot(null).runs].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 	const played = facts.map(({ candidates }, at) => {
-		const collective = view.rounds[at]?.collective;
+		const { id, policy } = view.rounds[at]?.collective ?? {};
 		return candidates.flatMap((coder, index): CoderRun[] => {
-			const joined = (view.runs ?? []).filter(
-				(each) => each.collective === collective?.id && each.member === `m${index + 1}`,
-			);
-			const own = ledger.filter(
-				({ gate }) => gate?.cycle === index + 1 && collective?.policy.origin === `compete:${gate.group}`,
-			);
+			const joined = (view.runs ?? []).filter((each) => each.collective === id && each.member === `m${index + 1}`);
+			const own = ledger.filter(({ gate }) => gate?.cycle === index + 1 && policy?.origin === `compete:${gate.group}`);
 			// A coder that never started says nothing of the unit or its model.
 			if (joined.length + own.length === 0) return [];
 			const whole = joined.every(({ run }) => own.some((each) => each.id === run));
