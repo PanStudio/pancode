@@ -109,6 +109,8 @@ export interface TerminalLease {
 
 interface CreateProcessTerminalLeaseOptions {
 	settings: Readonly<PancodeSettings>;
+	/** The start opens on an earlier session, so the header stands at rest from the first frame. */
+	resumes?: boolean;
 	onStage0Commit?: (frameId: number) => void;
 	shutdown?: (code: number) => void | Promise<void>;
 	/** Narrow construction seams used by deterministic ownership contracts. */
@@ -230,13 +232,14 @@ class BootSubmissionPanel implements Component {
 
 /** The finished screen's rows, so that nothing moves when it takes over: the top, the input box and three for the footer. */
 function stageZeroRoot(
-	{ settings }: CreateProcessTerminalLeaseOptions,
+	{ settings, resumes = false }: CreateProcessTerminalLeaseOptions,
 	editor: PancodeEditor,
 	pending: Component,
 	shutdownArmed: () => boolean,
 ): Component {
 	const fullscreen = settings.interface.mode === "fullscreen";
 	const heading = createWelcomeDashboard({ scrollsAway: !fullscreen });
+	if (resumes) heading.collapseToSessionHeader();
 	const footer: Component = {
 		render(width) {
 			const leaving = pancodeTheme().fg("warning", ` Ctrl+C again to exit ${GLYPH.sep} typed input will be recovered`);

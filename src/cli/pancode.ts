@@ -812,6 +812,11 @@ export async function runPancodeCommand(
 						options.autonomy === undefined
 							? shellSettings
 							: { ...shellSettings, safety: { ...shellSettings.safety, autonomy: options.autonomy } },
+					// The ways a start opens on a session, as src/entry/boot/resume.ts takes them.
+					resumes:
+						restartHandoff ||
+						options.pantermWorkspace?.savedSessionId !== undefined ||
+						(options.resume !== undefined && options.resume.kind !== "picker"),
 					onStage0Commit: (frameId) => {
 						stage0FrameId = frameId;
 					},
