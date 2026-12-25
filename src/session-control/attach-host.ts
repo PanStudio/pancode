@@ -70,6 +70,7 @@ import type { JobOperations } from "../tools/job-types.js";
 import type { ApprovalRequestView } from "./approval-request-view.js";
 import type { ChatLoop } from "./chat-loop.js";
 import type { TurnSummary } from "./status-types.js";
+import { isWorkerShareNote } from "./worker-share.js";
 
 /** Backstop for blocks recorded between status changes; status changes are the fast path. */
 const REFRESH_MS = 1_000;
@@ -286,6 +287,9 @@ function readKeyedSessionBlocks(session: AttachControllerDeps["session"], id: st
 	for (let i = 0; i < blocks.length; i += 1) {
 		const block = blocks[i] as AttachBlock;
 		if (block.kind === "response" && block.text.trim().length === 0 && !block.reasoning) continue;
+		// A shared worker result records no origin: the person passed it on, and the words are the worker's.
+		if (block.kind === "request" && block.heading === undefined && isWorkerShareNote(block.text))
+			block.heading = "Worker result, shared by the operator";
 		kept.push({ key: keys[i] as string, block });
 	}
 	return kept;
