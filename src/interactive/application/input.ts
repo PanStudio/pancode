@@ -833,17 +833,20 @@ export function createAppInput(scope: ApplicationScope) {
 	} = scope.appOverlays;
 	const { userTasksInbox, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } = scope.appTurnSources;
 	const installing = (): string | null => scope.upgradeFlow?.installing() ?? null;
+	const queuedCount = (): number => {
+		const { steer, followUp } = deps.chat.queuedMessages();
+		return steer.length + followUp.length;
+	};
 	const explainExit = (pressed?: string): void =>
 		explainProtectedExit(deps, editorSubmit, operatorExtensions, notify, installing(), pressed);
 	const exitBlocker = (): "editor" | "work" | "settling" | null => {
 		if (editor.getText().length > 0) return "editor";
-		const queue = deps.chat.queuedMessages();
 		if (
 			deps.dispatch.snapshot().running.length > 0 ||
 			editorSubmit.hasActiveEditorBash() ||
 			operatorExtensions?.busy ||
 			installing() !== null ||
-			queue.steer.length + queue.followUp.length > 0
+			queuedCount() > 0
 		)
 			return "work";
 		const { kind } = deps.chat.turnPhase();
@@ -976,10 +979,8 @@ export function createAppInput(scope: ApplicationScope) {
 			void scope.refreshLiveWorkspaceGit(true);
 		},
 		...extensionKeys.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
-		hasQueuedMessages: () => {
-			const queue = deps.chat.queuedMessages();
-			return queue.steer.length + queue.followUp.length > 0;
-		},
+		// A held queue sends Ctrl+C to /quit, but no command runs during an install, and a hung one must still be left.
+		hasQueuedMessages: () => installing() === null && queuedCount() > 0,
 		explainProtectedExit: () => explainExit("Ctrl+C"),
 		explainEscapeGuard: () =>
 			notifications.add({
@@ -1072,6 +1073,7 @@ export function createAppInput(scope: ApplicationScope) {
 		},
 		onShutdownArmedChange: (armed, detail) => {
 			const workers = armed ? deps.dispatch.snapshot().running.length : 0;
+			const queued = armed ? queuedCount() : 0;
 			scope.shutdownArmed = !armed
 				? false
 				: [
@@ -1079,6 +1081,7 @@ export function createAppInput(scope: ApplicationScope) {
 						...(detail?.draftKept === true ? ["draft kept, printed on quit"] : []),
 						// Quitting drains the fleet, which is not obvious from a composer with nothing in it.
 						...(workers > 0 ? [`${workers} worker${workers === 1 ? "" : "s"} will stop`] : []),
+						...(queued > 0 ? [`${queued} queued message${queued === 1 ? "" : "s"} will not be sent`] : []),
 						...(installing() !== null ? ["the install stops halfway and can break this copy"] : []),
 						`Ctrl+C again to quit${detail ? ` (${detail.secondsLeft}s)` : ""}`,
 					].join(` ${GLYPH.sep} `);
@@ -1096,8 +1099,7 @@ export function createAppInput(scope: ApplicationScope) {
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
 		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
-		isStreaming: () =>
-			!["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
+		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,
 		editor,
 		editorSubmit,
