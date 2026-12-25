@@ -131,6 +131,8 @@ const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"
 
 /** Characters of task text a contest's settings entry holds; the host refuses a longer task by its encoded bytes. */
 export const CONTEST_TASK_MAX_BYTES = 6000;
+/** Characters of the operator's hint a resume of a climb may carry. */
+export const CONTEST_HINT_MAX_CHARS = 1000;
 const CONTEST_STOPS = ["finished", "canceled", "deadline", "cost-cap", "noisy-measure", "failed"] as const;
 
 /** The process that runs a contest; `birthToken` tells it from a later process with the same pid. */
@@ -175,7 +177,12 @@ const ContestBody = Type.Union([
 		owner: ContestOwner,
 		...ContestLimits,
 	}),
-	contestBody("resume", { owner: ContestOwner, ...ContestLimits }),
+	contestBody("resume", {
+		owner: ContestOwner,
+		...ContestLimits,
+		/** What the operator tells the coders of a climb's later rounds. It stands until another resume names a new one. */
+		hint: Type.Optional(Text(CONTEST_HINT_MAX_CHARS)),
+	}),
 	/** A finished round. `kept` is the commit it added to the results; absent when it kept none or awaits a vote. */
 	contestBody("round", {
 		round: Count(1),

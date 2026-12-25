@@ -32,7 +32,7 @@ export const leaves = [
 		path: ["climb", "resume"],
 		summary: "go on with a climb that stopped early",
 		hidden: false,
-		usage: "climb resume <id> [--max-time <duration>] [--max-cost-usd <usd>] [--json]",
+		usage: 'climb resume <id> [--hint "<text>"] [--max-time <duration>] [--max-cost-usd <usd>] [--json]',
 		effects: ["model", "write-local"],
 		longRunning: true,
 	}),
@@ -40,6 +40,7 @@ export const leaves = [
 
 export const notes = `Each round starts from the best commit so far and works in its own copy; your checkout is never touched.
 A change stays only when the number beats the one before it in repeated runs. The result is a branch you can merge.
+From round 2 on, each coder also reads what earlier rounds changed, what that gained and whether it stayed.
 
   --check, --metric, --direction
                   the check to run, the key of the number it prints, and which way is better
@@ -49,6 +50,8 @@ A change stays only when the number beats the one before it in repeated runs. Th
   --min-gain      the smallest gain worth keeping (default 5%)
   --max-time, --max-cost-usd
                   stop the climb at a time (exit 124) or an amount spent (exit 4); resume goes on
+  --hint          on resume: what you want the coders of later rounds to know. It stays for later resumes, and a new
+                  hint takes its place
 
 example:
   pancode climb "Make the parser faster" --check bench --metric ms --direction min --rounds 5 --gate tests

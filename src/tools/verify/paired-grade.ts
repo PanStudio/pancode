@@ -85,9 +85,15 @@ export function pairedGain(
 	return { median: percentile(sorted, 0.5), low: bound(0.025), high: bound(0.975) };
 }
 
+/** What a gain lacks to count as an improvement, or null when it lacks nothing. */
+export function gainShortfall({ median: middle, low }: PairedGain, minGain = MIN_GAIN): string | null {
+	if (middle < minGain) return "gain too small";
+	return low > 0 ? null : "interval includes zero";
+}
+
 /** Better by the minimum gain, with an interval that excludes zero. */
-export function gainImproves(gain: PairedGain, minGain = MIN_GAIN): boolean {
-	return gain.median >= minGain && gain.low > 0;
+export function gainImproves(gain: PairedGain, minGain?: number): boolean {
+	return gainShortfall(gain, minGain) === null;
 }
 
 /**

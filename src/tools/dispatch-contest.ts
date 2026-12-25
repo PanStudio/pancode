@@ -24,7 +24,8 @@ import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import { type BodyOf, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
+import { type BodyOf, CONTEST_HINT_MAX_CHARS, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
+import { climbRecord } from "./climb-record.js";
 import {
 	cleanupCompeteGroup,
 	isGitRepository,
@@ -212,10 +213,14 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 
 /**
  * Go on with a contest that stopped early or whose process died: the interrupted round runs again from its start.
- * `limits` replaces the deadline and the cost cap it ran under.
+ * `limits` replaces the deadline and the cost cap it ran under, and `hint` what the operator told a climb's coders.
  */
-export async function resumeContest(input: ContestRun & { id: string; limits?: ContestLimits }): Promise<ContestView> {
-	const { deps, id } = input;
+export async function resumeContest(
+	input: ContestRun & { id: string; limits?: ContestLimits; hint?: string },
+): Promise<ContestView> {
+	const { deps, id, hint } = input;
+	if (hint !== undefined && (hint.length === 0 || hint.length > CONTEST_HINT_MAX_CHARS))
+		throw new Error(`a hint takes 1 to ${CONTEST_HINT_MAX_CHARS} characters, and this one has ${hint.length}`);
 	// The interrupted round is settled below, and must not be while the boot still recovers the same group.
 	await deps.dispatch.awaitStartupRecovery?.();
 	return holdContest(id, undefined, async (ledger, contest) => {
@@ -227,7 +232,12 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 		const { base, select, checks } = resolveContest(input, settings);
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
-		await append(ledger, { act: "resume", owner: settings.owner, ...input.limits });
+		await append(ledger, {
+			act: "resume",
+			owner: settings.owner,
+			...input.limits,
+			...(hint !== undefined ? { hint } : {}),
+		});
 		input.changed();
 		await runRounds(input, { ...contest, settings }, base, select);
 	});
@@ -362,6 +372,7 @@ async function runRounds(
 			if (capReached()) admission.abort(new AdmissionCanceledError("the contest reached its cost cap"));
 		};
 		const refused: string[] = [];
+		const soFar = climb ? readContest(id) : null;
 		const outcome = await runCompete({
 			deps,
 			base,
@@ -383,6 +394,7 @@ async function runRounds(
 				start: result,
 				tooling: start,
 				pick: climb ? "improve" : settings.pick,
+				record: soFar === null ? undefined : climbRecord(soFar),
 				trials: settings.trials,
 				minGain: settings.minGain,
 				admission: admission.signal,
@@ -393,12 +405,12 @@ async function runRounds(
 			},
 		});
 		if (outcome.stopped === true) return false;
-		const { kept, winner } = outcome;
+		const { kept, winner, others } = outcome;
 		const picked =
 			kept !== undefined
 				? `kept candidate ${winner?.index}${kept.gain !== undefined ? ` ${formatGain(kept.gain)}` : ""}`
 				: (outcome.needsDecision ?? "awaits the operator's vote");
-		const detail = [picked, ...refused].join("; ");
+		const detail = [picked, ...(others ? [others] : []), ...refused].join("; ");
 		await note({
 			act: "round",
 			round,

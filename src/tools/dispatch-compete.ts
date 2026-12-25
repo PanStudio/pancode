@@ -171,6 +171,8 @@ interface CompeteOutcome {
 	stopped?: true;
 	/** A contest's winner: its commit, and in a climb its measured gain over the round's start. */
 	kept?: { commit: string; gain?: PairedGain };
+	/** What a climb round measured of the changes that lost to the kept one; empty without any. */
+	others?: string;
 }
 
 function formatScoreboard({ check, metric, direction, funnel, entries }: CompeteScoreboard): string {
@@ -339,15 +341,35 @@ async function scoreCompeteCandidates(
 	};
 }
 
-/** What a climb round measured, one clause per candidate. */
+/** What a climb round measured of the candidates it did not keep, one clause each. */
 function formatGains(scoreEval: NonNullable<Awaited<ReturnType<typeof scoreCompeteCandidates>>>): string {
-	return scoreEval.scoreboard.entries
-		.map((entry, position) => {
-			const gain = scoreEval.gains.get(position);
-			const { candidate, reason } = entry;
-			return `candidate ${candidate} ${gain === undefined ? `out: ${reason ?? "ineligible"}` : `${formatGain(gain)}${reason !== undefined ? `, ${reason}` : ""}`}`;
-		})
-		.join("; ");
+	return (
+		scoreEval.scoreboard.entries
+			.map((entry, position) => ({ entry, gain: scoreEval.gains.get(position) }))
+			.filter(({ entry }) => entry.winner !== true)
+			// The round's entry cuts this text at its end, and the ledger holds these gains nowhere else.
+			.sort((left, right) => Number(right.gain !== undefined) - Number(left.gain !== undefined))
+			.map(({ entry: { candidate, reason }, gain }) =>
+				gain === undefined
+					? `candidate ${candidate} out: ${reason ?? "ineligible"}`
+					: `candidate ${candidate} ${formatGain(gain)}${reason !== undefined ? `, ${reason}` : ""}`,
+			)
+			.join("; ")
+	);
+}
+
+/** The gains {@link formatGains} wrote, by candidate, and whether a second measurement did not confirm them. */
+export function readGains(text: string): Map<number, { gain: PairedGain; unconfirmed: boolean }> {
+	const clause = /candidate (\d) ([+-][\d.]+)% \(95% ([+-][\d.]+)% to ([+-][\d.]+)%\)(, not confirmed)?/gu;
+	return new Map(
+		[...text.matchAll(clause)].map(([, candidate, median, low, high, unconfirmed]) => [
+			Number(candidate),
+			{
+				gain: { median: Number(median) / 100, low: Number(low) / 100, high: Number(high) / 100 },
+				unconfirmed: unconfirmed !== undefined,
+			},
+		]),
+	);
 }
 
 function formatPathSummary({ count, paths }: NonNullable<ReturnType<typeof leftUncommittedReport>>): string {
@@ -471,6 +493,8 @@ export interface ContestRound {
 	tooling: string;
 	/** `improve` is a score that must beat `start` in paired trials; `vote` ends the round unjudged. */
 	pick: "judge" | "score" | "improve" | "vote";
+	/** What earlier rounds tried, which ends each coder's task. */
+	record?: string | undefined;
 	/** What `improve` asks of a gain, when it is not the usual. */
 	trials?: number | undefined;
 	minGain?: number | undefined;
@@ -624,7 +648,8 @@ function buildCompeteCandidateRequests(input: {
 	contest: ContestRound | undefined;
 }): DispatchRequest[] {
 	const { deps, base, compete, group, root, baseline, teamSize, board, worktrees, contest } = input;
-	const candidateTask = renderCompeteTeamMemberTask(base.task, teamSize);
+	const teamTask = renderCompeteTeamMemberTask(base.task, teamSize);
+	const candidateTask = contest?.record === undefined ? teamTask : `${teamTask}\n\n${contest.record}`;
 	return worktrees.map((worktree, position) => {
 		const pinned = withResolvedPlanTaskPin(
 			withRunRole(
@@ -882,8 +907,19 @@ async function recordRoundSubmissions(
 		const facts = await submissionGitFacts(root, baseline, commit);
 		if (facts === null) continue;
 		const failure = candidateGateFailure(worktree, run, [], root, protectedPaths, false, contest.start);
-		const summary = submissionCheckSummary(run.receipt.hostVerification);
-		const check = failure === null ? summary : { id: summary?.id ?? "candidate", status: "failed" as const };
+		const host = run.receipt.hostVerification;
+		const summary = submissionCheckSummary(host);
+		// A climb's record names a gate to later coders, so only one that failed: not each declared one, and none for a
+		// change ruled out for another reason.
+		const gates =
+			contest.pick === "improve"
+				? host?.checks
+						.filter((each) => each.exitCode !== 0)
+						.map((each) => each.check)
+						.join(",")
+						.slice(0, 128)
+				: summary?.id;
+		const check = failure === null ? summary : { id: gates || "candidate", status: "failed" as const };
 		recordSubmission(
 			{ ledger: board.ledger, collective: board.collective, member: board.seatForSlot(worktree.index) },
 			{
@@ -998,7 +1034,11 @@ async function pickCompeteWinner(
 		if (contest !== undefined) {
 			const gain = scoreEval?.gains.get(worktrees.indexOf(pickedWorktree));
 			const commit = commitsByCandidate.get(competeCandidateTag(pick, member)) ?? git(root, ["rev-parse", branch]);
-			return { ...finishOutcome(round.winner), kept: { commit, ...(gain !== undefined ? { gain } : {}) } };
+			return {
+				...finishOutcome(round.winner),
+				kept: { commit, ...(gain !== undefined ? { gain } : {}) },
+				...(contest.pick === "improve" && scoreEval !== null ? { others: formatGains(scoreEval) } : {}),
+			};
 		}
 		if (input.autonomy !== "yolo") return finishOutcome(round.winner);
 		const winnerRun = candidateRuns[worktrees.indexOf(pickedWorktree)];

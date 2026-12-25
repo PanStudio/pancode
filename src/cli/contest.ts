@@ -24,7 +24,7 @@ type ContestLimits = { maxTimeMs?: number; maxCostUsd?: number };
 /** One contest command as typed, whichever surface it was typed on. */
 export type ContestRequest = { form: ContestForm; json: boolean } & (
 	| ({ act: "start"; settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks"> } & ContestLimits)
-	| ({ act: "resume"; id: string } & ContestLimits)
+	| ({ act: "resume"; id: string; hint?: string } & ContestLimits)
 	/** `candidate` is 1 for A; null keeps none of them, and `tie` says why. */
 	| { act: "vote"; id: string; round?: number; candidate: number | null; tie: boolean }
 	| { act: "show" | "cancel"; id: string }
@@ -163,6 +163,7 @@ export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 		gates,
 		start: settings.start,
 		roundsPlanned: settings.rounds,
+		...(view.hint !== undefined ? { hint: view.hint } : {}),
 		rounds,
 		...(playing ? { playing: roundFacts(view, next, runsOf, true) } : {}),
 		...(branch !== undefined ? { branch } : {}),
@@ -272,6 +273,7 @@ export function contestText(view: ContestView, words: string): string {
 			? [`  number: ${score.metric} from ${score.check}, ${score.direction === "min" ? "lower" : "higher"} is better`]
 			: []),
 		...(gates.length > 0 ? [`  gates: ${gates.join(", ")}`] : []),
+		...(facts.hint !== undefined ? [`  your hint to its coders: ${facts.hint}`] : []),
 	];
 	for (const round of rounds) {
 		lines.push(`  round ${round.round} of ${facts.roundsPlanned}: ${roundLine(round, form)}`);
@@ -427,7 +429,8 @@ export async function playContest(
 				throw new Error(
 					`${id} spent its ${renderUsdLimit(settings.costCapUsd)}; raise the cap with --max-cost-usd <amount>`,
 				);
-			return await resumeContest({ ...common, id, limits });
+			const { hint } = request;
+			return await resumeContest({ ...common, id, limits, ...(hint !== undefined ? { hint } : {}) });
 		}
 		return await runContest({ ...common, cwd: process.cwd(), id, settings: { ...request.settings, ...limits } });
 	} finally {
