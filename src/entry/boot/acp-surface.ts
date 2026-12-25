@@ -450,7 +450,7 @@ export async function runAcpSurface(
 			...(contextDomain
 				? {
 						cancelContextOperation: (sessionId: string, cwd: string, operationId?: string) =>
-							contextDomain.cancelOperation?.(sessionId, cwd, operationId) ?? false,
+							contextDomain.cancelOperation?.(sessionId, cwd, operationId) || wikiRuntime.cancelOperation(operationId),
 					}
 				: {}),
 			// The plan rows the standard `plan` update carries, and the Git facts

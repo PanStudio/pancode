@@ -374,6 +374,7 @@ export function startBootChat(input: BootChatInput) {
 		// the operator typed (or a hook's rewrite of it), never an expanded
 		// template body.
 		promptSubmit: async ({ typed, text, origin }) => {
+			runtimeHooks.current()?.observeTurnOver?.();
 			const gate = extensionReload.promptGate();
 			const verdict =
 				gate !== null && gate.size > 0

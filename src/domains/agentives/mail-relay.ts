@@ -81,6 +81,8 @@ export type { RelayEndpoint };
 
 const RECONNECT_INITIAL_MS = 2_000;
 const RECONNECT_MAX_MS = 60_000;
+/** A host may ban an address whose logins it keeps refusing: until this is over the relay redials only a shared login. */
+const REFUSED_LOGIN_WAIT_MS = 30 * 60_000;
 const STAGE_WAIT_MS = 20_000;
 const HELLO_WAIT_MS = 15_000;
 const OP_WAIT_MS = 15_000;
@@ -189,6 +191,7 @@ interface LeadRelayCtx {
 	leadNonce: string;
 	challenge: string;
 	delay: number;
+	refusedUntil: number;
 	retry: NodeJS.Timeout | null;
 	problem: string | null;
 	lastActivityMs: number;
@@ -206,7 +209,8 @@ interface LeadRelayCtx {
 	retireIfUnwanted(): void;
 	keep(): void;
 	openPairInternal(to: SessionAddress, kind: RelayPairKind, secret: string, signal?: AbortSignal): Promise<MailRoute>;
-	connect(): Promise<void>;
+	/** `redial` is the relay's own retry, which spares a host that refused the login; an operation dials at once. */
+	connect(redial?: boolean): Promise<void>;
 }
 
 const relays = new Map<string, RelayHandle>();
@@ -730,15 +734,17 @@ function handleLeadDrop(
 		ctx.handle.stop(reason);
 		return;
 	}
-	ctx.retry = setTimeout(() => {
-		ctx.retry = null;
-		void ctx.connect();
-	}, ctx.delay);
+	redialLater(ctx);
+}
+
+function redialLater(ctx: LeadRelayCtx): void {
+	if (ctx.retry !== null) clearTimeout(ctx.retry);
+	ctx.retry = setTimeout(() => void ctx.connect(true), ctx.delay);
 	ctx.retry.unref();
 	ctx.delay = Math.min(ctx.delay * 2, RECONNECT_MAX_MS);
 }
 
-async function connectLeadProcess(ctx: LeadRelayCtx): Promise<void> {
+async function connectLeadProcess(ctx: LeadRelayCtx, redial: boolean): Promise<void> {
 	if (ctx.stopped || ctx.child !== null) return;
 	const regBefore = ctx.checkRegistration();
 	if (!regBefore.ok) {
@@ -746,15 +752,21 @@ async function connectLeadProcess(ctx: LeadRelayCtx): Promise<void> {
 		return;
 	}
 	let args: string[];
+	let dispatch: typeof import("../dispatch/index.js");
 	try {
-		const { buildSshArgs } = await import("../dispatch/index.js");
+		dispatch = await import("../dispatch/index.js");
+		if (redial && Date.now() < ctx.refusedUntil && !(await dispatch.sharedLoginOpen(regBefore.endpoint))) {
+			if (!ctx.stopped && ctx.child === null) redialLater(ctx);
+			return;
+		}
 		const regAfter = ctx.checkRegistration();
 		if (!regAfter.ok) {
 			ctx.fenceAndStop(regAfter.reason, true);
 			return;
 		}
 		const entry = regAfter.endpoint.pancodeEntry?.trim() || DEFAULT_PANCODE_ENTRY;
-		args = buildSshArgs(regAfter.endpoint, `${entry} --mail`);
+		// The relay dials again when its ssh ends, so ssh has to notice a silent loss.
+		args = dispatch.buildOwnSshArgs(regAfter.endpoint, `${entry} --mail`);
 	} catch (err) {
 		ctx.problem = err instanceof Error ? err.message : String(err);
 		rejectRelayWaiters(ctx, ctx.problem, true);
@@ -762,6 +774,8 @@ async function connectLeadProcess(ctx: LeadRelayCtx): Promise<void> {
 		return;
 	}
 	if (ctx.stopped || ctx.child !== null) return;
+	if (ctx.retry !== null) clearTimeout(ctx.retry);
+	ctx.retry = null;
 	ctx.generation += 1;
 	const gen = ctx.generation;
 	const nonce = randomBytes(32).toString("hex");
@@ -846,8 +860,16 @@ async function connectLeadProcess(ctx: LeadRelayCtx): Promise<void> {
 	});
 	proc.stdin.on("error", () => undefined);
 	proc.on("error", (err) => handleLeadDrop(ctx, proc, `ssh to ${ctx.pin.hostId} failed: ${err.message}`, false));
-	proc.on("close", (code) => {
+	proc.on("close", async (code) => {
 		clearTimeout(greet);
+		if (!greeted && dispatch.isRefusedLogin(code, stderr)) {
+			ctx.refusedUntil = Date.now() + REFUSED_LOGIN_WAIT_MS;
+			const own = args.includes("ControlPath=none");
+			if (own && (await dispatch.sharedLoginOpen(regBefore.endpoint)) && ctx.child === proc) {
+				ctx.child = null;
+				return void ctx.connect();
+			}
+		}
 		const tail = stderr.replace(/\p{Cc}+/gu, " ").trim();
 		const detail = tail.length > 0 ? tail : `exit ${code ?? "by signal"}`;
 		const terminal = !greeted && code !== null && code !== 255;
@@ -904,13 +926,7 @@ function waitUntilRelayReady(ctx: LeadRelayCtx, timeoutMs: number, signal?: Abor
 		entry.timer.unref();
 		ctx.readyWaiters.add(entry);
 		signal?.addEventListener("abort", onAbort, { once: true });
-		if (ctx.child === null) {
-			if (ctx.retry !== null) {
-				clearTimeout(ctx.retry);
-				ctx.retry = null;
-			}
-			void ctx.connect();
-		}
+		if (ctx.child === null) void ctx.connect();
 	});
 }
 
@@ -940,6 +956,7 @@ function startRelay(leadId: string, initialPin: HostPin, pending: LaunchRecord[]
 		leadNonce: "",
 		challenge: "",
 		delay: RECONNECT_INITIAL_MS,
+		refusedUntil: 0,
 		retry: null,
 		problem: null,
 		lastActivityMs: Date.now(),
@@ -1063,7 +1080,7 @@ function startRelay(leadId: string, initialPin: HostPin, pending: LaunchRecord[]
 				}
 			});
 		},
-		connect: () => connectLeadProcess(ctx),
+		connect: (redial = false) => connectLeadProcess(ctx, redial),
 	};
 
 	ctx.pump = createRelayPump({
@@ -1129,11 +1146,7 @@ function startRelay(leadId: string, initialPin: HostPin, pending: LaunchRecord[]
 					ctx.send({ t: "launch", record });
 					return;
 				}
-				if (ctx.child === null) {
-					if (ctx.retry !== null) clearTimeout(ctx.retry);
-					ctx.retry = null;
-					void ctx.connect();
-				}
+				if (ctx.child === null) void ctx.connect();
 			});
 		},
 		async list(signal) {

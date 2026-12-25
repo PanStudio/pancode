@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { ExtensionObservationV2, ExtensionUsage } from "@pancode/sdk/extension";
-import type { Fact, FactSum } from "../core/telemetry/fact.js";
+import type { ExtensionObservationV2 } from "@pancode/sdk/extension";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { sumFacts } from "../core/telemetry/pricing.js";
 import { callSettlementFromMessage } from "../domains/telemetry/call-facts.js";
+import { endedOnCancelledInterview } from "../session-control/chat-loop/messages.js";
+import type { TurnPhase } from "../session-control/turn-state.js";
+
+type CallUsage = NonNullable<ReturnType<typeof callSettlementFromMessage>["usage"]>;
+
+const tokenSums = (calls: ReadonlyArray<CallUsage>) => ({
+	inputTokens: sumFacts(calls.map((call) => call.input)),
+	outputTokens: sumFacts(calls.map((call) => call.output)),
+	cacheReadTokens: sumFacts(calls.map((call) => call.cacheRead)),
+	cacheWriteTokens: sumFacts(calls.map((call) => call.cacheWrite)),
+});
 
 /**
  * Bus facts api 2 extensions may observe, as observations. Only metadata is
@@ -32,15 +42,8 @@ export function subscribeExtensionObservations(
 		bus.subscribe("run.started", (p) => send({ event: "dispatch_started", runId: p.runId, agentId: p.agentId })),
 		bus.subscribe("run.completed", (p) => {
 			const { usage: tokens, pricing } = p.spend;
-			const usage: ExtensionUsage = {
-				inputTokens: sumFacts([tokens.input]),
-				outputTokens: sumFacts([tokens.output]),
-				cacheReadTokens: sumFacts([tokens.cacheRead]),
-				cacheWriteTokens: sumFacts([tokens.cacheWrite]),
-				costUsd: pricing.pricedBy === "none" ? null : sumFacts([pricing.usd]),
-				model: p.wireModelId,
-				connection: p.connectionId,
-			};
+			const costUsd = pricing.pricedBy === "none" ? null : sumFacts([pricing.usd]);
+			const usage = { ...tokenSums([tokens]), costUsd, model: p.wireModelId, connection: p.connectionId };
 			send({ event: "dispatch_completed", runId: p.runId, agentId: p.agentId, durationMs: p.durationMs, usage });
 		}),
 		bus.subscribe("run.failed", (p) =>
@@ -68,83 +71,46 @@ export function subscribeExtensionObservations(
 	};
 }
 
-/** The part of a finished turn an observation carries: its token sums over the turn's calls. */
-interface ObservedTurnSummary {
-	inputTokens: FactSum;
-	outputTokens: FactSum;
-	cacheReadTokens: FactSum;
-	cacheWriteTokens: FactSum;
+/** What the turn out has reported so far: the usage of every call it made, a failed attempt's too, and how it stands. */
+interface OpenTurn {
+	readonly calls: CallUsage[];
 	modelId: string;
-	connectionId: string;
-	stopReason: string;
+	outcome: "completed" | "aborted" | "error";
 }
 
 /**
- * The provider-reported usage of the run in flight, folded from its chat events: reset by `agent_start`, added to by
- * each assistant `message_end`. Every session host reads a turn's `turn_end` usage from here, so the terminal,
- * headless runs and ACP report the same counts for the same turn.
+ * Tool and turn facts from the surface that runs the turns, the same for the terminal, a headless run and ACP. A turn
+ * id is the turn's position in this session.
+ *
+ * An extension must never hear a second `turn_end` for one `turn_start`, nor a `turn_start` whose end never comes. A
+ * run's `agent_end` therefore ends nothing here: a retry, a compaction or a request the harness adds may follow it.
+ *
+ * | turn out | `turnStart`              | `agent_start` | other `chatEvent` | `turnOver`    |
+ * | -------- | ------------------------ | ------------- | ----------------- | ------------- |
+ * | none     | sends start              | sends start   | refused           | refused       |
+ * | one      | sends its end, the start | folds in      | folds in          | sends its end |
  */
-export function createChatTurnUsage(): {
-	observe(event: unknown): void;
-	/** The usage so far, with the model and stop reason the run's last assistant message reported. */
-	current(): Omit<ObservedTurnSummary, "connectionId">;
-} {
-	const fresh = () => ({
-		input: [] as Fact<number>[],
-		output: [] as Fact<number>[],
-		cacheRead: [] as Fact<number>[],
-		cacheWrite: [] as Fact<number>[],
-	});
-	let usage = fresh();
-	let modelId = "";
-	let stopReason = "completed";
-	return {
-		observe(raw) {
-			const event = raw as {
-				type?: unknown;
-				message?: { role?: unknown; model?: unknown; stopReason?: unknown; usage?: Record<string, unknown> };
-			};
-			if (event.type === "agent_start") {
-				usage = fresh();
-				modelId = "";
-				stopReason = "completed";
-			} else if (event.type === "message_end" && event.message?.role === "assistant") {
-				// Each reply reads its usage as its call.settled does; a reply that never reached a provider adds nothing.
-				const reported = callSettlementFromMessage(event.message, "none").usage;
-				if (reported) {
-					usage.input.push(reported.input);
-					usage.output.push(reported.output);
-					usage.cacheRead.push(reported.cacheRead);
-					usage.cacheWrite.push(reported.cacheWrite);
-				}
-				if (typeof event.message.model === "string") modelId = event.message.model;
-				if (typeof event.message.stopReason === "string") stopReason = event.message.stopReason;
-			}
-		},
-		current: () => ({
-			inputTokens: sumFacts(usage.input),
-			outputTokens: sumFacts(usage.output),
-			cacheReadTokens: sumFacts(usage.cacheRead),
-			cacheWriteTokens: sumFacts(usage.cacheWrite),
-			modelId,
-			stopReason,
-		}),
-	};
-}
-
-/**
- * Tool and turn facts from the surface that runs the turns. A turn id is
- * the turn's position in this session, since the summary carries none.
- */
-export function createTurnObservations(observe: (observation: ExtensionObservationV2) => void): {
-	/** The access filter strips `text` for an extension that did not declare `prompt`. */
-	turnStart(text: string): void;
+export function createTurnObservations(
+	observe: (observation: ExtensionObservationV2) => void,
+	connectionId: () => string,
+): {
+	/** The access filter strips `text` for an extension that did not declare `prompt`; a run no prompt started has none. */
+	turnStart(text?: string): void;
 	toolStart(toolCallId: string): void;
 	toolEnd(toolName: string, toolCallId: string, isError: boolean): void;
-	turnEnd(summary: ObservedTurnSummary): void;
+	/** Every chat event. Only roles, model ids, stop reasons and usage are read; message content never leaves here. */
+	chatEvent(event: unknown): void;
+	/** Another prompt reached the prompt gate, so nothing can follow the turn out any more. */
+	turnOver(): void;
+	/**
+	 * A retry waits inside `streaming` and stays in its turn, while the `waiting` countdown leads to a prompt of its own,
+	 * so the turn out is over when that countdown begins, as it is at `idle`.
+	 */
+	turnPhase(next: Pick<TurnPhase, "kind">): void;
 } {
 	const started = new Map<string, number>();
 	let turn = 0;
+	let open: OpenTurn | null = null;
 	const send = (observation: ExtensionObservationV2): void => {
 		try {
 			observe(observation);
@@ -152,9 +118,53 @@ export function createTurnObservations(observe: (observation: ExtensionObservati
 			// Passive delivery; the turn goes on.
 		}
 	};
+	const turnOver = (): void => {
+		if (open === null) return;
+		const { calls, modelId, outcome } = open;
+		open = null;
+		turn += 1;
+		send({
+			event: "turn_end",
+			turnId: `turn-${turn}`,
+			outcome,
+			usage: { ...tokenSums(calls), costUsd: null, model: modelId, connection: connectionId() },
+		});
+	};
+	const turnStart = (text?: string): void => {
+		turnOver();
+		// Aborted until a run ends: a turn that is over before that was refused or stopped.
+		open = { calls: [], modelId: "", outcome: "aborted" };
+		send({ event: "turn_start", turnId: `turn-${turn + 1}`, ...(text !== undefined ? { text } : {}) });
+	};
 	return {
-		turnStart(text) {
-			send({ event: "turn_start", turnId: `turn-${turn + 1}`, text });
+		turnStart,
+		turnOver,
+		turnPhase({ kind }) {
+			if (kind === "idle" || kind === "waiting") turnOver();
+		},
+		chatEvent(raw) {
+			const event = raw as {
+				type?: unknown;
+				status?: { phase?: unknown };
+				message?: { role?: unknown; usage?: Record<string, unknown> };
+				messages?: ReadonlyArray<{ role?: unknown; model?: unknown; stopReason?: unknown }>;
+			};
+			// The repair of a schema answer and a handoff recovery run with no prompt of their own.
+			if (event.type === "agent_start" && open === null) turnStart();
+			if (open === null) return;
+			// A stop during a retry wait leaves no reply of its own.
+			if (event.type === "retry_status" && event.status?.phase === "cancelled") open.outcome = "aborted";
+			if (event.type === "agent_end" && event.messages) {
+				// Read from the run's own list: the empty reply a stop leaves is never sent as a `message_end`.
+				const { model, stopReason = "aborted" } = event.messages.filter((m) => m.role === "assistant").at(-1) ?? {};
+				if (typeof model === "string") open.modelId = model;
+				if (stopReason === "error") open.outcome = "error";
+				else open.outcome = stopReason === "aborted" || endedOnCancelledInterview(event.messages) ? "aborted" : "completed";
+			}
+			if (event.type !== "message_end" || event.message?.role !== "assistant") return;
+			// Each reply reads its usage as its call.settled does; a reply that never reached a provider adds nothing.
+			const reported = callSettlementFromMessage(event.message, "none").usage;
+			if (reported) open.calls.push(reported);
 		},
 		toolStart(toolCallId) {
 			started.set(toolCallId, performance.now());
@@ -170,57 +180,19 @@ export function createTurnObservations(observe: (observation: ExtensionObservati
 				durationMs: at === undefined ? 0 : Math.round(performance.now() - at),
 			});
 		},
-		turnEnd(summary) {
-			turn += 1;
-			send({
-				event: "turn_end",
-				turnId: `turn-${turn}`,
-				outcome:
-					summary.stopReason === "cancelled" || summary.stopReason === "aborted"
-						? "aborted"
-						: summary.stopReason === "error"
-							? "error"
-							: "completed",
-				usage: {
-					inputTokens: summary.inputTokens,
-					outputTokens: summary.outputTokens,
-					cacheReadTokens: summary.cacheReadTokens,
-					cacheWriteTokens: summary.cacheWriteTokens,
-					costUsd: null,
-					model: summary.modelId,
-					connection: summary.connectionId,
-				},
-			});
-		},
 	};
 }
 
-/**
- * Tool and turn facts read from a chat event stream, for session hosts without
- * the terminal's turn summary (headless `run`, ACP). Only names, ids, outcomes
- * and usage are read; message content never leaves this function.
- */
-export function observeChatTurns(
-	onEvent: (handler: (event: unknown) => void) => () => void,
-	turns: ReturnType<typeof createTurnObservations>,
-	connectionId: () => string,
-): () => void {
-	const usage = createChatTurnUsage();
-	return onEvent((raw) => {
-		usage.observe(raw);
-		const event = raw as { type?: unknown; toolCallId?: unknown; toolName?: unknown; isError?: unknown };
-		if (event.type === "tool_execution_start" && typeof event.toolCallId === "string") {
-			turns.toolStart(event.toolCallId);
-		} else if (event.type === "tool_execution_end" && typeof event.toolCallId === "string") {
-			// A call the output limit cut off never ran and is no error, as the terminal's projection reads it (bt-39 a).
-			const notRun = (raw as { notRun?: unknown }).notRun !== undefined;
-			turns.toolEnd(
-				typeof event.toolName === "string" ? event.toolName : "",
-				event.toolCallId,
-				event.isError === true && !notRun,
-			);
-		} else if (event.type === "agent_end") {
-			turns.turnEnd({ ...usage.current(), connectionId: connectionId() });
-		}
-	});
+/** Tool facts read from a chat event stream, for session hosts without the terminal's projection (headless `run`, ACP). */
+export function observeChatTools(raw: unknown, turns: ReturnType<typeof createTurnObservations>): void {
+	const event = raw as { type?: unknown; toolCallId?: unknown; toolName?: unknown; isError?: unknown; notRun?: unknown };
+	if (typeof event.toolCallId !== "string") return;
+	if (event.type === "tool_execution_start") turns.toolStart(event.toolCallId);
+	// A call the output limit cut off never ran and is no error, as the terminal's projection reads it (bt-39 a).
+	else if (event.type === "tool_execution_end")
+		turns.toolEnd(
+			typeof event.toolName === "string" ? event.toolName : "",
+			event.toolCallId,
+			event.isError === true && event.notRun === undefined,
+		);
 }
