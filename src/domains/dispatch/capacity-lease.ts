@@ -280,13 +280,21 @@ function liveInvalidLease(value: unknown, nowMs: number): boolean {
 type CapacityStateScan = { state: CapacityStateFile; invalid: InvalidAdmissionRecord[] } | { problem: string };
 
 function scanCapacityState(nowMs: number): CapacityStateScan {
-	let parsed: CapacityStateFile;
+	let raw: string;
 	try {
-		parsed = JSON.parse(readFileSync(capacityStatePath(), "utf8")) as CapacityStateFile;
+		raw = readFileSync(capacityStatePath(), "utf8");
 	} catch (error) {
 		return {
 			problem: `dispatch capacity store is unreadable: ${error instanceof Error ? error.message : String(error)}`,
 		};
+	}
+	let parsed: CapacityStateFile;
+	try {
+		parsed = JSON.parse(raw) as CapacityStateFile;
+	} catch {
+		// Writers rename a whole file into place without fsync, so text that is not JSON is a write a power cut lost.
+		// The processes whose records it held died with the machine, and refusing here stops every start (#112).
+		return { state: { version: 2, draining: null, leases: [], reservations: [] }, invalid: [] };
 	}
 	if (
 		parsed?.version !== 2 ||
