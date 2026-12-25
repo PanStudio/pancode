@@ -227,6 +227,8 @@ export interface RegistryDeps {
 	workspaceSnapshot?: (
 		request: WorkspaceSnapshotRequest & { sessionId?: string },
 	) => Promise<WorkspaceSnapshotOutcome | null>;
+	/** Makes the snapshot `workspaceSnapshot` will be asked for with the same request ready ahead of its call. */
+	prepareWorkspaceSnapshot?: (request: WorkspaceSnapshotRequest & { sessionId?: string }) => void;
 	/**
 	 * Synchronously validates a proposed `.pancode/mcp.yaml` file before opening
 	 * `project-settings-confirm`, returning non-warning schema error messages.
@@ -799,6 +801,8 @@ export interface ToolRegistry {
 	 * stays pending until a resume or cancel method resolves it.
 	 */
 	invoke(call: ClassifierCall, options?: ToolInvokeOptions): Promise<RegistryVerdict>;
+	/** The model is still writing this file call: the turn's snapshot starts now if the call will be admitted. */
+	expectWrite(call: ClassifierCall, options: ToolInvokeOptions): void;
 	/**
 	 * Admission's read-only denial of a registered call, decided without running it: the shared evaluator's
 	 * disposition, rendered by the same denial path `invoke` uses (text, hints, remedy, reason code) and audited as

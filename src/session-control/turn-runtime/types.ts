@@ -5,6 +5,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
+import type { ClassifierCall } from "../../domains/safety/index.js";
 import type { SchedulingContract } from "../../domains/scheduling/contract.js";
 import type { HostInsertSource } from "../../domains/session/entries.js";
 import type { RetrySettings } from "../../domains/session/retry.js";
@@ -53,6 +54,8 @@ export type AssistantDeltaEvent =
 export interface TurnRuntimeDeps {
 	onMemoryRequestSubmitted?: ((messages: readonly AgentMessage[], systemPrompt?: string) => void) | undefined;
 	turnIdentity?: () => unknown;
+	/** The model is writing a call that names a file; its path stands, the rest is still to come. */
+	expectWrite?: ((call: ClassifierCall) => void) | undefined;
 	/** The model has begun to write a dispatch call. */
 	warmWorker?: (() => void) | undefined;
 	interactiveGuidance?: boolean;

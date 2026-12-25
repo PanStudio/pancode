@@ -63,9 +63,9 @@ const HEADS = "refs/heads/";
 
 export async function readRefState(root: string, deadline: number, branches: ReadonlyArray<string>): Promise<RefState> {
 	const names = [...new Set(branches)].filter((name) => name.length > 0);
-	const [head, symbolic, stash, heads] = await Promise.all([
-		runGit(["rev-parse", "-q", "--verify", "HEAD^{commit}"], { cwd: root, deadline, allowExit: [1, 128] }),
-		runGit(["symbolic-ref", "-q", "HEAD"], { cwd: root, deadline, allowExit: [1, 128] }),
+	const [head, stash, heads] = await Promise.all([
+		// The commit, then the branch by its full name, or `HEAD` while detached.
+		runGit(["rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD"], { cwd: root, deadline, allowExit: [128] }),
 		// The log under `stash list` would verify signatures if the operator's
 		// config asked it to, and that runs gpg.
 		runGit(["stash", "list", "-z", "--format=%H%x09%gs"], { cwd: root, deadline, config: ["log.showSignature=false"] }),
@@ -76,8 +76,7 @@ export async function readRefState(root: string, deadline: number, branches: Rea
 					deadline,
 				}),
 	]);
-	const sha = head.exitCode === 0 ? head.stdout.trim() : "";
-	const symbolicRef = symbolic.exitCode === 0 ? symbolic.stdout.trim() : "";
+	const [sha = "", symbolicRef = ""] = head.exitCode === 0 ? head.stdout.trim().split("\n") : [];
 	const tips = new Map<string, string>();
 	for (const line of (heads?.stdout ?? "").split("\n")) {
 		const [ref = "", tip = ""] = line.trim().split("\t");

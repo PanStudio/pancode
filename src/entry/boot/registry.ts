@@ -35,6 +35,7 @@ import { createUserTasksStore } from "../../domains/user-tasks/store.js";
 import {
 	createWorkspaceSnapshots,
 	pruneWorkspaceSnapshots,
+	type WorkspaceSnapshots,
 	workspaceSnapshotRepositoryPresent,
 } from "../../domains/workspace-snapshots/index.js";
 import type { createLoopGuardRegistration } from "../../engine/loop-guard.js";
@@ -186,6 +187,14 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	const { cells } = stageInput;
 	// Sessions whose snapshot start-of-session prune has run in this process.
 	const snapshotPrunedSessions = new Set<string>();
+	/** The session that took its first snapshot in a call that still runs. */
+	let pruneAfterCall: string | null = null;
+	const sessionSnapshots = (requested: string | undefined): WorkspaceSnapshots | null => {
+		const sessionId = requested ?? session?.current()?.id;
+		return sessionId === undefined || cells.getCurrentSettings().safety.snapshots === "off"
+			? null
+			: createWorkspaceSnapshots({ stateDir: pancodeStateDir(), sessionId, cwd: process.cwd() });
+	};
 	const toolRegistry = createRegistry({
 		safety,
 		middleware,
@@ -235,26 +244,27 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 				.map((entry) => entry.message),
 		// Recoverability for the main agent on every surface; workers never snapshot.
 		workspaceSnapshot: async ({ sessionId: requested, ...request }) => {
-			if (cells.getCurrentSettings().safety.snapshots === "off") return null;
-			const sessionId = requested ?? session?.current()?.id;
-			if (sessionId === undefined) return null;
-			const outcome = await createWorkspaceSnapshots({
-				stateDir: pancodeStateDir(),
-				sessionId,
-				cwd: process.cwd(),
-			}).snapshot(request);
+			const snapshots = sessionSnapshots(requested);
+			if (snapshots === null) return null;
+			const outcome = await snapshots.snapshot(request);
 			// A session's first snapshot is when it starts holding snapshot state,
 			// so it is also when idle sessions' refs and state are pruned.
-			if (!snapshotPrunedSessions.has(sessionId)) {
-				snapshotPrunedSessions.add(sessionId);
-				void pruneWorkspaceSnapshots({ stateDir: pancodeStateDir(), cwd: process.cwd(), keepSessionId: sessionId }).catch(
-					() => undefined,
-				);
+			if (!snapshotPrunedSessions.has(snapshots.sessionId)) {
+				snapshotPrunedSessions.add(snapshots.sessionId);
+				pruneAfterCall = snapshots.sessionId;
 			}
 			return outcome;
 		},
+		prepareWorkspaceSnapshot: ({ sessionId, ...request }) => void sessionSnapshots(sessionId)?.prepare(request),
 		// `acp --read-only` arrives as the server's standing tool limits; otherwise only a client ceiling makes its turns read-only.
 		...(acpMode ? { hostReadOnlySource: acpHostReadOnlySource(options.toolLimits?.readOnly === true) } : {}),
+	});
+	// The call that took the first snapshot does not wait for the prune: its result is out before the prune starts.
+	bus.subscribe("tool.settled", () => {
+		if (pruneAfterCall === null) return;
+		const prune = { stateDir: pancodeStateDir(), cwd: process.cwd(), keepSessionId: pruneAfterCall };
+		pruneAfterCall = null;
+		setImmediate(() => void pruneWorkspaceSnapshots(prune).catch(() => undefined));
 	});
 	// Reloaded settings can change what refused a call, so the memory of it goes.
 	bus.subscribe("config.hot_reloaded", () => toolRegistry.forgetRefusals());

@@ -17,6 +17,16 @@ export function createSnapshotGate(reg: RegistryScope) {
 	const { deps } = reg;
 	/** The turn whose first mutating call already took its snapshot, or is taking it. */
 	let snapshotTurn: { key: string; pending: Promise<WorkspaceSnapshotOutcome | null> } | null = null;
+	const turnKeyOf = (options: ToolInvokeOptions | undefined): string | null =>
+		options?.turnId === undefined ? null : `${options.sessionId ?? ""}\0${options.turnId}`;
+
+	/** Starts the snapshot `snapshotBeforeBody` will take for this call, while the model still writes the call. */
+	const prepareSnapshot = (call: ClassifierCall, decision: SafetyDecision, options: ToolInvokeOptions): void => {
+		const key = turnKeyOf(options);
+		if (key === null || snapshotTurn?.key === key || workspaceSnapshotTrigger(call, decision).kind !== "turn") return;
+		const session = options.sessionId !== undefined ? { sessionId: options.sessionId } : {};
+		deps.prepareWorkspaceSnapshot?.({ reason: "turn-start", tool: call.tool, ...session });
+	};
 
 	/**
 	 * Snapshot the workspace before an admitted call's body runs, when the
@@ -51,7 +61,7 @@ export function createSnapshotGate(reg: RegistryScope) {
 		const trigger: WorkspaceSnapshotTrigger =
 			recoverable && triggered.kind !== "always" ? { kind: "always", reason: "destructive" } : triggered;
 		if (trigger.kind === "none") return { note: null, missing: null };
-		const turnKey = options?.turnId === undefined ? null : `${options.sessionId ?? ""}\0${options.turnId}`;
+		const turnKey = turnKeyOf(options);
 		const request = {
 			tool: spec.name,
 			...(options?.toolCallId !== undefined && options.toolCallId.length > 0 ? { toolCallId: options.toolCallId } : {}),
@@ -106,5 +116,5 @@ export function createSnapshotGate(reg: RegistryScope) {
 			missing: outcome.reason,
 		};
 	};
-	return { snapshotBeforeBody };
+	return { snapshotBeforeBody, prepareSnapshot };
 }
