@@ -28,6 +28,7 @@ import {
 } from "../core/session-control-machine.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchCompletedPayload, DispatchFailedPayload } from "../core/telemetry/live-events.js";
+import { WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
 import type { SessionControlView } from "../core/views/session-control.js";
 import { type AttachBriefLastTurn, composeAttachBrief } from "../domains/attach/brief.js";
 import { createCommsManager } from "../domains/attach/comms.js";
@@ -63,6 +64,7 @@ import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { withVoiceRegister } from "../domains/prompts/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { OPERATOR_PAGE_ENTRY } from "../domains/session/entries.js";
+import { userRowOrigin } from "../domains/session/listing-scan.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import { transcriptBlocks } from "../domains/session/transcript-export.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
@@ -70,7 +72,6 @@ import type { JobOperations } from "../tools/job-types.js";
 import type { ApprovalRequestView } from "./approval-request-view.js";
 import type { ChatLoop } from "./chat-loop.js";
 import type { TurnSummary } from "./status-types.js";
-import { isWorkerShareNote } from "./worker-share.js";
 
 /** Backstop for blocks recorded between status changes; status changes are the fast path. */
 const REFRESH_MS = 1_000;
@@ -277,18 +278,24 @@ function attachJoinCommand(id: string, role: AttachRole): string {
 
 function readKeyedSessionBlocks(session: AttachControllerDeps["session"], id: string | null): AttachKeyedBlock[] {
 	if (id === null || session === undefined || !session.current()) return [];
+	const entries = session.readEntries();
 	const { blocks, keys } = transcriptBlocks({
 		sessionId: id,
 		exportedAt: "",
-		entries: session.readEntries(),
+		entries,
 		leafTurnId: session.leafId(),
 	});
+	const results = new Set(
+		entries.flatMap((entry) =>
+			entry.kind === "message" && userRowOrigin(entry.payload) === WORKER_RESULT_ORIGIN ? [`${entry.turnId}:request`] : [],
+		),
+	);
 	const kept: AttachKeyedBlock[] = [];
 	for (let i = 0; i < blocks.length; i += 1) {
 		const block = blocks[i] as AttachBlock;
 		if (block.kind === "response" && block.text.trim().length === 0 && !block.reasoning) continue;
-		// A shared worker result records no origin: the person passed it on, and the words are the worker's.
-		if (block.kind === "request" && block.heading === undefined && isWorkerShareNote(block.text))
+		// The person passed a worker's result on, and the words are the worker's.
+		if (block.kind === "request" && results.has(keys[i] as string))
 			block.heading = "Worker result, shared by the operator";
 		kept.push({ key: keys[i] as string, block });
 	}

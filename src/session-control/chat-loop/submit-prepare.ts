@@ -34,7 +34,6 @@ import type { TurnControlResult } from "../turn-control-runner.js";
 import type { AwaitedTurnStart } from "../turn-middleware.js";
 import { TurnAdmissionError } from "../turn-runtime.js";
 import { type AgentRuntime, beginSubmit, type ChatLoopRunSnapshot, type ChatLoopSubmitState } from "../turn-state.js";
-import { isWorkerShareNote } from "../worker-share.js";
 import {
 	createAskUserToolPolicy,
 	createPendingSkillToolPolicy,
@@ -414,7 +413,7 @@ export async function prepareSubmittedTurn(
 	// surface, fire turn_start, and assemble the submitted text.
 	const operatorPrompt = options.requestContinuation !== true && options.yoloContinuation !== true;
 	beginSubmit(state, operatorPrompt ? "prompt" : "continuation");
-	state.turnSharedWorkerNote = isWorkerShareNote(text);
+	state.turnSharedWorkerNote = options.workerResult === true;
 	if (operatorPrompt) {
 		// Per operator prompt: a later submit of the same host run (an --output-schema repair) keeps the pool's fact.
 		if (options.machineTurn === undefined) headlessObservation?.reset(options.hostRun?.runId);

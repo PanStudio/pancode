@@ -337,7 +337,7 @@ export function createSlashOperations(
 		// running it through the prompt, skill, and @file expanders would let a
 		// worker's output name a file the operator never mentioned.
 		submitOperatorNote: (text) =>
-			void submitExpanded({ text, images: [], workingContextPaths: [], pendingSkillRequests: [] }),
+			void submitExpanded({ text, images: [], workingContextPaths: [], pendingSkillRequests: [], workerResult: true }),
 		...(deps.chat.operatorMemory ? { operatorMemory: deps.chat.operatorMemory } : {}),
 		submitChat: (text) => {
 			const draft = scope.activeDraft;

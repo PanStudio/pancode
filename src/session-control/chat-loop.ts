@@ -304,6 +304,8 @@ export interface ChatSubmitOptions {
 	announcedWork?: ReadonlyArray<string>;
 	/** An `origin` turn whose text the operator wrote (an operator loop's task or an attach pair message); the safety judge reads it. */
 	operatorAuthored?: boolean;
+	/** The text is a worker's answer the operator passed on: their turn in every other way, persisted as `WORKER_RESULT_ORIGIN`. */
+	workerResult?: boolean;
 	/** Rechecked after admission awaits; a retired task inbox cannot start a turn. */
 	isAdmissionCurrent?: () => boolean;
 	/** Internal: the operator-stop serial when the public submit took its FIFO ticket; a stop since refuses admission. */
