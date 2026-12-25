@@ -20,6 +20,8 @@ export interface CompileSessionPromptInput {
 	 * turn creates the session; the snapshot then records its own capture time.
 	 */
 	sessionStartedAt?: string;
+	/** Return the prompt's `parts` too, for a plan that lists its units (#115). */
+	withParts?: boolean;
 }
 
 export interface CompileWorkerPromptInput extends WorkerPromptInputs {

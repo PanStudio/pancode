@@ -12,7 +12,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
+import { telemetryRunsDirectory, telemetrySessionsDirectory } from "../../core/telemetry/paths.js";
+import { pancodeCacheDir, pancodeCachePath, resolvePancodeDirs } from "../../core/xdg.js";
+import { readConnectionModelSnapshot } from "./connection-model-cache.js";
+import { listRulesOutModel } from "./model-discovery.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
 const CONNECTION_CHECK_TTL_MS = 24 * 60 * 60 * 1_000;
@@ -92,4 +95,25 @@ export function readConnectionCheck(
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * What this home's files already say about a chat route, for the setup status: a fresh list that lacks the model, and
+ * a home where no turn ever ran, so nothing can have answered. Whatever is old, unread or inconclusive is left out.
+ */
+export function recordedRouteFacts(
+	connection: ConnectionDescriptor,
+	model: string | undefined,
+): { modelOffered?: false; answered?: false } {
+	const listed = readConnectionModelSnapshot(connection)?.models ?? [];
+	const { state } = resolvePancodeDirs();
+	const traces = [
+		checkPath(connection.id, pancodeCachePath()),
+		telemetryRunsDirectory(state),
+		telemetrySessionsDirectory(state),
+	];
+	return {
+		...(model !== undefined && listRulesOutModel(connection, listed, model) ? { modelOffered: false } : {}),
+		...(traces.some((path) => existsSync(path)) ? {} : { answered: false }),
+	};
 }

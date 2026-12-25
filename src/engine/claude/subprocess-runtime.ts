@@ -293,6 +293,7 @@ export function startClaudeCodeWorkerRun(
 		cwd,
 		env: withClaudeCredential(buildSafeToolEnv(claudeAuthEnvironment(sourceEnv), sourceEnv), input.apiKey),
 		detached: process.platform !== "win32",
+		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	const streamState = {

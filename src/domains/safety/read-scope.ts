@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { INTEROP_AGENT_KINDS, interopUserRoot } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
@@ -125,6 +126,9 @@ export function readScopeEscape(
 	const primary = spellingEscape(expanded, physical, callCwd, resolvedWorkspace, exemptRoots, memo);
 	if (primary !== null) return primary;
 	for (const variant of readPathVariants(physical ?? path.resolve(callCwd, expanded))) {
+		// The tool opens a variant only where one exists. An umlaut or apostrophe in the workspace's own path makes every
+		// variant name another directory, which put each file of such a workspace outside it.
+		if (!existsSync(variant)) continue;
 		const escaped = spellingEscape(
 			variant,
 			canonicalizeRawPath(variant, callCwd, memo),

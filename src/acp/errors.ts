@@ -114,13 +114,25 @@ export class AcpRequestError extends Error {
 	}
 }
 
+/** A request named a session that does not exist, so ACP wants -32002 and the requested id back (#113). */
+export function unknownSession(sessionId: string): AcpRequestError {
+	return new AcpRequestError(-32002, "unknown session", { code: "session_unknown", sessionId });
+}
+
+/** The same answer for a session that exists but is not active on this connection. */
+export function sessionNotActive(sessionId: string, message: string): AcpRequestError {
+	return new AcpRequestError(-32002, message, { code: "session_not_bound", sessionId });
+}
+
 /**
- * The only thing that ever travels in a JSON-RPC `error.data` from this server:
- * one namespaced, versioned object. A strict ACP client that ignores `_meta`
- * still sees a conformant error, and nothing else can ride along.
+ * The only things that ever travel in a JSON-RPC `error.data` from this server:
+ * one namespaced, versioned object, and the `sessionId` ACP defines for a
+ * session that is not here. A strict ACP client that ignores `_meta` still sees
+ * a conformant error, and nothing else can ride along.
  */
-export function acpErrorData(detail: AcpErrorDetail): { _meta: Record<string, unknown> } {
+export function acpErrorData(detail: AcpErrorDetail): { sessionId?: string; _meta: Record<string, unknown> } {
 	return {
+		...(detail.sessionId !== undefined ? { sessionId: detail.sessionId } : {}),
 		_meta: {
 			[ACP_ERROR_META_KEY]: {
 				version: ACP_ERROR_META_VERSION,

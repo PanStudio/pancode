@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -169,9 +170,11 @@ interface HeadlessVerifyShutdownHooks {
  */
 const VERIFY_SHUTDOWN_MS = 7500;
 
-function killGroup(pid: number): void {
+function killGroup(shell: ChildProcess): void {
 	try {
-		process.kill(process.platform === "win32" ? pid : -pid, "SIGKILL");
+		// By its handle on Windows, where the pid of a shell that has exited can name another program.
+		if (process.platform === "win32") shell.kill("SIGKILL");
+		else if (shell.pid !== undefined) process.kill(-shell.pid, "SIGKILL");
 	} catch {
 		// Already gone.
 	}
@@ -189,14 +192,14 @@ export async function runHeadlessVerifyChecks(
 	shutdown: HeadlessVerifyShutdownHooks,
 ): Promise<RunJsonVerifyResult[]> {
 	const controller = new AbortController();
-	let activePid: number | null = null;
+	let activeShell: ChildProcess | null = null;
 	let activeRun: Promise<unknown> | null = null;
 	// A forced exit stops the base replay alone: a check it kills still seals as the failure it was.
 	const replay = new AbortController();
 	// A forced or any other exit cannot wait: kill the check in flight, abort the base replay, whose runner sends its
 	// sandbox SIGKILL synchronously on abort, and remove the scratch logs.
 	const killActive = (): void => {
-		if (activePid !== null) killGroup(activePid);
+		if (activeShell !== null) killGroup(activeShell);
 		replay.abort();
 		rmSync(options.scratchDir, { recursive: true, force: true });
 	};
@@ -220,13 +223,13 @@ export async function runHeadlessVerifyChecks(
 				cwd: process.cwd(),
 				timeoutMs: options.timeoutMs,
 				signal: controller.signal,
-				onSpawn: (pid) => {
-					activePid = pid;
+				onSpawn: (shell) => {
+					activeShell = shell;
 				},
 			});
 			activeRun = pending;
 			const run = await pending;
-			activePid = null;
+			activeShell = null;
 			activeRun = null;
 			if (run.aborted) break;
 			outputs.set(check.id, `${run.stdout}\n${run.stderr}`);

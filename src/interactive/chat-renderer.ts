@@ -800,6 +800,7 @@ function replayEntries(
 		if (outlived.length > 0) replayed.workersOutlived = new Set(outlived);
 		if (timing?.humanWaitMs !== undefined) replayed.humanWaitMs = timing.humanWaitMs;
 		if (timing?.assessed !== undefined) replayed.assessed = timing.assessed;
+		if (timing?.commandsLeft !== undefined) replayed.commandsLeft = timing.commandsLeft;
 		const messages = runAssistantMessages;
 		const turnId = runTurnId;
 		pendingSettle = () => {

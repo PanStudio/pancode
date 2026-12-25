@@ -5,6 +5,7 @@ import { replySegment, userTurnStartIndex } from "../../core/answer-segments.js"
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
+import { onceForTools } from "../../core/once-for-tools.js";
 import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
@@ -44,7 +45,6 @@ import { type TurnConstraints, turnAllowsTool } from "../../core/turn-constraint
 import { asRecord } from "../../core/type-guards.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
 import { toContextOverflowError } from "../../domains/providers/errors.js";
-import type { ResolvedRuntimeConnection } from "../../domains/providers/index.js";
 import { ceilChars } from "../../domains/session/context-accounting.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { AskUserToolPolicy, ToolRegistry } from "../../tools/registry/contract.js";
@@ -53,11 +53,6 @@ import { attachedToolSchemaBytes, attachedToolSchemasFromState } from "../prompt
 /** Minimal structural view of the engine agent used by state-inspection helpers. */
 export interface AgentStateView {
 	state: { messages: AgentMessage[]; errorMessage?: unknown };
-}
-
-/** Minimal structural view of the chat-loop runtime used by tool-surface helpers. */
-interface RuntimeResolutionView {
-	runtimeResolution: ResolvedRuntimeConnection;
 }
 
 /**
@@ -717,9 +712,9 @@ export function pendingSkillRequestPreamble(
  * every persisted context snapshot so a cold backend cache can be traced to a
  * tool-surface change.
  */
-export function toolSignatureFromState(tools: ReadonlyArray<unknown>): string {
-	return sha256Hex(attachedToolSchemaBytes(attachedToolSchemasFromState(tools)));
-}
+export const toolSignatureFromState = onceForTools((tools: ReadonlyArray<unknown>) =>
+	sha256Hex(attachedToolSchemaBytes(attachedToolSchemasFromState(tools))),
+);
 
 /**
  * Built-in identity text used when `deps.prompts` is not wired (tests, degraded
@@ -1094,10 +1089,6 @@ export function toolResultSummary(result: unknown): Record<string, unknown> {
 		// the turn so the ledger line renders identically live and on replay.
 		...(observation !== null ? { observation } : {}),
 	};
-}
-
-export function runtimeSupportsTools(agentRuntime: RuntimeResolutionView): boolean {
-	return agentRuntime.runtimeResolution.capabilityDecisions.tools === true;
 }
 
 export function detectTerminalFailureFromState(agent: AgentStateView): TerminalAssistantFailure | null {

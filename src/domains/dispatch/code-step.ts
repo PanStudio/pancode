@@ -40,6 +40,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { scrubSandboxEnv } from "../../core/sandbox/env-scrub.js";
 import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox/main-session.js";
 import { signalSandboxPayload } from "../../core/sandbox/signal.js";
+import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import {
@@ -551,6 +552,7 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			// The command leads its own process group, so a timeout kills the
 			// whole tree rather than orphaning a test runner's children.
 			detached: process.platform !== "win32",
+			windowsHide: true,
 		});
 		if (contained !== undefined) child.once("exit", contained.afterExit);
 		const collect = (chunk: Buffer, stdout: boolean): void => {
@@ -579,7 +581,10 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			probe: groupExists,
 			signal: (signal) => {
 				if (child.pid === undefined) return false;
-				if (process.platform === "win32") return child.kill(signal);
+				if (process.platform === "win32") {
+					void killWin32ProcessTree(child, signal);
+					return groupExists();
+				}
 				// A sandboxed command runs in its own session inside the sandbox, so TERM
 				// goes to it alone and the launcher exits after it; KILL reaches both.
 				if (contained !== undefined && signalSandboxPayload(child.pid, signal) && signal !== "SIGKILL") return true;

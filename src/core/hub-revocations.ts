@@ -10,7 +10,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { resolvePackageRoot } from "./package-root.js";
 import { parsePackagedYaml } from "./packaged-yaml.js";
-import { pancodeStateDir } from "./xdg.js";
+import { pancodeStatePath } from "./xdg.js";
 
 export interface HubRevocation {
 	sha256: string;
@@ -75,7 +75,7 @@ function bundledRevocations(): HubRevocation[] {
 
 function verifiedRevocations(): HubRevocation[] {
 	try {
-		return cachedRead(path.join(pancodeStateDir(), "hub-trust.json"), (bytes) => JSON.parse(bytes));
+		return cachedRead(path.join(pancodeStatePath(), "hub-trust.json"), (bytes) => JSON.parse(bytes));
 	} catch {
 		return [];
 	}

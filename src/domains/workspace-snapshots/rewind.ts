@@ -149,7 +149,7 @@ export async function placePins(
 	if (pins.length === 0) return [];
 	let now: RefState | null = null;
 	try {
-		now = await readRefState(repo.root, deadline, pinnedBranchNames(pins));
+		now = await readRefState(repo, deadline, pinnedBranchNames(pins));
 	} catch {
 		// The preview still lists every pin and the command that recreates it.
 	}
@@ -271,7 +271,7 @@ export async function applyRewind(options: {
 	if (target.reason === "land" && failed.length === 0) {
 		const headPin = target.pins.find((pin) => pin.kind === "head");
 		if (headPin !== undefined) {
-			const now = await readRefState(repo.root, deadline, headPin.branch !== undefined ? [headPin.branch] : []);
+			const now = await readRefState(repo, deadline, headPin.branch !== undefined ? [headPin.branch] : []);
 			if (headResetsInPlace(headPin, now)) {
 				await runGit(["reset", "--mixed", headPin.sha], { cwd: repo.root, deadline });
 			}

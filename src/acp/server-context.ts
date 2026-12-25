@@ -25,7 +25,7 @@ import {
 	projectDraftOutcome,
 } from "./aside.js";
 import { ACP_CONTEXT_LEDGER_METHOD, projectContextLedger } from "./context-ledger.js";
-import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import { AcpRequestError, acpErrorMessage, sessionNotActive, unknownSession } from "./errors.js";
 import { ACP_ASIDE_DRAFT_COUNTS } from "./handshake-constants.js";
 import { assertParamKeys } from "./server-guards.js";
 import type { PancodeAcpServerOptions } from "./server-options.js";
@@ -75,8 +75,7 @@ export function registerAcpServerContext(scope: AcpServerScope): void {
 	// of its history (#415); a refusal it reports is an outcome, not a protocol
 	// error.
 	const runAside = async <T>(sessionId: string, round: (signal: AbortSignal) => Promise<T>): Promise<T> => {
-		if (scope.closingSessions.has(sessionId) || options.transport.closed)
-			throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+		if (scope.closingSessions.has(sessionId) || options.transport.closed) throw unknownSession(sessionId);
 		if (scope.asideRound !== null)
 			throw new AcpRequestError(-32602, "a side question or draft is already running", { code: "aside_active" });
 		const controller = new AbortController();
@@ -140,8 +139,7 @@ export function registerAcpServerContext(scope: AcpServerScope): void {
 		const request = assertParamKeys(params, new Set(["sessionId"]));
 		if (!options.contextLedger) throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		const session = scope.guards.getSession(request);
-		if (session.id !== scope.boundSessionId)
-			throw new AcpRequestError(-32002, "session is not the bound session", { code: "session_not_bound" });
+		if (session.id !== scope.boundSessionId) throw sessionNotActive(session.id, "session is not the bound session");
 		const current =
 			scope.contextActivity?.operation?.sessionId === session.id &&
 			scope.contextActivity.operation.cwd === scope.canonicalCwd
@@ -186,7 +184,7 @@ export function registerAcpServerContext(scope: AcpServerScope): void {
 		const session = scope.guards.getSession(request);
 		const deps = options.artifacts.deps(session.id);
 		if (deps === null) {
-			throw new AcpRequestError(-32002, "session is not the bound session", { code: "session_not_bound" });
+			throw sessionNotActive(session.id, "session is not the bound session");
 		}
 		return deps;
 	};

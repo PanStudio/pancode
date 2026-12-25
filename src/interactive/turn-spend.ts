@@ -239,6 +239,8 @@ export function turnQuantityReader(
 		factRef({ scope, owner: view.sessionId, metric, group: { by: "turn", key: turnId } });
 	// A fork's copied turn journaled its calls under the parent, so its late compaction is found in the lineage.
 	const lineage = scope === "lineage" ? "lineage" : "session";
+	const quantity = (metric: FactMetric): Quantity | null => view.quantity(ref(metric));
+	if (view.calls({ turnIds: [turnId], roles: ["compaction"] }, lineage).calls.length === 0) return quantity;
 	const own = view.calls({ turnIds: [turnId] }, lineage).calls;
 	const lastMain = own.reduce<string | null>(
 		(last, call) =>
@@ -252,7 +254,7 @@ export function turnQuantityReader(
 			? []
 			: own.filter((call) => call.agent.role === "compaction" && call.startedAt >= lastMain).map((call) => call.attemptId),
 	);
-	if (late.size === 0) return (metric) => view.quantity(ref(metric));
+	if (late.size === 0) return quantity;
 	const attemptIds = [
 		...own.flatMap((call) => (late.has(call.attemptId) ? [] : [call.attemptId])),
 		...(scope === "own"
