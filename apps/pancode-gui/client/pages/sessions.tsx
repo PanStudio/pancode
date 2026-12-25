@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router";
+import { holdsSession } from "../../../../src/core/views/context-work.js";
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSummary } from "../../contracts/sessions.js";
@@ -45,7 +46,7 @@ import { MENU_FORMS, menuActions, type SlashAction } from "../chat/slash-actions
 import { TelemetryChips } from "../chat/TelemetryChips.js";
 import { memoryGuardianMark } from "../chat/telemetry-model.js";
 import { TRANSCRIPT_PAGE_SIZE } from "../chat/transcript-view-model.js";
-import { type ChatTurn, groupTurns, turnStatuses } from "../chat/turns.js";
+import { type ChatTurn, groupTurns, turnStatuses, waitingLast } from "../chat/turns.js";
 import { useOutputDetail } from "../chat/use-output-detail.js";
 import { useShown } from "../chat/use-shown.js";
 import { useTranscriptView } from "../chat/use-transcript-view.js";
@@ -377,8 +378,8 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	const turns = useMemo(() => {
 		const next = groupTurns(snapshot?.timeline ?? [], statuses, previousTurns.current);
 		previousTurns.current = next;
-		return next;
-	}, [snapshot?.timeline, statuses]);
+		return waitingLast(next, turnRows);
+	}, [snapshot?.timeline, statuses, turnRows]);
 	const fleet = snapshot?.fleet;
 	// The server's count outlives the feed's bound; the feed counts only while the overview does not list this task.
 	const serverWorkers = useSessionWorkers(client, id)?.count;
@@ -850,7 +851,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 									view={contextView}
 									compact
 									cancelling={stopContext.stopping === contextView.id}
-									cancelLabel={running ? "Stop session and context work" : "Stop context work"}
+									cancelLabel={running && holdsSession(contextActivity) ? "Stop session and context work" : "Stop context work"}
 									{...(contextView.live
 										? { onCancel: () => stopContext.stop(contextView.id) }
 										: {
@@ -870,7 +871,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 								sessionState={snapshot.state}
 								initialFocus={snapshot.timeline.length === 0}
 								runningTurnId={turn?.status === "running" ? turn.id : null}
-								contextRunning={contextRunning}
+								contextRunning={contextRunning && holdsSession(contextActivity)}
 								contextOperation={contextOperationRef}
 								route={route}
 							/>

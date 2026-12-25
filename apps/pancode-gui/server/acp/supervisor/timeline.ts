@@ -8,13 +8,14 @@ import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import type { ChildrenFile } from "../children-file.js";
 import { projectConfigOptions } from "../session-config.js";
+import { requireFree } from "./occupancy.js";
+import { nextTurn } from "./turn-life.js";
 import { finishReplay, type TurnSlotsHost } from "./turn-slots.js";
 
 /** The Supervisor members branch moves read and write. */
 export interface TimelineHost extends TurnSlotsHost {
 	readonly children: ChildrenFile;
 	readonly snapshots: Map<string, SessionSnapshot>;
-	readonly configuring: Set<string>;
 	active(id: string): Entry;
 	snapshot(id: string): SessionSnapshot;
 	state(id: string, state: SessionSnapshot["state"], recoveredOrphan?: boolean): void;
@@ -27,19 +28,23 @@ export function branching(host: TimelineHost, id: string) {
 	return entry;
 }
 
-export function beginRebase(host: TimelineHost, id: string, rebase: NonNullable<Entry["rebase"]>) {
+export function beginRebase(host: TimelineHost, id: string, kind: "moving" | "switching") {
 	const entry = branching(host, id);
-	if (entry.turnId || entry.rebase || entry.drafting || host.configuring.has(id))
-		throw new AppProblem("conflict", "Wait for the current turn to finish before changing branches.");
-	entry.rebase = rebase;
+	requireFree(host, entry, "Wait for the current turn to finish before changing branches.");
+	entry.work = { kind, arrived: false };
 	return entry;
+}
+
+/** A branch change that failed part way leaves no turn open: what arrived of its replay is all there is. */
+export function endRebase(host: TimelineHost, entry: Entry) {
+	finishReplay(host, entry);
+	delete entry.work;
 }
 
 /** Everything the old transcript said belongs to the branch that was left. */
 export function resetTimeline(host: TimelineHost, entry: Entry) {
-	if (entry.rebase?.mode === "switch") entry.rebase.reset = true;
-	entry.replay = null;
-	entry.turnId = null;
+	if (entry.work?.kind === "switching") entry.work.arrived = true;
+	entry.turn = nextTurn(entry.turn, { kind: "end", turnId: entry.turn.turnId });
 	entry.permissions?.cancel();
 	entry.interviews?.cancel();
 	entry.elicitations?.cancel();
@@ -59,11 +64,10 @@ export function moveTo(host: TimelineHost, entry: Entry, nextId: unknown) {
 		throw new AppProblem("upstream_acp", "ACP returned an invalid forked session identity.");
 	const previous = host.snapshot(entry.id);
 	const parentId = entry.id;
-	if (entry.rebase?.mode === "move") entry.rebase.moved = true;
+	if (entry.work?.kind === "moving") entry.work.arrived = true;
 	host.entries.delete(parentId);
 	entry.id = nextId;
-	entry.replay = null;
-	entry.turnId = null;
+	entry.turn = nextTurn(entry.turn, { kind: "end", turnId: entry.turn.turnId });
 	host.entries.set(nextId, entry);
 	host.snapshots.set(nextId, {
 		...emptySession(nextId, previous.workspaceId),
@@ -83,7 +87,7 @@ export function moveTo(host: TimelineHost, entry: Entry, nextId: unknown) {
  * and the reported configuration across.
  */
 export async function settleMove(host: TimelineHost, entry: Entry, parentId: string, result: Record<string, unknown>) {
-	if (entry.rebase?.mode === "move" && !entry.rebase.moved) moveTo(host, entry, result.sessionId);
+	if (entry.work?.kind === "moving" && !entry.work.arrived) moveTo(host, entry, result.sessionId);
 	else if (result.sessionId !== entry.id)
 		throw new AppProblem("upstream_acp", "ACP returned a different session identity.");
 	const nextId = entry.id;
@@ -92,7 +96,7 @@ export async function settleMove(host: TimelineHost, entry: Entry, parentId: str
 		type: "session.telemetry",
 		payload: { resource: nextId, revision: host.revision(nextId), telemetry: entry.client.telemetry },
 	});
-	if (entry.replay !== null && entry.turnId) finishReplay(host, entry);
+	finishReplay(host, entry);
 	await host.children.bind(entry.row, nextId);
 	const options = projectConfigOptions(result.configOptions);
 	if (options !== undefined) {

@@ -166,8 +166,8 @@ export interface HeadlessMainAgentResult {
 	completion: CompletionDeclaration | null;
 	/**
 	 * The interrupt reason from a cancelled turn (`notice` event keyed
-	 * "turn.interrupted"). An interrupted turn always reports a nonzero exit
-	 * with this reason, never a fabricated answer.
+	 * "turn.interrupted"), until another run starts. A turn that ends
+	 * interrupted reports a nonzero exit with this reason, never a fabricated answer.
 	 */
 	abortReason: string | null;
 	/** Most recent transcript notice; failure detail when the turn never answered. */

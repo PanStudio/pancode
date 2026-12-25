@@ -8,6 +8,7 @@ import type { Entry } from "../child-entry.js";
 import { ENGINE_ENDED, PARKED_KEPT } from "../child-lifecycle.js";
 import type { ChildRow, ChildrenFile } from "../children-file.js";
 import type { AcpClient } from "../client.js";
+import { engaged } from "./occupancy.js";
 import { failTurn, type TurnSlotsHost } from "./turn-slots.js";
 
 /** The Supervisor members closing and parking a child read and write. */
@@ -40,10 +41,7 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
 	entry.closing = true;
 	clearTimeout(entry.jobTimer);
 	try {
-		const busy =
-			Boolean(entry.turnId || entry.contextCommand || host.snapshot(entry.id).contextWork?.active) &&
-			!entry.queued &&
-			!entry.client.transport.closed;
+		const busy = engaged(host, entry) && entry.turn.kind !== "queued" && !entry.client.transport.closed;
 		if (busy) {
 			entry.permissions?.cancel();
 			entry.interviews?.cancel();
@@ -54,11 +52,9 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
 	} catch {
 		await entry.client.transport.forceTerminate();
 	}
-	failTurn(
-		host,
-		entry,
-		new AppProblem("upstream_acp", entry.crashed ? ENGINE_ENDED : "ACP session closed during its turn."),
-	);
+	const ended = new AppProblem("upstream_acp", entry.crashed ? ENGINE_ENDED : "ACP session closed during its turn.");
+	// One behind a job's turn ends here too: the agent it waited for is gone.
+	while (entry.turn.kind !== "idle") failTurn(host, entry, entry.turn.turnId, ended);
 	if (!(await childRunning(entry.row.pid))) {
 		await host.recoverLedger({ ...entry.row, sessionId: entry.id });
 		await host.children.remove(entry.row);

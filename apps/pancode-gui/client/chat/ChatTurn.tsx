@@ -27,6 +27,8 @@ import { StatusMark } from "../design/status.js";
 import { MarkdownContent } from "../render/Markdown.js";
 import { countRender } from "../render/render-probe.js";
 import { requestReport } from "../report/report-events.js";
+import { useSessionCommands } from "../shell/SessionControls.js";
+import { taskTitle } from "../shell/shell-model.js";
 import { ActivityGroup } from "./ActivityGroup.js";
 import {
 	REPLAY_CHIP,
@@ -118,6 +120,23 @@ function LiveChip({ status, working }: { status: LiveStatus; working: boolean })
 				{...(status.detail === null ? {} : { detail: status.detail })}
 			/>
 		</span>
+	);
+}
+
+/** The composer's Stop ends the turn that runs, so a message waiting behind a job's turn carries its own. */
+function TakeBack({ session, turnId }: { session: SessionSnapshot; turnId: string }) {
+	const { controls } = useSessionCommands();
+	const target = { id: session.id, workspaceId: session.workspaceId, title: taskTitle(session), currentTurnId: turnId };
+	return (
+		<button
+			className="message-actions__button"
+			type="button"
+			disabled={controls.records.some((record) => record.sessionId === session.id && record.stage !== "complete")}
+			onClick={() => controls.start(target, "stop")}
+			title="Take this message out of the line before it is sent. Try again then puts it back in the composer."
+		>
+			Take it back
+		</button>
 	);
 }
 
@@ -219,6 +238,7 @@ export const ChatTurnView = memo(function ChatTurnView({
 						<span className={author.delegated ? "chat-response__who" : "sr-only"}>{author.name}</span>
 						{/* A settled turn states its outcome once, in the footer. */}
 						{live || row === undefined ? <LiveChip status={status} working={working} /> : null}
+						{row?.queued ? <TakeBack session={session} turnId={turn.turnId} /> : null}
 					</div>
 				) : (
 					<span className="sr-only">{author.name}</span>

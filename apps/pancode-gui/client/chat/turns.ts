@@ -226,6 +226,14 @@ export function groupTurns(
 	return unchanged ? previous : turns;
 }
 
+/** A message still waiting for its slot stands after the job's turn that runs before it. */
+export function waitingLast(turns: readonly ChatTurn[], rows: ReadonlyMap<string, Turn>): readonly ChatTurn[] {
+	const waiting = turns.find((turn) => rows.get(turn.turnId)?.queued);
+	return waiting === undefined || waiting === turns.at(-1)
+		? turns
+		: [...turns.filter((turn) => turn !== waiting), waiting];
+}
+
 /**
  * The memo comparator for a turn view. A settled turn is immune to the clock tick and to a
  * permission landing elsewhere in the conversation, which is what buys the render savings; pass

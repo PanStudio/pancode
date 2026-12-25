@@ -16,6 +16,7 @@ import { factKnownValue } from "../../core/telemetry/known.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
+import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { isRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, recordEndpointThroughput } from "../../domains/providers/index.js";
 import { callSettlementFromMessage } from "../../domains/telemetry/call-facts.js";
@@ -440,6 +441,16 @@ export function createAgentEventHandler(
 					: undefined;
 			if (extractedDelta !== undefined)
 				assessStreamGrowth(scope, repetitionCheck, assistantEvent.partial, extractedDelta, isThinkingDelta);
+			if (assistantEvent.type === "toolcall_start") {
+				const content = assistantEvent.partial?.content;
+				const block = Array.isArray(content) ? content[assistantEvent.contentIndex ?? 0] : undefined;
+				if (
+					block?.type === "toolCall" &&
+					block.name === ToolNames.Dispatch &&
+					turnAllowsTool(state.currentTurnConstraints, block.name)
+				)
+					deps.warmWorker?.();
+			}
 			// Some adapters end every call block only when the stream ends, so the calls before a starting one are judged
 			// at its start: their arguments are complete by then, and the stop lands while the flood is still streaming.
 			// A call still marked as streaming its arguments (copilot-sdk's `partialJson`) is skipped until they are final.

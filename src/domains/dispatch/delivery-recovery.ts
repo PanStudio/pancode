@@ -101,7 +101,13 @@ import { runUsageFromJournal } from "./run-call-usage.js";
 import { type RunSettlement, settleFinishedRun } from "./run-settlement.js";
 import { openRunTelemetry, repairRunJournalSeal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
-import { buildOwnSshArgs, querySshDeliveryStatus, type SshHostEndpoint, sendSshDeliveryReceipt } from "./transport.js";
+import {
+	buildOwnSshArgs,
+	querySshDeliveryStatus,
+	type SshHostEndpoint,
+	sendSshDeliveryReceipt,
+	withSharedLogin,
+} from "./transport.js";
 import type { RunOutcome, RunResultDraft } from "./types.js";
 
 const ATTACH_EXIT_REFUSED = 2;
@@ -1090,7 +1096,7 @@ async function recoverByPinnedAttach(
 		let observedFinalMeta: FinalSpoolMeta | null = null;
 		let stageConflict: string | null = null;
 
-		const attachRes = await dialPinnedSshAttach({
+		const dial: DialAttachSessionInput = {
 			host: rt.pinnedHost,
 			sshBinary: rt.sshBinary,
 			runId: rt.runId,
@@ -1121,7 +1127,8 @@ async function recoverByPinnedAttach(
 			onDetachFinalMeta: (meta) => {
 				observedFinalMeta = meta;
 			},
-		});
+		};
+		const attachRes = await withSharedLogin(rt.pinnedHost, rt.sshBinary, () => dialPinnedSshAttach(dial));
 
 		for (const entry of pendingControlEntries) {
 			try {

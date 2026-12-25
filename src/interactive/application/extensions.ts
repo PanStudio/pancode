@@ -7,13 +7,14 @@
  * workspace and ambient surfaces they paint.
  */
 
+import { mainRoute } from "../../core/route-layers.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { OperatorExtensions } from "../../domains/extensions/operator-extensions.js";
 import { bindExtensionOwnerNames, extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
 import { bundledPackBehindNotice } from "../../domains/hub/index.js";
 import { createExtensionHostServices } from "../../tools/extension-host-services.js";
 import { runParkedInterview } from "../../tools/extension-interview.js";
-import { createChatTurnUsage, createTurnObservations } from "../../tools/extension-observations.js";
+import { createTurnObservations } from "../../tools/extension-observations.js";
 import { createExtensionDevSession, type ExtensionDevSession } from "../extension-dev-session.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { formatKeyLabel } from "../keybinding-manager.js";
@@ -130,10 +131,12 @@ export function createAppExtensions(scope: ApplicationScope) {
 			: undefined,
 	);
 	const turnObservations = operatorExtensions
-		? createTurnObservations((observation) => operatorExtensions.observeV2(observation))
+		? createTurnObservations(
+				(observation) => operatorExtensions.observeV2(observation),
+				() => (deps.getSettings ? (mainRoute(deps.getSettings())?.connection ?? "") : ""),
+			)
 		: undefined;
-	// A turn_end carries the provider-reported usage every session host folds alike; the turn summary says how it ended.
-	const turnUsage = turnObservations ? createChatTurnUsage() : undefined;
+	if (turnObservations) deps.chat.onTurnPhase(turnObservations.turnPhase);
 	// The dev scope is a terminal concept: only this surface sets the overlay,
 	// so headless runs, ACP and workers never load a package under development.
 	const devSession: ExtensionDevSession | undefined =
@@ -156,6 +159,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 				extensionsSettled(() => operatorExtensions.hook(extensionId, event, timeoutMs, signal)),
 			notify: (message) => scope.notify("warning", message, "operator-extensions:hook"),
 			advise: (message, key) => scope.notify("info", message, `operator-extensions:advice:${key}`),
+			observeTurnOver: () => turnObservations?.turnOver(),
 			observeTurnStart: (text) => turnObservations?.turnStart(text),
 			tool: (extensionId, name, input, signal) =>
 				extensionsSettled(() => operatorExtensions.tool(extensionId, name, input, signal)),
@@ -227,7 +231,6 @@ export function createAppExtensions(scope: ApplicationScope) {
 		extensionKeys,
 		operatorExtensions,
 		turnObservations,
-		turnUsage,
 		devSession,
 		workspaceSurfaces,
 		ambientSurfaces,

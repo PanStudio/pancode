@@ -56,7 +56,7 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 	 * end. The chat loop asks here, synchronously, before it prepares one, and gets the same prompt
 	 * state a prompt installs (`ActivePrompt`, the chat observer, the permission binding) or a
 	 * deferral it reports back to the job controller. Nothing here runs a turn or answers a request:
-	 * the bracket the client sees is `job.changed` with `turn` true from the first frame to the release.
+	 * the bracket the client sees is `job.changed` with `turn` true from the first frame or refused message to the release.
 	 * Every check is the same one that refuses a second prompt, so a lease and an operator turn can
 	 * never hold the state together, and a release clears only what its own lease installed (#411).
 	 */
@@ -94,6 +94,7 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 			jobId,
 			opened: false,
 			open: () => {
+				if (scheduled.opened) return;
 				scheduled.opened = true;
 				scope.events.forwardJobTurn(jobId);
 			},
