@@ -19,7 +19,7 @@ import {
 	parseLoopLine,
 	runLoopCommand,
 } from "../loop-command.js";
-import { type PollCommandOptions, pollChoiceProblem } from "../poll.js";
+import { POLL_MAX_PARTICIPANTS, POLL_MIN_PARTICIPANTS, type PollCommandOptions, pollChoiceProblem } from "../poll.js";
 import type { BuiltinSlashCommand, RunCommandOptions } from "../slash-command-types.js";
 import {
 	admissionSignal,
@@ -360,13 +360,20 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				{ name: "--rationale", takesValue: false },
 				{ name: "--deadline", takesValue: true, valueName: "duration" },
 			],
-			positionals: [{ name: "n question", required: true, rest: true }],
+			positionals: [
+				{ name: "n", required: true },
+				{ name: "question", required: true, rest: true },
+			],
 		},
 		fromArgs(parsed, trimmed) {
 			if (parsed.error) return usageError("poll", parsed.error);
-			const match = /^(\d+)\s+([\s\S]+)$/u.exec(parsed.rest?.trim() ?? "");
-			if (match === null) return usageError("poll", "Missing required arguments: n question");
-			const options: PollCommandOptions = { participants: Number(match[1]), question: (match[2] ?? "").trim() };
+			const [n = "", question = ""] = parsed.positionals;
+			if (!/^\d+$/u.test(n))
+				return usageError(
+					"poll",
+					`/poll 3 <question> asks 3 agents; say how many, ${POLL_MIN_PARTICIPANTS} to ${POLL_MAX_PARTICIPANTS}, before the question`,
+				);
+			const options: PollCommandOptions = { participants: Number(n), question: question.trim() };
 			const choices = parsed.flags.get("--options");
 			if (typeof choices === "string") {
 				const list = choices
