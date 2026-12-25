@@ -327,7 +327,9 @@ export function resolveOperand(base: string, operand: string): string {
 function windowsRealpath(target: string): string {
 	try {
 		// Without the prefix Windows would read `both.\x` as `both\x`.
-		return realpathSync.native(path.toNamespacedPath(target));
+		const real = realpathSync.native(path.toNamespacedPath(target));
+		// A link's text may name drive C as `\\localhost\C$`.
+		return /^\\\\[^\\]+\\[a-z]\$(?:\\|$)/iu.test(real) ? (plainWindowsPath(real, real) ?? real) : real;
 	} catch (error) {
 		// Some drives do not answer the native call. One that says the file is missing has answered.
 		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
@@ -438,13 +440,16 @@ function walkFrom(prefix: string, rest: ReadonlyArray<string>, given: PathWalkMe
 			}
 			return null;
 		}
-		const { target } = link;
+		const absolute = path.isAbsolute(link.target);
+		const target = absolute && process.platform === "win32" ? plainWindowsPath(link.target, current) : link.target;
+		if (target === null) return null;
 		const out = wayOut(next);
 		if (out !== undefined) return out && path.resolve(out, ...pending);
 		hops += 1;
 		if (hops > MAX_SYMLINK_HOPS) return null;
-		if (path.isAbsolute(target)) current = path.parse(target).root;
-		pending.unshift(...target.split(path.sep).filter(Boolean));
+		const { root } = path.parse(target);
+		if (absolute) current = root;
+		pending.unshift(...target.slice(root.length).split(path.sep).filter(Boolean));
 	}
 	return current;
 }
