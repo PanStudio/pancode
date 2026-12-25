@@ -2,15 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
-import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
-import { semanticUsable } from "../../core/config.js";
 import { formatElapsed } from "../../core/format-time.js";
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { providerFallbackDigests } from "../../core/provider-checkpoint-handle.js";
 import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
 import { formatReplyLanguage } from "../../core/reply-language.js";
-import { mainSessionShellSandboxed } from "../../core/sandbox/main-session.js";
-import { isBuiltinToolName, isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import type { MemoryPromptRequest } from "../../domains/memory/prompt-cache.js";
 import { memoryCarried, memorySectionBlocks, memorySectionDelta } from "../../domains/memory/prompt-section.js";
 import type { CompiledSessionPrompt, SessionPromptInputs } from "../../domains/prompts/compiler.js";
@@ -21,9 +17,9 @@ import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { engineInitialSystemPrompt, replaceEngineMessages, setEngineSystemPrompt } from "../../engine/agent.js";
 import { providerCheckpointCompatibility } from "../../engine/ai.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
-import { capabilityArgumentShape, capabilityStarterArgs } from "../../tools/gateway/guidance.js";
+import { sessionPromptInputs } from "../../tools/session-prompt-inputs.js";
 import { declaredCheckIds } from "../../tools/verify/resolve.js";
-import { HOST_STATUS_NOTICE_KEY, runtimeSupportsTools, toolNamesFromAgentState } from "../chat-loop/messages.js";
+import { HOST_STATUS_NOTICE_KEY, toolNamesFromAgentState } from "../chat-loop/messages.js";
 import { contextOperationAwareness } from "../context-operation-awareness.js";
 import { effectivePosture, postureCheckpoint, readPostureGeneration } from "../posture-policy.js";
 import { attachedToolSchemasFromState, mainPromptCacheIdentity } from "../prompt-cache-identity.js";
@@ -35,43 +31,6 @@ import { sha256Json } from "./scope.js";
 
 // #423: five idle minutes warrants a reminder, without claiming a provider cache lifetime.
 const CACHE_REUSE_IDLE_NOTICE_MS = 5 * 60 * 1000;
-
-function collectBuiltinPromptCapabilities(toolRegistry: TurnContextAfterMemory["deps"]["toolRegistry"]) {
-	const builtinTools =
-		toolRegistry
-			?.listAll()
-			.filter(
-				(spec) => isBuiltinToolName(spec.name) && spec.metadata?.startupPrompt !== false && spec.available?.() !== false,
-			) ?? [];
-	const toolDiscoveryHints = builtinTools
-		.flatMap((spec) => {
-			const hint = spec.metadata?.discoveryHint;
-			if (!hint) return [];
-			const starterArgs = capabilityStarterArgs(spec);
-			return [{ tool: spec.name, hint, ...(starterArgs ? { starterArgs } : {}) }];
-		})
-		.sort((a, b) => a.tool.localeCompare(b.tool));
-	// Every builtin's registry objective, grouped by plane in the pinned map.
-	// The compiler filters it to what this surface reaches.
-	const capabilityMap = builtinTools.flatMap((spec) => {
-		const plane = isBuiltinToolName(spec.name) ? BUILTIN_TOOLS[spec.name].plane : undefined;
-		return plane === undefined
-			? []
-			: [
-					{
-						tool: spec.name,
-						objective: spec.metadata?.objective ?? "",
-						plane,
-						argumentShape: capabilityArgumentShape(spec, 1),
-					},
-				];
-	});
-	return {
-		coordinatorCapabilities: builtinTools.map((spec) => spec.name).sort(),
-		toolDiscoveryHints,
-		capabilityMap,
-	};
-}
 
 const EXPLICIT_SKILLS_HEADER = "[Explicit skills]";
 const EXPLICIT_SKILLS_CLEAR = `${EXPLICIT_SKILLS_HEADER}\nNo explicit --skill paths are supplied for this invocation; any earlier [Explicit skills] entries are no longer available.`;
@@ -325,12 +284,7 @@ export function createTurnContextSessionPrompt(shared: TurnContextAfterMemory): 
 			contextWindow === null ? null : windowDetails.contextWindowSource;
 		const guidance = modelState?.pancode?.quirks?.thinking?.guidance;
 		const toolNames = toolNamesFromAgentState(agentRuntime.agent.state.tools);
-		// An attached schema in the extension namespace is there only because its manifest promotes it (B2).
-		const promotedTools = toolNames.filter((name) => isHarnessExtensionToolName(name));
 		const attachedToolSchemas = attachedToolSchemasFromState(agentRuntime.agent.state.tools);
-		const { coordinatorCapabilities, toolDiscoveryHints, capabilityMap } = collectBuiltinPromptCapabilities(
-			deps.toolRegistry,
-		);
 		if (declaredChecksFor?.cwd !== cwd) declaredChecksFor = { cwd, ids: declaredCheckIds(cwd) };
 		const declaredChecks = declaredChecksFor.ids;
 		// Only the bound session ceiling shapes compiled guidance; prompt and
@@ -346,41 +300,24 @@ export function createTurnContextSessionPrompt(shared: TurnContextAfterMemory): 
 		// A thinking-only override must not rewrite the cached Routes line (#423).
 		shared.frozenRouteSources ??= deps.getRouteSources?.();
 		shared.frozenRouteIdentity = routeIdentity;
-		const sessionInputs: SessionPromptInputs = {
-			...(standingConstraints ? { turnConstraints: standingConstraints } : {}),
-			...(deps.getReadySkillCount ? { readySkillCount: deps.getReadySkillCount() } : {}),
-			...(deps.interactiveGuidance === true ? { terminal: true } : {}),
-			provider: agentRuntime.connectionId,
-			// Only the Copilot runtime is carried, so every other session keeps its prompt key.
-			...(agentRuntime.runtimeId === "copilot-sdk" ? { runtime: agentRuntime.runtimeId } : {}),
-			model: agentRuntime.wireModelId,
-			...(shared.frozenRouteSources ? { routeSources: shared.frozenRouteSources } : {}),
-			contextWindow,
-			providerSupportsTools: runtimeSupportsTools(agentRuntime),
-			semanticSearchAvailable: semanticUsable(settings),
+		const sessionInputs: SessionPromptInputs = sessionPromptInputs({
+			resolution: agentRuntime.runtimeResolution,
+			thinkingGuidance: guidance,
 			toolNames,
-			...(promotedTools.length > 0 ? { promotedTools } : {}),
-			// Builtin presence gates prompt guidance. Learning an MCP schema
-			// mid-turn changes discovery results, not the immutable prefix.
-			coordinatorCapabilities,
-			...(toolDiscoveryHints.length > 0 ? { toolDiscoveryHints } : {}),
-			...(capabilityMap.length > 0 ? { capabilityMap } : {}),
-			...(declaredChecks.length > 0 ? { declaredChecks } : {}),
-			...(deps.getSettings().prompts?.profile === "v2" ? { promptProfile: "v2" as const } : {}),
-			...(settings.chat.replyLanguage ? { replyLanguage: settings.chat.replyLanguage } : {}),
-			...(guidance ? { thinkingGuidance: guidance } : {}),
-			...(deps.toolRegistry?.get(ToolNames.ConfigurePancode) ? { canConfigurePancode: true } : {}),
-			...(deps.headless === true ? { headless: true } : {}),
-			// Only the opt-out is carried, so a contained session keeps its prompt key.
-			...(compiledConfinement === "unconfined" ? { yoloConfinement: "unconfined" as const } : {}),
-			...(deps.liveSteering === false ? { liveSteering: false } : {}),
-			...(deps.interactiveGuidance === true || deps.operatorInterviews === true ? { operatorInterviews: true } : {}),
-			// Only the sandboxed case is carried, so a host without a backend keeps its prompt key.
-			...(deps.sandboxAvailability &&
-			mainSessionShellSandboxed(compiledAutonomy, compiledConfinement, settings.safety.sandbox, deps.sandboxAvailability())
-				? { sandbox: true }
-				: {}),
-		};
+			toolRegistry: deps.toolRegistry,
+			settings,
+			autonomy: compiledAutonomy,
+			confinement: compiledConfinement,
+			standingConstraints,
+			readySkillCount: deps.getReadySkillCount?.(),
+			routeSources: shared.frozenRouteSources,
+			declaredChecks,
+			terminal: deps.interactiveGuidance === true,
+			headless: deps.headless === true,
+			liveSteering: deps.liveSteering !== false,
+			operatorInterviews: deps.interactiveGuidance === true || deps.operatorInterviews === true,
+			sandboxAvailability: deps.sandboxAvailability,
+		});
 		const memoryOn = deps.memoryEnabled?.() !== false;
 		if (!memoryOn) shared.frozenMemorySection = null;
 		if (deps.getMemorySection && memoryOn) {
