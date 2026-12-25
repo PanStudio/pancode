@@ -6,6 +6,7 @@ import * as Diff from "diff";
 import { isRecord } from "../core/type-guards.js";
 import type { DiffDocument } from "../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../core/views/diff-rows.js";
+import { hasBinaryNul, redactLinePreserving, redactMultilinePemBlocks } from "./diff-engine/budget.js";
 import { generateDiffDocument } from "./diff-engine.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
@@ -34,8 +35,16 @@ export interface EditDiffResult {
 	removedLines: number;
 }
 
+/** One changed region with its context lines, as plain text for a client that draws its own diff (ACP `diff`). */
+export interface TextHunk {
+	oldText: string;
+	newText: string;
+}
+
 export interface EditDiffDocumentResult {
 	diffDoc: DiffDocument;
+	/** Every changed region; empty for a binary or huge change, which keeps its text answer only. */
+	textHunks: TextHunk[];
 	firstChangedLine: number | undefined;
 	addedLines: number;
 	removedLines: number;
@@ -689,6 +698,29 @@ export function formatDiffFilePath(cwd: string, targetPath: string): string {
 	return sep === "\\" ? rel.replace(/\\/gu, "/") : rel;
 }
 
+/** The most text one change's hunks may hold, and the most changed lines they are computed for. */
+const MAX_TEXT_HUNK_CHARS = 64 * 1024;
+const MAX_TEXT_HUNK_EDITS = 2_000;
+
+/** Scrubbed as the rows of a `DiffDocument` are, so neither form shows a secret the other hides. */
+function textHunksOf(before: string, after: string): TextHunk[] {
+	if (hasBinaryNul(before) || hasBinaryNul(after)) return [];
+	const [old = "", next = ""] = [before, after].map((text) => redactMultilinePemBlocks(normalizeToLF(text)));
+	const patch = Diff.structuredPatch("", "", old, next, "", "", { context: 3, maxEditLength: MAX_TEXT_HUNK_EDITS });
+	const cut = (text: string) => {
+		const lines = text.split(/(?<=\n)/u);
+		return (start: number, count: number): string => lines.slice(start - 1, start - 1 + count).join("");
+	};
+	const [oldLines, newLines] = [cut(old), cut(next)];
+	const hunks = (patch?.hunks ?? []).map((hunk) => ({
+		oldText: oldLines(hunk.oldStart, hunk.oldLines),
+		newText: newLines(hunk.newStart, hunk.newLines),
+	}));
+	if (hunks.reduce((sum, hunk) => sum + hunk.oldText.length + hunk.newText.length, 0) > MAX_TEXT_HUNK_CHARS) return [];
+	const scrub = (text: string): string => text.replace(/[^\n]+/gu, (line) => redactLinePreserving(line).text);
+	return hunks.map((hunk) => ({ oldText: scrub(hunk.oldText), newText: scrub(hunk.newText) }));
+}
+
 export function generateEditDiffDocument(
 	before: string,
 	after: string,
@@ -703,6 +735,7 @@ export function generateEditDiffDocument(
 	});
 	return {
 		diffDoc,
+		textHunks: textHunksOf(before, after),
 		firstChangedLine: diffDoc.summary.firstChangedLine,
 		addedLines: diffDoc.summary.addedLines,
 		removedLines: diffDoc.summary.removedLines,

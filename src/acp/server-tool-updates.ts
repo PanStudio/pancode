@@ -38,6 +38,7 @@ import {
 	turnNoAnswerSentence,
 } from "../session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../session-control/compaction-lines.js";
+import type { TextHunk } from "../tools/edit-diff.js";
 import { gatewayChainPlan } from "../tools/gateway-display.js";
 import { builtinToolClass, type ToolClass } from "../tools/presentation.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
@@ -51,6 +52,7 @@ import {
 	boundRawOutput,
 	boundString,
 	chunkText,
+	redactCallText,
 	safeStoredIdentifier,
 	safeStoredString,
 } from "./server-bounds.js";
@@ -346,18 +348,38 @@ export function toolCallContent(text: string): Array<{ type: "content"; content:
  */
 const ACP_MAX_TOOL_IMAGE_CHARS = 256 * 1024;
 
+type AcpToolResultContent =
+	| { type: "content"; content: Record<string, unknown> }
+	| { type: "diff"; path: string; oldText: string | null; newText: string };
+
 /**
- * A settled tool call's content: its text, the result's images as ACP image blocks (its inline images, or on a route
+ * The regions an `edit` or `write` changed as ACP `diff` blocks, which an editor draws; `oldText` is null for a new file.
+ * Scrubbed as the call's `rawInput` is, and a region whose only change the scrub hides is left out.
+ */
+function toolResultDiffs(result: unknown): AcpToolResultContent[] {
+	const details = isRecord(result) && isRecord(result.details) ? result.details : {};
+	const path = Array.isArray(details.paths) ? details.paths[0] : undefined;
+	if (typeof path !== "string" || !Array.isArray(details.textHunks)) return [];
+	const created = isRecord(details.file) && details.file.before === null;
+	return details.textHunks.flatMap((hunk: TextHunk) => {
+		const oldText = redactCallText(hunk.oldText);
+		const newText = redactCallText(hunk.newText);
+		if (oldText === newText) return [];
+		return [{ type: "diff" as const, path: redactUrlCredentials(path), oldText: created ? null : oldText, newText }];
+	});
+}
+
+/**
+ * A settled tool call's content: its text, the regions it changed ({@link toolResultDiffs}), the result's images as ACP image blocks (its inline images, or on a route
  * that took no image the display copies in `details.displayImages`; at most {@link ACP_MAX_PROMPT_IMAGES}, within
  * {@link ACP_MAX_TOOL_IMAGE_CHARS}), and each screenshot file it names as a `resource_link`, so a client sees a
  * screenshot on every route.
  */
-export function toolResultContent(
-	output: string,
-	result: unknown,
-): Array<{ type: "content"; content: Record<string, unknown> }> {
-	const content: Array<{ type: "content"; content: Record<string, unknown> }> =
-		output.length > 0 ? toolCallContent(output) : [];
+export function toolResultContent(output: string, result: unknown): AcpToolResultContent[] {
+	const content: AcpToolResultContent[] = [
+		...(output.length > 0 ? toolCallContent(output) : []),
+		...toolResultDiffs(result),
+	];
 	let room = ACP_MAX_TOOL_IMAGE_CHARS;
 	let images = 0;
 	for (const image of toolResultImages(result)) {

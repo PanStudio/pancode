@@ -57,7 +57,7 @@ export const writeTool: BuiltinToolSurface = {
 		const admitTarget = publishTargetAdmission("write", options?.hookLanding, options?.writeTargetViolation);
 		try {
 			const bytes = Buffer.byteLength(content, "utf8");
-			const { file, diffDoc, previousEndedWithNewline, skipDiff, unchanged, partialRewrite } = await withFileMutationQueue(
+			const { file, diff, previousEndedWithNewline, skipDiff, unchanged, partialRewrite } = await withFileMutationQueue(
 				filePath,
 				async () => {
 					const previous = await stat(filePath).catch((error: NodeJS.ErrnoException) => {
@@ -91,13 +91,12 @@ export const writeTool: BuiltinToolSurface = {
 								filePath: formatDiffFilePath(process.cwd(), filePath),
 								newFile: previous === null,
 							});
-					const diffDoc = diffResult?.diffDoc;
 					const file = await publishFileAtomically(filePath, content, admitTarget ? { admitTarget } : {});
 					// Only a diffed overwrite can prove the bytes did not change.
 					const unchanged = previous !== null && !skipDiff && previousContent === content;
 					return {
 						file,
-						diffDoc,
+						diff: diffResult,
 						previousEndedWithNewline: previousContent.endsWith("\n"),
 						skipDiff,
 						unchanged,
@@ -127,7 +126,7 @@ export const writeTool: BuiltinToolSurface = {
 				output,
 				details: {
 					file: { before: file.before, after: file.after },
-					...(diffDoc ? { diffDoc } : {}),
+					...(diff ? { diffDoc: diff.diffDoc, textHunks: diff.textHunks } : {}),
 					paths: [filePath],
 					...(unchanged ? { unchanged: true } : {}),
 					observation: { shownBytes: bytes },
