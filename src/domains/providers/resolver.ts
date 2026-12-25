@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { splitThinkingSuffix } from "../../core/routes.js";
+import type { PancodeSettings } from "../../core/config.js";
+import { applyCallRoutes, type CallRouteFlags, mainRoute } from "../../core/route-layers.js";
+import { formatRouteTarget, splitThinkingSuffix } from "../../core/routes.js";
 import { getCatalogModelForRuntime } from "./catalog.js";
 import type { ProvidersContract } from "./contract.js";
 import { isOrchestratorEligibleRuntime } from "./eligibility.js";
@@ -275,4 +277,38 @@ function resolveUnlisted(
 		ref: null,
 		error: `no models match pattern "${base}"; ${serving.join(", ")} ${serving.length === 1 ? "serves models it does" : "serve models they do"} not list, so name it on a connection, as ${first}/${base}`,
 	};
+}
+
+/**
+ * The settings a start's route flags give, `--model` resolved once against freshly probed catalogs (#416). Boot and
+ * `run --dry-run` both resolve here, so a plan names the route its run takes.
+ */
+export async function resolveCallRoutes(
+	saved: Readonly<PancodeSettings>,
+	flags: CallRouteFlags | undefined,
+	providers: ProvidersContract,
+): Promise<{ settings: PancodeSettings; notices: string[]; error?: string }> {
+	const settings = applyCallRoutes(saved, flags);
+	const notices: string[] = [];
+	if (flags?.model === undefined) return { settings, notices };
+	try {
+		await providers.probeAllLive();
+	} catch (err) {
+		notices.push(`model refresh failed; resolving cached catalog: ${err instanceof Error ? err.message : String(err)}`);
+	}
+	const main = mainRoute(settings);
+	const selected = resolveModelReference(flags.model, providers, {
+		use: "chat",
+		...(main?.connection ? { preferConnection: main.connection } : {}),
+	});
+	if (selected.ref === null) return { settings, notices, error: selected.error ?? `no models match "${flags.model}"` };
+	if (selected.warning) notices.push(selected.warning);
+	const { connection, model } = selected.ref;
+	const thinkingLevel = flags.thinking ?? selected.ref.thinkingLevel ?? main?.thinkingLevel ?? null;
+	// Without `model`, which would put the typed text back over the id it resolved to.
+	const resolved: CallRouteFlags = {
+		routes: { ...flags.routes, main: formatRouteTarget({ connection, model, thinkingLevel }) },
+		...(flags.routeSet !== undefined ? { routeSet: flags.routeSet } : {}),
+	};
+	return { settings: applyCallRoutes(saved, resolved), notices };
 }
