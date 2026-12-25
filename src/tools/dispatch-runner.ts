@@ -4,6 +4,7 @@ import { evaluateSkillToolSurface } from "../core/skill-activation.js";
 import { type TelemetryContext, telemetryContext, withToolTelemetryContext } from "../core/telemetry/context.js";
 import { ToolNames } from "../core/tool-names.js";
 import { turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
+import { rejectedTaskLines } from "../core/views/approval-words.js";
 import type { DispatchPreparationOptions, DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, requireAgentSteps } from "../domains/dispatch/execution-plan.js";
 import { editableCollective, liveEditApproval } from "../domains/dispatch/live-collectives.js";
@@ -13,7 +14,7 @@ import { activeDecisionRefs } from "../domains/session/decision-board.js";
 import { describeReadRoots, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { COMPETE_NO_REVIEW_MESSAGE, COMPETE_SINGLE_TASK_MESSAGE } from "./dispatch-admission/settings.js";
 import type { DispatchAdmissionState } from "./dispatch-admission.js";
-import { type DispatchRejectedTask, rejectedTaskLines } from "./dispatch-arguments.js";
+import type { DispatchRejectedTask } from "./dispatch-arguments.js";
 import {
 	createStartupAbortScope,
 	fallbackProgressBus,
@@ -668,6 +669,7 @@ export async function runDispatchTool(
 		if (reservationOwnerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
 		return { kind: "error", message: rejections, details: { rejectedTasks } };
 	}
+	if (rejectedTasks.length > 0) options?.onUpdate?.({ kind: "ok", output: rejections, details: { rejectedTasks } });
 	// Review and Scout both execute under mode=parallel, so the operator-facing
 	// label names the topology they actually asked for.
 	const backgroundLabel = resolvedPlan?.topology === "fleet" ? "fleet" : review !== undefined ? "review" : mode;

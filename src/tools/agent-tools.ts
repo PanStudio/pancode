@@ -404,8 +404,9 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 				// noChecksDeclared; a thrown error dropped it, so the row said `✗ failed` where nothing ran.
 				(spec.name === ToolNames.Verify && verdict.result.details?.noChecksDeclared === true) ||
 				(spec.name === ToolNames.Gateway && verdict.result.details?.op === "chain") ||
-				// A batch with a failed run keeps its run tally, so the row counts its runs instead of `✗ failed` alone.
-				(spec.name === ToolNames.Dispatch && typeof verdict.result.details?.runCount === "number") ||
+				// A batch with a failed run or a refused task keeps its tally, so the row states it instead of `✗ failed` alone.
+				(spec.name === ToolNames.Dispatch &&
+					(typeof verdict.result.details?.runCount === "number" || Array.isArray(verdict.result.details?.rejectedTasks))) ||
 				// A cancelled extension interview keeps the checkpoints it put to the author on the ledger.
 				isRecord(verdict.result.details?.interview))
 		) {

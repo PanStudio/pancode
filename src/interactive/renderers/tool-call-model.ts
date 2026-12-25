@@ -258,6 +258,12 @@ export function detailsOf(result: unknown): Record<string, unknown> | null {
 	return isRecord(result.details) ? result.details : null;
 }
 
+/** The tasks of a dispatch call that admission refused, from its result or, while it runs, from its progress. */
+export function refusedTasksOf(result: unknown): ReadonlyArray<{ position: number; message: string }> {
+	const refused = detailsOf(result)?.rejectedTasks;
+	return Array.isArray(refused) ? refused : [];
+}
+
 export function observationOf(finished: ToolExecutionFinished): Record<string, unknown> | null {
 	const fromDetails = detailsOf(finished.result)?.observation;
 	if (isRecord(fromDetails)) return fromDetails;
