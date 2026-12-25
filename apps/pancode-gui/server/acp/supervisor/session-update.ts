@@ -18,11 +18,11 @@ import {
 	ACP_TURN_META_KEY,
 	ACP_USAGE_META_KEY,
 } from "../../../contracts/wire.js";
+import { AcpProtocolError } from "../../pancode/http-shims.js";
 import { AppProblem, cleanSchema } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import { FrameFault } from "../child-lifecycle.js";
 import { acpProblem, record } from "../client.js";
-import { AcpProtocolError } from "../../pancode/http-shims.js";
 import { projectConfigOptions } from "../session-config.js";
 import { projectTelemetryValue, sessionInfoTitle, sessionUpdateTelemetry } from "../telemetry.js";
 import { findToolCall, projectToolCall } from "../tool-content.js";
