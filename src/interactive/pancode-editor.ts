@@ -13,6 +13,8 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
+import { PROSE_GUTTER_WIDTH, readingWidth } from "./chat-ink.js";
+import { timerRule } from "./decision-island.js";
 import {
 	type DockEntry,
 	decisionRows,
@@ -670,13 +672,10 @@ export class PancodeEditor extends Editor {
 		const contentWidth = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
 		const adaptive = entry.adaptive === true;
 		const grows = adaptive || entry.frame.dockWantsGrowth?.() === true;
-		const waits = entry.frame.dockAwaitingInput?.() === true;
-		// An adaptive surface waiting on the operator's answer (the interview) may fill the screen, so its question reads whole.
-		const fill = adaptive && waits;
 		const budget = entry.canvas
 			? dockCanvasRows(this.dockHost)
 			: grows
-				? dockGrowthRows(this.dockHost, fill)
+				? dockGrowthRows(this.dockHost)
 				: dockBodyRows(this.dockHost);
 		const bodyRows = Math.max(1, budget - spent);
 		entry.frame.setRailRoom?.(contentWidth);
@@ -696,25 +695,16 @@ export class PancodeEditor extends Editor {
 			}
 			entry.rowsUsed = Math.max(entry.rowsUsed ?? 0, used);
 			// A body that stops asking to grow returns to the shared height, so the slice is also capped at what it was given.
-			const shown = Math.min(bodyRows, adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : entry.rowsUsed);
-			// An island is framed, so it takes the rows it uses and no compact floor.
-			body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
+			const shown = Math.min(bodyRows, adaptive ? dockAdaptiveRows(this.dockHost, used) : entry.rowsUsed);
+			body = body.slice(0, shown);
 		}
 		const rows = body.map((row) => padAnsi(`${pad}${row}${pad}`, width));
-		if (entry.island) return rows;
 		const hint = entry.frame.dockHint(contentWidth + 4);
-		// A question holds the keyboard like a card does, so the band says it waits for the operator. The title shortens
-		// before that goes.
-		const wait = waits
-			? `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", "waiting for you", { bold: true })}`
-			: "";
-		const room = contentWidth - (wait ? visibleWidth(wait) + 2 : 0);
-		const title = truncateToWidth(entry.frame.dockTitle({ room, actor: "" }), room, GLYPH.ellipsis, false);
+		const title = truncateToWidth(entry.frame.dockTitle({ room: contentWidth }), contentWidth, GLYPH.ellipsis, false);
 		return [
-			edgeRow(theme, theme.style(entry.frame.dockTone() ?? "sectionHeading", title, { bold: true }), wait, width),
+			edgeRow(theme, theme.style(entry.frame.dockTone() ?? "sectionHeading", title, { bold: true }), "", width),
 			...rows,
-			// A question's keys stand in the footer's point.
-			...(hint && !entry.frame.dockAsk?.() ? [this.keyRow(pancodeTheme().fg("keyboardHint", hint), width)] : []),
+			...(hint ? [this.keyRow(pancodeTheme().fg("keyboardHint", hint), width)] : []),
 		];
 	}
 
@@ -725,22 +715,25 @@ export class PancodeEditor extends Editor {
 	}
 
 	/**
-	 * A permission card, decisions first (7.4), over the draft when there is one. The card draws its own frame; who
-	 * asks and the keys stand in the footer's point. While the operator steers, focus is in the draft below and the card
-	 * stays visible but dimmed; Esc returns focus to the card and keeps the text.
+	 * A decision over the input box, on the columns of the chat's own words: a thin rule, the card, and as its last row
+	 * the keys it does not show itself. The box's upper rule closes it. While the operator steers, focus is in the draft
+	 * below and the card stays visible but dimmed; Esc returns focus to the card and keeps the text.
 	 */
-	private renderApproval(entry: DockEntry, width: number, draft: readonly string[], focused: boolean): string[] {
-		const theme = onRaisedTheme(pancodeTheme());
-		const pad = " ".repeat(PancodeEditor.DOCK_GUTTER);
-		const contentWidth = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
-		entry.frame.setRailRoom?.(contentWidth);
-		const card = entry.frame.renderDockBody(contentWidth, Math.max(1, decisionRows(this.dockHost) + 2 - draft.length));
-		// The frame pads every body to its budget; a card owes no blank rows below its edge.
+	private renderCard(entry: DockEntry, width: number, inputRows: number, steering: boolean): string[] {
+		const theme = pancodeTheme();
+		const room = Math.max(1, readingWidth(width, false) - PROSE_GUTTER_WIDTH);
+		// One row is spared for the keys, so a card at full height keeps it when its own scroll into view.
+		const budget = decisionRows(this.dockHost) - 1 - (inputRows - MIN_EDITOR_ROWS);
+		const card = entry.frame.renderDockBody(room, Math.max(1, budget));
+		// The frame pads every body to its budget; a card owes no blank rows below its words.
 		let end = card.length;
 		while (end > 1 && stripTerminalSequences(card[end - 1] ?? "").trim() === "") end -= 1;
-		return card
-			.slice(0, end)
-			.map((row) => padAnsi(`${pad}${focused ? theme.fg("annotation", stripTerminalSequences(row)) : row}${pad}`, width));
+		const hint = entry.frame.dockHint(room + 4);
+		const rows = [...card.slice(0, end), ...(hint ? [theme.fg("keyboardHint", hint)] : [])];
+		return [
+			timerRule(theme, null, width, boxInk(theme).line),
+			...rows.map((row) => this.keyRow(steering ? theme.fg("annotation", stripTerminalSequences(row)) : row, width)),
+		];
 	}
 
 	/** The open list, on a band of its own over the last rows of the chat: the line being typed stays where it is. */
@@ -932,10 +925,10 @@ export class PancodeEditor extends Editor {
 	override handleMouse(event: Parameters<Editor["handleMouse"]>[0]): ReturnType<Editor["handleMouse"]> {
 		const docked = dockTop(this.dockHost);
 		if (docked === null || docked.keepComposer) return undefined;
-		const y = event.y - (docked.island ? 0 : 1);
+		const y = event.y - 1;
 		const x = event.x - PancodeEditor.DOCK_GUTTER;
 		const width = Math.max(1, event.width - PancodeEditor.DOCK_GUTTER * 2);
-		const height = this.dockRows - (docked.island ? 0 : 1);
+		const height = this.dockRows - 1;
 		if (y < 0 || y >= height || x < 0 || x >= width) return undefined;
 		return docked.frame.handleDockMouse?.({ ...event, x, y, width, height });
 	}
@@ -972,8 +965,7 @@ export class PancodeEditor extends Editor {
 	 */
 	coveredRows(): number {
 		const docked = dockTop(this.dockHost);
-		const decides = docked?.approval === true || docked?.canvas === true || docked?.frame.dockAwaitingInput?.() === true;
-		if (decides) return 0;
+		if (docked?.card || docked?.canvas) return 0;
 		return Math.max(0, this.renderedRows - MIN_EDITOR_ROWS) + Math.max(0, dockFooterRows(this.dockHost) - FOOTER_ROWS);
 	}
 
@@ -1081,9 +1073,11 @@ export class PancodeEditor extends Editor {
 		if (docked !== null && !steerFocused) drafted = drafted.map(withoutFakeCursor);
 		const box = drawBox(drafted, width, ink);
 		if (docked !== null) {
-			const above = docked.keepComposer
-				? this.renderApproval(docked, width, box, steerFocused)
+			const above = docked.card
+				? this.renderCard(docked, width, box.length, steerFocused)
 				: this.renderDock(docked, width, box.length - MIN_EDITOR_ROWS);
+			// One rule between a card and the box, and the card's timer runs on it.
+			if (docked.card) box[0] = timerRule(pancodeTheme(), docked.frame.dockClock?.() ?? null, width, ink.line);
 			this.dockRows = above.length;
 			return [...this.paintMenu(above, width), ...box];
 		}

@@ -38,7 +38,12 @@ import {
 } from "./dispatch-plan-summary.js";
 import { shellCommandRows, targetRows } from "./island-command.js";
 import { mutationFactsLine, targetWithoutPayloadSize } from "./mutation-preview.js";
-import { MUTATION_PREVIEW_KEY, permissionCopyKeyLabel, permissionKeyLabel } from "./permission-hint.js";
+import {
+	MUTATION_PREVIEW_KEY,
+	PERMISSION_TERMS_KEY,
+	permissionCopyKeyLabel,
+	permissionKeyLabel,
+} from "./permission-hint.js";
 import type { CardCountdown } from "./permission-overlay-model.js";
 import {
 	escapeScopeWords,
@@ -326,10 +331,8 @@ interface IslandParts {
 	verdict: string[];
 	/** The call and the facts that change per call, in reading order: the window when the island is short. */
 	body: string[];
-	/** The answers as buttons, with the reading keys beside them when they fit. */
+	/** The answers as buttons, with the reading keys beside them. */
 	buttons: string[];
-	/** Whether the terms and inspect keys are on the button row, so the rail does not name them again. */
-	readingOnCard: boolean;
 }
 
 /** `… +236 more characters, Alt+V shows all`: the cap `describeCallTarget` puts on a target that crosses the seam. */
@@ -558,16 +561,11 @@ export function islandParts(
 			...(inspectable
 				? [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: view.mutation !== undefined ? "diff" : "raw" }]
 				: []),
+			{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms" },
 		],
 		inner,
 	);
-	return {
-		callRows,
-		verdict: verdictRows(theme, view, inner),
-		body,
-		buttons: buttons.rows,
-		readingOnCard: buttons.readingOnCard,
-	};
+	return { callRows, verdict: verdictRows(theme, view, inner), body, buttons };
 }
 
 /**

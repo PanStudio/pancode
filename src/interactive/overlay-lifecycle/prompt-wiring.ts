@@ -19,7 +19,7 @@ import type { OverlayTransitions } from "../overlay-transitions.js";
 import type { PermissionInspectionHint } from "../permission-hint.js";
 import type { PermissionOverlayBodyHandle } from "../permission-overlay.js";
 import { createPermissionOverlayBody } from "../permission-overlay.js";
-import { permissionOverlayHint, permissionRailTitle, permissionReviewHint } from "../permission-overlay-model.js";
+import { permissionOverlayHint } from "../permission-overlay-model.js";
 import { bindDockedWorkerApproval } from "../worker-activity.js";
 
 export interface WirePermissionOverlayContext {
@@ -81,19 +81,15 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 			onPermissionSettleOpen();
 			const handle = showOverlayFrame(tui, body, {
 				keepComposer: true,
-				approval: true,
+				card: true,
 				markerId: "permission-confirm",
 				awaitingInput: true,
 				asks: () => body.ask(),
-				title: (context) =>
-					permissionRailTitle(view, {
-						room: context?.room ?? Number.POSITIVE_INFINITY,
-						waiting: overlayPermission.waitingViews(),
-					}),
-				tone: "pendingAnswer",
+				clock: () => body.clock(),
+				title: "Permission",
 				footerHint: (innerWidth) => {
 					const stopVerb = view.origin.kind === "worker" && !app.chat.isStreaming() ? null : undefined;
-					if (body.isReviewing()) return permissionReviewHint(innerWidth, stopVerb);
+					if (body.isReviewing()) return "";
 					return permissionOverlayHint(
 						innerWidth,
 						inspectionHint(),
@@ -101,7 +97,6 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 						body.isCardScrollable(),
 						body.isShowingChoices(),
 						stopVerb,
-						body.isShowingReadingKeys(),
 						body.choicesOutOfView(),
 						body.canCopyCommand(),
 						body.reviewsStandingGrant(),
