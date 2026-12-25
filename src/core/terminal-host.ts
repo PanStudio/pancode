@@ -56,6 +56,13 @@ type HostInterfaceValues = {
  */
 export const PANTERM_REFRESH_MODE = 7701;
 
+/**
+ * PanTerm's refresh ticks: each `CSI ? 7702 h` leases 250 ms of them, one `CSI ? 7702 ; <refresh count> n` just after
+ * every refresh of its window, and `CSI ? 7702 l` ends the lease. PanCode renews it only while it draws, so an idle
+ * session has no ticks and one that dies cannot leave them running into the shell.
+ */
+export const PANTERM_TICK_MODE = 7702;
+
 let reportedVersion: string | null = null;
 let reportedRefreshMilliHertz: number | null = null;
 let homeSessionActive = false;

@@ -50,7 +50,7 @@ export type ApplicationInputTui = TUI & ApplicationInputHost;
 
 /**
  * Mixin replacing `TuiBase.scheduleRender` with PanCode's single drift-free `FrameClock` on both
- * concrete pi-tui screens, keeping keystroke preemption through `requestImmediateRender`.
+ * concrete pi-tui screens, keystrokes included.
  */
 // biome-ignore lint/suspicious/noExplicitAny: TypeScript mixin constraints (TS2545) require any[].
 function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBase): TBase {
@@ -59,7 +59,6 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 		private pendingForce = false;
 		private inContentRequest = false;
 		private inRender = false;
-		private immediateViewPending = false;
 
 		readonly frameClock: FrameClock = (() => {
 			const clock = createFrameClock();
@@ -83,25 +82,12 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 
 		protected override requestViewRender(): void {
 			if (this.stopped) return;
-			if (!this.inContentRequest && !this.inRender) {
-				// Direct viewport actions (PageUp/PageDown/wheel/drag) preempt the throttled
-				// frame clock like keystrokes do, leaving `contentChanged` untouched so pure
-				// scroll frames reuse layout output and stay O(viewport).
-				if (this.immediateViewPending) return;
-				this.immediateViewPending = true;
-				this.frameClock.cancel();
-				process.nextTick(() => {
-					if (!this.immediateViewPending || this.stopped) return;
-					this.immediateViewPending = false;
-					this.doRender();
-				});
-				return;
-			}
-			this.frameClock.requestFrame();
+			// Direct viewport actions (PageUp/PageDown/wheel/drag) skip the timer like keystrokes do, leaving
+			// `contentChanged` untouched so pure scroll frames reuse layout output and stay O(viewport).
+			this.frameClock.requestFrame(this.inContentRequest || this.inRender ? undefined : "scroll");
 		}
 
 		protected override doRender(): void {
-			this.immediateViewPending = false;
 			this.inRender = true;
 			try {
 				this.frameClock.runExternalFrame(() => {
@@ -118,11 +104,18 @@ function withFrameClock<TBase extends new (...args: any[]) => TuiBase>(Base: TBa
 
 		override stop(options?: TuiStopOptions): void {
 			this.pendingForce = false;
-			this.immediateViewPending = false;
 			this.frameClock.cancel();
 			super.stop(options);
 		}
 	}
+	// pi-tui paints a keystroke from its own `process.nextTick`, beside the clock: with a stream running that was a
+	// second frame in one refresh. TypeScript calls the method private, so it is replaced here.
+	(FrameClockScreen.prototype as unknown as { requestImmediateRender: () => void }).requestImmediateRender = function (
+		this: FrameClockScreen,
+	) {
+		this.contentChanged = true;
+		this.frameClock.requestFrame("key");
+	};
 	// Return TBase so declaration emit does not synthesize an anonymous class over TuiBase's private members (TS4094);
 	// each concrete screen declares `readonly frameClock: FrameClock` from the mixin.
 	return FrameClockScreen as unknown as TBase;

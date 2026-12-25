@@ -6,16 +6,21 @@
  * Under sustained demand, frames emit on an exact `1000 / frameRate` ms deadline grid so the
  * achieved rate matches `frameRate` even when the period is not a whole number of milliseconds.
  * An isolated request after at least one full period of idle emits on the next tick with no timer
- * delay. Producers attach `beforeFrame` hooks so state flushes run right before each painted frame.
+ * delay. In a terminal that ticks once per refresh (`followTicks`), the ticks are the clock instead of the timers:
+ * one frame per slot of whole refreshes (`refresh-slots.ts`). Producers attach `beforeFrame` hooks so state flushes run
+ * right before each painted frame.
  */
 
 import { performance } from "node:perf_hooks";
+import { RefreshSlots, TICKS_LOST_MS } from "./refresh-slots.js";
 
 export const MIN_FRAME_RATE = 1;
 /** Node timers resolve in whole milliseconds, so 1000 Hz (1 ms period) is the upper scheduling limit. */
 const TIMER_RESOLUTION_MS = 1;
 export const MAX_FRAME_RATE = 1_000 / TIMER_RESOLUTION_MS;
 export const DEFAULT_FRAME_RATE = 60;
+/** How often a run of frames asks the terminal to keep ticking; PanTerm stops 250 ms after the last request. */
+const TICKS_RENEW_MS = 100;
 
 export interface FrameClockTimerHandle {
 	unref?(): void;
@@ -31,7 +36,7 @@ interface FrameClockOptions {
 
 export interface FrameClock {
 	readonly rate: number;
-	/** Exact real-number frame period in milliseconds (`1000 / rate`). */
+	/** The time between frames: `1000 / rate`, or the current slot of a terminal that ticks. */
 	readonly periodMs: number;
 	/** Monotonic count of frames emitted through or observed by this clock. */
 	readonly frameCount: number;
@@ -46,8 +51,15 @@ export interface FrameClock {
 	setSink(sink: ((nowMs: number) => void) | null): void;
 	/** Update the target refresh rate live and re-anchor the deadline grid. */
 	setRate(frameRate: number): void;
-	/** Mark a frame needed. Idempotent while a frame is already pending. */
-	requestFrame(): void;
+	/**
+	 * Mark a frame needed. Idempotent while a frame is already pending. Input is `urgent` and skips the
+	 * timer; in a terminal that ticks a key may also draw beside the slot's frame, while a scroll keeps to the slots.
+	 */
+	requestFrame(urgent?: "key" | "scroll"): void;
+	/** Follow a terminal that can tick once per refresh: `ask(true)` asks for more ticks, `ask(false)` ends them. */
+	followTicks(ask: ((on: boolean) => void) | null): void;
+	/** The terminal's refresh `count` began, on a screen at `refreshHz`. */
+	tick(count: number, refreshHz: number): void;
 	/** Schedule a one-shot pre-frame hook and request a frame. Deduplicated by callback reference. */
 	requestBeforeFrame(callback: (nowMs: number) => void): void;
 	/**
@@ -56,7 +68,7 @@ export interface FrameClock {
 	 * grid on `now()`, and invokes `render`.
 	 */
 	runExternalFrame(render: () => void): void;
-	/** Cancel any armed timer and pending flag without dropping hooks (used across stop/start). */
+	/** Cancel any armed timer, pending flag and ticks without dropping hooks (used across stop/start). */
 	cancel(): void;
 }
 
@@ -100,6 +112,11 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	let nextTickQueued = false;
 	let timer: FrameClockTimerHandle | null = null;
 	let phase: "idle" | "beforeFrame" | "render" = "idle";
+	let urgentPending: "key" | "scroll" | undefined;
+	const slots = new RefreshSlots();
+	let onTick = false;
+	let askTicks: ((on: boolean) => void) | null = null;
+	let askedAt = Number.NEGATIVE_INFINITY;
 	let oneShotBeforeFrame = new Set<(nowMs: number) => void>();
 
 	const markEmitted = (): void => {
@@ -132,8 +149,10 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		nextSlot += missed + 1;
 	};
 
-	const emit = (nowMs: number, render?: () => void): void => {
+	const emit = (nowMs: number, render?: () => void, tickFrame = false): void => {
 		pending = false;
+		urgentPending = undefined;
+		const running = nowMs - lastEmitAt < TICKS_RENEW_MS;
 		lastEmitAt = nowMs;
 		markEmitted();
 		frameCount += 1;
@@ -156,6 +175,11 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		} finally {
 			lastEmitEndAt = getNow();
 			phase = "idle";
+			if (slots.live(nowMs)) slots.drew(lastEmitEndAt, tickFrame);
+		}
+		if (askTicks !== null && running && nowMs - askedAt >= TICKS_RENEW_MS) {
+			askedAt = nowMs;
+			askTicks(true);
 		}
 		if (pending) arm(true);
 	};
@@ -175,9 +199,16 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 
 	const onNextTick = (): void => {
 		nextTickQueued = false;
+		const tickFrame = onTick;
+		onTick = false;
 		if (!pending) return;
 		const nowMs = getNow();
-		if (!emittedThisTurn && nowMs - lastEmitEndAt >= periodMs) {
+		if (slots.live(nowMs)) {
+			if (slots.open(nowMs, tickFrame, urgentPending === "key")) emit(nowMs, undefined, tickFrame);
+			else arm();
+			return;
+		}
+		if (urgentPending || (!emittedThisTurn && nowMs - lastEmitEndAt >= periodMs)) {
 			anchor(nowMs);
 			emit(nowMs);
 			return;
@@ -185,13 +216,29 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		arm();
 	};
 
+	const queueNextTick = (): void => {
+		clearScheduledTimer();
+		if (nextTickQueued) return;
+		nextTickQueued = true;
+		scheduleNextTick(onNextTick);
+	};
+
+	const onTicksLate = (): void => {
+		timer = null;
+		arm();
+	};
+
 	const arm = (fromEmit = false): void => {
-		if (!pending || nextTickQueued || timer !== null) return;
+		if (!pending || nextTickQueued || (timer !== null && !urgentPending)) return;
 		const nowMs = getNow();
+		if (slots.live(nowMs)) {
+			if (slots.open(nowMs, false, urgentPending === "key")) queueNextTick();
+			else timer ??= scheduleTimer(onTicksLate, TICKS_LOST_MS);
+			return;
+		}
 		// Only an idle clock that has yielded a real loop turn may emit on nextTick; otherwise yield via timer.
-		if (!fromEmit && !emittedThisTurn && nowMs - lastEmitEndAt >= periodMs) {
-			nextTickQueued = true;
-			scheduleNextTick(onNextTick);
+		if (!fromEmit && (urgentPending || (!emittedThisTurn && nowMs - lastEmitEndAt >= periodMs))) {
+			queueNextTick();
 			return;
 		}
 		let deadline = slotDeadline();
@@ -210,7 +257,7 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 			return rate;
 		},
 		get periodMs() {
-			return periodMs;
+			return slots.live(getNow()) ? slots.periodMs : periodMs;
 		},
 		get frameCount() {
 			return frameCount;
@@ -240,16 +287,27 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 				if (pending && phase === "idle") arm();
 			}
 		},
-		requestFrame() {
+		requestFrame(urgent) {
 			// A call during beforeFrame marks content dirty for the frame about to paint, not a second frame.
 			if (phase === "beforeFrame") return;
 			pending = true;
+			if (urgentPending !== "key") urgentPending = urgent ?? urgentPending;
 			if (phase === "idle") arm();
 		},
 		requestBeforeFrame(callback) {
 			oneShotBeforeFrame.add(callback);
 			pending = true;
 			if (phase === "idle") arm();
+		},
+		followTicks(ask) {
+			askTicks = ask;
+		},
+		tick(count, refreshHz) {
+			slots.tick(count, refreshHz, rate, getNow());
+			if (!pending || phase !== "idle" || !slots.open(0, true, false)) return;
+			// On the next tick, so the keys that arrived with this one are handled first and are in the frame.
+			onTick = true;
+			queueNextTick();
 		},
 		runExternalFrame(render) {
 			if (phase !== "idle") {
@@ -263,7 +321,11 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		},
 		cancel() {
 			pending = false;
+			urgentPending = undefined;
 			clearScheduledTimer();
+			slots.stop();
+			if (askedAt !== Number.NEGATIVE_INFINITY) askTicks?.(false);
+			askedAt = Number.NEGATIVE_INFINITY;
 		},
 	};
 }

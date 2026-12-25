@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: connect Rio application, context manager, main, router and watcher
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index bb22a63..fdc590b 100644
+index bb22a63..fcf0147 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -301,7 +301,7 @@ index bb22a63..fdc590b 100644
              }
              RioEventType::Rio(RioEvent::SelectionScrollTick) => {
                  if let Some(route) = self.router.routes.get_mut(&window_id) {
-@@ -1095,6 +1135,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1095,6 +1135,16 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      }
                  }
              }
@@ -310,10 +310,15 @@ index bb22a63..fdc590b 100644
 +                    route.window.report_refresh_rate_to_route(route_id);
 +                }
 +            }
++            RioEventType::Rio(RioEvent::FrameTicks(route_id, on)) => {
++                if let Some(route) = self.router.routes.get_mut(&window_id) {
++                    route.window.lease_frame_ticks(route_id, on);
++                }
++            }
              RioEventType::Rio(RioEvent::ColorRequest(route_id, index, format)) => {
                  if let Some(route) = self.router.routes.get_mut(&window_id) {
                      // Read the originating panel's terminal colors and
-@@ -1179,6 +1224,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1179,6 +1229,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              }
              #[cfg(target_os = "macos")]
              RioEventType::Rio(RioEvent::CloseWindow) => {
@@ -325,7 +330,7 @@ index bb22a63..fdc590b 100644
                  self.router.routes.remove(&window_id);
                  if self.router.routes.is_empty() && !self.config.confirm_before_quit {
                      event_loop.exit();
-@@ -1292,6 +1342,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1292,6 +1347,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
 
      #[cfg(target_os = "macos")]
      fn open_urls(&mut self, active_event_loop: &ActiveEventLoop, urls: Vec<String>) {
@@ -336,7 +341,7 @@ index bb22a63..fdc590b 100644
          if !self.config.navigation.is_native() {
              let config = &self.config;
              for url in urls {
-@@ -1354,8 +1408,87 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1354,8 +1413,87 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
@@ -424,7 +429,7 @@ index bb22a63..fdc590b 100644
                  // macOS: Cmd+Q quit confirmation is handled by
                  // `applicationShouldTerminate` in rio-window.
                  // Windows: per-window close confirmation is handled
-@@ -1364,6 +1497,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1364,6 +1502,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  // Either way, by the time we see `CloseRequested`
                  // the user has already confirmed — just close.
                  if cfg!(any(target_os = "macos", target_os = "windows")) {
@@ -432,7 +437,7 @@ index bb22a63..fdc590b 100644
                      self.router.routes.remove(&window_id);
                      if self.router.routes.is_empty() {
                          event_loop.exit();
-@@ -1375,6 +1509,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1375,6 +1514,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      route.confirm_quit();
                      return;
                  } else {
@@ -440,7 +445,7 @@ index bb22a63..fdc590b 100644
                      self.router.routes.remove(&window_id);
                  }
 
-@@ -1515,10 +1650,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1515,10 +1655,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                                      );
                                      route.window.screen.resize_state =
                                          Some(crate::layout::ResizeState {
@@ -455,7 +460,7 @@ index bb22a63..fdc590b 100644
                                      return;
                                  }
                              }
-@@ -1547,7 +1686,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1547,7 +1691,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                              }
 
                              let handled_by_island =
@@ -464,7 +469,7 @@ index bb22a63..fdc590b 100644
                                      &route.window.winit_window,
                                      &mut self.router.clipboard,
                                      false,
-@@ -1574,12 +1713,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1574,12 +1718,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                              }
 
                              if route.window.screen.handle_scrollbar_click() {
@@ -479,7 +484,7 @@ index bb22a63..fdc590b 100644
                                      &route.window.winit_window,
                                      &mut self.router.clipboard,
                                      true,
-@@ -1681,7 +1821,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1681,7 +1826,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                                  .as_ref()
                                  .is_some_and(|i| i.is_dragging())
                          {
@@ -488,7 +493,7 @@ index bb22a63..fdc590b 100644
                              if started {
                                  route.request_redraw();
                                  return;
-@@ -1787,8 +1927,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1787,8 +1932,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              }
 
              WindowEvent::CursorLeft { .. } => {
@@ -502,7 +507,7 @@ index bb22a63..fdc590b 100644
                  }
              }
 
-@@ -1808,10 +1951,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1808,10 +1956,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  route.window.screen.mouse.x = x;
                  route.window.screen.mouse.y = y;
                  route.window.screen.mouse.raw_y = position.y;
@@ -517,7 +522,7 @@ index bb22a63..fdc590b 100644
                      route.window.winit_window.set_cursor(CursorIcon::Default);
                      return;
                  }
-@@ -1828,6 +1975,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1828,6 +1980,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                          .renderer
                          .assistant
                          .hover(mx, my, win_w, scale)
@@ -525,7 +530,7 @@ index bb22a63..fdc590b 100644
                      {
                          route.request_overlay_redraw();
                      }
-@@ -1859,6 +2007,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1859,6 +2012,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                          .renderer
                          .command_palette
                          .hover(mx, my, win_w, scale)
@@ -533,7 +538,7 @@ index bb22a63..fdc590b 100644
                      {
                          route.request_overlay_redraw();
                      }
-@@ -1908,14 +2057,16 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1908,14 +2062,16 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                          .is_some_and(|i| i.is_dragging())
                  {
                      let scale = route.window.screen.sugarloaf.scale_factor();
@@ -553,7 +558,7 @@ index bb22a63..fdc590b 100644
                  }
 
                  // The macOS full-size content view keeps this band as custom
-@@ -1927,7 +2078,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1927,7 +2083,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  let num_tabs = route.window.screen.ctx().len();
                  let nav = &route.window.screen.renderer.navigation;
                  if nav.chrome_band_reserved(num_tabs) && y <= island_height_px {
@@ -566,7 +571,7 @@ index bb22a63..fdc590b 100644
                      return;
                  }
 
-@@ -1942,8 +2097,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1942,8 +2102,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  }
 
                  // Handle panel border resize
@@ -583,7 +588,7 @@ index bb22a63..fdc590b 100644
                      let current_pos = match state.border.direction {
                          crate::layout::BorderDirection::Vertical => x as f32,
                          crate::layout::BorderDirection::Horizontal => y as f32,
-@@ -1951,7 +2112,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1951,7 +2117,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      let delta = current_pos - state.start_pos;
                      let border = state.border;
                      let original_sizes = state.original_sizes;
@@ -592,7 +597,7 @@ index bb22a63..fdc590b 100644
                          .window
                          .screen
                          .context_manager
-@@ -1962,9 +2123,6 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1962,9 +2128,6 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                              delta,
                              &mut route.window.screen.sugarloaf,
                          );
@@ -602,7 +607,7 @@ index bb22a63..fdc590b 100644
                      let cursor = match border.direction {
                          crate::layout::BorderDirection::Vertical => CursorIcon::ColResize,
                          crate::layout::BorderDirection::Horizontal => {
-@@ -1972,8 +2130,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1972,8 +2135,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                          }
                      };
                      route.window.winit_window.set_cursor(cursor);
@@ -619,7 +624,7 @@ index bb22a63..fdc590b 100644
                      return;
                  }
 
-@@ -2118,48 +2282,34 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2118,48 +2287,34 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      route.window.winit_window.set_cursor_visible(true);
                  }
 
@@ -690,7 +695,7 @@ index bb22a63..fdc590b 100644
              }
 
              WindowEvent::KeyboardInput {
-@@ -2271,30 +2421,59 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2271,30 +2426,59 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              }
 
              WindowEvent::Focused(focused) => {
@@ -761,7 +766,7 @@ index bb22a63..fdc590b 100644
              }
 
              WindowEvent::Occluded(occluded) => {
-@@ -2313,6 +2492,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2313,6 +2497,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      {
                          route.window.update_vblank_interval();
                      }
@@ -769,7 +774,7 @@ index bb22a63..fdc590b 100644
                      // An idle terminal produces no PTY traffic to trigger the
                      // deferred post-occlusion render; request it directly.
                      route.request_redraw();
-@@ -2342,16 +2522,46 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2342,16 +2527,46 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  route.window.screen.paste(&(path + " "), true);
              }
 
@@ -820,7 +825,7 @@ index bb22a63..fdc590b 100644
              }
 
              WindowEvent::ScaleFactorChanged {
-@@ -2363,7 +2573,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2363,11 +2578,16 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      .window
                      .screen
                      .set_scale(scale, route.window.winit_window.inner_size());
@@ -831,7 +836,13 @@ index bb22a63..fdc590b 100644
                  route.request_redraw();
              }
 
-@@ -2421,10 +2634,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             WindowEvent::RedrawRequested => {
++                let refresh = route.window.refresh_tracker.period();
++                route.window.frame_ticks.painted(refresh);
+                 route.begin_render();
+
+                 match route.path {
+@@ -2421,10 +2641,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  }
 
                  #[cfg(target_os = "windows")]
@@ -847,7 +858,7 @@ index bb22a63..fdc590b 100644
                      use rio_window::platform::windows::WindowExtWindows;
                      route.window.winit_window.set_cloaked(false);
                      route.window.initial_frame_rendered = true;
-@@ -2477,7 +2692,30 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2477,7 +2699,30 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              event_loop.exit();
              return;
          }
@@ -879,7 +890,7 @@ index bb22a63..fdc590b 100644
              Some(instant) => ControlFlow::WaitUntil(instant),
              None => ControlFlow::Wait,
          };
-@@ -2485,6 +2723,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2485,6 +2730,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
      }
 
      fn open_config(&mut self, event_loop: &ActiveEventLoop) {
@@ -890,7 +901,7 @@ index bb22a63..fdc590b 100644
          if self.config.navigation.open_config_with_split {
              self.router.open_config_split(&self.config);
          } else {
-@@ -2496,13 +2738,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2496,13 +2745,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          }
      }
 
@@ -913,7 +924,7 @@ index bb22a63..fdc590b 100644
              Some(window_id) => window_id,
              None => return,
          };
-@@ -2512,27 +2759,48 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2512,27 +2766,48 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
@@ -977,7 +988,7 @@ index bb22a63..fdc590b 100644
          // Ensure that all the windows are dropped, so the destructors for
          // Renderer and contexts ran.
          self.router.routes.clear();
-@@ -2541,6 +2809,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2541,6 +2816,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
 
@@ -987,7 +998,7 @@ index bb22a63..fdc590b 100644
          std::process::exit(0);
      }
  }
-@@ -2617,9 +2888,57 @@ where
+@@ -2617,9 +2895,57 @@ where
      Ok(())
  }
 
@@ -1046,7 +1057,7 @@ index bb22a63..fdc590b 100644
      use std::time::Duration;
 
      #[test]
-@@ -2641,4 +2960,92 @@ mod tests {
+@@ -2641,4 +2967,92 @@ mod tests {
          assert_eq!(format_duration(Duration::from_micros(1_000_500)), "1s 1ms");
          assert_eq!(format_duration(Duration::from_micros(400)), "0ms");
      }
@@ -2225,10 +2236,10 @@ index da4a544..09cf1fb 100644
      fn update_titles_only_current_leaves_other_tabs_dirty() {
          let mut cm =
 diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
-index 1545a1b..6b41816 100644
+index 1545a1b..be7923e 100644
 --- a/frontends/rioterm/src/main.rs
 +++ b/frontends/rioterm/src/main.rs
-@@ -17,6 +17,18 @@ mod messenger;
+@@ -17,6 +17,19 @@ mod messenger;
  mod mouse;
  #[cfg(windows)]
  mod panic;
@@ -2240,6 +2251,7 @@ index 1545a1b..6b41816 100644
 +mod panterm_refresh;
 +mod panterm_startup;
 +mod panterm_tab;
++mod panterm_ticks;
 +mod panterm_tray;
 +mod panterm_workspace;
 +mod sidebar_state;
@@ -2247,7 +2259,7 @@ index 1545a1b..6b41816 100644
  mod platform;
  mod renderer;
  mod router;
-@@ -41,22 +53,12 @@ use windows_sys::Win32::System::Console::{
+@@ -41,22 +54,12 @@ use windows_sys::Win32::System::Console::{
      AttachConsole, FreeConsole, ATTACH_PARENT_PROCESS,
  };
 
@@ -2272,7 +2284,7 @@ index 1545a1b..6b41816 100644
 
          let span = tracing::span!(tracing::Level::INFO, "setup_environment_variables");
          let _guard = span.enter();
-@@ -64,9 +66,8 @@ pub fn setup_environment_variables(config: &rio_backend::config::Config) {
+@@ -64,9 +67,8 @@ pub fn setup_environment_variables(config: &rio_backend::config::Config) {
          std::env::set_var("TERM", terminfo);
      }
 
@@ -2284,7 +2296,7 @@ index 1545a1b..6b41816 100644
 
      std::env::set_var("COLORTERM", "truecolor");
      std::env::remove_var("DESKTOP_STARTUP_ID");
-@@ -109,7 +110,7 @@ fn setup_logs_by_filter_level(
+@@ -109,7 +111,7 @@ fn setup_logs_by_filter_level(
      let mut log_file_path = PathBuf::new();
      if log_file {
          let log_dir_path = config_dir_path().join("log");
@@ -2293,7 +2305,7 @@ index 1545a1b..6b41816 100644
          std::fs::create_dir_all(&log_dir_path)?;
          let log_file = std::fs::File::create(&log_file_path)?;
          let file_subscriber = tracing_subscriber::fmt::layer()
-@@ -141,23 +142,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+@@ -141,23 +143,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
      // to the console of the parent process, so we do it explicitly. This fails
      // silently if the parent has no console.
      #[cfg(windows)]
@@ -2342,7 +2354,7 @@ index 1545a1b..6b41816 100644
      };
 
      let log_to_file = args.window_options.terminal_options.enable_log_file;
-@@ -171,10 +189,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+@@ -171,10 +190,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
      let overrides = args.window_options.terminal_options.overrides();
      overrides.apply(&mut config);
 
@@ -2377,7 +2389,7 @@ index 1545a1b..6b41816 100644
      let app_id = args.window_options.terminal_options.app_id;
 
 diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
-index d421a74..1065961 100644
+index d421a74..73a7677 100644
 --- a/frontends/rioterm/src/router/mod.rs
 +++ b/frontends/rioterm/src/router/mod.rs
 @@ -1,9 +1,10 @@
@@ -2469,7 +2481,7 @@ index d421a74..1065961 100644
      }
 
      /// Create the quake dropdown window: borderless, always on top,
-@@ -757,9 +778,15 @@ pub struct RouteWindow<'a> {
+@@ -757,9 +778,16 @@ pub struct RouteWindow<'a> {
      pub needs_render_after_occlusion: bool,
      #[cfg(target_os = "windows")]
      pub initial_frame_rendered: bool,
@@ -2481,11 +2493,12 @@ index d421a74..1065961 100644
      #[cfg_attr(target_os = "macos", allow(dead_code))]
      pub vblank_interval: Duration,
 +    pub refresh_tracker: crate::panterm_refresh::RefreshRateTracker,
++    pub frame_ticks: crate::panterm_ticks::FrameTicks,
 +    pub geometry_tracker: crate::panterm_geometry::WindowGeometryTracker,
      pub winit_window: Window,
      pub screen: Screen<'a>,
  }
-@@ -863,10 +890,71 @@ impl<'a> RouteWindow<'a> {
+@@ -863,10 +891,71 @@ impl<'a> RouteWindow<'a> {
          let mut window_builder =
              create_window_builder(window_name, config, tab_id, app_id, quake);
 
@@ -2559,7 +2572,7 @@ index d421a74..1065961 100644
              window_builder = window_builder.with_visible(false);
          }
 
-@@ -939,9 +1027,22 @@ impl<'a> RouteWindow<'a> {
+@@ -939,9 +1028,23 @@ impl<'a> RouteWindow<'a> {
          // invisible window as watched.
          let is_focused = winit_window.has_focus();
          screen.renderer.is_window_focused = is_focused;
@@ -2570,6 +2583,7 @@ index d421a74..1065961 100644
 
          Self {
              vblank_interval: monitor_vblank_interval,
++            frame_ticks: crate::panterm_ticks::FrameTicks::new(),
 +            refresh_tracker: crate::panterm_refresh::RefreshRateTracker::new(
 +                initial_refresh_mhz,
 +            ),
@@ -2582,7 +2596,7 @@ index d421a74..1065961 100644
              render_timestamp: Instant::now(),
              is_focused,
              focus_seen: false,
-@@ -950,6 +1051,10 @@ impl<'a> RouteWindow<'a> {
+@@ -950,6 +1053,10 @@ impl<'a> RouteWindow<'a> {
              needs_render_after_occlusion: false,
              #[cfg(target_os = "windows")]
              initial_frame_rendered: false,
