@@ -22,12 +22,11 @@ export function createPresentationFooter(scope: PresentationScope) {
 		return { ...(focus ? { focus } : {}), ...(edges ? { edges } : {}) };
 	};
 	const { banner, dispatchBoardStore } = scope.panelsStage;
-	const { contextProgress, currentAgentStatus, fleetBand, harnessFacts, notify } = scope.factsStage;
+	const { currentAgentStatus, fleetBand, harnessFacts, notify } = scope.factsStage;
 	const footerDeps: FooterDashboardDeps = {
 		facts: harnessFacts,
 		providers: deps.providers,
 		fleetBand,
-		contextProgress,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
 		isApprovalDocked: () => dockTop(deps.tui)?.approval === true,
 		getHistorySessionId: scope.sessionId,

@@ -11,7 +11,6 @@ import { formatCount } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { ContextActivityKind } from "../core/telemetry/live-events.js";
 import { stripTerminalSequences } from "../engine/tui.js";
-import type { TurnPhase } from "../session-control/turn-state.js";
 
 export const CONTEXT_KIND_TITLES: Record<ContextActivityKind, string> = {
 	"context-init": "Context init",
@@ -105,20 +104,4 @@ export function splitWarnings(operation: ContextOperation): { cause: string | nu
 		cause,
 		warnings: hidden > 0 ? [...rest.slice(0, WARNINGS_SHOWN), `${hidden} more warnings omitted`] : rest,
 	};
-}
-
-/**
- * What Enter does with a message typed while a compaction runs, read from the
- * chat loop's own state. A streaming run takes it as a queued steer; a consumed
- * prompt still being prepared holds it behind the admission gate. Operations
- * that do not gate chat say nothing.
- */
-export function admissionHint(
-	activity: { kind: ContextActivityKind; completedAtMs: number | null },
-	turn: TurnPhase["kind"],
-): string | null {
-	if (activity.kind !== "compaction" || activity.completedAtMs !== null) return null;
-	if (turn === "streaming") return "typed messages queue";
-	if (turn === "preparing") return "Enter holds your message";
-	return null;
 }

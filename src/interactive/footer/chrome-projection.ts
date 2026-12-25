@@ -143,6 +143,7 @@ export function projectFooterRenderState(
 		outputStyle: snapshot.tier,
 		...(ui.extensionFacts && ui.extensionFacts.length > 0 ? { extensionFacts: ui.extensionFacts } : {}),
 		...(ui.workspaceLine ? { workspaceLine: ui.workspaceLine } : {}),
+		updateHint: snapshot.extensions.lifecycleHint,
 		quota: telemetry.quota,
 		...(route.runtimeId && route.wireModelId
 			? {

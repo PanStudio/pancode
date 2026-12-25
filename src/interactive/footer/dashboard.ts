@@ -6,7 +6,6 @@ import type { OutputStyle } from "../../core/defaults.js";
 import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profile.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
-import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
 import { asciiOnly } from "../../core/terminal-preferences.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
@@ -31,6 +30,7 @@ import {
 } from "../../engine/tui.js";
 import type { BackgroundShell } from "../../tools/background-work.js";
 import type { BackgroundCall } from "../background-calls.js";
+import type { ContextActivitySnapshot } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, type FooterPanel } from "../footer-panel.js";
 import type {
@@ -121,11 +121,7 @@ export interface FooterDashboardDeps {
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	/** Local host worker limit and its binding input; sampled only while workers are listed. */
 	getLocalCapacity?: () => LocalCapacity | null;
-	getContextActivity?: () => {
-		message: string;
-		detail: string | null;
-		status: ContextActivityStatus;
-	} | null;
+	getContextActivity?: () => ContextActivitySnapshot | null;
 	getToolCounts?: () => ToolTallySnapshot;
 	getWorkspaceSnapshot?: () => WorkspaceSnapshot | null;
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
@@ -157,8 +153,6 @@ export interface FooterDashboardDeps {
 	getAutonomyStatus?: () => AutonomyStatus | null;
 	/** Transient Fleet & Loop band mounted between the Alert row and the Deck / Status bar. */
 	fleetBand?: FleetBand;
-	/** Transient context-operation progress band mounted between the Fleet band and the Deck / Status bar. */
-	contextProgress?: Component;
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	isFleetBoardOpen?: () => boolean;
 	isApprovalDocked?: () => boolean;
@@ -182,6 +176,8 @@ export interface FooterDashboardRenderState {
 	extensionFacts?: ReadonlyArray<ExtensionFact>;
 	/** Active extension workspace leave chord, slotted into the bottom bar without adding an extra row. */
 	workspaceLine?: string | null;
+	/** A waiting update and how to take it. */
+	updateHint?: string | null;
 	quota?: QuotaProviders;
 	quotaRoute?: Pick<DispatchBoardRow, "runtimeId" | "wireModelId" | "host">;
 	/** What a long silence owes the operator, widest form first; the row shows the first that fits. */

@@ -22,6 +22,7 @@ import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
 import { ordinal } from "../../session-control/retry-status-text.js";
 import type { RetryOverlay } from "../../session-control/status-types.js";
+import { contextActivityWords } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
@@ -40,6 +41,7 @@ import {
 	pancodeTheme,
 	wordmarkName,
 } from "../theme/index.js";
+import { approvalWaitWords, dockedWorkerApprovalRun } from "../worker-activity.js";
 import { type ContextOccupancyFacts, contextRailUnit, thinkingRailUnit } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactLine } from "./extension-facts.js";
@@ -190,6 +192,7 @@ export function footerRateSpeed(state: FooterDashboardRenderState): string | nul
 type FooterAlertKind =
 	| "urgent"
 	| "voice"
+	| "worker"
 	| "error"
 	| "window"
 	| "loop_error"
@@ -205,6 +208,36 @@ interface FooterAlert {
 	readonly glyph: string | null;
 	readonly notice: boolean;
 	readonly more: boolean;
+	/** The key that acts on it, at the row's right end. */
+	readonly key?: string;
+}
+
+/** The workers whose next step waits for the operator's answer, the shortest wait first; one with its card open is out. */
+function workerWaits(state: FooterDashboardRenderState, room: number): FooterAlert[] {
+	const now = state.now;
+	const agents = `${actionKeyLabel("pancode.panel.agents") ?? "/fleet"} answers`;
+	const ends = (row: DispatchBoardRow): number => row.progress?.approvalWindow?.expiresAt ?? Number.POSITIVE_INFINITY;
+	return state.dispatchRows
+		.filter((row) => {
+			const decider = row.progress?.approvalWindow?.decider ?? "operator";
+			const asks = row.progress?.awaitingApproval === true && decider === "operator";
+			return asks && ACTIVE_DISPATCH_STATUSES.has(row.status) && dockedWorkerApprovalRun() !== row.runId;
+		})
+		.sort((a, b) => ends(a) - ends(b))
+		.map((row): FooterAlert => {
+			const agent = clean(row.council?.label ?? row.agentId);
+			const words = approvalWaitWords(row.progress ?? {}, { now, room: Math.max(12, room - visibleWidth(agent) - 24) });
+			const text = `${agent} ${GLYPH.sep} ${words}`;
+			return {
+				kind: "worker",
+				text,
+				tone: "attention",
+				glyph: SURFACE_GLYPH.waiting,
+				notice: false,
+				more: false,
+				key: agents,
+			};
+		});
 }
 
 function noticeAlert(notice: Notification, kind: FooterAlertKind): FooterAlert {
@@ -322,6 +355,7 @@ function collectFooterAlerts(
 	const alerts: FooterAlert[] = [
 		...(urgent === null ? [] : [plain("urgent", urgent, "warning", null)]),
 		...(voiceAlert === null ? [] : [voiceAlert]),
+		...workerWaits(state, width),
 		...newestFirst(live.filter((entry) => entry.level === "error")).map((entry) => noticeAlert(entry, "error")),
 		...(ending && readout ? [plain("window", readout.text, "warning", GLYPH.warn)] : []),
 		...(displacedLoop === null ? [] : [plain("loop_error", displacedLoop, "error", GLYPH.error)]),
@@ -374,28 +408,28 @@ function idleWords(state: FooterDashboardRenderState): StateWords | null {
 		return { glyph: GLYPH.error, tone: "error", words: ["last turn failed", "failed"] };
 	}
 	if (readiness?.lastStop === "no_answer") return { glyph: GLYPH.warn, tone: "warning", words: ["no answer"] };
+	const operation = state.agent.contextActivity;
+	if (operation && operation.completedAtMs === null) {
+		const clock = formatWaitClock(Math.max(0, now - operation.startedAtMs));
+		return { tone: "activity", words: contextActivityWords(operation), clock };
+	}
 	const background = state.background?.[0];
 	if (background !== undefined) {
 		const clock = formatWaitClock(Math.max(0, now - background.startedAt));
 		return { tone: "activity", words: [clean(background.purpose)], clock };
 	}
 	const live = liveRunCounts(state.dispatchRows, now);
-	const running = live.running + live.unverified + live.failed + live.cancelled + live.ok;
+	// A worker that waits for an answer says so in the voice row; here it is one that runs.
+	const running = live.waiting + live.running + live.unverified + live.failed + live.cancelled + live.ok;
 	const shells = (state.backgroundShells ?? []).filter((shell) => shell.state === "running").length;
 	const many = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
 	const counts = [
-		...(live.waiting > 0 ? [`${many(live.waiting, "worker")} waiting for you`] : []),
 		...(running > 0 ? [`${many(running, "worker")} running`] : []),
 		...(live.queued > 0 ? [`${live.queued} queued`] : []),
 		...(shells > 0 ? [`${many(shells, "shell")} running`] : []),
 	];
 	if (counts.length === 0) return null;
-	const waiting = live.waiting > 0;
-	return {
-		...(waiting ? { glyph: SURFACE_GLYPH.waiting } : {}),
-		tone: waiting ? "attention" : "activity",
-		words: [counts.join(` ${GLYPH.sep} `), counts[0] ?? ""],
-	};
+	return { tone: "activity", words: [counts.join(` ${GLYPH.sep} `), counts[0] ?? ""] };
 }
 
 /** A turn in flight. */
@@ -425,8 +459,7 @@ function busyWords(state: FooterDashboardRenderState): StateWords {
 		case "stuck":
 			return { glyph: GLYPH.warn, tone: "warning", words: ["no output", "quiet"], clock, stop };
 		case "compacting": {
-			const activity = state.agent.contextActivity;
-			const phase = activity && "phase" in activity ? (activity as { phase?: string }).phase : undefined;
+			const phase = state.agent.contextActivity?.phase;
 			if (phase === "summarize") return working("summarizing the context", "summarizing");
 			return phase === "state" ? working("saving the context", "saving") : working("compacting context", "compacting");
 		}
@@ -533,6 +566,7 @@ function renderAside(theme: PancodeTheme, state: FooterDashboardRenderState, roo
 		queued > 0 ? theme.fg("notice", `${queued} queued${queueKey ? ` ${GLYPH.sep} ${queueKey}` : ""}`) : "",
 		board && board.open > 0 ? theme.fg("annotation", `tasks ${board.completed}/${board.total}`) : "",
 		loops > 0 ? theme.fg("annotation", `${loops} loop${loops === 1 ? "" : "s"}`) : "",
+		state.updateHint ? theme.fg("annotation", clean(state.updateHint)) : "",
 	].filter(Boolean);
 	let line = "";
 	for (const part of parts) {
@@ -561,6 +595,7 @@ function renderVoice(theme: PancodeTheme, state: FooterDashboardRenderState, wid
 		const dismiss = first.notice && width >= 80 ? state.dismissKeyLabel?.split(/ [·|.] /u).at(-1) : undefined;
 		const cut = first.more || visibleWidth(first.text) > inner - 40;
 		const keys = [
+			first.key ?? "",
 			alerts.length > 1 ? `${detailKey ?? ""} +${alerts.length - 1}`.trim() : cut && detailKey ? `${detailKey} all` : "",
 			dismiss && !dismiss.startsWith("unbound") ? `${dismiss} dismiss` : "",
 		].filter(Boolean);
