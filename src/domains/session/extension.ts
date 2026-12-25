@@ -648,6 +648,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		lookback.syncOnReopen(next);
 		if (via === "resume") applyPendingName();
 		threadLayers.sync();
+		// Reopened before its workspace probe landed: the probe's result went to the state this one replaced (/handoff).
+		if (next.meta.workspace?.pending) scheduleWorkspaceProbe(next, next.meta.cwd);
 		context.bus.emit("session.reattached", {
 			sessionId: next.meta.id,
 			via,

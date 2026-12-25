@@ -89,7 +89,8 @@ export function renderWorkerHeader(
 	const mark = RAIL_MARKS[header.state];
 	const glyph = theme.fg(mark.tone, mark.glyph);
 	const agent = theme.style("transcriptHeading", sanitizeInline(header.agentId), { bold: true });
-	const stateWord = theme.fg(mark.tone, header.state);
+	// A run is idle only once it was stopped.
+	const stateWord = theme.fg(mark.tone, header.state === "idle" ? "canceled" : header.state);
 	const metaParts: string[] = [
 		sanitizeInline(header.model),
 		sanitizeInline(header.host),

@@ -225,7 +225,8 @@ export function terminalFailureFromAssistantMessage(
  *
  * A genuine mid-stream abort keeps its line. pi-ai attaches
  * `errorMessage: "Request was aborted."` to those, and an aborted turn with no
- * text of its own still gets the synthesized stand-in.
+ * text of its own still gets the synthesized stand-in, unless its failure class
+ * says the operator cancelled it.
  */
 export function isSelfExplainingAbort(view: { stopReason: unknown; errorMessage: unknown; text: string }): boolean {
 	if (view.stopReason !== "aborted") return false;

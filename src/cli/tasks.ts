@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { acceptanceFromTaskFlags, TaskAcceptanceError } from "../domains/dispatch/task-acceptance.js";
+import { assertHandTarget } from "../domains/user-tasks/hand-target.js";
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
 import {
 	createUserTasksStore,
@@ -259,12 +260,14 @@ function runReorder(store: UserTasksStore, rest: ReadonlyArray<string>, json: bo
 	printTasks(store.reorder(id, reorderPlacement(flags)), json);
 }
 
+/** The session a hand names. */
 function sessionFlag(path: ReadonlyArray<string>, raw: string | undefined): string | undefined {
 	if (raw === undefined) return undefined;
 	const session = raw.trim();
 	if (session.length === 0 || /\s/u.test(session)) {
 		throw new CliUsageError(path, "usage", "--session requires a session id without whitespace");
 	}
+	assertHandTarget(process.cwd(), session);
 	return session;
 }
 

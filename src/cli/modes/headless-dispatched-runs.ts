@@ -3,10 +3,11 @@
 
 import { telemetryRunDirectory } from "../../core/telemetry/paths.js";
 import { sleep } from "../../core/timers.js";
+import { runRecordEnded } from "../../core/views/run-lifecycle.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { withoutLandCardClause } from "../../domains/dispatch/merge-gate.js";
 import { type RunCallUsage, runUsageFromCallRecords } from "../../domains/dispatch/run-call-usage.js";
-import { isTerminalRunEnvelope, type RunEnvelope, type RunOutcome } from "../../domains/dispatch/types.js";
+import type { RunEnvelope, RunOutcome } from "../../domains/dispatch/types.js";
 import { readCallJournalSync } from "../../domains/telemetry/call-journal.js";
 import { READ_MODEL_FOLD } from "../../domains/telemetry/read-model/primitives.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -128,7 +129,7 @@ async function waitForHeadlessSettlement(
 	const allDone = (collectives: ReadonlyArray<ScopedCollectiveView>): boolean => {
 		if (isShuttingDown()) return true;
 		const collectivesSettled = collectives.every((collective) => isCollectiveSettled(collective));
-		const runsSettled = !dispatchedBy(dispatch, rootRunId).some((run) => !isTerminalRunEnvelope(run));
+		const runsSettled = !dispatchedBy(dispatch, rootRunId).some((run) => !runRecordEnded(run));
 		return collectivesSettled && runsSettled;
 	};
 
@@ -176,10 +177,7 @@ async function waitForHeadlessSettlement(
 			return;
 		}
 		// Only fall back to polling if the caller wired no run-end subscription and a non-collective run is still live.
-		if (
-			wait.subscribeRunEnd === undefined &&
-			dispatchedBy(dispatch, rootRunId).some((run) => !isTerminalRunEnvelope(run))
-		) {
+		if (wait.subscribeRunEnd === undefined && dispatchedBy(dispatch, rootRunId).some((run) => !runRecordEnded(run))) {
 			const timer = setInterval(check, SETTLE_POLL_MS);
 			timer.unref?.();
 			unsubs.push(() => clearInterval(timer));
@@ -205,7 +203,7 @@ export async function settleDispatchedRuns(
 	if (options.collectives !== undefined) {
 		settledCollectives = await waitForHeadlessSettlement(dispatch, rootRunId, isShuttingDown, options.collectives);
 	} else {
-		while (!isShuttingDown() && dispatchedBy(dispatch, rootRunId).some((run) => !isTerminalRunEnvelope(run))) {
+		while (!isShuttingDown() && dispatchedBy(dispatch, rootRunId).some((run) => !runRecordEnded(run))) {
 			await sleep(SETTLE_POLL_MS);
 		}
 	}
@@ -215,7 +213,7 @@ export async function settleDispatchedRuns(
 	);
 	const failed = runs.filter(
 		(run) =>
-			isTerminalRunEnvelope(run) &&
+			runRecordEnded(run) &&
 			!retried.has(run.id) &&
 			run.outcome !== undefined &&
 			run.outcome !== null &&
@@ -230,7 +228,7 @@ export async function settleDispatchedRuns(
 	const ordered = [...runs].sort((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0));
 	return {
 		runs: ordered.map((run) => canceled.find((entry) => entry.id === run.id) ?? run),
-		live: runs.filter((run) => !isTerminalRunEnvelope(run)),
+		live: runs.filter((run) => !runRecordEnded(run)),
 		undelivered: undeliveredCandidates.filter((run) => !superseded.includes(run)),
 		canceled,
 		superseded,

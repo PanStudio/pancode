@@ -17,6 +17,7 @@ import type { RunEvidenceV1, RunTelemetryV1 } from "../../core/telemetry/dto.js"
 import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
+import { runRecordWord } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { reviewFindings, unrunVerifierCheck } from "../agents/result-contract-gate.js";
 import { type GateReview, readRunGateIndex, readRunTrust } from "../evidence/run-trust.js";
@@ -469,7 +470,7 @@ export function keptTaskRun(runs: ReadonlyArray<LineageRow>, runId: string) {
  * The subset of a `runs.json` row replay needs once a run has not settled: whether the run is still open, and, if
  * the ledger closed it early, the closing row's own explanation.
  */
-function findRunRow(runId: string, stateDir: string): Record<string, unknown> | null {
+function findRunRow(runId: string, stateDir: string): RunEnvelope | null {
 	const path = join(stateDir, "runs.json");
 	if (!existsSync(path)) return null;
 	try {
@@ -477,7 +478,7 @@ function findRunRow(runId: string, stateDir: string): Record<string, unknown> | 
 		if (!Array.isArray(parsed)) return null;
 		for (const entry of parsed) {
 			if (typeof entry === "object" && entry !== null && (entry as { id?: unknown }).id === runId)
-				return entry as Record<string, unknown>;
+				return entry as RunEnvelope;
 		}
 		return null;
 	} catch {
@@ -500,9 +501,8 @@ export function readRunResultFactsForReplay(runId: string, stateDir = pancodeSta
 	const row = findRunRow(runId, stateDir);
 	if (row === null) return null;
 	if (row.endedAt === null || row.endedAt === undefined) return { outcome: "running", stillRunning: true };
-	const outcome = optionalString(row.outcome) ?? optionalString(row.status) ?? "unknown";
 	const abandonedDetail = optionalString(row.outcomeDetail);
-	return { outcome, ...(abandonedDetail !== undefined ? { abandonedDetail } : {}) };
+	return { outcome: runRecordWord(row), ...(abandonedDetail !== undefined ? { abandonedDetail } : {}) };
 }
 
 /**

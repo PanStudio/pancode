@@ -15,6 +15,7 @@ import { asciiOnly, screenReaderMode } from "../core/terminal-preferences.js";
 import { markWelcomeSeen, welcomeSeen } from "../core/welcome-seen.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/index.js";
+import { confinementWord } from "../domains/safety/autonomy-readout.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
@@ -506,21 +507,13 @@ function sandboxValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: n
 	let text: string;
 	let warn = false;
 	if (stats.autonomy === "yolo") {
-		const confinement = stats.yoloConfinement === "unconfined" ? "unconfined" : "contained";
-		if (state === null) text = confinement;
+		const word = confinementWord(stats.yoloConfinement, state === null ? undefined : state.yolo === "contained-sandbox");
+		if (state === null) text = [word, "never asks"].filter(Boolean).join(sep);
+		else if (state.yolo === "contained-sandbox") text = `${word}${sep}${active}`;
 		else {
-			switch (state.yolo) {
-				case "contained-sandbox":
-					text = `contained${sep}${active}`;
-					break;
-				case "contained-rails":
-					text = `contained${sep}not sandboxed (${notSandboxedWhy(state.outcome)}), asks refused`;
-					warn = true;
-					break;
-				default:
-					text = `unconfined${sep}no OS sandbox`;
-					warn = true;
-			}
+			warn = true;
+			const why = state.outcome === "missing" ? "" : `${notSandboxedWhy(state.outcome)}${sep}`;
+			text = `${word}${sep}${state.yolo === "unsandboxed" ? `no OS sandbox${sep}never asks` : `${why}asks refused`}`;
 		}
 	} else if (state === null) text = "auto edits";
 	else if (state.main === "contained") text = `auto in workspace${sep}${active}`;
@@ -676,8 +669,11 @@ function launchpadFacts(
 	const coreGroups: string[][] = [];
 	if (provenance) {
 		coreGroups.push(fact("health", healthValue(theme, stats, valueRoom)));
-		coreGroups.push(fact("sandbox", sandboxValue(theme, stats, valueRoom)));
 	}
+	// What contains the commands is a detail, except that nothing does.
+	const uncontained = stats.yoloConfinement === "unconfined" || stats.shellSandbox?.yolo === "contained-rails";
+	if (provenance || (stats.autonomy === "yolo" && uncontained))
+		coreGroups.push(fact("sandbox", sandboxValue(theme, stats, valueRoom)));
 	if (stats.projectRoot) {
 		const from = `${collapseHomePath(stats.projectRoot)} (from ${collapseHomePath(stats.cwd)})`;
 		coreGroups.push(

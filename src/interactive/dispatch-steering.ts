@@ -13,8 +13,8 @@ import {
 const STEER_REFUSAL_STATE: Partial<Record<DispatchBoardStatus, string>> = {
 	completed: "has finished",
 	failed: "has failed",
-	aborted: "was canceled",
-	dead: "stopped responding",
+	canceled: "was canceled",
+	stalled: "stopped responding",
 	cancelling: "is being canceled",
 	retrying: "is waiting to retry",
 };

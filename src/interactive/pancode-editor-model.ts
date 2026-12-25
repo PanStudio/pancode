@@ -7,6 +7,7 @@
  */
 
 import type { JobRecord } from "../core/job-types.js";
+import type { AutonomyModeReadout } from "../domains/safety/autonomy-readout.js";
 import { renderFakeCursor, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { TurnPhase } from "../session-control/turn-state.js";
 import { fitHintEntries } from "./overlay-frame.js";
@@ -29,8 +30,8 @@ const COMPACTING_PROMPT = "PanCode is compacting the session context";
 export interface EditorChrome {
 	/** Actor name passed to a docked approval card's top rule. */
 	getApprovalActor?: () => string;
-	/** Effective session autonomy for composer surface theme context (never drawn as a rail badge). */
-	getAutonomy?: () => string;
+	/** The yolo mode the rails name, `YOLO · UNCONFINED`; null below yolo. */
+	getYoloMode?: () => AutonomyModeReadout | null;
 	/** Whether a permission prompt owns the keyboard. */
 	isAwaitingApproval?: () => boolean;
 	/** True while focus is in the explicit steer composer under an open approval card. */

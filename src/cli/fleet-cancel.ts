@@ -21,6 +21,7 @@
 import { hostname } from "node:os";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { type OwnerState, ownerState, processAlive, processStartedAtMs } from "../core/process-identity.js";
+import { runRecordEnded, runRecordWord } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	cancelDetail,
@@ -39,7 +40,7 @@ import {
 } from "../domains/dispatch/fleet-root-record.js";
 import { ledgerCollective } from "../domains/dispatch/ledger-assignment.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "../domains/dispatch/ledger-recovery.js";
-import { isOpenRunRow, sealRowFromSettledRun } from "../domains/dispatch/orphan-recovery.js";
+import { sealRowFromSettledRun } from "../domains/dispatch/orphan-recovery.js";
 import { runStatusForOutcome } from "../domains/dispatch/outcome.js";
 import type { RunRegistry } from "../domains/dispatch/state.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
@@ -191,7 +192,7 @@ async function waitForOwnerSeal(ledger: RunRegistry, runId: string, waitMs: numb
 		await sleep(POLL_MS);
 		ledger.reload();
 		const row = ledger.get(runId);
-		if (row !== null && !isOpenRunRow(row)) return row;
+		if (row !== null && runRecordEnded(row)) return row;
 	}
 	return null;
 }
@@ -301,7 +302,7 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 		return refuse(CANCEL_PATH, `unknown run '${runId}'; run 'pancode fleet status' to list runs`, json, "not_found");
 	}
 	// Idempotent, as a sealed root is: the run is already where a cancel would take it, so nothing is requested.
-	if (!isOpenRunRow(row)) {
+	if (runRecordEnded(row)) {
 		render(
 			{
 				runId,
@@ -309,7 +310,7 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 				ownerPid: null,
 				action: "already_sealed",
 				state: "sealed",
-				outcome: row.outcome ?? row.status,
+				outcome: runRecordWord(row),
 				outcomeDetail: row.outcomeDetail ?? null,
 			},
 			json,

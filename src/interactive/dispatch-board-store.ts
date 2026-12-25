@@ -132,7 +132,7 @@ export function dispatchRunUsage(view: TelemetryView | null | undefined, runId: 
 const FLEET_PLAN_ROW_STATUS: Record<FleetPlanRunView["state"], DispatchBoardStatus> = {
 	running: "running",
 	cancelling: "cancelling",
-	cancelled: "aborted",
+	cancelled: "canceled",
 	passed: "completed",
 	failed: "failed",
 	unsettled: "stale",

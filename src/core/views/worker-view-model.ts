@@ -11,14 +11,13 @@ import type { RunFeedOutputEntry, WorkerCommandOutputPreview } from "../../domai
 import type { RunFeedLine } from "../../domains/dispatch/run-feed.js";
 import type { RunEnvelope } from "../../domains/dispatch/types.js";
 import type { DiffDocument } from "./diff-model.js";
+import { runOutcomeView } from "./run-lifecycle.js";
 import { runSurfaceState, type SurfaceState } from "./surface-state.js";
-
-export type WorkerViewSurfaceState = Exclude<SurfaceState, "idle">;
 
 export interface WorkerHeaderFacts {
 	readonly runId: string;
 	readonly agentId: string;
-	readonly state: WorkerViewSurfaceState;
+	readonly state: SurfaceState;
 	readonly model: string;
 	readonly connection: string;
 	readonly host: string;
@@ -347,12 +346,11 @@ export function buildWorkerViewState(input: BuildWorkerViewStateInput): WorkerVi
 	const terminal = input.feedTerminal !== null || run.endedAt !== null;
 	const effectiveNeedsInput = terminal ? false : input.needsInput;
 	const outcome = summary.outcome ?? input.feedTerminal?.outcome ?? run.outcome ?? null;
-	const rawState = runSurfaceState({
-		ended: terminal,
-		clean: isCleanSuccess(terminal, outcome, summary),
-		needsInput: effectiveNeedsInput,
-	});
-	const state: WorkerViewSurfaceState = rawState === "idle" ? "working" : rawState;
+	const state = runSurfaceState(
+		terminal ? runOutcomeView(outcome ?? "failed") : "running",
+		effectiveNeedsInput,
+		isCleanSuccess(terminal, outcome, summary),
+	);
 
 	const segments: WorkerViewSegment[] = [];
 	if (input.priorTransitions !== undefined) {

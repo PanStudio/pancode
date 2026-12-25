@@ -346,18 +346,37 @@ export function toolCallContent(text: string): Array<{ type: "content"; content:
  */
 const ACP_MAX_TOOL_IMAGE_CHARS = 256 * 1024;
 
+type AcpToolResultContent =
+	| { type: "content"; content: Record<string, unknown> }
+	| { type: "diff"; path: string; oldText: string | null; newText: string };
+
 /**
- * A settled tool call's content: its text, the result's images as ACP image blocks (its inline images, or on a route
+ * The regions an `edit` or `write` changed as ACP `diff` blocks, which an editor draws; `oldText` is null for a new file.
+ * The tool scrubbed and bounded them (`textHunksOf` in `tools/edit-diff.ts`). A malformed stored region is left out.
+ */
+function toolResultDiffs(result: unknown): AcpToolResultContent[] {
+	const details = isRecord(result) && isRecord(result.details) ? result.details : {};
+	const path = Array.isArray(details.paths) ? details.paths[0] : undefined;
+	if (typeof path !== "string" || !Array.isArray(details.textHunks)) return [];
+	const created = isRecord(details.file) && details.file.before === null;
+	return details.textHunks.flatMap((hunk: unknown) => {
+		if (!isRecord(hunk) || typeof hunk.oldText !== "string" || typeof hunk.newText !== "string") return [];
+		const oldText = created ? null : hunk.oldText;
+		return [{ type: "diff" as const, path: redactUrlCredentials(path), oldText, newText: hunk.newText }];
+	});
+}
+
+/**
+ * A settled tool call's content: its text, the regions it changed ({@link toolResultDiffs}), the result's images as ACP image blocks (its inline images, or on a route
  * that took no image the display copies in `details.displayImages`; at most {@link ACP_MAX_PROMPT_IMAGES}, within
  * {@link ACP_MAX_TOOL_IMAGE_CHARS}), and each screenshot file it names as a `resource_link`, so a client sees a
  * screenshot on every route.
  */
-export function toolResultContent(
-	output: string,
-	result: unknown,
-): Array<{ type: "content"; content: Record<string, unknown> }> {
-	const content: Array<{ type: "content"; content: Record<string, unknown> }> =
-		output.length > 0 ? toolCallContent(output) : [];
+export function toolResultContent(output: string, result: unknown): AcpToolResultContent[] {
+	const content: AcpToolResultContent[] = [
+		...(output.length > 0 ? toolCallContent(output) : []),
+		...toolResultDiffs(result),
+	];
 	let room = ACP_MAX_TOOL_IMAGE_CHARS;
 	let images = 0;
 	for (const image of toolResultImages(result)) {
@@ -948,9 +967,10 @@ export function sendTextChunks(
 	active: ActivePrompt,
 	sessionUpdate: "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk",
 	text: string,
+	meta?: Record<string, unknown>,
 ): void {
 	for (const chunk of chunkText(text, ACP_MAX_CHUNK_BYTES)) {
-		sendUpdate(transport, sessionId, active, { sessionUpdate, content: textContent(chunk) });
+		sendUpdate(transport, sessionId, active, { sessionUpdate, content: textContent(chunk) }, meta);
 	}
 }
 

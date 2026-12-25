@@ -118,7 +118,7 @@ export {
 	warmPickerRows,
 } from "./picker-rows.js";
 export type { PassiveLocalCandidate } from "./probe/passive-local.js";
-export { readPassiveLocalModels } from "./probe/passive-local.js";
+export { readModelListJson, readPassiveLocalModels } from "./probe/passive-local.js";
 export { probeOpenAICompatReasoningControl } from "./probe/reasoning.js";
 export {} from "./probe/reasoning-cache.js";
 export { getRuntimeRegistry } from "./registry.js";
