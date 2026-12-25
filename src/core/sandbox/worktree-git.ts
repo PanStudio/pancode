@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { expandHome } from "../expand-home.js";
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 
 export function isDirectory(entry: string): boolean {
@@ -122,42 +123,179 @@ export function gitRepositoryTop(workspace: string, watched?: Set<string>): stri
 	}
 }
 
-/** For each workspace, itself and the git dirs its repository had when PanCode first looked. */
-const firstGitDirs = new Map<string, ReadonlyArray<string>>();
+/** Includes followed while reading a core value. */
+const GIT_CONFIG_INCLUDE_DEPTH = 4;
+
+/** One git config value: quotes removed, escapes applied, an unquoted comment dropped. */
+function gitConfigValue(raw: string): string {
+	let value = "";
+	let quoted = false;
+	for (let at = 0; at < raw.length; at++) {
+		const char = raw[at];
+		if (char === "\\" && at + 1 < raw.length) {
+			const next = raw[++at];
+			value += next === "n" ? "\n" : next === "t" ? "\t" : next;
+			continue;
+		}
+		if (char === '"') {
+			quoted = !quoted;
+			continue;
+		}
+		if (!quoted && (char === "#" || char === ";")) break;
+		value += char;
+	}
+	return value.trim();
+}
+
+/** A config path value: `~/` is the home directory, a relative path is taken from `base`. */
+export function gitConfigPath(value: string, base: string): string {
+	const expanded = expandHome(value);
+	return expanded !== value ? expanded : path.resolve(base, value);
+}
+
+/** Every value of `core.<name>` in one config file and in the files it includes, conditionally or not. */
+export function configCoreValues(
+	name: "hookspath" | "worktree",
+	file: string,
+	depth: number,
+	watched?: Set<string>,
+): string[] {
+	watched?.add(file);
+	const text = readFollowedFile(file) ?? "";
+	const values: string[] = [];
+	let section = "";
+	for (const raw of text.split(/\r?\n/u)) {
+		let line = raw.trim();
+		const header = /^\[([^\]]*)\](.*)$/u.exec(line);
+		if (header !== null) {
+			section = (header[1] ?? "").trim().toLowerCase();
+			line = (header[2] ?? "").trim();
+		}
+		const entry = /^([A-Za-z][\w-]*)\s*=(.*)$/u.exec(line);
+		if (entry === null) continue;
+		const key = (entry[1] ?? "").toLowerCase();
+		const value = gitConfigValue(entry[2] ?? "");
+		if (value === "") continue;
+		if (section === "core" && key === name) values.push(value);
+		else if (
+			key === "path" &&
+			(section === "include" || section.startsWith("includeif")) &&
+			depth < GIT_CONFIG_INCLUDE_DEPTH
+		) {
+			values.push(...configCoreValues(name, gitConfigPath(value, path.dirname(file)), depth + 1, watched));
+		}
+	}
+	return values;
+}
+
+/** The work trees core.worktree names for `gitDir`. Git moves the value to config.worktree with worktreeConfig on. */
+export function coreWorktrees(gitDir: string): string[] {
+	return ["config", "config.worktree"].flatMap((name) =>
+		configCoreValues("worktree", path.join(gitDir, name), 0).map((value) => gitConfigPath(value, gitDir)),
+	);
+}
+
+/**
+ * Impure: whether `gitDir` names the work tree at `top` back, in its `gitdir`
+ * file as a linked worktree's does, or in core.worktree as a submodule's does.
+ * A contained command can write a `.git` that names any repository, but not
+ * this end of it.
+ */
+function pointsBack(gitDir: string, top: string): boolean {
+	const dotGit = (readFollowedFile(path.join(gitDir, "gitdir")) ?? "").replace(/[\r\n]+$/u, "");
+	const linked = path.basename(dotGit) === ".git" ? [path.resolve(gitDir, path.dirname(dotGit))] : [];
+	const real = realDir(top);
+	return real !== null && [...linked, ...coreWorktrees(gitDir)].some((workTree) => realDir(workTree) === real);
+}
+
+/** A work tree whose `.git` names a git dir that does not name it back, as `git init --separate-git-dir` leaves it. */
+interface SeparateGitDir {
+	workTree: string;
+	gitDirs: ReadonlyArray<string>;
+}
+
+/** What a workspace's sandbox may mount, and what it may once the operator vouches for it. */
+interface HeldGitDirs {
+	own: ReadonlyArray<string>;
+	separate: SeparateGitDir | null;
+}
+
+/** Each workspace's git dirs as they were when PanCode first looked. */
+const firstGitDirs = new Map<string, HeldGitDirs>();
 
 /** The workspaces PanCode looked at before that hold `root`, whose contained commands could write a `.git` there. */
-function enclosingWorkspaces(root: string): string[] {
-	return [...firstGitDirs.keys()].filter((workspace) => isStrictDescendant(root, workspace));
+function enclosingWorkspaces(root: string): HeldGitDirs[] {
+	return [...firstGitDirs].flatMap(([workspace, held]) => (isStrictDescendant(root, workspace) ? [held] : []));
+}
+
+/**
+ * Impure: the git dirs the repository of `root` has now. They are its own when
+ * all lie in `root`, or when the `.git` is a folder or its git dir points back,
+ * and the common dir holds that git dir. A `.git` that is a link, or that leads
+ * to no whole repository, gives none.
+ */
+function gitDirsNow(root: string): HeldGitDirs {
+	const top = gitRepositoryTop(root);
+	const dotGit = top === null ? null : path.join(top, ".git");
+	const gitDir = dotGit !== null && endsGitSearch(dotGit) ? dotGitTarget(dotGit) : null;
+	if (top === null || dotGit === null || gitDir === null) return { own: [root], separate: null };
+	const commonDir = gitCommonDir(gitDir);
+	const gitDirs = [gitDir, commonDir];
+	const folder = isDirectory(dotGit);
+	const held = isSameOrDescendant(gitDir, commonDir) && (folder || pointsBack(gitDir, top));
+	if (held || gitDirs.every((dir) => isSameOrDescendant(dir, root))) return { own: [root, ...gitDirs], separate: null };
+	if (!folder && realDir(dotGit) !== null) return { own: [root], separate: null };
+	return { own: [root], separate: { workTree: top, gitDirs: [...new Set(gitDirs)] } };
 }
 
 /**
  * Impure: note which git dirs the repository of `workspace` has now, once.
  * Boot calls it before any contained command runs, because one can write a
- * `.git` or a `commondir` that names any folder. A `.git` that leads to no
- * whole repository gives none.
+ * `.git` or a `commondir` that names any folder.
  */
 export function rememberGitDirs(workspace: string): void {
 	const root = realDir(workspace) ?? path.resolve(workspace);
-	if (firstGitDirs.has(root) || enclosingWorkspaces(root).length > 0) return;
-	const top = gitRepositoryTop(root);
-	const dotGit = top === null ? null : path.join(top, ".git");
-	const gitDir = dotGit !== null && endsGitSearch(dotGit) ? dotGitTarget(dotGit) : null;
-	firstGitDirs.set(root, gitDir === null ? [root] : [root, gitDir, gitCommonDir(gitDir)]);
+	if (!firstGitDirs.has(root) && enclosingWorkspaces(root).length === 0) firstGitDirs.set(root, gitDirsNow(root));
+}
+
+/** Impure: the separate git dir of `workspace` the operator has not vouched for, or null. */
+export function separateGitDir(workspace: string): SeparateGitDir | null {
+	return firstGitDirs.get(realDir(workspace) ?? path.resolve(workspace))?.separate ?? null;
+}
+
+/** The operator allowed the git dir {@link separateGitDir} names: the workspace's sandbox may mount it from now on. */
+export function vouchForGitDir(workspace: string): void {
+	const root = realDir(workspace) ?? path.resolve(workspace);
+	const held = firstGitDirs.get(root);
+	if (held === undefined) return;
+	firstGitDirs.set(root, { own: [...held.own, ...(held.separate?.gitDirs ?? [])], separate: null });
+}
+
+/** Pure: what an operator needs to know to vouch, both folders named. */
+export function separateGitDirText({ workTree, gitDirs }: SeparateGitDir): string {
+	const elsewhere = gitDirs.filter((dir) => !isSameOrDescendant(dir, workTree)).join(" and ");
+	return `The .git of ${workTree} says that this folder's repository is kept in ${elsewhere}, and nothing there names this folder back. That is how git init --separate-git-dir leaves it, and also what a command in an earlier session could have written to reach another repository.`;
 }
 
 /**
  * Impure: whether a sandbox may mount the real path `dir` as a git dir of
  * `workspace`: one inside it, or one its repository had when PanCode first
- * looked. A workspace inside one seen before, such as a task worktree, may
- * use what that one may.
+ * looked and that is its own or vouched for. A workspace inside one seen
+ * before, such as a task worktree, may use what that one may, and a separate
+ * git dir of that one which points back to it.
  */
 export function gitDirAdmitted(workspace: string, dir: string): boolean {
 	rememberGitDirs(workspace);
 	const root = realDir(workspace) ?? path.resolve(workspace);
 	const within = (held: ReadonlyArray<string>): boolean => held.some((entry) => isSameOrDescendant(dir, entry));
 	const enclosing = enclosingWorkspaces(root);
-	if (enclosing.length === 0) return within(firstGitDirs.get(root) ?? [root]);
-	return within([root]) || enclosing.every((workspace) => within(firstGitDirs.get(workspace) ?? []));
+	if (enclosing.length === 0) return within(firstGitDirs.get(root)?.own ?? [root]);
+	return (
+		within([root]) ||
+		enclosing.every(
+			({ own, separate }) => within(own) || (within(separate?.gitDirs ?? []) && within(gitDirsNow(root).own)),
+		)
+	);
 }
 
 interface TaskWorktreeGitLayout {

@@ -28,7 +28,7 @@ import { type RefusedCompound, refusedCompound } from "./compound-refusal.js";
 import { STARTUP_PATH_RULE_ID } from "./containment.js";
 import type { SafetyDecision } from "./contract.js";
 import type { SafetyJudgementInput } from "./decision-events.js";
-import { GIT_HOOKS_CHANGED_RULE_ID } from "./hook-drift.js";
+import { GIT_HOOKS_CHANGED_RULE_ID, SEPARATE_GIT_DIR_RULE_ID } from "./hook-drift.js";
 import { SETTINGS_CONFIRMATION_RULE_IDS } from "./routing-settings.js";
 import {
 	type AskedApproval,
@@ -101,6 +101,7 @@ const SAFETY_JUDGE_OPERATOR_ONLY_RULES: ReadonlySet<string> = new Set([
 	TERMINAL_SURFACE_RULE_ID,
 	"pancode-owned-state",
 	GIT_HOOKS_CHANGED_RULE_ID,
+	SEPARATE_GIT_DIR_RULE_ID,
 	STARTUP_PATH_RULE_ID,
 	"git-stash-mutate",
 ]);

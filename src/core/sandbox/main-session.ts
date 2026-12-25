@@ -85,8 +85,11 @@ import {
 	workerSandboxMasks,
 } from "./worker-process.js";
 import {
+	configCoreValues,
+	coreWorktrees,
 	dotGitTarget,
 	gitCommonDir,
+	gitConfigPath,
 	gitDirAdmitted,
 	gitRepositoryTop,
 	isDirectory,
@@ -96,6 +99,8 @@ import {
 	realDir,
 	rememberGitDirs,
 	searchable,
+	separateGitDir,
+	separateGitDirText,
 } from "./worktree-git.js";
 
 /**
@@ -248,7 +253,7 @@ export interface MainSandboxPolicy {
 	removableGitWorktrees?: ReadonlyArray<string>;
 	/** The writable roots that are git dirs, each a real path when the policy was made. */
 	gitDirs?: ReadonlyArray<string>;
-	/** Git dirs the workspace's `.git` leads to now and did not at session start, so they stay read-only. */
+	/** Git dirs the workspace's `.git` leads to and {@link gitDirAdmitted} refuses, so they stay read-only. */
 	refusedGitDirs?: ReadonlyArray<string>;
 	/**
 	 * PanCode's own roots, also in `readOnlyPaths`. The spawn plan creates an absent
@@ -347,7 +352,7 @@ interface MainSandboxGitLayout {
 	 * one of them moves.
 	 */
 	configFiles?: ReadonlyArray<string>;
-	/** The git dirs outside the workspace that its repository did not have when the session started: not mounted. */
+	/** The git dirs outside the workspace that {@link gitDirAdmitted} refuses: not mounted. */
 	refusedDirs?: ReadonlyArray<string>;
 	/**
 	 * The folders git wants in a git dir before it takes it for one. Only
@@ -373,77 +378,6 @@ const GIT_MODULES_DEPTH = 8;
 export function unreadGitPointer(file: string): boolean {
 	const text = readFollowedFile(file);
 	return text === null ? existsSync(file) : text.includes("\uFFFD");
-}
-
-/** A submodule git dir's `core.worktree`, resolved against the git dir. */
-function moduleWorktree(gitDir: string): string | null {
-	const match = /^\s*worktree\s*=\s*(.+?)\s*$/mu.exec(readFollowedFile(path.join(gitDir, "config")) ?? "");
-	return match?.[1] === undefined ? null : path.resolve(gitDir, match[1]);
-}
-
-/** Includes followed while reading a core value. */
-const GIT_CONFIG_INCLUDE_DEPTH = 4;
-
-/** One git config value: quotes removed, escapes applied, an unquoted comment dropped. */
-function gitConfigValue(raw: string): string {
-	let value = "";
-	let quoted = false;
-	for (let at = 0; at < raw.length; at++) {
-		const char = raw[at];
-		if (char === "\\" && at + 1 < raw.length) {
-			const next = raw[++at];
-			value += next === "n" ? "\n" : next === "t" ? "\t" : next;
-			continue;
-		}
-		if (char === '"') {
-			quoted = !quoted;
-			continue;
-		}
-		if (!quoted && (char === "#" || char === ";")) break;
-		value += char;
-	}
-	return value.trim();
-}
-
-/** A config path value: `~/` is the home directory, a relative path is taken from `base`. */
-function gitConfigPath(value: string, base: string): string {
-	const expanded = expandHome(value);
-	return expanded !== value ? expanded : path.resolve(base, value);
-}
-
-/** Every value of `core.<name>` in one config file and in the files it includes, conditionally or not. */
-function configCoreValues(
-	name: "hookspath" | "worktree",
-	file: string,
-	depth: number,
-	watched?: Set<string>,
-): string[] {
-	watched?.add(file);
-	const text = readFollowedFile(file) ?? "";
-	const values: string[] = [];
-	let section = "";
-	for (const raw of text.split(/\r?\n/u)) {
-		let line = raw.trim();
-		const header = /^\[([^\]]*)\](.*)$/u.exec(line);
-		if (header !== null) {
-			section = (header[1] ?? "").trim().toLowerCase();
-			line = (header[2] ?? "").trim();
-		}
-		const entry = /^([A-Za-z][\w-]*)\s*=(.*)$/u.exec(line);
-		if (entry === null) continue;
-		const key = (entry[1] ?? "").toLowerCase();
-		const value = gitConfigValue(entry[2] ?? "");
-		if (value === "") continue;
-		if (section === "core" && key === name) values.push(value);
-		else if (
-			key === "path" &&
-			(section === "include" || section.startsWith("includeif")) &&
-			depth < GIT_CONFIG_INCLUDE_DEPTH
-		) {
-			values.push(...configCoreValues(name, gitConfigPath(value, path.dirname(file)), depth + 1, watched));
-		}
-	}
-	return values;
 }
 
 /**
@@ -631,7 +565,9 @@ export function mainSandboxGitLayout(
 	if (!throughLink) rememberGitDirs(root);
 	const cacheKey = gitLayoutCacheKey(root, scratchRoots, throughLink);
 	const cached = gitLayoutCache.get(cacheKey);
-	if (cached !== undefined && cachedLayoutHolds(cached)) return cached.layout;
+	// The operator can vouch for a refused git dir at any time.
+	const vouched = cached?.layout.refusedDirs?.some((dir) => gitDirAdmitted(root, dir)) === true;
+	if (cached !== undefined && !vouched && cachedLayoutHolds(cached)) return cached.layout;
 	const watched = new Set<string>();
 	for (const entry of scratchRoots) watched.add(path.resolve(entry));
 	const top = gitRepositoryTop(root, watched);
@@ -729,7 +665,7 @@ export function mainSandboxGitLayout(
 				continue;
 			}
 			addRepository(child, depth + 1);
-			const checkout = moduleWorktree(child);
+			const checkout = coreWorktrees(child).at(-1) ?? null;
 			// A submodule's own core.hooksPath is read from its config, relative to its checkout.
 			if (checkout !== null) {
 				for (const value of configCoreValues("hookspath", path.join(child, "config"), 0, watched)) {
@@ -2391,10 +2327,13 @@ export function mainSandboxWriteHint(output: string, policy: MainSandboxPolicy):
 		return `sandbox: this run is read-only, so this command could write only to its scratch directory ${displayWritableRoots(policy.writableRoots)} and a private /tmp; the workspace and every other file outside PanCode's home stay unchanged, and a read-only run has no unsandboxed commands.`;
 	}
 	const refused = policy.refusedGitDirs ?? [];
+	const separate = separateGitDir(policy.secretRoots.workspace);
 	const git =
 		refused.length === 0
 			? ""
-			: ` Git here now leads to ${refused.join(" and ")}, outside the workspace, and did not when this session started. A contained command can write such a pointer, so PanCode keeps that folder read-only. If the operator made this repository, the next PanCode start in this folder can write it; if not, the workspace's .git or its commondir file needs their look.`;
+			: separate !== null && refused.every((dir) => separate.gitDirs.includes(dir))
+				? ` ${separateGitDirText(separate)} PanCode keeps that git dir read-only until the operator allows it, which an interactive session asks at the first git command.`
+				: ` Git here now leads to ${refused.join(" and ")}, outside the workspace, and did not when this session started. A contained command can write such a pointer, so PanCode keeps that folder read-only. If the operator made this repository, a PanCode started in this folder checks it again; if not, the workspace's .git or its commondir file needs their look.`;
 	const temp = writableTempDir(policy.writableRoots);
 	const cache =
 		policy.sandboxCache !== undefined

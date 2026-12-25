@@ -34,6 +34,8 @@ import type { ClassifierCall } from "./action-classifier.js";
  * file and key.
  */
 export const GIT_HOOKS_CHANGED_RULE_ID = "git-hooks-changed";
+/** The ask before the first contained git command of a workspace whose separate git dir the operator has not vouched for. */
+export const SEPARATE_GIT_DIR_RULE_ID = "separate-git-dir";
 
 /** Files the card names before it says how many more there are. */
 const REPORT_MAX_FILES = 5;

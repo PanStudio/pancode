@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { vouchForGitDir } from "../../core/sandbox/worktree-git.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { DISPATCH_READ_ROOTS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import { evaluateAdmission } from "../../domains/safety/admission.js";
+import { SEPARATE_GIT_DIR_RULE_ID } from "../../domains/safety/hook-drift.js";
 import { disposeAdmissionArgs } from "./call-prep.js";
 import type { OneShotGrant, ToolInvokeOptions, ToolRegistry } from "./contract.js";
 import { withRegistryScope } from "./nested-calls.js";
@@ -125,6 +127,11 @@ export function createRegistryResume(reg: RegistryScope) {
 				// after the card was drawn still asks.
 				if (grant !== undefined && (grant.issuer ?? "operator") === "operator" && entry.hookDrift !== undefined) {
 					deps.hookDrift?.accept(entry.hookDrift);
+				}
+				const vouched = entry.decision.kind === "ask" && entry.decision.confirmationRuleId === SEPARATE_GIT_DIR_RULE_ID;
+				const sandbox = entry.decision.policy?.shellSandbox;
+				if (vouched && sandbox !== undefined && grant !== undefined && (grant.issuer ?? "operator") === "operator") {
+					vouchForGitDir(sandbox.workspace);
 				}
 				const outcome = reg.admit(entry.call, grant, entry.options);
 				if (outcome.kind === "park") {
