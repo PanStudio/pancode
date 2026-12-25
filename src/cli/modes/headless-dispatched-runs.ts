@@ -253,7 +253,7 @@ export async function settleHeadlessCollectives(
 /** Roomy enough for a branch name plus the merge recovery hint, small enough for one stderr line. */
 const OUTCOME_DETAIL_MAX_CHARS = 600;
 
-function boundedOutcomeDetail(detail: string): string {
+export function boundedOutcomeDetail(detail: string): string {
 	const clean = sanitizeCallTargetText(detail);
 	return clean.length <= OUTCOME_DETAIL_MAX_CHARS ? clean : `${clean.slice(0, OUTCOME_DETAIL_MAX_CHARS - 1)}…`;
 }

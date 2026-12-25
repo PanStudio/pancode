@@ -25,7 +25,7 @@ import { type SealedCompletion, sealCompletion } from "../../tools/finish.js";
 import { toolResultText } from "../../tools/result-disposition.js";
 import { UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from "../run-answers.js";
 import { runResultV2Active } from "../run-failure.js";
-import { type DispatchedRunsSettlement, describeRuns } from "./headless-dispatched-runs.js";
+import { boundedOutcomeDetail, type DispatchedRunsSettlement, describeRuns } from "./headless-dispatched-runs.js";
 import { printedAnswer } from "./headless-run-events.js";
 import type { HeadlessTerminalOutcome } from "./headless-run-record.js";
 import type {
@@ -48,12 +48,14 @@ const PERMISSION_REQUIRED_EXIT_CODE = 3;
  * answered in prose is not a no-op; answering a question is a legitimate run.
  * Neither is a turn the operator marked `--turn-mode answer` or `proposal`:
  * it asked for no change, so a blocked call along the way left nothing unmet.
+ * A failed dispatch whose workers ran is a failed worker, not a no-op: its
+ * work can wait on a kept branch.
  */
 export function headlessNoop(stats: HeadlessMainAgentRunStats): boolean {
 	if (!stats.changeAsked) return false;
 	if (unmetWithoutChange(stats)) return true;
 	const totals = workTotals(stats);
-	return totals.calls > 0 && totals.succeeded === 0;
+	return stats.failedDispatch?.started !== true && totals.calls > 0 && totals.succeeded === 0;
 }
 
 /** A completion declaration is no work: a run whose every other call failed is still a no-op. */
@@ -108,9 +110,9 @@ export const MAIN_MUTATING_CLASSES: ReadonlySet<string> = new Set([
 	"destructive",
 ]);
 
-/** A blocked call or a failed dispatch remains, and nothing changed the workspace. */
+/** A blocked call or a dispatch that started no worker remains, and nothing changed the workspace. */
 function unmetWithoutChange(stats: HeadlessMainAgentRunStats): boolean {
-	return (stats.unresolvedBlocks.size > 0 || stats.failedDispatch !== null) && !changedWorkspace(stats);
+	return (stats.unresolvedBlocks.size > 0 || stats.failedDispatch?.started === false) && !changedWorkspace(stats);
 }
 
 /**
@@ -125,26 +127,14 @@ export function dispatchStartedRuns(event: ChatLoopEvent): boolean {
 }
 
 /**
- * The first line of a failed dispatch's reason, bounded, for the run's failure message. A batch's header only counts
- * its runs, so its first failed run's line, less its connection through trust attributes, stands in for it (B-56). An
- * operator's cancel is no failure, so a failed run's line goes before a canceled one's, and `canceled` says whether
- * every unsuccessful run was canceled.
+ * The first line of a failed dispatch's reason, bounded. A worker that did not deliver is described from its own
+ * record (`describeRuns`), so this names only a dispatch that started none or a gate its delivered workers failed.
  */
-export function dispatchFailureReason(event: ChatLoopEvent): { reason: string; canceled: boolean } {
+export function dispatchFailureReason(event: ChatLoopEvent): string {
 	const reason = (event as { reason?: unknown }).reason;
 	const content = (event as { result?: { content?: unknown } }).result?.content;
-	const lines = (typeof reason === "string" ? reason : toolResultText(content))
-		.split("\n")
-		.map((part) => part.trim())
-		.filter((part) => part.length > 0);
-	const runLines = lines[0]?.startsWith("dispatch (") ? lines.filter((part) => /^- .*\boutcome=/u.test(part)) : [];
-	const failedRun = runLines.find((part) => !/\boutcome=canceled\b/u.test(part)) ?? runLines[0];
-	const line = failedRun?.slice(2).replace(/ connection=.*?(?= outcome=)/u, "") ?? lines[0] ?? "";
-	// A run line ends in its worker cause, so a long one loses its middle, not its end.
-	return {
-		reason: line.length > 200 ? `${line.slice(0, 99)}…${line.slice(-100)}` : line,
-		canceled: runLines.length > 0 && runLines.every((part) => /\boutcome=canceled\b/u.test(part)),
-	};
+	const text = typeof reason === "string" ? reason : toolResultText(content);
+	return boundedOutcomeDetail(text.trim().split("\n", 1)[0] ?? "") || "dispatch failed";
 }
 
 export function toolTotals(stats: Map<string, ToolCallStat>): { calls: number; succeeded: number; blocked: number } {
@@ -178,12 +168,11 @@ function blockedCallsNotice(stats: HeadlessMainAgentRunStats): string | null {
 function noopFailureMessage(stats: HeadlessMainAgentRunStats, failOnNoop: boolean): string {
 	const totals = workTotals(stats);
 	const besidesFinish = stats.toolStats.has(ToolNames.Finish) ? " besides finish" : "";
-	const cause =
-		stats.unresolvedBlocks.size > 0 && !changedWorkspace(stats)
+	const cause = !unmetWithoutChange(stats)
+		? `${totals.calls} tool call${totals.calls === 1 ? "" : "s"} ran${besidesFinish} and none succeeded`
+		: stats.unresolvedBlocks.size > 0
 			? `${totals.blocked} tool call${totals.blocked === 1 ? " was" : "s were"} blocked without recovery and no write succeeded`
-			: stats.failedDispatch !== null && !changedWorkspace(stats)
-				? `the delegated task ${stats.failedDispatch.canceled ? "was canceled" : stats.failedDispatch.started ? "failed" : "never started"} (${stats.failedDispatch.reason || "dispatch failed"}) and no write succeeded`
-				: `${totals.calls} tool call${totals.calls === 1 ? "" : "s"} ran${besidesFinish} and none succeeded`;
+			: `the delegated task never started (${stats.failedDispatch?.reason}) and no write succeeded`;
 	return `pancode run: no-op${failOnNoop ? " under --fail-on-noop" : ""}: ${cause}`;
 }
 
@@ -403,11 +392,19 @@ export function resolveHeadlessTerminalVerdict(params: {
 			terminal = failed(failureMessage, "no_answer");
 			stderrMessage = failureMessage;
 		}
-		if (terminal.exitCode === 0 && settlement.undelivered.length > 0) {
-			const failureMessage = `pancode run: ${settlement.undelivered.length} dispatched worker(s) did not deliver: ${describeRuns(settlement.undelivered)}`;
-			terminal = failed(failureMessage, "dispatched_worker_failed");
-			stderrMessage = failureMessage;
-		}
+		// The delegation failed after its workers ran. An earlier cause keeps the exit; this line still says where their
+		// work is and how to land it.
+		const workerFailure =
+			settlement.undelivered.length > 0
+				? `pancode run: ${settlement.undelivered.length} dispatched worker(s) did not deliver: ${describeRuns(settlement.undelivered)}`
+				: runStats.changeAsked &&
+						runStats.failedDispatch?.started === true &&
+						settlement.canceled.length === 0 &&
+						!changedWorkspace(runStats)
+					? `pancode run: the delegated task failed (${runStats.failedDispatch.reason})`
+					: null;
+		if (workerFailure !== null && terminal.exitCode === 0) terminal = failed(workerFailure, "dispatched_worker_failed");
+		appendStderr(workerFailure);
 		if (terminal.exitCode === 0 && options.failOnVerify === true && verify?.some((check) => !check.passed)) {
 			// The operator declared these checks as the run's acceptance gate, so a red one fails the run whoever broke it;
 			// the base comparison (CLI-4) only says it was already red at the start.
