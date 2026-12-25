@@ -148,6 +148,7 @@ export function maskKeyedLines(text: string, filePath = ""): MaskedLines {
 			continue;
 		}
 		const firstJoin = line.search(/[:=]/u);
+		let wordless = 0;
 		for (const { 0: name, index } of line.matchAll(NAME_RE)) {
 			const end = index + name.length;
 			const after = line.slice(end);
@@ -163,7 +164,12 @@ export function maskKeyedLines(text: string, filePath = ""): MaskedLines {
 			if (value.startsWith("$") || value.startsWith('"$')) {
 				if (isEnvReference(value.replace(/[,;]$/u, ""))) continue;
 			}
-			const word = prose && join?.includes(":") ? PROSE_VALUE_RE.exec(value)?.[0] : undefined;
+			let word: string | undefined;
+			if (prose && join?.includes(":") && at >= wordless) {
+				word = PROSE_VALUE_RE.exec(value)?.[0];
+				// A later name in the same run of text finds no word either: read again from each, 60 KB of `password:` took 2 s.
+				if (word === undefined && !/^<?https?:/u.test(value)) wordless = at + value.search(/\s|$/u);
+			}
 			// The scrub hides a value quoted on one line, but not one in triple quotes.
 			if (!data && word === undefined && openQuote(value) === undefined && !TRIPLE_QUOTE_RE.test(value)) continue;
 			if (!NO_VALUE_RE.test(value)) {
