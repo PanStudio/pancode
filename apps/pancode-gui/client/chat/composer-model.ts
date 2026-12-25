@@ -157,8 +157,8 @@ export interface ComposerSituation {
 	/** A retained stop or close must settle before the session accepts another command. */
 	readonly sessionControl?: "sending" | "unresolved";
 	readonly steering: SteeringAffordances;
-	/** Absent when the agent's capability answer is available. */
-	readonly steeringUnavailable?: "checking" | "failed";
+	/** Why the running turn takes no message yet: its slot has not come, or the agent's capability answer has not. */
+	readonly steeringUnavailable?: "queued" | "checking" | "failed";
 	/** The agent announced the operator shell line, so a draft that opens with `!` runs instead of being sent. */
 	readonly shell?: boolean;
 	/** The label of the other window that controls this task; this one only views it until handed control. */
@@ -252,6 +252,9 @@ const CLOSED_SESSION_REASON: Readonly<Record<string, string>> = {
 	failed: "This session failed. Start a new one to keep working.",
 };
 
+/** The server runs a bounded number of turns at once and refuses a message for one it has not started. */
+const QUEUED_TURN_DETAIL = "You can send a message as soon as this turn starts. Your draft is kept.";
+
 function blocked(reason: string): SubmitIntent {
 	return { kind: "blocked", reason };
 }
@@ -315,6 +318,7 @@ export function submitIntent(draft: Draft, situation: ComposerSituation): Submit
 		return over === null ? { kind: "shell", ...line, idempotencyKey: draft.key } : blocked(over);
 	}
 	if (situation.turnRunning) {
+		if (situation.steeringUnavailable === "queued") return blocked(QUEUED_TURN_DETAIL);
 		if (situation.steeringUnavailable === "checking")
 			return blocked("Checking whether this agent can accept a message during the current turn.");
 		if (situation.steeringUnavailable === "failed")
@@ -338,7 +342,7 @@ export function submitLabel(intent: SubmitIntent, situation: ComposerSituation, 
 	if (intent.kind === "prompt") return "Send";
 	if (intent.kind === "shell") return "Run";
 	// A blocked button (empty draft) still names what the chosen delivery mode would do.
-	if (!(situation.turnRunning && situation.steering.steer)) return "Send";
+	if (!(situation.turnRunning && situation.steering.steer) || situation.steeringUnavailable) return "Send";
 	return mode === "end-of-turn" ? "Queue for after" : "Send now";
 }
 
@@ -1118,6 +1122,8 @@ export function composerDelivery(
 			tone: "neutral",
 			quiet: true,
 		};
+	if (situation.steeringUnavailable === "queued")
+		return { label: "Waiting for a slot", detail: QUEUED_TURN_DETAIL, tone: "neutral" };
 	if (situation.steeringUnavailable)
 		return {
 			label: "Working",

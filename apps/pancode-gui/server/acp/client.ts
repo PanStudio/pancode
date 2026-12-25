@@ -185,7 +185,7 @@ export function acpProblem(error: unknown) {
 		if (code === "prompt_not_admitted" && record(detail).reason === "authentication-required")
 			return new AppProblem(
 				"upstream_acp",
-				"PanCode cannot access credentials for the selected connection. Connect it with pancode auth login <connection> in a terminal, then close and reopen this session. Background apps use PanCode's saved credentials; terminal-only API keys are unavailable after login or restart.",
+				"PanCode cannot access credentials for the selected connection. Connect it with pancode auth login in a terminal, then close and reopen this session. Background apps use PanCode's saved credentials; terminal-only API keys are unavailable after login or restart.",
 			);
 		if (code === "prompt_not_admitted")
 			return new AppProblem("upstream_acp", promptAdmissionDetail(record(detail).reason));
@@ -209,7 +209,7 @@ export function acpProblem(error: unknown) {
 		if (code === "unknown_command")
 			return new AppProblem(
 				"upstream_acp",
-				"That /name is not a command or a loaded prompt template in this session, so nothing was sent to the model. Start the line with \\/ to send it as text.",
+				"The first word of this line is not a command or a loaded prompt template in this session, so nothing was sent to the model. Type / to see the commands, or start the line with \\/ to send it as text.",
 			);
 		if (code === "command_unavailable")
 			return new AppProblem(
@@ -224,7 +224,7 @@ export function acpProblem(error: unknown) {
 		if (code === "session_unreadable")
 			return new AppProblem(
 				"conflict",
-				"This session's ledger is unreadable in this build. Delete it here or run `pancode session remove <id>`.",
+				"This session's ledger is unreadable in this build. Delete it here, or run `pancode session remove` with its id from `pancode session list`.",
 			);
 		if (code === "session_has_children")
 			return new AppProblem("conflict", "This session has forked child sessions. Delete those forks first.");
