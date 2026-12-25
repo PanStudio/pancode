@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { expandHome } from "../../core/expand-home.js";
+import { isSameOrDescendant } from "../../core/path-containment.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { isVerificationScriptName, VERIFICATION_SCRIPT_FAMILY_HINT } from "../../core/verification-scripts.js";
 import { type DeclaredCheck, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "./catalog.js";
@@ -126,6 +128,37 @@ export function availableToolchainChecks(
 ): ToolchainCheck[] {
 	const taken = new Set(declared.map((check) => check.id));
 	return discoverToolchainChecks(workspaceRoot, diagnostics).filter((check) => !taken.has(check.id));
+}
+
+/** A file or folder {@link TOOLCHAIN_DISCOVERY_SOURCES} reads: changing it may be what left nothing to find. */
+const CHECK_SOURCE_PATH =
+	/(?:^|\/)(?:package\.json|verifiers\.yaml|pyproject\.toml|pytest\.ini|setup\.cfg|tox\.ini|noxfile\.py|uv\.lock|tests?|test_[^/]*\.py|(?:GNU)?makefile|\.?justfile|Cargo\.toml|go\.mod|CMakePresets\.json|\.gitlab-ci\.yml|azure-pipelines[^/]*)$|(?:^|\/)\.(?:github|circleci)(?:\/|$)/iu;
+
+/**
+ * Whether PanCode itself finds no check for a change to `paths`: `verify` would list none at the workspace root or in
+ * any folder from a changed file up to it. False whenever that is not certain: a source that could not be read, or a
+ * change to a file that declares checks.
+ */
+export function noCheckFor(workspaceRoot: string, paths: ReadonlyArray<string>): boolean {
+	const root = path.resolve(workspaceRoot);
+	const changed = paths.map((name) => path.resolve(root, expandHome(name)));
+	if (taskGateFallbackHint() !== "" || changed.some((file) => file === root || CHECK_SOURCE_PATH.test(file)))
+		return false;
+	const folders = new Set([root]);
+	for (const file of changed)
+		for (let dir = path.dirname(file); !folders.has(dir) && isSameOrDescendant(dir, root); dir = path.dirname(dir))
+			folders.add(dir);
+	try {
+		return [...folders].every((dir) => {
+			const declared = discoverDeclaredChecksAtRoot(dir, undefined, root);
+			if (!declared.ok || declared.sources.some((source) => source.checks.length > 0)) return false;
+			const skipped = [...(declared.diagnostics ?? [])];
+			return discoverToolchainChecks(dir, skipped).length === 0 && skipped.length === 0;
+		});
+	} catch {
+		// A discovery fault proves nothing about what the project declares.
+		return false;
+	}
 }
 
 function nothingDeclared(root: string, diagnostics: ReadonlyArray<string>): string {

@@ -9,6 +9,7 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import type { DeclaredCheckSourceRef } from "../../tools/verify/catalog.js";
 import { assessQualityPolicy, loadQualityPolicy, type QualityFinding } from "../../tools/verify/quality-policy.js";
+import { noCheckFor } from "../../tools/verify/resolve.js";
 import type { UserTaskAcceptance } from "../user-tasks/acceptance.js";
 import { callVerdict } from "./check-classifier.js";
 import type { DeclaredVerifierCommand } from "./declared-checks.js";
@@ -27,7 +28,7 @@ import {
 	recentEntries,
 } from "./finish-entries.js";
 import { changedFilesRunAfterEdit } from "./finish-executed-files.js";
-import { collectLimitationEvidence, verifyFoundNoChecks } from "./finish-limitations.js";
+import { collectLimitationEvidence } from "./finish-limitations.js";
 import { mutatingReceipts } from "./finish-mutations.js";
 import { collectValidationEvidence } from "./finish-validation-evidence.js";
 import { type RunCheckFacts, runCheckFacts } from "./observed-checks.js";
@@ -73,6 +74,10 @@ const FAILED_CHECK_LABEL_MAX = 120;
 
 export const FINISH_CONTRACT_COVERAGE_ADVISORY_MESSAGE =
 	"[PanCode] finish-contract advisory: checks passed; behavior coverage unverified. Passing receipts establish the recorded checks, not every changed behavior. This is a reporting advisory; finish without automatically running additional checks. It grants no additional authority.";
+
+/** The turn changed files where no check exists. Operator status, like the coverage advisories below. */
+export const FINISH_CONTRACT_NO_CHECKS_ADVISORY_MESSAGE =
+	"[PanCode] finish-contract advisory: no test, lint or build is declared for this change, and PanCode did not judge the commands the turn ran. It grants no additional authority.";
 
 /** Checks passed, but a check's last outcome since the last change is red, as the receipt seals it (bt-44). */
 export const FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE =
@@ -219,13 +224,13 @@ export interface MutationCandidate {
  * the completion signal, so the model never has to type "done" to be gated, and
  * a work request phrased as a question cannot bypass the gate.
  *
- * Decision order (pure function of ledger receipts):
+ * Decision order (ledger receipts, and for 5 what the workspace declares):
  *   1. no mutating receipt in the window        -> ok/no_mutation
  *   2. validation evidence present              -> ok/validation_evidence, with bounded scope advisory
  *   3. successful `limitation` receipt present  -> ok/explicit_limitation
- *      or verify reported no declared check     -> ok/no_checks_declared
  *   4. only prose written, or only non-source removed -> ok/prose_only or ok/deletion_only
- *   5. otherwise                                -> engage/unvalidated_mutation
+ *   5. no check exists for the change ({@link noCheckFor}), and none stands red or retired -> ok/no_checks_declared
+ *   6. otherwise                                -> engage/unvalidated_mutation
  *
  * The assistant's prose never enters the decision. A limitation counts only
  * as a `limitation` tool_call paired with a non-error tool_result inside the
@@ -513,10 +518,6 @@ function assessMutationFinishContract(input: FinishContractInput, scope: Assessm
 	if (limitations.length > 0) {
 		return { kind: "ok", reason: "explicit_limitation", evidence: limitations, mutatedPaths };
 	}
-	// A workspace with no check to run is a fact the verify receipt states, not a gap the turn left open.
-	if (declared.length === 0 && verifyFoundNoChecks(window)) {
-		return { kind: "ok", reason: "no_checks_declared", evidence: [], mutatedPaths };
-	}
 	// A handoff note, a spec or a Mermaid diagram has no check to run, so
 	// writing only prose is not an unverified change.
 	if (mutatedPaths.every((path) => isProsePath(path))) {
@@ -541,6 +542,17 @@ function assessMutationFinishContract(input: FinishContractInput, scope: Assessm
 	};
 	const failedAfterEdit = failedAfterEditLabels(input, scope);
 	const retiredBy = retiredLabels(input, scope);
+	// A workspace with no check to run is a fact, not a gap the turn left open. PanCode looks for one itself, so the
+	// verdict never hangs on whether the agent called `verify`.
+	if (
+		input.workspaceRoot !== undefined &&
+		(input.sessionVerifiers?.length ?? 0) === 0 &&
+		failedAfterEdit.length === 0 &&
+		retiredBy === null &&
+		!checkFailedSinceLastChange(input, scope) &&
+		noCheckFor(input.workspaceRoot, mutatedPaths)
+	)
+		return { kind: "ok", reason: "no_checks_declared", evidence: [], mutatedPaths };
 	return {
 		kind: "engage",
 		reason: "unvalidated_mutation",

@@ -196,7 +196,7 @@ export function prefixHeadlessFailure(
 /**
  * Reconcile the pre-verify `turn_end` completion seal against settled host `--verify` results.
  * Every `--verify` check executes after the turn and its dispatched runs settle, so a full pass
- * clears `unvalidated_mutation`, while any failing check replaces it with `failed_check`.
+ * clears `unvalidated_mutation` and `no_checks_declared`, while any failing check replaces it with `failed_check`.
  * Reuses `sealCompletion` so `assessed` follows the single completion assessment rule.
  */
 function reconcileCompletionWithVerify(
@@ -208,7 +208,9 @@ function reconcileCompletionWithVerify(
 	const anyFailed = verify.some((check) => !check.passed);
 	const allPassed = !anyFailed && verify.length >= requestedCount;
 	if (!anyFailed && !allPassed) return sealed;
-	const withoutUnvalidated = sealed.facts.filter((fact) => fact !== "unvalidated_mutation");
+	const withoutUnvalidated = sealed.facts.filter(
+		(fact) => fact !== "unvalidated_mutation" && fact !== "no_checks_declared",
+	);
 	const nextFacts =
 		anyFailed && !withoutUnvalidated.includes("failed_check")
 			? [...withoutUnvalidated, "failed_check" as const]

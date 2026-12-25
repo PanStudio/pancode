@@ -8,6 +8,7 @@ import {
 	FINISH_CONTRACT_DECLARED_CHECKS_PREFIX,
 	FINISH_CONTRACT_EVIDENCE_SCOPE_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE,
+	FINISH_CONTRACT_NO_CHECKS_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_RAN_CHANGED_PREFIX,
 	FINISH_CONTRACT_RUN_CHECKS_PREFIX,
 	retiredChecksNote,
@@ -20,6 +21,7 @@ import type { TurnMiddlewareScope } from "./scope.js";
 /** What a sealed fact still leaves open, in plain words, when no continuation note names it. */
 const COMPLETION_FACT_NOTES: Record<CompletionFact, string> = {
 	unvalidated_mutation: "the change has no validation evidence yet",
+	no_checks_declared: "no check is declared in this workspace, so PanCode did not judge the change",
 	failed_check: "a check failed after the last change",
 	uncollected_run: "detached runs are still uncollected",
 	open_task: "tasks are still open",
@@ -139,6 +141,10 @@ export function createEffectAppliers(
 			);
 			return false;
 		}
+		if (message === FINISH_CONTRACT_NO_CHECKS_ADVISORY_MESSAGE) {
+			deps.emitFooterNotice("info", COMPLETION_FACT_NOTES.no_checks_declared, "finish.no-checks");
+			return false;
+		}
 		const buffered = bufferReminder(message, severity, false, undefined, firingId);
 		if (severity === "hard-block") {
 			// Interrupt the turn unless the streaming tool-prose cutoff already
@@ -176,7 +182,12 @@ export function createEffectAppliers(
 	 */
 	const announceAssessment = (effects: ReadonlyArray<MiddlewareEffect>): void => {
 		const sealed = state.turnSealedCompletion;
-		if (!sealed?.declared || sealed.claimed !== "done" || sealed.assessed === "done") return;
+		if (!sealed?.declared || sealed.claimed !== "done") return;
+		if (sealed.assessed === "done") {
+			if (sealed.facts.includes("no_checks_declared"))
+				deps.emitFooterNotice("info", COMPLETION_FACT_NOTES.no_checks_declared, "finish.no-checks");
+			return;
+		}
 		const noteOf = (fact: CompletionFact): string => {
 			for (const effect of effects)
 				if (effect.kind === "request_continuation" && effect.fact === fact && effect.note) return effect.note;

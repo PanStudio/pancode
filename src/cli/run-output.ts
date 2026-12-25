@@ -129,6 +129,10 @@ function uncheckedChange(change: string): string {
 /** The host-sealed completion facts that leave a main run's answer unverified, in the order they print. */
 const SEALED_FACT_NOT_VERIFIED: ReadonlyArray<readonly [string, string]> = [
 	["unvalidated_mutation", uncheckedChange("the last change")],
+	[
+		"no_checks_declared",
+		"PanCode found no test, lint or build declared in this workspace and did not judge any command the agent ran. Try the change yourself.",
+	],
 	["failed_check", "A check failed. Run it again to see why."],
 	["missing_output", "A file the task named as an output does not exist."],
 	[

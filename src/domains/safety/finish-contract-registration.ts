@@ -34,6 +34,7 @@ import type { CompletionEvaluationInput } from "./decision-events.js";
 import {
 	assessFinishContract,
 	FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE,
+	FINISH_CONTRACT_NO_CHECKS_ADVISORY_MESSAGE,
 	FINISH_CONTRACT_RETIRED_SUFFIX,
 	type FinishContractAssessment,
 	type FinishContractInput,
@@ -266,6 +267,15 @@ export function createFinishContractRegistration(
 							fact: "failed_check",
 						},
 					];
+				if (assessment.reason === "no_checks_declared")
+					return [
+						{
+							kind: "inject_reminder",
+							message: FINISH_CONTRACT_NO_CHECKS_ADVISORY_MESSAGE,
+							severity: "info",
+							fact: "no_checks_declared",
+						},
+					];
 				return [];
 			}
 			const fact = engagedFact(assessment);
@@ -346,6 +356,7 @@ export function createFinishContractRegistration(
  */
 function declaredShortFacts(assessment: FinishContractAssessment, input: FinishContractInput): CompletionFact[] {
 	if (assessment.kind !== "ok") return [engagedFact(assessment)];
+	if (assessment.reason === "no_checks_declared") return ["no_checks_declared"];
 	return assessment.advisory === FINISH_CONTRACT_FAILED_CHECK_ADVISORY_MESSAGE || standingFailedCheck(input)
 		? ["failed_check"]
 		: [];

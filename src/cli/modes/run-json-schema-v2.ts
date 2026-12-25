@@ -437,9 +437,10 @@ export interface RunCompletionV2 {
 	claimed: "done" | "partly_done" | "not_done" | null;
 	assessed: "done" | "partly_done" | "not_done" | "unknown";
 	state: "done" | "partly_done" | "not_done" | "unknown";
-	/** The open obligations that lowered a `done` claim. */
+	/** The open obligations that lowered a `done` claim, and `no_checks_declared`, which lowers none. */
 	facts?: Array<
 		| "unvalidated_mutation"
+		| "no_checks_declared"
 		| "failed_check"
 		| "uncollected_run"
 		| "open_task"
