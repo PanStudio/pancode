@@ -101,6 +101,7 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 		workspaceRoot: root,
 		timeoutMs: check.timeoutMs,
 		maxOutputBytes: JUDGED_CHECK_MAX_OUTPUT_BYTES,
+		projectCommand: true,
 		...(signal !== undefined ? { signal } : {}),
 		...(shellSandbox !== undefined ? { shellSandbox } : {}),
 		...(env !== undefined ? { env } : {}),

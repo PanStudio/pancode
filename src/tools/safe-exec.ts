@@ -152,7 +152,7 @@ export async function runVectorTool(
 		if (options?.shellSandbox !== undefined) runOptions.shellSandbox = options.shellSandbox;
 		if (options?.resourceLimits !== undefined) runOptions.resourceLimits = options.resourceLimits;
 		if (options?.workspaceRoot !== undefined) runOptions.workspaceRoot = options.workspaceRoot;
-		if (action === "verify") runOptions.utf8Console = true;
+		if (action === "verify") runOptions.projectCommand = true;
 		const label = options?.launchLabel;
 		if (label !== undefined) runOptions.launchLabel = seamLaunchLabel(label);
 		const result = await runCommandVector(file, vectorArgs, runOptions);

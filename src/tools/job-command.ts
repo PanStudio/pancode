@@ -257,6 +257,7 @@ async function pollCommand(
 		baseEnv: scrubbedCommandEnv(envPolicy),
 		env: jobCommandEnv(autonomy),
 		maxOutputBytes: JOB_COMMAND_CAPTURE_BYTES,
+		projectCommand: true,
 		signal: context.signal,
 		// Admission ran the command contained when only its sandboxed bash form is admitted (XR-12).
 		...(shellSandbox === undefined ? {} : { shellSandbox }),
