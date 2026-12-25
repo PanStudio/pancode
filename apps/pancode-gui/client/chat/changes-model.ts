@@ -105,7 +105,8 @@ function changeEntry(item: TimelineItem, workspaceRoot: string | undefined): Cha
 	let entry: ChangeEntry | null = null;
 	if (card.body === "diff" && card.diff !== null) {
 		const { provenance } = card.diff;
-		const path = card.diff.path ?? item.locations?.[0]?.path;
+		// The location is absolute however the call spelled its path, so one file stays one entry.
+		const path = item.locations?.[0]?.path ?? card.diff.path;
 		// A skipped diff is of an edit that landed. A refused or unfinished edit changed nothing the transcript can vouch for.
 		const applied = provenance === "applied" || provenance === "skipped";
 		if ((applied || provenance === "proposed") && path !== undefined && path !== null && path.trim() !== "")
