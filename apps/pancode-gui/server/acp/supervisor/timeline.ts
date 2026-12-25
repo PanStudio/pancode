@@ -30,7 +30,7 @@ export function branching(host: TimelineHost, id: string) {
 
 export function beginRebase(host: TimelineHost, id: string, kind: "moving" | "switching") {
 	const entry = branching(host, id);
-	requireFree(host, entry, "Wait for the current turn to finish before changing branches.");
+	requireFree(entry, "Wait for the current turn to finish before changing branches.");
 	entry.work = { kind, arrived: false };
 	return entry;
 }

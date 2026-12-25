@@ -128,7 +128,7 @@ import type { PermissionTimers } from "./permissions.js";
 import { projectSessionOverview } from "./session-overview.js";
 import { control, unboundControl } from "./supervisor/control-children.js";
 import { liveJobs } from "./supervisor/job-projection.js";
-import { occupant, requireFree } from "./supervisor/occupancy.js";
+import { engaged, occupant, requireFree } from "./supervisor/occupancy.js";
 import { openSession } from "./supervisor/open-session.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
 import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
@@ -247,7 +247,7 @@ export class Supervisor {
 			entry.bound &&
 			!entry.parking &&
 			!entry.closing &&
-			occupant(this, entry) === null &&
+			!engaged(this, entry) &&
 			entry.queueEmpty === true &&
 			entry.client.pending === 0 &&
 			!liveJobs(this, entry.id) &&
@@ -305,9 +305,7 @@ export class Supervisor {
 	get busy() {
 		return (
 			!!(this.starting || this.opening.size || this.controls.size || this.loading.size || this.reapers.size) ||
-			[...this.entries.values()].some(
-				(entry) => entry.closing || entry.client.pending > 0 || occupant(this, entry) !== null,
-			)
+			[...this.entries.values()].some((entry) => entry.closing || entry.client.pending > 0 || engaged(this, entry))
 		);
 	}
 	/** Resting, reloadable conversations survive restart; pending RPCs and unsaved work do not. */
@@ -468,7 +466,7 @@ export class Supervisor {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a turn.");
-		requireFree(this, entry, "A turn is already running in this session.");
+		requireFree(entry, "A turn is already running in this session.");
 		if (images.length > 0 && !entry.client.capabilities.images)
 			throw new AppProblem("conflict", "This PanCode build does not accept images with a request.");
 		if (files.length > 0 && !entry.client.capabilities.embeddedContext)
@@ -714,7 +712,7 @@ export class Supervisor {
 	}
 	async setConfig(id: string, body: SetConfigOption) {
 		const entry = this.active(id);
-		const held = occupant(this, entry);
+		const held = occupant(entry);
 		if (held === "turn" || held === "configuring")
 			throw new AppProblem("conflict", "Wait for the current turn or configuration change to finish.");
 		const config = this.snapshot(id).config;
@@ -864,7 +862,7 @@ export class Supervisor {
 		const controlMeta = this.controlMeta(entry, control);
 		const shell = entry.client.capabilities.shell;
 		if (!shell) throw new AppProblem("conflict", "This PanCode build does not run shell lines from this window.");
-		requireFree(this, entry, "A shell line runs between turns. Wait for this turn or stop it.");
+		requireFree(entry, "A shell line runs between turns. Wait for this turn or stop it.");
 		const command = body.command.trim();
 		const excludeFromContext = body.excludeFromContext === true;
 		entry.activeAt = performance.now();
@@ -1058,7 +1056,7 @@ export class Supervisor {
 	}
 	reloadExtensions(id: string) {
 		const entry = this.extending(id);
-		requireFree(this, entry, "Wait for the current turn to finish before reloading extensions.");
+		requireFree(entry, "Wait for the current turn to finish before reloading extensions.");
 		return this.projected(id, ACP_EXTENSIONS_RELOAD_METHOD, { sessionId: id }, ExtensionReload, BRANCH_TIMEOUT_MS);
 	}
 	/**
@@ -1086,7 +1084,7 @@ export class Supervisor {
 					if (!entry.client.capabilities.hub)
 						return { ok: false, error: "an open conversation cannot reload its packs; close and reopen it" };
 					try {
-						requireFree(this, entry, "an open conversation is running a turn; reload it when the turn ends");
+						requireFree(entry, "an open conversation is running a turn; reload it when the turn ends");
 						const result = await this.projected(
 							entry.id,
 							ACP_HUB_RELOAD_METHOD,
@@ -1171,7 +1169,7 @@ export class Supervisor {
 	}
 	fleetRun(id: string, body: Static<typeof FleetRunRequest>) {
 		const entry = this.fleeting(id);
-		requireFree(this, entry, "Wait for the current turn to finish before starting a fleet run.");
+		requireFree(entry, "Wait for the current turn to finish before starting a fleet run.");
 		return this.projected(id, ACP_FLEET_RUN_METHOD, { sessionId: id, ...body }, FleetRunResult, BRANCH_TIMEOUT_MS);
 	}
 	hasActiveCollectives(id: string): boolean {
@@ -1216,7 +1214,7 @@ export class Supervisor {
 	}
 	async prepareHandoff(id: string, goal: string) {
 		const entry = this.handing(id);
-		requireFree(this, entry, "Wait for the current turn to finish before drawing up a handoff.");
+		requireFree(entry, "Wait for the current turn to finish before drawing up a handoff.");
 		entry.work = { kind: "drafting" };
 		try {
 			// The extraction is a model round with one repair, as long as a command's.
@@ -1259,7 +1257,7 @@ export class Supervisor {
 	}
 	supersedeDecision(id: string, body: Static<typeof DecisionSupersedeRequest>) {
 		const entry = this.boardWrites(id, "supersede");
-		requireFree(this, entry, "Wait for the current turn to finish before revising a decision.");
+		requireFree(entry, "Wait for the current turn to finish before revising a decision.");
 		return this.projected(id, ACP_DECISION_SUPERSEDE_METHOD, { sessionId: id, ...body }, DecisionSuperseded);
 	}
 	proposeMemory(id: string, body: Static<typeof MemoryProposeRequest>) {
@@ -1335,7 +1333,7 @@ export class Supervisor {
 			};
 		}
 		const contextCommand = body.command === "context" || body.command === "compact";
-		if (contextCommand) requireFree(this, entry, "Context work runs between turns. Wait for the current work to finish.");
+		if (contextCommand) requireFree(entry, "Context work runs between turns. Wait for the current work to finish.");
 		const request = this.projected(
 			id,
 			ACP_COMMANDS_INVOKE_METHOD,
@@ -1431,7 +1429,7 @@ export class Supervisor {
 	/** Restoring changes files a running turn may be reading, so it waits for the turn as the engine does. */
 	snapshotRestore(id: string, n: number) {
 		const { entry, methods } = this.snapshotting(id);
-		requireFree(this, entry, "Panos is working, so nothing restores now. Wait for the turn to finish, or stop it.");
+		requireFree(entry, "Panos is working, so nothing restores now. Wait for the turn to finish, or stop it.");
 		return this.projected(id, methods.restore, { sessionId: id, n }, SnapshotOutcome, BRANCH_TIMEOUT_MS);
 	}
 	private snapshotting(id: string) {

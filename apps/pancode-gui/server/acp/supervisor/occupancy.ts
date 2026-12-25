@@ -6,7 +6,7 @@ import type { Entry } from "../child-entry.js";
 
 /** Work that holds a session between its turns. */
 export type SessionWork =
-	/** A context command sent from here, until it answers. */
+	/** A context command sent from here, until it answers. The work it leaves running, a wiki run, holds nothing. */
 	| { readonly kind: "context" }
 	/** A handoff document is being drawn up; a request now would make it describe a moving session. */
 	| { readonly kind: "drafting" }
@@ -33,23 +33,27 @@ const OCCUPIED: Record<Exclude<Occupant, "turn">, string> = {
 
 /**
  * What holds a session now, or null when it is free. Two operations that each need the conversation still must never
- * run in it at once, so every one of them asks here and none keeps a list of its own.
+ * run in it at once, so every one of them asks here and none keeps a list of its own. Only what the agent refuses
+ * too may be refused here.
  *
  *                                              turn     configuring  moving, switching, drafting, context
  *   message, shell line, context command       refused  refused      refused
  *   branch change, handoff, fleet run          refused  refused      refused
- *   reload, decision, snapshot restore, park   refused  refused      refused
+ *   reload, decision, snapshot restore         refused  refused      refused
  *   configuration change                       refused  refused      taken, as the agent takes it
  */
-export function occupant(host: SnapshotHost, entry: Entry): Occupant | null {
+export function occupant(entry: Entry): Occupant | null {
 	if (entry.turn.kind !== "idle") return "turn";
-	if (entry.configuring) return "configuring";
-	// Another client of the session can start context work too, which only the snapshot knows.
-	return entry.work?.kind ?? (host.snapshot(entry.id).contextWork?.active ? "context" : null);
+	return entry.configuring ? "configuring" : (entry.work?.kind ?? null);
 }
 
 /** Refuses an operation while anything holds the session. `turn` is the operation's own words for an open turn. */
-export function requireFree(host: SnapshotHost, entry: Entry, turn: string) {
-	const held = occupant(host, entry);
+export function requireFree(entry: Entry, turn: string) {
+	const held = occupant(entry);
 	if (held !== null) throw new AppProblem("conflict", held === "turn" ? turn : OCCUPIED[held]);
+}
+
+/** Whether ending the child would cut something off: what holds the session, or context work that runs beside it. */
+export function engaged(host: SnapshotHost, entry: Entry) {
+	return occupant(entry) !== null || !!host.snapshot(entry.id).contextWork?.active;
 }

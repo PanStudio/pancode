@@ -51,6 +51,11 @@ export interface WikiRuntimeDeps {
 export interface WikiRuntimeController {
 	runCommand(cwd: string, query?: string, action?: ContextWikiAction, io?: WikiCommandIo): Promise<WikiCommandResult>;
 	idle: WikiIdleUpdater;
+	/**
+	 * Stops the run `operationId` names. It outlives the command that started it, so nothing else can. False for any
+	 * other id and for none: a stop that names no operation is for the turn, which a wiki run goes on beside.
+	 */
+	cancelOperation(operationId: string | undefined): boolean;
 	stop(): void;
 }
 
@@ -105,7 +110,7 @@ function previewFingerprint(
 }
 
 function createWikiRuntimeController(deps: WikiRuntimeDeps): WikiRuntimeController {
-	let activeInteractive: AbortController | null = null;
+	let activeInteractive: { readonly controller: AbortController; readonly operationId: string } | null = null;
 	const lastPreviewFingerprint = new Map<string, string>();
 
 	const idle = createWikiIdleUpdater({
@@ -169,7 +174,7 @@ function createWikiRuntimeController(deps: WikiRuntimeDeps): WikiRuntimeControll
 
 		if (action.kind === "stop") {
 			if (activeInteractive !== null) {
-				activeInteractive.abort();
+				activeInteractive.controller.abort();
 				return {
 					level: "info",
 					text: "Stopping active wiki run; completed pages remain checkpointed. Use /context wiki continue to resume.",
@@ -228,7 +233,6 @@ function createWikiRuntimeController(deps: WikiRuntimeDeps): WikiRuntimeControll
 		idle.notifyForegroundStart();
 
 		const controller = new AbortController();
-		activeInteractive = controller;
 		const notify = (level: NoticeLevel, text: string): void => {
 			if (io?.notice) io.notice(level, text);
 			else deps.onNotice?.(level, text);
@@ -243,6 +247,7 @@ function createWikiRuntimeController(deps: WikiRuntimeDeps): WikiRuntimeControll
 			},
 			(event) => deps.bus.emit("context.activity_changed", event),
 		);
+		activeInteractive = { controller, operationId: operation.operation.id };
 		operation.progress({
 			phase: "generate",
 			status: "started",
@@ -323,7 +328,7 @@ function createWikiRuntimeController(deps: WikiRuntimeDeps): WikiRuntimeControll
 				},
 			)
 			.finally(() => {
-				if (activeInteractive === controller) activeInteractive = null;
+				if (activeInteractive?.controller === controller) activeInteractive = null;
 			});
 
 		const summary = formatWikiPreflight(preview);
@@ -336,8 +341,13 @@ function createWikiRuntimeController(deps: WikiRuntimeDeps): WikiRuntimeControll
 	return {
 		runCommand,
 		idle,
+		cancelOperation(operationId): boolean {
+			if (activeInteractive === null || activeInteractive.operationId !== operationId) return false;
+			activeInteractive.controller.abort();
+			return true;
+		},
 		stop(): void {
-			activeInteractive?.abort();
+			activeInteractive?.controller.abort();
 			activeInteractive = null;
 			idle.stop();
 		},

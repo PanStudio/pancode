@@ -303,10 +303,11 @@ export function applySessionDelta(current: SessionSnapshot, event: SessionDelta)
 			return { ...state, config: event.payload.config };
 		case "session.reset": {
 			const { usage: _usage, plan: _plan, budget: _budget, ...telemetry } = state.telemetry ?? {};
-			const { contextWork: _contextWork, ...branchState } = state;
-			// Turns, their items and their approvals belong to the branch that was left.
+			const { contextWork, ...branchState } = state;
+			// Turns, their items and their approvals belong to the branch that was left. A wiki run goes on beside it.
 			return {
 				...branchState,
+				...(contextWork?.active ? { contextWork: { ...contextWork, latest: null } } : {}),
 				timeline: [],
 				timelineTruncated: false,
 				turns: [],
