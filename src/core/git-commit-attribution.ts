@@ -4,7 +4,6 @@ import {
 	accessSync,
 	chmodSync,
 	closeSync,
-	existsSync,
 	constants as fsConstants,
 	lstatSync,
 	openSync,
@@ -840,12 +839,12 @@ export function pathEnvKey(env: NodeJS.ProcessEnv): string {
 
 function installManagedScript(path: string, script: string): void {
 	try {
-		if (existsSync(path) && readFileSync(path, "utf8") === script) {
+		if (holdsScript(path, script)) {
 			chmodSync(path, 0o755);
 			return;
 		}
 	} catch {
-		// Unreadable content is replaced below; the path is PanCode-owned.
+		// Missing or unreadable content is replaced below; the path is PanCode-owned.
 	}
 	// Managed hooks and shims are deterministic static scripts regenerated whenever
 	// missing or stale; atomic rename avoids torn reads without per-file fsyncs.
