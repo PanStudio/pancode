@@ -259,8 +259,8 @@ interface MainRunNoteV2 {
 	answer?: () => string;
 	/** Whether the settled main run's terminal text answer is final or partial (output token limit). */
 	answerState?: RunResultOutput["state"];
-	/** The main agent's own tool calls, refused calls and written paths once its turn settled. */
-	tools?: { calls: number; refused: number; writes: number };
+	/** The main agent's own tool calls, refused and failed calls and written paths once its turn settled. */
+	tools?: NonNullable<RunResultEnvelopeV2["tools"]>;
 	/** The final resolved route (`connection`, `model`), preferred over the session header fallback when present. */
 	route?: { connection?: string; model?: string };
 	/** Scripted answers from `--answers`: matched answers in order, followed by any unused rules (`unused: true`). */

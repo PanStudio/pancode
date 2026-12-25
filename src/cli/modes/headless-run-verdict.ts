@@ -3,6 +3,7 @@
 
 import { EXPLORATION_STALLED_EXIT_CODE } from "../../core/exit-codes.js";
 import { headlessRouteFailureText } from "../../core/model-router-routing.js";
+import { relativeWithin } from "../../core/path-containment.js";
 import { SESSION_COST_CEILING_EXIT_CODE, SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
@@ -97,6 +98,12 @@ export function writtenPaths(stats: HeadlessMainAgentRunStats): number {
 	return [...stats.runEffects.snapshot().mutatedPaths].filter((target) => !stats.reportPaths.has(target)).length;
 }
 
+/** The files a write or edit failed on and nothing wrote since, as the run's directory names them. */
+export function failedWrites(stats: HeadlessMainAgentRunStats): string[] {
+	const failed = stats.runEffects.snapshot().failedWrites ?? [];
+	return failed.map((target) => relativeWithin(target, process.cwd()) ?? target);
+}
+
 export function changedWorkspace(stats: HeadlessMainAgentRunStats): boolean {
 	return writtenPaths(stats) > 0 || stats.mergedTaskWorktrees > 0 || stats.delegatedChangedPaths.size > 0;
 }
@@ -137,13 +144,14 @@ export function dispatchFailureReason(event: ChatLoopEvent): string {
 	return boundedOutcomeDetail(text.trim().split("\n", 1)[0] ?? "") || "dispatch failed";
 }
 
-export function toolTotals(stats: Map<string, ToolCallStat>): { calls: number; succeeded: number; blocked: number } {
-	const totals = { calls: 0, succeeded: 0, blocked: 0 };
+export function toolTotals(stats: Map<string, ToolCallStat>) {
+	const totals = { calls: 0, succeeded: 0, blocked: 0, failed: 0 };
 	for (const stat of stats.values()) {
 		// A notice the spent observation pool returned in a call's place ran nothing, so it is no call here (C-17).
 		totals.calls += stat.count - (stat.withheld ?? 0);
 		totals.succeeded += stat.ok;
 		totals.blocked += stat.blocked;
+		totals.failed += stat.errors;
 	}
 	return totals;
 }

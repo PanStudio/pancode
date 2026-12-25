@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { join } from "node:path";
+import { brokenLink } from "../core/broken-link.js";
 import { issuesKind, SettingsValidationError, settingsFailureHeadline } from "../core/settings-issues.js";
+import { pancodeConfigPath } from "../core/xdg.js";
 import { redactAllSecrets } from "../lib/secrets/redact.js";
 import type { AcpErrorDetail } from "./types.js";
 import { ACP_ERROR_META_KEY } from "./types.js";
@@ -131,6 +134,12 @@ export function sessionNotActive(sessionId: string, message: string): AcpRequest
  * goes to stderr and to `pancode doctor`.
  */
 export function settingsRefusal(err: unknown): AcpRequestError | null {
+	// No session opens while the settings, or their whole folder, are behind a link whose target is away.
+	const link = brokenLink(join(pancodeConfigPath(), "settings.yaml"));
+	if (link !== null)
+		return new AcpRequestError(-32603, `${redactAllSecrets(link.message)}, then restart the agent from your editor.`, {
+			code: "settings_invalid",
+		});
 	const cause = err instanceof Error ? err.cause : undefined;
 	if (!(cause instanceof SettingsValidationError)) return null;
 	const kind = issuesKind(cause.issues);

@@ -9,7 +9,7 @@
  * which approves the bytes it writes. Routing paths are refused with a pointer
  * to `connections use` and `configure`, which own connection selection.
  */
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
@@ -30,6 +30,7 @@ import {
 	type SettingControl,
 	settingControl,
 } from "../core/settings-controls.js";
+import { readSettingsText } from "../core/settings-document.js";
 import {
 	formatSettingsFailure,
 	formatSettingsIssues,
@@ -133,13 +134,9 @@ function parseDocument(text: string | null, file: string): Record<string, unknow
 
 function readUserDocument(): { file: string; document: Record<string, unknown> } {
 	const file = settingsPath();
-	let text: string | null = null;
-	try {
-		text = readFileSync(file, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-	}
-	return { file, document: parseDocument(text, file) };
+	const read = readSettingsText(file);
+	if (read.kind === "unreadable") throw read.error;
+	return { file, document: parseDocument(read.kind === "ok" ? read.text : null, file) };
 }
 
 /** Delete one leaf: the exact route key when the document has it, else the nested field `config get` reads. */

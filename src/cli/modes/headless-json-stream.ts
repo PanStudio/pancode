@@ -11,7 +11,7 @@ import {
 	SEGMENT_USAGE_WAIT_MS,
 } from "./headless-run-record.js";
 import type { HeadlessMainAgentOptions, HeadlessMainAgentRunStats } from "./headless-run-types.js";
-import { toolTotals, writtenPaths } from "./headless-run-verdict.js";
+import { failedWrites, toolTotals, writtenPaths } from "./headless-run-verdict.js";
 import { writeFrame } from "./jsonl.js";
 import type { RunJsonMainFrame, RunJsonMainSessionFrame, RunJsonVerifyResult } from "./run-json-schema.js";
 import { RUN_JSON_SCHEMA_VERSION } from "./run-json-schema.js";
@@ -141,8 +141,9 @@ export function createHeadlessJsonStream(params: {
 	const writeRunEnd = (terminal: HeadlessTerminalOutcome, answerState?: HeadlessStoredAnswer["state"]): void => {
 		if (mode !== "json" || runEndWritten) return;
 		runEndWritten = true;
-		// The v2 envelope's `tools` (CLI audit 8): the main agent's own calls, the ones refused, and the paths it wrote.
+		// The v2 envelope's `tools` (CLI audit 8): the main agent's own calls, the ones refused or failed, and the paths it wrote.
 		const totals = toolTotals(runStats.toolStats);
+		const unwritten = failedWrites(runStats);
 		const scriptedAnswers = scriptedAnswersList();
 		const snapshot = chat.lastRunSnapshot?.();
 		const route =
@@ -153,7 +154,13 @@ export function createHeadlessJsonStream(params: {
 					}
 				: undefined;
 		noteMainRunV2({
-			tools: { calls: totals.calls, refused: totals.blocked, writes: writtenPaths(runStats) },
+			tools: {
+				calls: totals.calls,
+				refused: totals.blocked,
+				...(totals.failed > 0 ? { failed: totals.failed } : {}),
+				writes: writtenPaths(runStats),
+				...(unwritten.length > 0 ? { failedWrites: unwritten } : {}),
+			},
 			...(scriptedAnswers.length > 0 ? { scriptedAnswers } : {}),
 			...(route !== undefined ? { route } : {}),
 			...(answerState !== undefined ? { answerState } : {}),
