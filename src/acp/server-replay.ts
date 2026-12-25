@@ -69,6 +69,13 @@ function payloadRecord(payload: unknown): Record<string, unknown> | null {
 	return isRecord(payload) ? payload : null;
 }
 
+/** A user message as its transcript showed it, never what the host composed around or in place of it. */
+function shownUserText(entry: MessageEntry): string[] {
+	const payload = payloadRecord(entry.payload);
+	const shown = payload?.displayText ?? payload?.operatorText;
+	return typeof shown === "string" ? [shown] : replayTextBlocks(entry).text;
+}
+
 function replayTextBlocks(entry: MessageEntry): { text: string[]; thinking: string[] } {
 	const text: string[] = [];
 	const thinking: string[] = [];
@@ -331,7 +338,7 @@ export function prepareAcpReplay(
 				current.stopReason = "error";
 				delete current.noAnswer;
 				if (stamp !== undefined) current.finishedAt = stamp;
-				replayMessageChunks(current.frames, "user_message_chunk", replayTextBlocks(entry).text);
+				replayMessageChunks(current.frames, "user_message_chunk", shownUserText(entry));
 				continue;
 			}
 			if (current !== null) closeUnrecordedReplayCalls(ids, current.frames);
@@ -344,9 +351,7 @@ export function prepareAcpReplay(
 				...(stamp !== undefined ? { startedAt: stamp, finishedAt: stamp } : {}),
 			};
 			turns.push(current);
-			const operatorText =
-				typeof payload?.operatorText === "string" ? [payload.operatorText] : replayTextBlocks(entry).text;
-			replayMessageChunks(current.frames, "user_message_chunk", operatorText);
+			replayMessageChunks(current.frames, "user_message_chunk", shownUserText(entry));
 			continue;
 		}
 		if (current === null) continue;

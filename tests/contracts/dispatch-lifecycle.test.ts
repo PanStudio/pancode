@@ -1839,7 +1839,7 @@ describe("detached batch wake", () => {
 		assert.match(wakeTurn?.text ?? "", /batch batch-a: 2\/2 run\(s\) finished/);
 		assert.doesNotMatch(wakeTurn?.text ?? "", /stale/);
 		assert.equal(wakeTurn?.options?.origin, DETACHED_BATCH_WAKE_ORIGIN);
-		assert.deepEqual(h.shown, [wakeTurn?.text]);
+		assert.deepEqual(h.shown, ["2 background runs finished"]);
 		assert.equal(h.polling(), false, "nothing left to watch");
 
 		h.wake.poke();

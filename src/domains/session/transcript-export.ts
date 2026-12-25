@@ -68,8 +68,8 @@ function messageText(entry: MessageEntry): { text: string; reasoning: boolean } 
 	const payload = entry.payload;
 	if (typeof payload === "string") return { text: payload, reasoning: false };
 	if (!isRecord(payload)) return { text: "", reasoning: false };
-	if (entry.role === "user" && typeof payload.operatorText === "string")
-		return { text: payload.operatorText, reasoning: false };
+	const typed = payload.displayText ?? payload.operatorText;
+	if (entry.role === "user" && typeof typed === "string") return { text: typed, reasoning: false };
 	let reasoning = false;
 	if (Array.isArray(payload.content) && payload.content.length > 0) {
 		const parts: string[] = [];

@@ -198,7 +198,13 @@ export function dominantKind(entries: ReadonlyArray<QueuedChatMessage>): QueuedM
 
 /** What the transcript draws for an injected batch: a peer keeps today's single-entry shape, a frame its members. */
 export function deliveryOf(batch: InFlightBatch): QueuedTurnDelivery {
-	if (!batch.peer) return { text: batch.renderedText, kind: batch.kind, members: batch.members };
+	if (!batch.peer)
+		return {
+			text: batch.renderedText,
+			kind: batch.kind,
+			members: batch.members,
+			display: { text: batch.displayText },
+		};
 	const entry = batch.entries[0];
 	return {
 		text: batch.renderedText,
