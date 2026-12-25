@@ -49,6 +49,7 @@ export function spawnConfiguredCommand(
 	const all: SpawnOptions = { detached: !win32, windowsHide: true, stdio: "pipe", ...options };
 	const program = win32 ? win32Program(command, options.cwd ?? process.cwd(), options.env) : null;
 	const line = program === null ? null : batchLine(program, args);
+	const start = Date.now();
 	const child =
 		line === null
 			? spawn(command, args, all)
@@ -56,6 +57,9 @@ export function spawnConfiguredCommand(
 					...all,
 					windowsVerbatimArguments: true,
 				});
+	// Windows ends cmd with PanCode and nothing below it, so a killed PanCode left the program running.
+	if (line !== null && !all.detached && child.pid !== undefined)
+		child.once("exit", watchWin32Command(String(child.pid), start));
 	return child as ChildProcessWithoutNullStreams;
 }
 
