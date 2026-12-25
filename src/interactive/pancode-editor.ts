@@ -120,6 +120,9 @@ export class PancodeEditor extends Editor {
 	private sentSteer: { runId: string; agentId: string } | null = null;
 	/** How many rows the last frame drew here. */
 	private renderedRows = MIN_EDITOR_ROWS;
+	/** The opened footer still lies over the chat, whose rows the last frame counted. */
+	private footerCovers = true;
+	private chatRows = 0;
 	/** Rows of the open menu or page, which the pointer answers in. */
 	private dockRows = 0;
 
@@ -956,13 +959,17 @@ export class PancodeEditor extends Editor {
 
 	/**
 	 * The rows drawn past the box and the footer at rest. They lie over the last rows of the chat, so a growing draft, an
-	 * open menu or the opened footer moves nothing on the page. A decision keeps those rows in view, because they are
-	 * what it is about.
+	 * open menu or the opened footer moves nothing on the page. The chat's first new row ends that for the footer, which
+	 * stays open for long: the newest text then stands above the box. A decision keeps those rows in view, because they
+	 * are what it is about.
 	 */
-	coveredRows(): number {
+	coveredRows(chatRows = this.chatRows): number {
+		const footer = Math.max(0, dockFooterRows(this.dockHost) - FOOTER_ROWS);
+		this.footerCovers = footer === 0 || (this.footerCovers && chatRows <= this.chatRows);
+		this.chatRows = chatRows;
 		const docked = dockTop(this.dockHost);
 		if (docked?.card || docked?.canvas) return 0;
-		return Math.max(0, this.renderedRows - MIN_EDITOR_ROWS) + Math.max(0, dockFooterRows(this.dockHost) - FOOTER_ROWS);
+		return Math.max(0, this.renderedRows - MIN_EDITOR_ROWS) + (this.footerCovers ? footer : 0);
 	}
 
 	override render(width: number, imageRows = 0): string[] {
