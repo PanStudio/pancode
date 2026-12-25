@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { issuesKind, SettingsValidationError, settingsFailureHeadline } from "../core/settings-issues.js";
 import type { AcpErrorDetail } from "./types.js";
-
 import { ACP_ERROR_META_KEY } from "./types.js";
 
 export class AcpError extends Error {
@@ -122,6 +122,28 @@ export function unknownSession(sessionId: string): AcpRequestError {
 /** The same answer for a session that exists but is not active on this connection. */
 export function sessionNotActive(sessionId: string, message: string): AcpRequestError {
 	return new AcpRequestError(-32002, message, { code: "session_not_bound", sessionId });
+}
+
+/**
+ * The answer when a domain could not load the operator's settings file, else null. An issue's own message can quote the
+ * value, and an unknown key can be a pasted one, so only a key of PanCode's and the line go on the wire; the whole
+ * diagnosis goes to stderr and to `pancode doctor`.
+ */
+export function settingsRefusal(err: unknown): AcpRequestError | null {
+	const cause = err instanceof Error ? err.cause : undefined;
+	if (!(cause instanceof SettingsValidationError)) return null;
+	const kind = issuesKind(cause.issues);
+	const first = cause.issues[0];
+	const more = cause.issues.length - 1;
+	const where =
+		kind !== "schema" || first === undefined
+			? ""
+			: `: ${first.unknownKey === true ? "an unknown key" : first.path}${first.line !== undefined ? ` on line ${first.line}` : ""}${more > 0 ? ` and ${more} more` : ""}`;
+	return new AcpRequestError(
+		-32603,
+		`${settingsFailureHeadline(kind)}${where}. Run \`pancode doctor\` for the repair, then restart the agent from your editor.`,
+		{ code: "settings_invalid" },
+	);
 }
 
 /**

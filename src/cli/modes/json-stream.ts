@@ -44,6 +44,8 @@ import {
  *     calls keeps reading `bash` and `command`. A chain keeps its `gateway`
  *     frames and is followed by a start/end pair per settled step, each with
  *     `toolCallId` `<parent>:<step id>` and `parentToolCallId`.
+ *   - The text a call writes into a file has its secrets hidden in the call's
+ *     arguments, as in the diff of that write.
  *   - No frame carries `details.textHunks`, which only an ACP client draws.
  *   - Every other event passes through unchanged.
  *
@@ -56,6 +58,7 @@ import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { sumRunUsage } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
+import { hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
 import {
 	chainStepToolCallId,
 	displayToolCall,
@@ -107,8 +110,19 @@ interface HeadlessJsonProjector {
 	project(event: ChatLoopEvent): RunJsonChatLoopFrame[];
 }
 
-/** Rewrite every string in a value. A value with nothing to rewrite comes back as itself. */
-function mapStrings(value: unknown, map: (text: string) => string, depth = 0): unknown {
+type MapText = (text: string) => string;
+
+/** Where a frame, a tool call block and a chain step carry the arguments of a call. */
+const CALL_ARGS: ReadonlySet<string> = new Set(["args", "arguments", "requestedArgs"]);
+
+/** Three frames repeat the arguments of one call, so each is read once for each rule. */
+const mappedArgs = new WeakMap<MapText, WeakMap<object, unknown>>();
+
+/**
+ * Rewrite every string in a frame, and hide what the arguments of a call write into a file as its diff does. A value with
+ * nothing to rewrite comes back as itself.
+ */
+function mapStrings(value: unknown, map: MapText, depth = 0): unknown {
 	if (typeof value === "string") return map(value);
 	if (depth > 32) return value;
 	if (Array.isArray(value)) {
@@ -116,7 +130,16 @@ function mapStrings(value: unknown, map: (text: string) => string, depth = 0): u
 		return items.every((item, index) => item === value[index]) ? value : items;
 	}
 	if (!isRecord(value)) return value;
-	const entries = Object.entries(value).map(([key, item]) => [key, mapStrings(item, map, depth + 1)] as const);
+	const entries = Object.entries(value).map(([key, item]) => {
+		if (!CALL_ARGS.has(key) || !isRecord(item)) return [key, mapStrings(item, map, depth + 1)] as const;
+		const done = mappedArgs.get(map) ?? new WeakMap<object, unknown>();
+		mappedArgs.set(map, done);
+		// What is hidden there holds no URL credential either, but a text that stopped short may end inside one.
+		const whole = map === redactUrlCredentials;
+		if (!done.has(item))
+			done.set(item, whole ? hideFileSecrets(item, undefined, map) : mapStrings(hideFileSecrets(item), map, depth + 1));
+		return [key, done.get(item)] as const;
+	});
 	return entries.every(([key, item]) => item === value[key]) ? value : Object.fromEntries(entries);
 }
 
@@ -217,7 +240,7 @@ export function createJsonCredentialScrub(): {
 			// A frame still open reads as any frame does, and any other that did not stop on purpose is the last this text gets.
 			const open = frame.type === "message_start" || frame.type === "message_update";
 			const held = open ? heldText : cutOffText;
-			return [...finish(released), mapStrings(frame, (text) => (whole ? redactUrlCredentials(text) : held(text)))];
+			return [...finish(released), mapStrings(frame, whole ? redactUrlCredentials : held)];
 		}
 		// A failover can start mid-URL, and nothing of the next attempt continues what waits (#446).
 		const ended = frame.type === "agent_end" || frame.type === "attempt_start" ? finish(false) : [];

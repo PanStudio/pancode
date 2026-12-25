@@ -630,7 +630,7 @@ export async function runDoctorModelChecks(
 				const pronoun = unproven.length === 1 ? "it" : "them";
 				unprovenRows.push({
 					ok: true,
-					level: servesUnlistedModels ? "info" : "warn",
+					level: "info",
 					name: `model ${connection.id}`,
 					detail: `${listed.length > 0 ? `${formatModelRoles(listed)} found in ${source}; ` : ""}${formatModelRoles(unproven)} not listed in ${source}; ${displayName} ${servesUnlistedModels ? "serves" : "can serve"} models it does not list, so PanCode sends ${pronoun} as typed and the provider answers for ${pronoun}. No repair proposed.`,
 				});
