@@ -139,6 +139,9 @@ function blocking<T>(args: ReadonlyArray<string>, run: () => T): T {
 	}
 }
 
+/** A console program a host without a console starts, such as a worker or the GUI server, opens a window on Windows. */
+const hidden = <T extends object>(options: T): T & { windowsHide: true } => ({ ...options, windowsHide: true });
+
 export function gitExecFileSync(
 	args: ReadonlyArray<string>,
 	options: At<ExecFileSyncOptionsWithStringEncoding>,
@@ -149,7 +152,7 @@ export function gitExecFileSync(
 ): Buffer;
 export function gitExecFileSync(args: ReadonlyArray<string>, options: At<ExecFileSyncOptions> = {}): string | Buffer {
 	return blocking(args, () =>
-		execFileSync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options),
+		execFileSync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), hidden(options)),
 	);
 }
 
@@ -165,7 +168,9 @@ export function gitSpawnSync(
 	args: ReadonlyArray<string>,
 	options: At<SpawnSyncOptions> = {},
 ): SpawnSyncReturns<string | Buffer> {
-	return blocking(args, () => spawnSync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options));
+	return blocking(args, () =>
+		spawnSync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), hidden(options)),
+	);
 }
 
 export function gitExecFile(
@@ -173,7 +178,7 @@ export function gitExecFile(
 	options: At<ExecFileOptionsWithStringEncoding>,
 	callback: (error: ExecFileException | null, stdout: string, stderr: string) => void,
 ): ChildProcess {
-	return execFile(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options, callback);
+	return execFile(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), hidden(options), callback);
 }
 
 const execFileAsync = promisify(execFile);
@@ -190,11 +195,11 @@ export async function gitExecFileAsync(
 	args: ReadonlyArray<string>,
 	options: At<ExecFileOptionsWithStringEncoding> | At<ExecFileOptionsWithBufferEncoding> = {},
 ): Promise<{ stdout: string | Buffer; stderr: string | Buffer }> {
-	return execFileAsync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options);
+	return execFileAsync(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), hidden(options));
 }
 
 export function gitSpawn(args: ReadonlyArray<string>, options: At<SpawnOptions> = {}): ChildProcess {
-	return spawn(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), options);
+	return spawn(resolveInternalGit(options.cwd), internalGitArgv(args, options.cwd), hidden(options));
 }
 
 /**

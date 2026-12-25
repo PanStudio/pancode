@@ -551,6 +551,7 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			// The command leads its own process group, so a timeout kills the
 			// whole tree rather than orphaning a test runner's children.
 			detached: process.platform !== "win32",
+			windowsHide: true,
 		});
 		if (contained !== undefined) child.once("exit", contained.afterExit);
 		const collect = (chunk: Buffer, stdout: boolean): void => {

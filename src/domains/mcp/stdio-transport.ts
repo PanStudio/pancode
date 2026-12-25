@@ -429,6 +429,7 @@ export function createMcpStdioTransport(
 				cwd,
 				env,
 				detached: process.platform !== "win32",
+				windowsHide: true,
 				stdio: egressPlan === undefined ? ["pipe", "pipe", "pipe"] : egressStdio(["pipe", "pipe", "pipe"]),
 			});
 			// A confined server's network is PanCode's proxy for its own grants, served for as long as it runs.

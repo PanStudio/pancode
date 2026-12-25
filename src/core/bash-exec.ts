@@ -896,6 +896,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			...(options.cwd === undefined ? {} : { cwd: options.cwd }),
 			env: contained.spawnEnv,
 			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: contained.stdio(["ignore", "pipe", "pipe"]),
 		});
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);

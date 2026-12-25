@@ -819,6 +819,7 @@ export function runCommandVector(
 			cwd,
 			env: contained.spawnEnv,
 			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: contained.stdio(stdio),
 		});
 		contained.attach(child);
@@ -1102,6 +1103,7 @@ export function runStagingCommandSync(
 		cwd,
 		env: buildSafeToolEnv(options.env),
 		detached: process.platform !== "win32",
+		windowsHide: true,
 		stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
 		encoding: "utf8" as const,
 		timeout: clampTimerDelayMs(options.timeoutMs),

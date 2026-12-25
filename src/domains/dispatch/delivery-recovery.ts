@@ -888,6 +888,7 @@ async function dialPinnedSshAttach(input: DialAttachSessionInput): Promise<DialA
 	const args = buildOwnSshArgs(input.host, `exec ${entry} --attach`);
 	const child = spawn(input.sshBinary, args, {
 		stdio: ["pipe", "pipe", "pipe"],
+		windowsHide: true,
 		env: process.env,
 	});
 
