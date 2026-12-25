@@ -325,7 +325,7 @@ function workerIdentityCheck(entry: string): string {
 			checks.push(`case "\${cmd%% *}" in node|/*/node) [ "\${cmd#* }" = ${shellQuote(absEntry)} ] && ok=1 ;; esac`);
 		}
 	}
-	return `ok=0; ${checks.join("; ")}; [ "$ok" -eq 1 ] || exit 1`;
+	return `ok=0; ${checks.join("; ")}; [ "$ok" -eq 1 ] || refuse`;
 }
 
 /** Terminate a remote worker process group over SSH (TERM with bounded grace, then KILL). Returns null on verified exit. */
@@ -345,21 +345,26 @@ export function killRemoteWorkerGroup(
 	const target = processGroupId !== null ? -processGroupId : pid;
 	if (target === null) return Promise.resolve(null);
 	const checkPid = pid ?? processGroupId;
-	const command = [
+	const script = [
+		// A worker that ends by itself while this runs is gone, not refused; the pause lets its parent reap it.
+		`refuse() { sleep 1; kill -0 ${target} 2>/dev/null || exit 0; exit 1; }`,
 		// An address may lead to another machine than the worker's, and there the process is always missing.
 		...(attestedHost === undefined ? [] : [`[ "$(uname -n)" = ${shellQuote(attestedHost)} ] || exit 1`]),
 		`kill -0 ${target} 2>/dev/null || exit 0`,
-		`cmd=$(tr '\\0' ' ' 2>/dev/null </proc/${checkPid}/cmdline || ps -ww -p ${checkPid} -o args= 2>/dev/null) || exit 1`,
+		`cmd=$(tr '\\0' ' ' 2>/dev/null </proc/${checkPid}/cmdline || ps -ww -p ${checkPid} -o args= 2>/dev/null) || refuse`,
 		`cmd=\${cmd#"\${cmd%%[! ]*}"}; cmd=\${cmd%"\${cmd##*[! ]}"}`,
 		workerIdentityCheck(remoteWorkerEntry(host)),
-		`kids=$(pgrep -P ${checkPid})`,
-		`kill -TERM ${target} 2>/dev/null || exit 1`,
+		// pgrep answers 1 for no commands; any other failure leaves them unknown.
+		`kids=$(pgrep -P ${checkPid} 2>/dev/null); [ $? -le 1 ] || kids=unknown`,
+		`kill -TERM ${target} 2>/dev/null || refuse`,
 		`for attempt in 1 2 3; do kill -0 ${target} 2>/dev/null || exit 0; sleep 1; done`,
 		// A worker that ignored TERM did not end its commands either, and each of them leads its own group.
-		`kill -KILL ${target} 2>/dev/null; for kid in $kids; do kill -KILL -$kid 2>/dev/null; done; sleep 1`,
+		`kill -KILL ${target} 2>/dev/null; [ "$kids" != unknown ] || exit 1`,
+		`for kid in $kids; do kill -KILL -$kid 2>/dev/null; done; sleep 1`,
 		`for kid in $kids; do kill -0 -$kid 2>/dev/null && exit 1; done; kill -0 ${target} 2>/dev/null && exit 1; exit 0`,
 	].join("; ");
-	return runSshControl(sshBinary, host, command, "remote worker cleanup");
+	// sshd hands the command to the login shell, and zsh does not split `$kids`.
+	return runSshControl(sshBinary, host, `exec sh -c ${shellQuote(script)}`, "remote worker cleanup");
 }
 
 /** Reap an abandoned legacy remote SSH worker through `pancode worker --reap` (refuses v1 deliveries). */
