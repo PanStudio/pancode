@@ -174,7 +174,7 @@ export function finishReplyStands(
 	return besideLength >= [...promptText].length || "short";
 }
 
-/** Two replies that differ only in case or in the marks around them: a model asked about a short answer may repeat it. */
+/** Two replies that differ only in case or in the marks around them: a model asked about a short answer may correct it. */
 function sameReply(left: string | undefined, right: string): boolean {
 	const bare = (text: string | undefined) => text?.replace(/^[\s*_`"'.!]+|[\s*_`"'.!]+$/gu, "").toLowerCase();
 	return bare(left) === bare(right);
@@ -200,10 +200,10 @@ interface TurnAnswer {
 }
 
 /**
- * The final user turn's answer: its replies joined in order, one said twice in a row counted once. Narration (text
- * beside a tool call) and a written-out call are never the answer, even in a turn with no reply; they ride in `narration` only. A citation check takes the
- * answer so far as the checked answer, and the replies after it are merged with it once by
- * {@link answerAfterCitationCheck}.
+ * The final user turn's answer: its replies joined in order, where one that says the reply before it again takes its
+ * place. Narration (text beside a tool call) and a written-out call are never the answer, even in a turn with no reply;
+ * they ride in `narration` only. A citation check takes the answer so far as the checked answer, and the replies after
+ * it are merged with it once by {@link answerAfterCitationCheck}.
  */
 export function turnAnswer(entries: ReadonlyArray<TurnAnswerEntry>): TurnAnswer {
 	let replies: string[] = [];
@@ -226,7 +226,10 @@ export function turnAnswer(entries: ReadonlyArray<TurnAnswerEntry>): TurnAnswer 
 		if (reading === null) continue;
 		if (reading.failed) narration = "";
 		else if (reading.reply === null) narration = reading.wrote ? reading.text : narration;
-		else if (!sameReply(replies.at(-1), reading.reply)) replies.push(reading.reply);
+		else {
+			if (sameReply(replies.at(-1), reading.reply)) replies.pop();
+			replies.push(reading.reply);
+		}
 	}
 	return { text: settle(), replied: replies.length > 0 || checked !== null, narration };
 }
