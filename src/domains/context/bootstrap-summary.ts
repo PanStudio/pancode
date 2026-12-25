@@ -3,6 +3,7 @@
 
 import { parse } from "node:path";
 import { instructionFindings } from "../../core/instruction-lint.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { AdoptionScanResult } from "./adoption.js";
 import { proposalId } from "./bootstrap-proposals.js";
 import type {
@@ -96,7 +97,7 @@ function formatAdoptionLines(summary: RunBootstrapSummary): string[] {
 	if (wording.length > 0)
 		lines.push(
 			`  wording that costs tokens on current models (${wording.length}); reported only, what is adopted does not change`,
-			...wording.slice(0, WORDING_LINE_CAP).map((finding) => `    ${finding}`),
+			...wording.slice(0, WORDING_LINE_CAP).map((finding) => `    ${sanitizeCallTargetText(finding)}`),
 		);
 	if (wording.length > WORDING_LINE_CAP) lines.push(`    and ${wording.length - WORDING_LINE_CAP} more under --json`);
 	return lines;
