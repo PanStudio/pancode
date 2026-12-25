@@ -3405,8 +3405,8 @@ describe("URL credential surfaces", () => {
 				.filter((inner) => inner.contentIndex === index && inner.type === "toolcall_delta")
 				.map((inner) => inner.delta)
 				.join("");
-		strictEqual(deltas(1), '{"url":"https://u:[redacted]@host/x"}');
-		strictEqual(deltas(2), '{"url":"https://v:[redacted]@host/y"}');
+		strictEqual(deltas(1) + deltas(2), "");
+		strictEqual(String(innerOf(frames).flatMap((inner) => inner.deltaLength ?? [])), "21,20,13,11");
 	});
 
 	test("a tool call cut off inside a URL sends none of the password", () => {
