@@ -187,6 +187,8 @@ export interface AcpServerChat {
 	cancel(): void;
 	onEvent(handler: (event: AcpServerEvent) => void): () => void;
 	isStreaming(): boolean;
+	/** Fires on every change of the turn phase; `isStreaming` already reads the new one. */
+	onTurnPhase?(handler: () => void): () => void;
 	getSessionId(): string | null;
 	/**
 	 * Bind a session's schema ceiling or a prompt's admission ceiling and
