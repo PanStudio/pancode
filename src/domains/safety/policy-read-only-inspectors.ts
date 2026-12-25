@@ -4,7 +4,7 @@ import type { Dirent } from "node:fs";
 import { accessSync, constants as fsConstants, lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { kernelFilesystem } from "../../core/filesystem-kind.js";
-import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
+import { canonicalizePath, type PathWalkMemo, resolveOperand } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { scanShellLike } from "../../core/shell-scan.js";
 import { quotedLiteralPath, redirectWriteTarget } from "./command-write-targets.js";
@@ -462,7 +462,7 @@ function rgSearchStaysReadable(
 function operandsStayReadable(operands: ReadonlyArray<string>, cwd: string, readScope: ReadScopeInputs): boolean {
 	return operands.every((operand) => {
 		try {
-			const target = path.resolve(cwd, operand);
+			const target = resolveOperand(cwd, operand);
 			const stats = statSync(target);
 			return stats.isFile() || (stats.isDirectory() && directoryHoldsNoProtectedFile(target, readScope));
 		} catch {

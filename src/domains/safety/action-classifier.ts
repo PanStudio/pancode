@@ -12,6 +12,7 @@ import {
 	canonicalizeRawPath,
 	createPathWalkMemo,
 	type PathWalkMemo,
+	resolveOperand,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant } from "../../core/path-containment.js";
 import { shellQuote } from "../../core/shell-quote.js";
@@ -245,7 +246,7 @@ function resolveCandidate(p: string, baseCwd?: string): string | null {
  */
 function resolveCdCandidates(target: string, baseCwd?: string): Array<string | null> {
 	const base = candidateBase(baseCwd);
-	const logical = canonicalizePath(path.resolve(base, target));
+	const logical = canonicalizePath(resolveOperand(base, target));
 	const physical = canonicalizeRawPath(target, base);
 	return logical === physical ? [logical] : [logical, physical];
 }
@@ -926,7 +927,7 @@ function walkPathReasons(
 					? ["/"]
 					: (bases ?? [process.cwd()]).map((base) => candidateBase(base, memo));
 				for (const base of from) {
-					const abs = path.resolve(base, expandedWrite);
+					const abs = resolveOperand(base, expandedWrite);
 					if (gitDirs.some((git) => isUnderPrefix(abs, git))) writeReasons.add(`bash-write-target: git-metadata: ${abs}`);
 					if (event.literal && isDynamicShellPath(target)) {
 						const real = resolveCandidate(target, base);

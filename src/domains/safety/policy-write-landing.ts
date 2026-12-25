@@ -6,7 +6,12 @@ import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
 import { asDirectoryPathBoundary, writeRootsCover } from "../../core/path-boundary.js";
 import type { PathWalkMemo } from "../../core/path-canonical.js";
-import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo } from "../../core/path-canonical.js";
+import {
+	canonicalizePath,
+	canonicalizeRawPath,
+	createPathWalkMemo,
+	resolveOperand,
+} from "../../core/path-canonical.js";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
 import { mainSandboxGitControlPaths } from "../../core/sandbox/main-session.js";
 import { protectedStartupPath } from "../../core/sandbox/startup-paths.js";
@@ -382,7 +387,7 @@ export function mayRewriteGitConfig(call: ClassifierCall, decision: SafetyPolicy
 	}
 	const target = writeRootTargetPath(call, cwd);
 	if (target === null) return false;
-	const landing = path.resolve(cwd, expandPath(target));
+	const landing = resolveOperand(cwd, expandPath(target));
 	return (
 		isGitControlName(landing) ||
 		path.basename(landing) === ".gitconfig" ||

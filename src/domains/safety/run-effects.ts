@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ObservedProof } from "../../core/hoare.js";
 import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
+import { resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { shellJoin } from "../../core/shell-quote.js";
@@ -447,7 +448,7 @@ export function checkOutputReader(
 		if (/\.log$/u.test(target)) return true;
 		const expanded = expand(target);
 		if (expanded === null) return false;
-		const resolved = path.resolve(base, expanded);
+		const resolved = resolveOperand(base, expanded);
 		if (!isSameOrDescendant(resolved, cwd) || inScratch(resolved)) return true;
 		if (gitIgnores(resolved)) return true;
 		return logs?.has(target) === true && !changedByRun.has(resolved) && untracked(resolved) && !predatesRun(resolved);
@@ -459,14 +460,14 @@ export function checkOutputReader(
 		outside(base: string) {
 			return (target: string) => {
 				const expanded = expand(target);
-				return expanded !== null && !isSameOrDescendant(path.resolve(base, expanded), cwd);
+				return expanded !== null && !isSameOrDescendant(resolveOperand(base, expanded), cwd);
 			};
 		},
 		outsideOrScratch(base: string, countExternal = false) {
 			return (target: string) => {
 				const expanded = expand(target);
 				if (expanded === null) return false;
-				const resolved = path.resolve(base, expanded);
+				const resolved = resolveOperand(base, expanded);
 				return (!countExternal && !isSameOrDescendant(resolved, cwd)) || inScratch(resolved);
 			};
 		},

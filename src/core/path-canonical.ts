@@ -176,6 +176,12 @@ function plainWindowsPath(raw: string, from: string): string | null {
 	return (letterOf(root) === undefined ? root : root.toUpperCase()) + parts.join("\\");
 }
 
+/** `path.resolve(base, operand)` for a word of a shell command. Git Bash spells drive C as `/c`, which Node takes for a folder. */
+export function resolveOperand(base: string, operand: string): string {
+	const plain = process.platform === "win32" ? plainWindowsPath(operand, base) : null;
+	return path.resolve(base, plain ?? operand);
+}
+
 /** realpath spelled as on disk: the long name for `SECRET~1`, the case the folder lists, the folder behind a mapped drive. */
 function windowsRealpath(target: string): string {
 	try {

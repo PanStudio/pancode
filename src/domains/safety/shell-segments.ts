@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { basenameToken, commandTokenIndex } from "../../core/command-token.js";
+import { RAW_SEPARATORS } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	BARE_WRAPPER_SHELLS,
@@ -266,7 +267,7 @@ function collectScriptSources(
 				// `exec >log` only redirects; `exec node app.js` runs a program found on PATH.
 				if (target === undefined) continue;
 				if (!INNER_SHELLS.has(shellName(target))) {
-					if (target.includes("/")) sources.push({ path: target, program: true, sourced: false, stdin: false });
+					if (RAW_SEPARATORS.test(target)) sources.push({ path: target, program: true, sourced: false, stdin: false });
 					continue;
 				}
 				argv = argv.slice(next);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basenameToken, commandTokenIndex, isEnvAssignment, isRelativeCommandPath } from "../../core/command-token.js";
+import { RAW_SEPARATORS } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import {
 	COMMAND_SEPARATORS,
@@ -384,7 +385,7 @@ class LazyCommandReading implements CommandReading {
 				truncatingRedirects,
 				...(assignments.length > 0 ? { assignments } : {}),
 				...(isRelativeCommandPath(argv[commandIndex]) ? { relativePath: true as const } : {}),
-				...(commandWord.includes("/") ? { commandPath: commandWord } : {}),
+				...(RAW_SEPARATORS.test(commandWord) ? { commandPath: commandWord } : {}),
 			});
 		}
 		return steps;

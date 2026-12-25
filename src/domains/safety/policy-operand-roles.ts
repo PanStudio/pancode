@@ -6,7 +6,7 @@ import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
-import { canonicalizePath, type PathWalkMemo, RAW_SEPARATORS } from "../../core/path-canonical.js";
+import { canonicalizePath, type PathWalkMemo, RAW_SEPARATORS, resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/sandbox/secret-files.js";
 import type { ShellToken } from "../../core/shell-scan.js";
@@ -822,7 +822,7 @@ export function recursiveSearchHit(
 	memo: PathWalkMemo,
 ): BashZeroAccessHit | null {
 	for (const raw of search.roots) {
-		const root = path.resolve(cwd, expandHome(raw));
+		const root = resolveOperand(cwd, expandHome(raw));
 		let isDirectory: boolean;
 		try {
 			isDirectory = statSync(root).isDirectory();

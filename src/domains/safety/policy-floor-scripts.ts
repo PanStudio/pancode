@@ -3,6 +3,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import path from "node:path";
 import { bashSearchPath } from "../../core/bash-exec.js";
+import { resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { expandPath } from "../../tools/path-utils.js";
 import type { RunScriptInterpreter } from "../../tools/run-script.js";
@@ -84,7 +85,7 @@ export function holdsAtYolo(decision: SafetyPolicyDecision): boolean {
 export function scriptPath(operand: string, callCwd: string): string | null {
 	if (/[$`*?[{]/u.test(operand)) return null;
 	const expanded = operand === "~" || operand.startsWith("~/") ? expandPath(operand) : operand;
-	return path.resolve(callCwd, expanded);
+	return resolveOperand(callCwd, expanded);
 }
 
 /** Most levels of `source`, `bash` or `exec` a scan follows below the script the command names. */
@@ -304,7 +305,7 @@ export function scanCommandScript(
 export function commandWrittenPaths(command: string, cwds: ReadonlyArray<string>, into: WrittenPaths): WrittenPaths {
 	const place = (target: string): string[] => {
 		const expanded = target === "~" || target.startsWith("~/") ? expandPath(target) : target;
-		return (path.isAbsolute(expanded) ? ["/"] : cwds).map((cwd) => path.resolve(cwd, expanded));
+		return (path.isAbsolute(expanded) ? ["/"] : cwds).map((cwd) => resolveOperand(cwd, expanded));
 	};
 	if (command === "") return into;
 	for (const target of [...extractCommandWriteTargets(command), ...downloadedFiles(command)]) {
@@ -463,7 +464,7 @@ function scriptCandidates(
 ): Array<string | null> {
 	if (runTimeName(operand)) return [null];
 	if (operand === "~" || operand.startsWith("~/") || path.isAbsolute(operand)) return [scriptPath(operand, "/")];
-	const local = cwds === null ? [] : [...new Set(cwds.map((cwd) => path.resolve(cwd, operand)))];
+	const local = cwds === null ? [] : [...new Set(cwds.map((cwd) => resolveOperand(cwd, operand)))];
 	// A name under a directory the stat cannot enter is kept, so its scan records it as unreadable (row 215).
 	const exists = (candidate: string) => pathKind(candidate) !== "missing";
 	if (sourced && !operand.includes("/")) {
