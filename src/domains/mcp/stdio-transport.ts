@@ -34,6 +34,7 @@ import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox
 import { signalSandboxPayload } from "../../core/sandbox/signal.js";
 import type { SandboxLaunchOutcome } from "../../core/sandbox/types.js";
 import { planSandboxedSpawn } from "../../core/sandbox/worker-process.js";
+import { configuredCommandLaunch } from "../../core/self-update.js";
 import { sleep } from "../../core/timers.js";
 import { errorText } from "../../core/type-guards.js";
 import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
@@ -417,8 +418,6 @@ export function createMcpStdioTransport(
 		};
 		let proc: ChildProcess;
 		try {
-			const [file, args] =
-				sandbox.kind === "sandboxed" ? [sandbox.file, sandbox.args] : [spec.command, [...(spec.args ?? [])]];
 			const env = buildSafeToolEnv({ ...(spec.env ?? {}) });
 			// A bundle install may have no node on PATH. A plugin's `node` is the one running PanCode; any other
 			// server keeps the operator's own node and falls back to PanCode's only when PATH has none.
@@ -427,7 +426,12 @@ export function createMcpStdioTransport(
 				.filter((entry) => entry)
 				.join(path.delimiter);
 			const egressPlan = sandbox.kind === "sandboxed" && "egress" in sandbox ? sandbox.egress : undefined;
+			const { file, args, ...verbatim } =
+				sandbox.kind === "sandboxed"
+					? { file: sandbox.file, args: sandbox.args }
+					: configuredCommandLaunch(spec.command, spec.args ?? [], { cwd, env });
 			proc = spawn(file, args, {
+				...verbatim,
 				cwd,
 				env,
 				detached: process.platform !== "win32",
