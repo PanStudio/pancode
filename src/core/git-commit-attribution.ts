@@ -1042,12 +1042,13 @@ function probeRepository(cwd: string, env: NodeJS.ProcessEnv): RepositoryProbe {
 }
 
 /**
- * Ask the last command's probe again while the model still writes its next command. The answer is dated when the
- * asking began, so a command never takes one older than it would have; a command that arrives first asks for itself.
+ * Ask the last command's probe again while the model still writes its next command, and the first command's before it
+ * runs. The answer is dated when the asking began, so a command never takes one older than it would have; a command
+ * that arrives first, or with another environment, asks for itself.
  */
 export function renewRepositoryProbe(): void {
-	if (lastProbed === null || probeRenewal !== null) return;
-	const { cwd, env } = lastProbed;
+	if (probeRenewal !== null || !gitCommitAttributionEnabled(process.env)) return;
+	const { cwd, env } = lastProbed ?? { cwd: process.cwd(), env: withoutManagedGitConfig(process.env) };
 	const key = gitLookupKey(cwd, env);
 	const at = Date.now();
 	if (at - (probeCache.get(key)?.at ?? 0) < PROBE_CACHE_TTL_MS / 2) return;
