@@ -343,12 +343,15 @@ async function scoreCompeteCandidates(
 
 /** What a climb round measured of the candidates it did not keep, one clause each. */
 function formatGains(scoreEval: NonNullable<Awaited<ReturnType<typeof scoreCompeteCandidates>>>): string {
+	const rank = ({ entry, gain }: { entry: { reason?: string }; gain: PairedGain | undefined }): number =>
+		gain === undefined ? 2 : entry.reason === undefined ? 0 : 1;
 	return (
 		scoreEval.scoreboard.entries
 			.map((entry, position) => ({ entry, gain: scoreEval.gains.get(position) }))
 			.filter(({ entry }) => entry.winner !== true)
-			// The round's entry cuts this text at its end, and the ledger holds these gains nowhere else.
-			.sort((left, right) => Number(right.gain !== undefined) - Number(left.gain !== undefined))
+			// The ledger holds these gains nowhere else, so they stand before the first reason, which may quote what a check
+			// printed at any length: the round's entry cuts this text at its end, and `readGains` stops at a reason.
+			.sort((left, right) => rank(left) - rank(right))
 			.map(({ entry: { candidate, reason }, gain }) =>
 				gain === undefined
 					? `candidate ${candidate} out: ${reason ?? "ineligible"}`
@@ -358,9 +361,9 @@ function formatGains(scoreEval: NonNullable<Awaited<ReturnType<typeof scoreCompe
 	);
 }
 
-/** The gains {@link formatGains} wrote, by candidate, and whether a second measurement did not confirm them. */
+/** The gains a round's text starts with, by candidate, and whether a second measurement did not confirm them. */
 export function readGains(text: string): Map<number, { gain: PairedGain; unconfirmed: boolean }> {
-	const clause = /candidate (\d) ([+-][\d.]+)% \(95% ([+-][\d.]+)% to ([+-][\d.]+)%\)(, not confirmed)?/gu;
+	const clause = /(?:kept |; )?candidate (\d) ([+-][\d.]+)% \(95% ([+-][\d.]+)% to ([+-][\d.]+)%\)(, not confirmed)?/guy;
 	return new Map(
 		[...text.matchAll(clause)].map(([, candidate, median, low, high, unconfirmed]) => [
 			Number(candidate),
