@@ -25,7 +25,7 @@ interface ResolveModelResult {
 	ref: ResolvedModelRef | null;
 	/** Set when the input was non-empty but no candidate could match. */
 	error?: string;
-	/** Set when multiple candidates matched; explains which concrete id won. */
+	/** Set when the model that runs is not the id typed, or several matched; names what was typed and what runs. */
 	warning?: string;
 }
 
@@ -96,10 +96,16 @@ function collectCandidates(providers: ProvidersContract): CandidateRef[] {
 	return out;
 }
 
-function matchCandidates(base: string, candidates: CandidateRef[], exact = true): CandidateRef[] {
+/** Whether the typed text is this model's id, with or without its connection. */
+function isTypedId(base: string, candidate: CandidateRef): boolean {
+	const lower = base.toLowerCase();
+	return candidate.full.toLowerCase() === lower || candidate.model.toLowerCase() === lower;
+}
+
+function matchCandidates(base: string, candidates: CandidateRef[]): CandidateRef[] {
 	let lower = base.toLowerCase();
 	const exactFull = candidates.filter((c) => c.full.toLowerCase() === lower);
-	if (exact && exactFull.length > 0) return exactFull;
+	if (exactFull.length > 0) return exactFull;
 
 	// #416: a known connection qualifier scopes both exact ids and family patterns.
 	const slash = base.indexOf("/");
@@ -119,7 +125,7 @@ function matchCandidates(base: string, candidates: CandidateRef[], exact = true)
 	}
 
 	const exactModel = candidates.filter((c) => c.model.toLowerCase() === lower);
-	if (exact && exactModel.length > 0) return exactModel;
+	if (exactModel.length > 0) return exactModel;
 
 	return candidates.filter((c) => c.model.toLowerCase().includes(lower));
 }
@@ -165,6 +171,8 @@ function buildResult(
 	const ref: ResolvedModelRef = { connection: chosen.connection, model: chosen.model };
 	if (thinkingLevel) ref.thinkingLevel = thinkingLevel;
 	const result: ResolveModelResult = { ref };
+	if (candidates.length === 1 && !isTypedId(pattern, chosen))
+		result.warning = `no model is named "${pattern}"; using ${chosen.full}`;
 	if (candidates.length > 1) {
 		const listed = candidates
 			.slice(0, 3)
@@ -190,12 +198,13 @@ function buildResult(
  * Resolve a user-supplied model pattern against the configured connections.
  * Order of attempts:
  *   1. Exact `connection/model` reference (case-insensitive).
- *   2. Connection-qualified pattern within that connection, or glob (`*`, `?`, `[…]`).
- *   3. Bare model id, exact case-insensitive.
- *   4. Bare model id, case-insensitive substring.
+ *   2. Exact model id (case-insensitive).
+ *   3. A versioned `connection/model` its connection does not list, as typed, when the provider serves unlisted ids.
+ *   4. Glob (`*`, `?`, `[…]`), else case-insensitive substring, within the named connection if there is one.
  *
- * Chat family names (no version token) match eligible connections before ranking;
- * concrete ids retain exact-match precedence and worker-only refusals (#416).
+ * Chat family names (no version token) match eligible connections before ranking, so an exact id on a worker-only
+ * connection never shadows them; versioned ids keep the worker-only refusal (#416). A pick that is not the id typed
+ * carries a warning.
  * Trailing `:low`/`:medium`/`:high`/`:xhigh`/`:minimal`/`:off` is parsed off
  * before matching and surfaced on the returned ref so callers can apply it
  * to settings.chat.thinkingLevel.
@@ -218,9 +227,9 @@ export function resolveModelReference(
 	const modelPattern = base.slice(base.indexOf("/") + 1);
 	const familyPattern = options.use === "chat" && !/\d/u.test(modelPattern);
 	const eligible = options.use === "chat" ? candidates.filter((candidate) => candidate.chatEligible) : candidates;
-	const allMatches = matchCandidates(base, candidates, !familyPattern);
+	const allMatches = matchCandidates(base, candidates);
 	const matches = familyPattern
-		? matchCandidates(base, eligible, false)
+		? matchCandidates(base, eligible)
 		: allMatches.filter((candidate) => options.use !== "chat" || candidate.chatEligible);
 	if (options.use === "chat" && matches.length === 0) {
 		const connections = [...new Set(allMatches.map((candidate) => candidate.connection))];
@@ -231,7 +240,10 @@ export function resolveModelReference(
 			};
 		}
 	}
-	if (matches.length === 0) {
+	// A version makes the text an id. Named on a connection that serves ids it does not list, it goes there as typed: a
+	// longer listed id is another model.
+	const unlistedId = !familyPattern && base.includes("/") && !matches.some((candidate) => isTypedId(base, candidate));
+	if (matches.length === 0 || unlistedId) {
 		const unlisted = resolveUnlisted(base, thinkingLevel, providers, options);
 		if (unlisted) return unlisted;
 	}
