@@ -7,26 +7,46 @@
  */
 
 import { keepLayout } from "../chat-entry-rows.js";
-import type { TranscriptEntry } from "../chat-transcript-model.js";
+import { entryIsStable, type TextSegment, type ToolSegment, type TranscriptEntry } from "../chat-transcript-model.js";
 import { skinEpoch } from "../theme/tokens.js";
 import type { ChatPanelScope } from "./scope.js";
 
 /**
- * The cache follows the transcript instead of stopping at a fixed 256
- * entries, which re-rendered everything past the cap on every dirty frame
- * (10 ms/frame at 800 entries). The ceiling bounds worst-case memory at
- * roughly 4096 rendered entries; past it, the excess only re-renders on
- * full-rebuild events (width or style change), which the entry runs
- * below make rare rather than per-frame.
+ * How many entries keep their own rows, per layout key, beside the run those rows were joined into. A frame hands a run
+ * on without asking its entries, so only entries near the tail gain: they still change, and a style switch shows them
+ * first. An older entry is laid out again from its text when a switch, a resize or a change to it asks.
  */
-const MIN_ENTRY_RENDER_CACHE = 256;
-const MAX_ENTRY_RENDER_CACHE = 4096;
+export const ENTRY_RENDER_CACHE = 128;
+
+/** What laying out a settled entry leaves on its segments; each is made again from the segment's text on demand. */
+const TEXT_LAYOUTS = {
+	unprojected: undefined,
+	prose: undefined,
+	secrets: undefined,
+	markdown: undefined,
+	settled: undefined,
+	rendered: undefined,
+	hung: undefined,
+	hungChunks: undefined,
+	rowMemo: undefined,
+	suggestionSplit: undefined,
+} satisfies { [K in keyof TextSegment]?: undefined };
+const TOOL_LAYOUTS = { settledRows: undefined, settledFold: undefined } satisfies {
+	[K in keyof ToolSegment]?: undefined;
+};
+
+/** Give up the layouts of a settled entry whose rows only its run keeps. */
+export function dropLayouts(entry: TranscriptEntry): void {
+	if (entry.role !== "assistant") return;
+	for (const segment of entry.segments) {
+		if (segment.kind === "text") Object.assign(segment, TEXT_LAYOUTS);
+		else if (segment.kind === "tool") Object.assign(segment, TOOL_LAYOUTS);
+	}
+}
 
 export function createChatCache(scope: ChatPanelScope) {
 	const { transcript, entryRenderCache, runs } = scope;
 	let renderedSkinEpoch = skinEpoch();
-	const entryCacheCapacity = (): number =>
-		Math.max(MIN_ENTRY_RENDER_CACHE, Math.min(MAX_ENTRY_RENDER_CACHE, transcript.length));
 
 	const markDirty = (): void => {
 		scope.dirty = true;
@@ -70,16 +90,14 @@ export function createChatCache(scope: ChatPanelScope) {
 	/** Keep `rows` as `entry`'s render at `key`, within the cache's bounds. */
 	const rememberRender = (entry: TranscriptEntry, key: string, rows: string[]): void => {
 		entryRenderCache.set(entry, keepLayout(entryRenderCache.get(entry), key, rows));
-		const capacity = entryCacheCapacity();
-		while (entryRenderCache.size > capacity) {
-			const oldest = entryRenderCache.keys().next().value;
-			if (oldest === undefined) break;
-			entryRenderCache.delete(oldest);
-		}
+		if (entryRenderCache.size <= ENTRY_RENDER_CACHE) return;
+		const [oldest] = entryRenderCache.keys() as Iterable<TranscriptEntry>;
+		if (oldest === undefined) return;
+		entryRenderCache.delete(oldest);
+		if (entryIsStable(oldest)) dropLayouts(oldest);
 	};
 
 	return {
-		entryCacheCapacity,
 		markDirty,
 		releaseEntryRun,
 		invalidateEntryCache,
