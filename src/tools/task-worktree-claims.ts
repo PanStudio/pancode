@@ -224,9 +224,14 @@ function claimIsStale(canonical: string, claim: Pick<TaskClaim, "branch" | "path
 
 /**
  * Removes a worktree and answers why its folder is still there, or null. Windows keeps a folder while a program has a
- * file of it open or stands in it, and git has dropped the worktree and some of its files before it finds out.
+ * file of it open or stands in it, and git has dropped the worktree and some of its files before it finds out. `later`
+ * says when PanCode deletes it.
  */
-export function removeWorktreeFolder(root: string, path: string): string | null {
+export function removeWorktreeFolder(
+	root: string,
+	path: string,
+	later = "at its next start or worktree dispatch here once it can",
+): string | null {
 	let dropped = true;
 	let left: string | null = null;
 	try {
@@ -239,7 +244,7 @@ export function removeWorktreeFolder(root: string, path: string): string | null 
 		rmSync(path, { recursive: true, force: true });
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
-		left = `the folder ${path} is no longer needed but could not be deleted (${code}), most likely because a program still uses it; PanCode deletes it at its next start or worktree dispatch here once it can`;
+		left = `the folder ${path} is no longer needed but could not be deleted (${code}), most likely because a program still uses it; PanCode deletes it ${later}`;
 	}
 	if (!dropped) git(root, ["worktree", "prune"]);
 	return left;

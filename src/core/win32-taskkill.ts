@@ -75,14 +75,17 @@ function gitBashFamily(rows: ReadonlyArray<number[]>, known: ReadonlySet<number>
 export const WIN32_COMMAND_ID = "PANCODE_COMMAND_ID";
 
 /**
- * The Git Bash pids of the programs whose environment holds this command id. No shell runs the search: a bash that is
- * killed while it forks, by the time limit or the end of PanCode, leaves a half-started copy that never ends and holds
- * PanCode's output open. grep.exe expands the pattern itself.
+ * The rows whose program holds this command id in its environment. Each is asked by a grep.exe of its own: about one in
+ * ten of the node.exe that `npm run` starts answers with a length that ends grep in a fatal error, and one grep for all
+ * then found nothing. No shell runs the search: a bash that is killed while it forks, by the time limit or the end of
+ * PanCode, leaves a half-started copy that never ends and holds PanCode's output open.
  */
-async function gitBashPidsOf(tools: string, commandId: string): Promise<Set<number>> {
-	const args = ["-lsz", `^${WIN32_COMMAND_ID}=${commandId}`, "/proc/[0-9]*/environ"];
-	const said = (await toolOutput(path.join(tools, "grep.exe"), args)) ?? "";
-	return new Set([...said.matchAll(/^\/proc\/(\d+)\//gmu)].map((line) => Number(line[1])));
+async function rowsOfCommand(tools: string, commandId: string, rows: ReadonlyArray<number[]>): Promise<number[][]> {
+	const grep = path.join(tools, "grep.exe");
+	const found = await Promise.all(
+		rows.map((row) => toolOutput(grep, ["-lsz", `^${WIN32_COMMAND_ID}=${commandId}`, `/proc/${row[0]}/environ`])),
+	);
+	return rows.filter((_, index) => found[index]);
 }
 
 /** What a kill needs of the process at the top: a child of this process, or one known by its pid alone. */
@@ -124,10 +127,8 @@ async function killTree(child: TreeRoot, signal: NodeJS.Signals, commandId: stri
 	let table = tools !== null && runs() ? await gitBashTable(tools) : [];
 	const named = async (): Promise<number[]> => {
 		if (tools === null || commandId === undefined) return [];
-		const pids = await gitBashPidsOf(tools, commandId);
-		if (pids.size === 0) return [];
 		table = await gitBashTable(tools);
-		return table.filter((row) => pids.has(row[0] as number)).map((row) => row[3] as number);
+		return (await rowsOfCommand(tools, commandId, table)).map((row) => row[3] as number);
 	};
 	// Asked after the wait: Windows gives the pid of a child that has exited to the next program, which can be the user's.
 	const pid = runs() ? child.pid : undefined;

@@ -5,12 +5,12 @@ import { bashShellPath } from "./bash-shell.js";
 import { WIN32_COMMAND_ID } from "./win32-taskkill.js";
 
 /**
- * Reads `+ <id> <start>` and `- <id>` lines until PanCode is gone, then ends what the ids still running started: a
+ * Reads `+ <id> <start>` and `- <id>` lines until PanCode is gone, then ends what the ids still there started: a
  * command's Git Bash programs carry its id, and a program started through cmd has cmd's pid as its parent. Windows gives
  * a pid away again and leaves it on the children of its last owner, so only a child from between the start and PanCode's
- * end is cmd's. The first Bash is in the job Node keeps its children in and dies with PanCode; the one it forks is not.
- * It leaves the project's folder, and stays out of /proc, where no Windows program starts. Three rounds, for what a
- * program started while the first looked.
+ * end is cmd's. A grep asks each program alone, as in win32-taskkill.ts. The first Bash is in the job Node keeps its
+ * children in and dies with PanCode; the one it forks is not. It leaves the project's folder, and stays out of /proc,
+ * where no Windows program starts. Three rounds, for what a program started while the first looked.
  */
 const WATCH = `exec 3<&0
 { declare -A live
@@ -19,7 +19,7 @@ cd /; gone=$((EPOCHSECONDS + 1)); tools=$1
 for round in 1 2 3; do for id in "\${!live[@]}"; do found=()
 if [ "$id" = "\${id//-}" ]; then
 found=($("$tools/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -Command "[Console]::Write((Get-CimInstance Win32_Process -Filter 'ParentProcessId=$id' | ? { \\$t = ([DateTimeOffset]\\$_.CreationDate).ToUnixTimeMilliseconds(); \\$t -ge \${live[$id]} -and \\$t -lt \${gone}000 } | % { '/PID', \\$_.ProcessId }) -join ' ')"))
-else while IFS=/ read -r _ _ pid _; do found+=(/PID "$(<"/proc/$pid/winpid")"); done < <(/usr/bin/grep -lsz "^$0=$id" /proc/[0-9]*/environ); fi
+else for each in /proc/[0-9]*; do /usr/bin/grep -qsz "^$0=$id" "$each/environ" && found+=(/PID "$(<"$each/winpid")"); done; fi
 [ \${#found[@]} -eq 0 ] || "$tools/taskkill.exe" "\${found[@]}" /T /F
 done; done; } <&3 >/dev/null 2>&1 &
 wait`;
@@ -27,10 +27,10 @@ wait`;
 let watcher: ChildProcess | null = null;
 
 /**
- * Has a running command's processes ended when PanCode is killed or crashes before the command is over. Windows then
- * ends the shell alone, and there is no sandbox that dies with PanCode as on Linux. One hidden Git Bash per PanCode
- * waits for that, from its first command on. `id` is a command's own, or the pid of a cmd that runs a program and was
- * started at `start` or later. Answers how to call it off.
+ * Has what commands started ended once PanCode is gone, killed and crashed included. Windows then ends a running shell
+ * alone, and there is no sandbox that dies with PanCode as on Linux. One hidden Git Bash per PanCode waits for that,
+ * from its first command on. `id` starts the ids of commands, finished ones too, or is the pid of a cmd that runs a
+ * program and was started at `start` or later. Answers how to call it off.
  */
 export function watchWin32Command(id: string, start = Date.now()): () => void {
 	const bash = process.platform === "win32" ? bashShellPath() : null;

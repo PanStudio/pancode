@@ -198,9 +198,9 @@ async function discard(ref: string, confirmed: boolean, expected: string | undef
 				process.stdout.write(`Discard it: pancode fleet land ${group} --discard --yes\n`);
 				return 0;
 			}
-			await cleanupCompeteGroup(compete.ownership);
+			const left = await cleanupCompeteGroup(compete.ownership);
 			process.stdout.write(
-				`Discarded compete group ${group} (archived under ${refsText}); branch and worktree removed.\n`,
+				`Discarded compete group ${group} (archived under ${refsText}); branch and worktree removed${left !== null ? `; ${sanitizeCallTargetText(left)}` : ""}.\n`,
 			);
 			return 0;
 		}

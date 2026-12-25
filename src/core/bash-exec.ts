@@ -846,8 +846,9 @@ export function killLiveCommandGroups(): void {
 let win32CommandOwner: string | null = null;
 
 /**
- * Ends what this process's finished commands left running on Windows, such as a server started with `&`. A dispatched
- * worker calls it at its end: on Linux its sandbox takes them along, and here one would hold its worktree's folder.
+ * Ends what this process's commands left running on Windows, such as a server started with `&`. A session and a
+ * dispatched worker call it at their end, where the sandbox or killLiveCommandGroups does it on Linux: a server would
+ * keep its port, and a worker's its worktree's folder. The watcher does the same for a process that was killed.
  */
 export async function endWin32CommandLeftovers(): Promise<void> {
 	if (process.platform === "win32" && win32CommandOwner !== null) await killWin32Leftovers(win32CommandOwner);
@@ -906,9 +907,11 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
 	}
-	win32CommandOwner ??= randomUUID();
+	if (win32CommandOwner === null) {
+		win32CommandOwner = randomUUID();
+		watchWin32Command(win32CommandOwner);
+	}
 	const commandId = `${win32CommandOwner}-${randomUUID()}`;
-	const unwatch = watchWin32Command(commandId);
 	return new Promise<BashCommandResult>((deliver) => {
 		const timeout = clampTimerDelayMs(options.timeoutMs ?? BASH_DEFAULT_TIMEOUT_MS);
 		let aborted = false;
@@ -1273,5 +1276,5 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				if (!hasOwnedProcesses()) settleExit(code, signalName);
 			}, DETACHED_SETSID_PIPE_GRACE_MS);
 		});
-	}).finally(unwatch);
+	});
 }

@@ -159,6 +159,7 @@ export async function runAcpSurface(
 		selectAtScope,
 		session,
 		startSessionExtensionHost,
+		stopCommands,
 		taskBoard,
 		taskMemoryBank,
 		taskMemoryTier,
@@ -579,21 +580,18 @@ export async function runAcpSurface(
 		// settlement here makes a session append after session stop impossible
 		// by ordering rather than by timing.
 		await beginChatSettlement();
-		// The drain hook that disposes the extension host never runs on this
-		// path either, and its runtime children would keep the process alive
-		// after the client left. Disposal is idempotent.
+		// A client that closes the session ends ACP here, outside the termination coordinator, so what its hooks do is
+		// done again: end the commands, dispose of the extension host, whose children would keep the process alive, and
+		// release the Ollama models (#379), which bounds itself and never throws. The commands are awaited last: the GUI
+		// ends this process half a second after it closed stdin, and the writes come first.
+		const commandsStopped = stopCommands();
 		await acpExtensions.dispose();
 		unsubscribeChatShutdown();
 		cells.unsubscribeDispatchShutdown?.();
 		await dispatch.drain();
 		await toolBootstrap.close();
-		// A client that closes the session ends ACP here, outside the
-		// termination coordinator, so its terminate hook never runs. Release
-		// the Ollama models this process and its workers loaded on this path
-		// too (#379); SIGINT and SIGTERM still reach the hook. The release
-		// bounds itself by EXIT_RELEASE_MS and never throws.
 		await releasePancodeLoadedModelsOnExit();
-		await result.stop();
+		await Promise.all([result.stop(), commandsStopped]);
 		return { exitCode: code, bootTimeMs: timer.snapshot().totalMs };
 	} finally {
 		// A throw from the serve loop or settlement skips the disposal above,
