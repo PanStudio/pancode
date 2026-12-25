@@ -218,6 +218,60 @@ export interface DispatchRejectedTask {
 }
 
 /**
+ * Independent tasks are refused one by one, so a refusal cannot strand its valid siblings (#433). Coupled shapes stay
+ * all or nothing, because removing one member changes the work of the others.
+ */
+function isolatesTaskRefusals(args: Record<string, unknown>): boolean {
+	return (
+		(args.mode === undefined || args.mode === "parallel") &&
+		!hasReviewGateArg(args) &&
+		args.select === undefined &&
+		args.collective === undefined
+	);
+}
+
+/** Each refusal once with the task numbers it covers, in the order the tasks were asked. */
+export function rejectedTaskLines(rejected: ReadonlyArray<DispatchRejectedTask>, verb = " rejected"): string[] {
+	const positions = new Map<string, number[]>();
+	for (const task of [...rejected].sort((a, b) => a.position - b.position))
+		positions.set(task.message, [...(positions.get(task.message) ?? []), task.position]);
+	return [...positions].map(
+		([message, tasks]) => `${tasks.length === 1 ? "task" : "tasks"} ${tasks.join(", ")}${verb}: ${message}`,
+	);
+}
+
+/** Tasks an admission step after parsing turned down; the batch is prepared again without them. */
+export class RefusedTasksError extends Error {
+	constructor(readonly tasks: ReadonlyArray<DispatchRejectedTask>) {
+		super(rejectedTaskLines(tasks).join("; "));
+	}
+}
+
+/** Resolve every task of a batch, or throw what stands in the way: all refusals of an independent batch, else the first. */
+export function resolveEachTask<T>(
+	args: Record<string, unknown>,
+	parsed: { requests: ReadonlyArray<DispatchRequest>; positions: ReadonlyArray<number> },
+	resolve: (request: DispatchRequest, position: number) => T,
+): T[] {
+	const batch = Array.isArray(args.tasks) && args.tasks.length > 1;
+	const refused: DispatchRejectedTask[] = [];
+	const resolved: T[] = [];
+	for (const [index, request] of parsed.requests.entries()) {
+		const position = parsed.positions[index] ?? index + 1;
+		try {
+			resolved.push(resolve(request, position));
+		} catch (error) {
+			if (!batch) throw error;
+			const message = (error instanceof Error ? error.message : String(error)).replace(/^dispatch: /u, "");
+			if (!isolatesTaskRefusals(args)) throw new Error(`dispatch: whole batch rejected; task ${position}: ${message}`);
+			refused.push({ position, reason: "not_admitted", message });
+		}
+	}
+	if (refused.length > 0) throw new RefusedTasksError(refused);
+	return resolved;
+}
+
+/**
  * The arguments one batch member parses from: the shared fields, then the
  * member's own, with a member intent layered over the shared intent. Null when
  * there is no member at `index`. The normalize stage reads the same view.
@@ -512,9 +566,11 @@ export function taskForbidsWritesRefusal(
 	return `task_forbids_writes: the task forbids writing any file, but ${request.agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope. Never drop or reword an operator's read-only constraint to get a task admitted.`;
 }
 
+/** Parse a call's tasks. `refused` are the ones a later admission step already turned down. */
 export function dispatchRequestsFromArgs(
 	args: Record<string, unknown>,
 	options: DispatchArgumentParserOptions,
+	refused: ReadonlyArray<DispatchRejectedTask> = [],
 ):
 	| { ok: true; requests: DispatchRequest[]; positions: number[]; rejectedTasks: DispatchRejectedTask[] }
 	| { ok: false; message: string } {
@@ -534,15 +590,13 @@ export function dispatchRequestsFromArgs(
 	Reflect.deleteProperty(shared, "tasks");
 	const requests: DispatchRequest[] = [];
 	const positions: number[] = [];
-	const rejectedTasks: DispatchRejectedTask[] = [];
-	// Independent intent failures cannot strand valid siblings (#433). Coupled
-	// modes retain atomic admission because removing a step changes their work.
-	const isolateIntentFailures = (args.mode === undefined || args.mode === "parallel") && !hasReviewGateArg(args);
+	const rejectedTasks: DispatchRejectedTask[] = [...refused];
 	const isPipeline = args.mode === "pipeline";
 	// A member that writes nothing drops an inherited apply, and a read-only one an inherited worktree, so one
 	// shared worktree/apply covers a mixed batch (329). A single task keeps its own; compete refuses apply.
 	const dropInherited = isPipeline || (tasks.length > 1 && args.mode !== "compete");
 	for (let index = 0; index < tasks.length; index += 1) {
+		if (refused.some((task) => task.position === index + 1)) continue;
 		const item = tasks[index];
 		const itemArgs: Record<string, unknown> = dispatchTaskArgs(args, index) ?? { ...shared, task: item };
 		if (dropInherited) {
@@ -581,78 +635,88 @@ export function dispatchRequestsFromArgs(
 				: "task";
 		const sharedIntent = isRecord(shared.intent) ? shared.intent : null;
 		const itemIntent = isRecord(item) && Object.hasOwn(item, "intent") && isRecord(item.intent) ? item.intent : null;
-		const parsed = dispatchRequestFromArgs(itemArgs, options, resultSummaryScope);
-		if (!parsed.ok) {
-			if (isolateIntentFailures && parsed.reason !== undefined) {
-				rejectedTasks.push({ position: index + 1, reason: parsed.reason, message: parsed.message });
-				continue;
-			}
+		const parsed = withinSharedIntent(
+			dispatchRequestFromArgs(itemArgs, options, resultSummaryScope),
+			sharedIntent,
+			itemIntent,
+			options,
+		);
+		if (parsed.ok) {
+			requests.push(parsed.request);
+			positions.push(index + 1);
+			continue;
+		}
+		if (!isolatesTaskRefusals(args))
 			return { ok: false, message: `dispatch: whole batch rejected; task ${index + 1}: ${parsed.message}` };
-		}
-		// An explicit batch-level write_roots: [] is a no-write ceiling, not the unbounded
-		// ceiling an omitted write_roots leaves, so a member may not declare writes under it.
-		const memberWriteRoots = Array.isArray(itemIntent?.write_roots) ? itemIntent.write_roots : [];
-		if (
-			Array.isArray(sharedIntent?.write_roots) &&
-			sharedIntent.write_roots.length === 0 &&
-			memberWriteRoots.length > 0
-		) {
-			return {
-				ok: false,
-				message: `dispatch: task ${index + 1}: intent_scope_widening: writeRoots entry '${String(memberWriteRoots[0])}' is outside the enclosing intent ceiling: the batch intent declares write_roots: [] (no writes). Drop the batch-level write_roots: [] or this task's write roots.`,
-			};
-		}
-		if (sharedIntent !== null && itemIntent !== null) {
-			if (options.resolveIntent === undefined) {
-				return { ok: false, message: `dispatch: task ${index + 1}: intent resolver is unavailable` };
-			}
-			const sharedWorkspace = scoutReadWorkspace({
-				agentId: parsed.request.agentId,
-				workspaceRoot: options.workspaceRoot ?? process.cwd(),
-				readOnlyScout: options.isReadOnlyScout?.(parsed.request.agentId) === true,
-				...(parsed.request.cwd ? { cwd: parsed.request.cwd } : {}),
-				intent: sharedIntent,
-				worktree: parsed.request.worktree === true,
+		rejectedTasks.push({ position: index + 1, reason: parsed.reason ?? "task_invalid", message: parsed.message });
+	}
+	// A task that waits for a refused one is refused with it; the walk also visits the ones it adds.
+	for (const { position } of rejectedTasks) {
+		const gone = tasks[position - 1];
+		if (!isRecord(gone) || typeof gone.id !== "string") continue;
+		for (let index = positions.length - 1; index >= 0; index -= 1) {
+			const waiting = positions[index] ?? 0;
+			const item = tasks[waiting - 1];
+			if (!isRecord(item) || !Array.isArray(item.depends_on) || !item.depends_on.includes(gone.id)) continue;
+			requests.splice(index, 1);
+			positions.splice(index, 1);
+			rejectedTasks.push({
+				position: waiting,
+				reason: "dependency_rejected",
+				message: `it depends on '${gone.id}', which was rejected`,
 			});
-			const ceiling = sharedWorkspace.ok
-				? options.resolveIntent(sharedWorkspace.intent, parsed.request.cwd, parsed.request.externalReadRoot)
-				: sharedWorkspace;
-			if (!ceiling.ok) {
-				if (isolateIntentFailures && ceiling.reason !== undefined) {
-					rejectedTasks.push({ position: index + 1, reason: ceiling.reason, message: ceiling.message });
-					continue;
-				}
-				return { ok: false, message: `dispatch: whole batch rejected; task ${index + 1}: ${ceiling.message}` };
-			}
-			// Outside grants have left the repo-relative intent; they must still narrow the batch's read scope.
-			const sharedRoots = sharedWorkspace.ok ? sharedWorkspace.extraReadRoots : undefined;
-			const outside = parsed.request.extraReadRoots?.find(
-				(root) => !sharedRoots?.some((parent) => isSameOrDescendant(root, parent)),
-			);
-			if (outside !== undefined)
-				return {
-					ok: false,
-					message: `dispatch: task ${index + 1}: intent_scope_widening: read root '${outside}' is outside the enclosing intent ceiling.`,
-				};
-			const widening =
-				parsed.request.intent === undefined ? null : dispatchIntentScopeWidening(ceiling.intent, parsed.request.intent);
-			if (widening !== null) {
-				return { ok: false, message: `dispatch: task ${index + 1}: ${widening.message}` };
-			}
 		}
-		requests.push(parsed.request);
-		positions.push(index + 1);
 	}
-	if (requests.length === 0) {
-		return {
-			ok: false,
-			message: `dispatch: no tasks admitted; ${rejectedTasks.map((task) => `task ${task.position}: ${task.message}`).join("; ")}`,
-		};
-	}
+	if (requests.length === 0)
+		return { ok: false, message: `dispatch: no tasks admitted; ${rejectedTaskLines(rejectedTasks, "").join("; ")}` };
 	// M3: the admitted runs share one answer budget, fixed here before any of them starts and told to each worker.
 	const answerBudgetBytes = answerBudgetForBatch(requests.length);
 	for (const request of requests) request.answerBudgetBytes = answerBudgetBytes;
 	return { ok: true, requests, positions, rejectedTasks };
+}
+
+/** Hold a parsed member inside the batch's own intent, which is a ceiling on every member's. */
+function withinSharedIntent(
+	parsed: ReturnType<typeof dispatchRequestFromArgs>,
+	sharedIntent: Record<string, unknown> | null,
+	itemIntent: Record<string, unknown> | null,
+	options: DispatchArgumentParserOptions,
+): ReturnType<typeof dispatchRequestFromArgs> {
+	if (!parsed.ok) return parsed;
+	const { request } = parsed;
+	const memberWriteRoots = Array.isArray(itemIntent?.write_roots) ? itemIntent.write_roots : [];
+	// An explicit batch-level write_roots: [] is a no-write ceiling, not the unbounded
+	// ceiling an omitted write_roots leaves, so a member may not declare writes under it.
+	if (Array.isArray(sharedIntent?.write_roots) && sharedIntent.write_roots.length === 0 && memberWriteRoots.length > 0) {
+		return {
+			ok: false,
+			message: `intent_scope_widening: writeRoots entry '${String(memberWriteRoots[0])}' is outside the enclosing intent ceiling: the batch intent declares write_roots: [] (no writes). Drop the batch-level write_roots: [] or this task's write roots.`,
+		};
+	}
+	if (sharedIntent === null || itemIntent === null) return parsed;
+	if (options.resolveIntent === undefined) return { ok: false, message: "intent resolver is unavailable" };
+	const sharedWorkspace = scoutReadWorkspace({
+		agentId: request.agentId,
+		workspaceRoot: options.workspaceRoot ?? process.cwd(),
+		readOnlyScout: options.isReadOnlyScout?.(request.agentId) === true,
+		...(request.cwd ? { cwd: request.cwd } : {}),
+		intent: sharedIntent,
+		worktree: request.worktree === true,
+	});
+	if (!sharedWorkspace.ok) return sharedWorkspace;
+	const ceiling = options.resolveIntent(sharedWorkspace.intent, request.cwd, request.externalReadRoot);
+	if (!ceiling.ok) return ceiling;
+	// Outside grants have left the repo-relative intent; they must still narrow the batch's read scope.
+	const outside = request.extraReadRoots?.find(
+		(root) => !sharedWorkspace.extraReadRoots?.some((parent) => isSameOrDescendant(root, parent)),
+	);
+	if (outside !== undefined)
+		return {
+			ok: false,
+			message: `intent_scope_widening: read root '${outside}' is outside the enclosing intent ceiling.`,
+		};
+	const widening = request.intent === undefined ? null : dispatchIntentScopeWidening(ceiling.intent, request.intent);
+	return widening === null ? parsed : { ok: false, message: widening.message };
 }
 
 /** Parse a weak-model JSON-stringified array (or object when `allowObject` is set); leaves invalid JSON intact. */

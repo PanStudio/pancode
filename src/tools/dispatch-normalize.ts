@@ -186,7 +186,9 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	// inspection: role explorer, no writes. writers: 1 asks for serialized writers.
 	// The reading is inferred, so it yields to evidence of a write: a named write root ("." included) or a check
 	// the operator named in the turn, which expects a change for the merge gate to judge.
-	if (mode === "parallel" && input.skipParallelReadOnlyNarrowing !== true && requests.length > 1 && args.writers !== 1) {
+	// The batch is the one asked for: a builder does not gain writes because its siblings were refused.
+	const asked = Array.isArray(args.tasks) ? args.tasks.length : requests.length;
+	if (mode === "parallel" && input.skipParallelReadOnlyNarrowing !== true && asked > 1 && args.writers !== 1) {
 		for (const [index, request] of requests.entries()) {
 			const itemArgs = memberArgs(index);
 			const capabilityClass = classes.get(request.agentId);
