@@ -104,6 +104,11 @@ export function killWin32ProcessTree(child: TreeRoot, signal: NodeJS.Signals, co
 	return kill;
 }
 
+/** Ends what is left of finished commands whose id starts with `commandId`. */
+export async function killWin32Leftovers(commandId: string): Promise<void> {
+	await killTree({ pid: undefined, exitCode: 0, signalCode: null, kill: () => false }, "SIGKILL", commandId);
+}
+
 async function killTree(child: TreeRoot, signal: NodeJS.Signals, commandId: string | undefined): Promise<void> {
 	const bash = bashShellPath();
 	const table = (bash !== null && (await toolOutput(path.join(path.dirname(bash), "ps.exe"), []))) || "";
