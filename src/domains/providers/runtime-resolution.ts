@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { defaultModelTier, type ModelTier } from "../../core/model-tier.js";
+import { modelRouteGuarded } from "../../core/response-model-id.js";
 import { runOverrides } from "../../core/run-overrides.js";
 import { pricingBasisFields } from "../../core/telemetry/pricing.js";
 import { connectionRequiresAuth } from "./auth/index.js";
@@ -19,6 +20,7 @@ import {
 import {
 	contextSlotsForModel,
 	hasLiveModelCatalog,
+	listRulesOutModel,
 	liveCatalogListsModel,
 	loadedContextWindowForModel,
 } from "./model-discovery.js";
@@ -401,6 +403,12 @@ function unknownModelDiagnostic(
 			`connection '${connection.id}' confirmed an empty live model catalog, so '${wireModelId}' is not currently advertised there; requests will send the id as-is. Load or expose the model on the server, or re-probe with: pancode connections --probe`,
 		);
 	}
+	// A gateway or a local server can serve a model it does not list, and then nothing needs fixing.
+	if (
+		!modelRouteGuarded(status.runtime) &&
+		!listRulesOutModel(connection, live?.length ? live : configured, wireModelId)
+	)
+		return null;
 	const sources = [
 		...(configured.length > 0 ? ["configured wireModels"] : []),
 		...(live !== null ? [live.length > 0 ? "live model catalog" : "confirmed empty live model catalog"] : []),
