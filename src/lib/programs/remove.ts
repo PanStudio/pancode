@@ -300,15 +300,9 @@ export function readOwnedProgramReceipt(
 
 /**
  * Verify that `relPath` under `realDir` traverses only real directories, resolves to a non-empty regular
- * non-symlink file opened with `O_NOFOLLOW`, has execute permissions when `requireExecutable` holds on
- * POSIX, and hashes to `expectedSha256`.
+ * non-symlink file opened with `O_NOFOLLOW`, has execute permissions on POSIX, and hashes to `expectedSha256`.
  */
-function verifyFileSha256NoFollow(
-	realDir: string,
-	relPath: string,
-	expectedSha256: string,
-	requireExecutable: boolean,
-): boolean {
+function verifyFileSha256NoFollow(realDir: string, relPath: string, expectedSha256: string): boolean {
 	if (!SHA256_HEX.test(expectedSha256)) return false;
 	const clean = normalize(relPath);
 	if (relativePathEscapes(clean)) return false;
@@ -335,7 +329,7 @@ function verifyFileSha256NoFollow(
 		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
 		const stat = fstatSync(fd);
 		if (!stat.isFile() || stat.size === 0) return false;
-		if (requireExecutable && process.platform !== "win32") {
+		if (process.platform !== "win32") {
 			if ((stat.mode & 0o111) === 0) return false;
 			accessSync(filePath, constants.X_OK);
 		}
@@ -372,24 +366,15 @@ export function verifyDirectoryInstall(
 	for (const name of Object.keys(download.binaryMembers)) {
 		const execName = executableFilename(name, platform);
 		const expected = binaryHashes[execName];
-		if (expected === undefined || !verifyFileSha256NoFollow(realDir, execName, expected, true)) return false;
-	}
-	const runtimeMembers = download.runtimeMembers ?? [];
-	if (runtimeMembers.length > 0) {
-		const runtimeHashes = stringMap(receipt.runtimeSha256);
-		if (runtimeHashes === null) return false;
-		for (const memberPath of runtimeMembers) {
-			const expected = runtimeHashes[memberPath];
-			if (expected === undefined || !verifyFileSha256NoFollow(realDir, memberPath, expected, false)) return false;
-		}
+		if (expected === undefined || !verifyFileSha256NoFollow(realDir, execName, expected)) return false;
 	}
 	return true;
 }
 
 /**
  * Verify one vendored executable before launch or resolution: realpath-contained tool and version dir,
- * valid PanCode receipt matching id/version/platform/archive sha256, runtime members verified when
- * declared, and the executable itself non-empty, executable, and matching `receipt.binarySha256`.
+ * valid PanCode receipt matching id/version/platform/archive sha256, and the executable itself non-empty, executable,
+ * and matching `receipt.binarySha256`.
  */
 export function verifyVendoredEntryBinary(
 	root: string,
@@ -404,24 +389,11 @@ export function verifyVendoredEntryBinary(
 	const receipt = readOwnedReceiptInDir(realVersionDir, entry.id, entry.version);
 	if (receipt === null) return null;
 	const download = platform !== null ? entry.downloads[platform] : undefined;
-	if (platform !== null && download !== undefined) {
-		if (receipt.platform !== platform || receipt.sha256 !== download.sha256) return null;
-		const runtimeMembers = download.runtimeMembers ?? [];
-		if (runtimeMembers.length > 0) {
-			const runtimeHashes = stringMap(receipt.runtimeSha256);
-			if (runtimeHashes === null) return null;
-			for (const memberPath of runtimeMembers) {
-				const expected = runtimeHashes[memberPath];
-				if (expected === undefined || !verifyFileSha256NoFollow(realVersionDir, memberPath, expected, false)) {
-					return null;
-				}
-			}
-		}
-	}
+	if (download !== undefined && (receipt.platform !== platform || receipt.sha256 !== download.sha256)) return null;
 	const execName = executableFilename(binary, process.platform);
 	const binaryHashes = stringMap(receipt.binarySha256);
 	const expected = binaryHashes?.[execName];
-	if (expected === undefined || !verifyFileSha256NoFollow(realVersionDir, execName, expected, true)) return null;
+	if (expected === undefined || !verifyFileSha256NoFollow(realVersionDir, execName, expected)) return null;
 	return join(realVersionDir, execName);
 }
 

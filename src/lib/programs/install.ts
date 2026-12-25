@@ -2,11 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { lstatSync, realpathSync, rmdirSync, type Stats } from "node:fs";
 import { chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, normalize } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectory } from "../../core/make-directory.js";
-import { relativePathEscapes } from "../../core/path-containment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { type ArchiveEntry, readTarGzEntries, readZipEntries } from "./archive.js";
 import { ensureProgramsRoot } from "./paths.js";
@@ -280,17 +279,9 @@ export async function installPinnedProgram(
 			return failure(entry.id, entry.version, dir, `the asset does not contain ${memberPath || entry.primaryBinary}`);
 		}
 	}
-	for (const memberPath of [...download.documentMembers, ...(download.runtimeMembers ?? [])]) {
+	for (const memberPath of download.documentMembers) {
 		if (!members.has(memberPath)) {
 			return failure(entry.id, entry.version, dir, `the asset does not contain ${memberPath}`);
-		}
-	}
-	for (const memberPath of download.runtimeMembers ?? []) {
-		// The registry is trusted input, but a relative path is written under the
-		// version directory verbatim, so one that climbs out is refused here.
-		const clean = normalize(memberPath);
-		if (relativePathEscapes(clean)) {
-			return failure(entry.id, entry.version, dir, `runtime member ${memberPath} escapes the install directory`);
 		}
 	}
 
@@ -303,7 +294,6 @@ export async function installPinnedProgram(
 	const binaries: string[] = [];
 	const documents: string[] = [];
 	const binarySha256: Record<string, string> = {};
-	const runtimeSha256: Record<string, string> = {};
 	try {
 		await makeDirectory(staging);
 		const trusted = resolveTrustedToolDir(entry.id, explicitRootOpt);
@@ -335,14 +325,6 @@ export async function installPinnedProgram(
 			await writeFile(target, member.data, { mode: 0o644 });
 			documents.push(join(dir, basename(memberPath)));
 		}
-		for (const memberPath of download.runtimeMembers ?? []) {
-			const member = members.get(memberPath);
-			if (member === undefined) continue;
-			const target = join(realStaging, memberPath);
-			await makeDirectory(dirname(target));
-			await writeFile(target, member.data, { mode: 0o755 });
-			runtimeSha256[memberPath] = sha256Hex(member.data);
-		}
 		for (const [name, bytes] of documentBytes) {
 			await writeFile(join(realStaging, name), bytes, { mode: 0o644 });
 			documents.push(join(dir, name));
@@ -363,7 +345,6 @@ export async function installPinnedProgram(
 					url: download.url,
 					sha256: download.sha256,
 					binarySha256,
-					...(Object.keys(runtimeSha256).length > 0 ? { runtimeSha256 } : {}),
 					installedAt: new Date().toISOString(),
 				},
 				null,
