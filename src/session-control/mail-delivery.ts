@@ -50,7 +50,7 @@ const RECONCILE_MS = 1000;
 /** How many waiting mails the notice names before it only counts the rest: it stays one line. */
 const NOTICE_ITEMS = 4;
 
-const HOST_ORIGIN = "PanCode mail host";
+const HOST_ORIGIN = "mail notice";
 
 /** When this process started, for telling a session it created from one it resumed. */
 const PROCESS_STARTED_MS = Date.now() - process.uptime() * 1000;

@@ -34,6 +34,16 @@ export interface TurnOrigin {
 	lastToolCall?: TurnToolCall;
 }
 
+/**
+ * The heading of a user-role message PanCode sent by itself, from the `origin` its ledger entry records; undefined when
+ * a person sent it: here (no origin), from an attached terminal, or by handing over an operator task. The terminal, the
+ * GUI and the session export all print it, so none of them shows such a message as the person's own request.
+ */
+export function selfSentHeading(origin: string | undefined): string | undefined {
+	if (origin === undefined || /^(?:attach|operator task) /u.test(origin)) return undefined;
+	return `Sent by PanCode: ${origin.startsWith("job ") ? "scheduled loop" : origin.replace(/\s+/gu, " ").trim()}`;
+}
+
 type ScalarMetadata = Record<string, string | number | boolean>;
 
 /** Flattened onto middleware metadata, which carries scalars only. */

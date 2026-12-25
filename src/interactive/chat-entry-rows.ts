@@ -8,6 +8,7 @@ import { AssistantProseProjection } from "../core/assistant-prose.js";
  * and receipt blocks under the prose gutter.
  */
 import { UNICODE_GLYPH } from "../core/glyphs.js";
+import { selfSentHeading } from "../core/turn-origin.js";
 import {
 	COPY_TIGHT_MARK,
 	copyMark,
@@ -515,14 +516,9 @@ export function renderQueuedUserCompactRow(options: QueuedUserRenderOptions): st
 	return marks && gutterWidth > 0 ? `${copyMark("row", gutterWidth)}${line}` : line;
 }
 
-/**
- * Whose words a user-role row carries. An origin names a turn PanCode started (a settled background job, agent mail),
- * except where a person sent it from another terminal: attached there, or handing over an operator task. A shared
- * worker result records no origin, so its header tells it from typed text.
- */
+/** Whose words a user-role row carries. A shared worker result records no origin, so its header tells it from typed text. */
 export function userRowSpeaker(text: string, origin: string | undefined): "You" | "PanCode" {
-	const typed = origin === undefined ? !isWorkerShareNote(text) : /^(?:attach|operator task) /u.test(origin);
-	return typed ? "You" : "PanCode";
+	return selfSentHeading(origin) !== undefined || (origin === undefined && isWorkerShareNote(text)) ? "PanCode" : "You";
 }
 
 export function renderUserLines(
@@ -536,8 +532,8 @@ export function renderUserLines(
 	// the live queue preview tail shows it until delivery commits the turn.
 	if (status === "queued") return [];
 	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
-	const scheduled = /^job (\S+) (\S+)$/u.exec(origin ?? "");
-	if (scheduled !== null) {
+	const heading = selfSentHeading(origin);
+	if (heading !== undefined && origin?.startsWith("job ")) {
 		const task = sanitizeMultilineDisplayText(text).text;
 		const flat = task.replace(/\s+/gu, " ").trim();
 		const label =
@@ -546,7 +542,7 @@ export function renderUserLines(
 				: `${flat.slice(0, LOOP_LABEL_CHARS - visibleWidth(GLYPH.ellipsis)).trimEnd()}${GLYPH.ellipsis}`;
 		// Two loops can run at once, so the row says which one fired. A task the label holds whole needs no second row.
 		// A row too narrow for the hint gives `/loop status` a row of its own, so the command is never split.
-		const lead = `Scheduled loop "${label}"`;
+		const lead = `${heading} "${label}"`;
 		const hint = "/loop status";
 		const oneRow = `${lead} ${GLYPH.sep} ${hint}`;
 		const header = visibleWidth(oneRow) <= contentWidth ? [oneRow] : [...wrapTextWithAnsi(lead, contentWidth), hint];
@@ -581,7 +577,9 @@ export function renderUserLines(
 		appendUserRowTail(rendered, tail, width, marks);
 	}
 	if (origin)
-		rendered.push(...wrapTextWithAnsi(`  ${pancodeTheme().fg("annotation", sanitizeCallTargetText(origin))}`, width));
+		rendered.push(
+			...wrapTextWithAnsi(`  ${pancodeTheme().fg("annotation", sanitizeCallTargetText(heading ?? origin))}`, width),
+		);
 	return rendered;
 }
 
