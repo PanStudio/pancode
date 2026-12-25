@@ -12,6 +12,7 @@ import { quotaSharedStatePath, readSharedQuotaState } from "../quota/shared-stat
 import {
 	type BudgetSpendPricing,
 	combineBudgetPricing,
+	type RouteCostFunding,
 	SessionCostCeilingError,
 	sessionCeilingReached,
 } from "../scheduling/budget.js";
@@ -278,26 +279,34 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		);
 		const intentRefusal = intentCeilingRefusal(req, estimateUsd);
 		if (intentRefusal !== null) refuseForBudget(intentRefusal);
+		await assertCeilingAdmitsRoute(pricing, signal, meteredTarget !== undefined ? { target: meteredTarget } : {});
+	}
+
+	/**
+	 * The session ceiling, which an interactive session waits to see raised, after the metered consent a `target` needs.
+	 * An attempt that holds that consent names its `route` alone.
+	 */
+	async function assertCeilingAdmitsRoute(
+		pricing: EffectivePricing,
+		signal: AbortSignal | undefined,
+		call: { target?: MeteredTarget; route?: RouteCostFunding },
+	): Promise<void> {
 		try {
 			if (budgetExemptRoute(pricing)) {
-				if (meteredTarget !== undefined && scheduling.admitMeteredCall) {
-					await scheduling.admitMeteredCall(meteredTarget);
-				}
+				if (call.target !== undefined && scheduling.admitMeteredCall) await scheduling.admitMeteredCall(call.target);
 				return;
 			}
 			if (scheduling.admitPaidRequest) {
 				await scheduling.admitPaidRequest({
 					waitForRaise: options?.budgetWaitForRaise === true,
-					...(meteredTarget !== undefined ? { target: meteredTarget } : {}),
+					...call,
 					additionalUsd: inFlightSpendUsd,
 					additionalPricing: inFlightPricing(),
 					getCeilingUsd: () => getEffectiveSettings()?.safety.limits.sessionCostUsd ?? scheduling.ceilingUsd(),
 					...(signal ? { signal } : {}),
 				});
 			} else {
-				if (meteredTarget !== undefined && scheduling.admitMeteredCall) {
-					await scheduling.admitMeteredCall(meteredTarget);
-				}
+				if (call.target !== undefined && scheduling.admitMeteredCall) await scheduling.admitMeteredCall(call.target);
 				const refusal = sessionCeilingRefusal();
 				if (refusal !== null) throw refusal;
 			}
@@ -323,6 +332,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 
 	return {
 		assertBudgetAdmitsRoute,
+		assertCeilingAdmitsRoute,
 		assertNoFreshQuotaDenial,
 		budgetEconomics,
 		intentCeilingRefusal,

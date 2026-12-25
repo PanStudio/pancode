@@ -513,9 +513,9 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		meteredAdmissionEnabled &&
 		meteredTarget !== undefined &&
 		preQueueSettings?.connections.some((entry) => entry.id === meteredTarget.connectionId) === true;
-	const preQueueIdentity =
+	const preQueueFacts =
 		meteredAdmissionEnabled && meteredTarget !== undefined && preQueueSettings !== undefined
-			? resolveMeteredRouteFacts(preQueueSettings, meteredTarget).connectionIdentity
+			? resolveMeteredRouteFacts(preQueueSettings, meteredTarget)
 			: null;
 
 	const placement = resolveHost(req) ?? null;
@@ -623,26 +623,28 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		endpoint,
 		preparation?.signal,
 		attempt.admissionTicket,
+		async () => {
+			// The runs this attempt queued behind may have spent what was left under the ceiling.
+			await rt.budget.assertCeilingAdmitsRoute(
+				lifecycle.connection.effectivePricing,
+				preparation?.signal,
+				preQueueFacts === null ? {} : { route: preQueueFacts.budgetRoute },
+			);
+			// Recheck session ownership, policy and connection identity too, without re-asking an already-granted Allow
+			// once (#90).
+			if (meteredAdmissionEnabled && meteredTarget !== undefined)
+				reverifyQueuedMeteredLaunch({
+					target: meteredTarget,
+					signal: preparation?.signal,
+					postSettings: getEffectiveSettings() ?? settings,
+					preQueueConnectionConfigured,
+					preQueueOwner,
+					preQueueIdentity: preQueueFacts?.connectionIdentity ?? null,
+					reqOwnerSessionId: req.ownerSessionId,
+					liveOwner: options?.getSessionOrigin?.()?.id ?? options?.getSessionId?.() ?? null,
+				});
+		},
 	);
-	// Capacity admission may have queued this attempt. Recheck session ownership, policy and connection
-	// identity on launch before spawning the worker, without re-asking an already-granted Allow once (#90).
-	if (meteredAdmissionEnabled && meteredTarget !== undefined) {
-		try {
-			reverifyQueuedMeteredLaunch({
-				target: meteredTarget,
-				signal: preparation?.signal,
-				postSettings: getEffectiveSettings() ?? settings,
-				preQueueConnectionConfigured,
-				preQueueOwner,
-				preQueueIdentity,
-				reqOwnerSessionId: req.ownerSessionId,
-				liveOwner: options?.getSessionOrigin?.()?.id ?? options?.getSessionId?.() ?? null,
-			});
-		} catch (error) {
-			launch.fail();
-			throw error;
-		}
-	}
 	const runRegistryRef = launch.ledger;
 	// The permit was resolved before capacity admission and launch
 	// preparation, both of which may wait. A dispatcher that left yolo
