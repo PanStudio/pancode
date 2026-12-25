@@ -182,10 +182,13 @@ export function createTurnContextFit(shared: TurnContextAfterAnchor) {
 		let foldTail = 0;
 		for (let index = anchor.covered; index < observed.messages.length; index += 1)
 			foldTail += observed.messageTokens[index] ?? 0;
-		// Pi's count of the bare system message and tools, subtracted so only the messages are priced.
-		const statics = estimateEngineRequestTokens(agentRuntime.agent, []);
-		const piTail = estimateEngineRequestTokens(agentRuntime.agent, observed.messages.slice(anchor.covered)) - statics;
-		const piPending = estimateEngineRequestTokens(agentRuntime.agent, pending) - statics;
+		// Pi's count less the bare system message and tools, so only the messages are priced; none cost nothing.
+		const piCount = (messages: ReadonlyArray<AgentMessage>): number =>
+			messages.length === 0
+				? 0
+				: estimateEngineRequestTokens(agentRuntime.agent, messages) - estimateEngineRequestTokens(agentRuntime.agent, []);
+		const piTail = piCount(observed.messages.slice(anchor.covered));
+		const piPending = piCount(pending);
 		const { breakdown } = live;
 		return (
 			anchor.tokens +
