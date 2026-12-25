@@ -9,8 +9,8 @@ import { CODE_EXTENSION } from "../../core/test-paths.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { DiffBody, DiffCodeRow, DiffDocument } from "../../core/views/diff-model.js";
 import { capDiffLine } from "../../core/views/diff-rows.js";
-import { isSecretName, redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
-import { isEnvReference, redactSecretString } from "../../lib/secrets/redaction.js";
+import { isSecretName, redactAllSecrets as scrub } from "../../lib/secrets/redact.js";
+import { isEnvReference } from "../../lib/secrets/redaction.js";
 import { redactMultilinePemBlocks } from "./budget.js";
 
 export const HIDDEN = "[redacted:assignment]";
@@ -64,7 +64,6 @@ export function holdsSecretName(text: string): boolean {
 }
 
 type Scrub = (text: string) => string;
-const scrub: Scrub = (text) => redactCommandOutputSecrets(redactSecretString(text));
 const indentOf = (line: string): number => /^\s*(?:-\s+)*/u.exec(line)?.[0].length ?? 0;
 const depthOf = (text: string): number => (text.match(/[[{(]/gu)?.length ?? 0) - (text.match(/[\])}]/gu)?.length ?? 0);
 
@@ -422,9 +421,14 @@ const NESTED_ARGS: ReadonlySet<string> = new Set(["args", "edits", "cells", "ste
 /**
  * The arguments of a call with the secrets of the text it writes into a file hidden, by the rule of that write's diff. The
  * file is the one `path` names; an artifact that names none is Markdown. A reader that shows no more than `limit`
- * characters of a text gets its start alone. The tool runs with the arguments themselves, which stay as they are.
+ * characters of a text gets its start alone, and `other` maps every string that is no such text. The tool runs with the
+ * arguments themselves, which stay as they are.
  */
-export function hideFileSecrets(args: unknown, limit = Number.POSITIVE_INFINITY): unknown {
+export function hideFileSecrets(
+	args: unknown,
+	limit = Number.POSITIVE_INFINITY,
+	other: Scrub = (text) => text,
+): unknown {
 	const hide = (value: unknown, key: string, filePath: string, depth: number): unknown => {
 		if (depth > 32) return value;
 		if (typeof value === "string") {
@@ -436,7 +440,7 @@ export function hideFileSecrets(args: unknown, limit = Number.POSITIVE_INFINITY)
 				} catch {
 					// Not JSON: the tool refuses it, and it may still hold the text of a file.
 				}
-			} else if (!FILE_TEXT_ARGS.has(key)) return value;
+			} else if (!FILE_TEXT_ARGS.has(key)) return other(value);
 			return hideTextSecrets(value, filePath, limit);
 		}
 		if (Array.isArray(value)) return value.map((item) => hide(item, key, filePath, depth + 1));
