@@ -73,7 +73,7 @@ import type {
 	HeadlessShutdownHooks,
 } from "./headless-run-types.js";
 import { noteRunUsageV2, runTextSummaryLine, runTextSummaryUsage } from "./headless-run-usage.js";
-import { resolveHeadlessTerminalVerdict, toolTotals, writtenPaths } from "./headless-run-verdict.js";
+import { failedWrites, resolveHeadlessTerminalVerdict, toolTotals, writtenPaths } from "./headless-run-verdict.js";
 import { createHeadlessJsonProjector } from "./json-stream.js";
 import type { RunJsonVerifyResult } from "./run-json-schema.js";
 import { formatHeadlessVerifyResult, runHeadlessVerifyChecks, verifyBaseOf } from "./run-verify.js";
@@ -566,6 +566,8 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 					effects: runStats.runEffects.snapshot(),
 					toolCalls: countToolStats(runStats.toolStats),
 					refused: toolTotals(runStats.toolStats).blocked,
+					failed: toolTotals(runStats.toolStats).failed,
+					failedWrites: failedWrites(runStats),
 					writes: writtenPaths(runStats),
 					workspaceRoot: process.cwd(),
 					scratchRoots: options.scratchRoots ?? [],

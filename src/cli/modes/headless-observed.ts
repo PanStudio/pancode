@@ -22,6 +22,9 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 interface HeadlessObserved {
 	toolCalls: number;
 	refused: number;
+	/** Calls that failed, refusals aside, and the files a write or edit failed on that nothing wrote since. */
+	failed?: number;
+	failedWrites?: ReadonlyArray<string>;
 	writes: number;
 	checks: Array<{ name: string; passed: boolean }>;
 	noChecksDeclared?: boolean;
@@ -57,6 +60,9 @@ export function observeHeadlessRun(input: {
 	>;
 	toolCalls: number;
 	refused: number;
+	/** Calls that failed, refusals aside, and the files a write or edit failed on that nothing wrote since. */
+	failed?: number;
+	failedWrites?: ReadonlyArray<string>;
 	writes: number;
 	/** The run's workspace and `safety.scratchRoots`, for the dispatch run records; absent, none is read. */
 	workspaceRoot?: string;
@@ -96,6 +102,8 @@ export function observeHeadlessRun(input: {
 	return {
 		toolCalls: input.toolCalls,
 		refused: input.refused,
+		...(input.failed !== undefined ? { failed: input.failed } : {}),
+		...(input.failedWrites !== undefined ? { failedWrites: input.failedWrites } : {}),
 		writes: input.writes,
 		checks,
 		...(unclassified > 0 ? { unclassifiedAfterLastCheck: unclassified } : {}),
@@ -115,8 +123,12 @@ function names(list: ReadonlyArray<string>, total = list.length): string {
 /** The one stderr line, or null for a run that called no tool and declared no completion. */
 export function formatHeadlessObservedLine(observed: HeadlessObserved): string | null {
 	if (observed.toolCalls === 0 && observed.completion === undefined) return null;
-	const parts = [`${observed.toolCalls} tool call${observed.toolCalls === 1 ? "" : "s"}, ${observed.refused} refused`];
+	const failedCalls = observed.failed ? `, ${observed.failed} failed` : "";
+	const parts = [
+		`${observed.toolCalls} tool call${observed.toolCalls === 1 ? "" : "s"}, ${observed.refused} refused${failedCalls}`,
+	];
 	if (observed.writes > 0) parts.push(`${observed.writes} write${observed.writes === 1 ? "" : "s"}`);
+	if (observed.failedWrites?.length) parts.push(`write failed: ${names(observed.failedWrites)}`);
 	const passed = observed.checks.filter((check) => check.passed).map((check) => check.name);
 	const failed = observed.checks.filter((check) => !check.passed).map((check) => check.name);
 	if (passed.length > 0) parts.push(`check${passed.length === 1 ? "" : "s"} passed: ${names(passed)}`);

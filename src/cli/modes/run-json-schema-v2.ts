@@ -512,7 +512,8 @@ export interface RunResultEnvelopeV2 {
 	route?: { connection?: string; model?: string };
 	/** The compact scopes unless the run was given `--full-usage`. */
 	usage?: RunUsageV2 | RunUsageV2<RunScopeUsageCompactV2>;
-	tools?: { calls: number; refused: number; writes: number };
+	/** `failed` counts the failed calls, refusals aside; `failedWrites` names each file whose write failed and never landed. */
+	tools?: { calls: number; refused: number; failed?: number; writes: number; failedWrites?: string[] };
 	safety?: {
 		decisions: { allowed: number; blocked: number; guardBlocked: number; permissionRequested: number };
 		blockedAttempts: unknown[];
