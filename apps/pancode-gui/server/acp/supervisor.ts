@@ -131,6 +131,7 @@ import { liveJobs } from "./supervisor/job-projection.js";
 import { openSession } from "./supervisor/open-session.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
 import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
+import { nextTurn } from "./supervisor/turn-life.js";
 import { admit, begin, failTurn, finish, finishReplay, runningTurns, turnFailure } from "./supervisor/turn-slots.js";
 import { sessionResultTelemetry } from "./telemetry.js";
 
@@ -237,7 +238,7 @@ export class Supervisor {
 			entry.bound &&
 			!entry.parking &&
 			!entry.closing &&
-			entry.turnId === null &&
+			entry.turn.kind === "idle" &&
 			!entry.contextCommand &&
 			!this.snapshot(entry.id).contextWork?.active &&
 			!entry.rebase &&
@@ -309,7 +310,7 @@ export class Supervisor {
 			) ||
 			[...this.entries.values()].some(
 				(entry) =>
-					entry.turnId !== null ||
+					entry.turn.kind !== "idle" ||
 					!!entry.closing ||
 					entry.client.pending > 0 ||
 					!!this.snapshot(entry.id).contextWork?.active,
@@ -474,7 +475,7 @@ export class Supervisor {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a turn.");
-		if (entry.turnId) throw new AppProblem("conflict", "A turn is already running in this session.");
+		if (entry.turn.kind !== "idle") throw new AppProblem("conflict", "A turn is already running in this session.");
 		if (this.configuring.has(id)) throw new AppProblem("conflict", "Session configuration is being changed.");
 		if (entry.rebase) throw new AppProblem("conflict", "The conversation is moving to another branch.");
 		if (entry.drafting) throw new AppProblem("conflict", "PanCode is drawing up a handoff for this conversation.");
@@ -491,27 +492,29 @@ export class Supervisor {
 			);
 		// Capture and verify the originating control grant BEFORE mutating entry state or publishing turn.started.
 		const capturedControl = this.requireControl(entry, control);
-		entry.replay = null;
 		entry.activeAt = performance.now();
-		// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
-		const queued = runningTurns(this) >= this.turnCapacity;
-		const turnId = begin(this, entry, text, "live", randomUUID(), images.length, files.length, queued);
+		const turnId = randomUUID();
 		const run = () =>
 			entry.client
 				.prompt(id, text, images, files, capturedControl)
 				.then((result) => {
-					if (entry.turnId === turnId)
+					if (entry.turn.turnId === turnId)
 						finish(this, entry, result.stopReason, result.usage, null, new Date().toISOString(), result.details);
 				})
 				.catch((error) => {
-					if (entry.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
+					if (entry.turn.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
 				});
-		if (queued)
+		// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
+		if (runningTurns(this) >= this.turnCapacity)
 			entry.prompt = new Promise<void>((resolve) => {
-				entry.queued = { admit: () => resolve(run()), drop: () => resolve() };
+				const queued = { kind: "queued", turnId, admit: () => resolve(run()), drop: () => resolve() } as const;
+				begin(this, entry, text, queued, images.length, files.length);
 				this.waiting.push(entry);
 			});
-		else entry.prompt = run();
+		else {
+			begin(this, entry, text, { kind: "running", turnId }, images.length, files.length);
+			entry.prompt = run();
+		}
 		return { turnId };
 	}
 	/** Keeps the task's newest 32 distinct notice texts. */
@@ -660,17 +663,18 @@ export class Supervisor {
 		const required = this.requireControl(entry, control);
 		// Only the running turn can be stopped. Answering a stale id with success would tell the
 		// operator a stop landed while the current turn runs on.
-		if (entry.turnId !== turnId) {
-			const ended = this.snapshot(id).turns.some((turn) => turn.id === turnId && turn.status !== "running");
-			const another = entry.turnId !== null ? " Another turn is running now; stop that one instead." : "";
+		const { turn } = entry;
+		if (turn.turnId !== turnId) {
+			const ended = this.snapshot(id).turns.some((row) => row.id === turnId && row.status !== "running");
+			const another = turn.kind !== "idle" ? " Another turn is running now; stop that one instead." : "";
 			throw new AppProblem(
 				"conflict",
 				`${ended ? "That turn already ended" : "That turn is not running in this session"}, so PanCode stopped nothing.${another}`,
 			);
 		}
 		// A queued turn never reached the agent, so there is nothing to cancel there.
-		if (entry.queued) finish(this, entry, "cancelled", null, null, new Date().toISOString());
-		else if (entry.stopUnconfirmedAt !== undefined) {
+		if (turn.kind === "queued") finish(this, entry, "cancelled", null, null, new Date().toISOString());
+		else if (turn.stopUnconfirmed) {
 			// The operator asked twice and the agent confirmed neither. The child goes, the saved session stays.
 			failTurn(this, entry, new AppProblem("upstream_acp", STOP_FORCED));
 			entry.parking = true;
@@ -694,7 +698,7 @@ export class Supervisor {
 			entry.elicitations?.cancel();
 		} catch (error) {
 			if (error instanceof AppProblem && error.problem.code === "conflict") throw error;
-			if (entry.turnId !== null) entry.stopUnconfirmedAt = performance.now();
+			entry.turn = nextTurn(entry.turn, { kind: "stop-unconfirmed" });
 			throw new AppProblem("upstream_acp", STOP_UNCONFIRMED);
 		}
 	}
@@ -718,7 +722,7 @@ export class Supervisor {
 	}
 	async setConfig(id: string, body: SetConfigOption) {
 		const entry = this.active(id);
-		if (entry.turnId || this.configuring.has(id))
+		if (entry.turn.kind !== "idle" || this.configuring.has(id))
 			throw new AppProblem("conflict", "Wait for the current turn or configuration change to finish.");
 		const config = this.snapshot(id).config;
 		const option = config?.options.find((row) => row.id === body.configId);
@@ -798,7 +802,7 @@ export class Supervisor {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.steering)
 			throw new AppProblem("conflict", "This PanCode build does not expose mid-turn steering.");
-		if (entry.queued)
+		if (entry.turn.kind === "queued")
 			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		return entry;
 	}
@@ -867,15 +871,16 @@ export class Supervisor {
 		const controlMeta = this.controlMeta(entry, control);
 		const shell = entry.client.capabilities.shell;
 		if (!shell) throw new AppProblem("conflict", "This PanCode build does not run shell lines from this window.");
-		if (entry.turnId) throw new AppProblem("conflict", "A shell line runs between turns. Wait for this turn or stop it.");
+		if (entry.turn.kind !== "idle")
+			throw new AppProblem("conflict", "A shell line runs between turns. Wait for this turn or stop it.");
 		if (this.configuring.has(id)) throw new AppProblem("conflict", "Session configuration is being changed.");
 		if (entry.rebase) throw new AppProblem("conflict", "The conversation is moving to another branch.");
 		if (entry.drafting) throw new AppProblem("conflict", "PanCode is drawing up a handoff for this conversation.");
 		const command = body.command.trim();
 		const excludeFromContext = body.excludeFromContext === true;
-		entry.replay = null;
 		entry.activeAt = performance.now();
-		const turnId = begin(this, entry, `${excludeFromContext ? "!!" : "!"}${command}`, "live");
+		const turnId = randomUUID();
+		begin(this, entry, `${excludeFromContext ? "!!" : "!"}${command}`, { kind: "running", turnId });
 		entry.prompt = entry.client
 			.request<unknown>(
 				shell.run,
@@ -889,7 +894,7 @@ export class Supervisor {
 				shell.timeoutMs + 15_000,
 			)
 			.then((raw) => {
-				if (entry.turnId !== turnId) return;
+				if (entry.turn.turnId !== turnId) return;
 				const outcome = Value.Clean(ShellOutcome, structuredClone(raw));
 				if (!Value.Check(ShellOutcome, outcome))
 					throw new AppProblem("upstream_acp", "PanCode returned an invalid shell result.");
@@ -919,7 +924,7 @@ export class Supervisor {
 				finish(this, entry, outcome.cancelled ? "cancelled" : "end_turn", null, null, new Date().toISOString());
 			})
 			.catch((error) => {
-				if (entry.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
+				if (entry.turn.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
 			});
 		return { turnId };
 	}
@@ -976,7 +981,7 @@ export class Supervisor {
 			);
 			if (result.leafId !== turnId) throw new AppProblem("upstream_acp", "PanCode moved to a different turn.");
 			if (entry.rebase?.mode === "switch" && !entry.rebase.reset) resetTimeline(this, entry);
-			if (entry.replay !== null && entry.turnId) finishReplay(this, entry);
+			finishReplay(this, entry);
 			return { leafId: turnId, replayedTurns: this.snapshot(id).turns.length };
 		} finally {
 			delete entry.rebase;
@@ -1066,7 +1071,7 @@ export class Supervisor {
 	}
 	reloadExtensions(id: string) {
 		const entry = this.extending(id);
-		if (entry.turnId)
+		if (entry.turn.kind !== "idle")
 			throw new AppProblem("conflict", "Wait for the current turn to finish before reloading extensions.");
 		return this.projected(id, ACP_EXTENSIONS_RELOAD_METHOD, { sessionId: id }, ExtensionReload, BRANCH_TIMEOUT_MS);
 	}
@@ -1094,7 +1099,7 @@ export class Supervisor {
 				async (entry): Promise<{ ok: true; generation: number; changed: boolean } | { ok: false; error: string }> => {
 					if (!entry.client.capabilities.hub)
 						return { ok: false, error: "an open conversation cannot reload its packs; close and reopen it" };
-					if (entry.turnId)
+					if (entry.turn.kind !== "idle")
 						return { ok: false, error: "an open conversation is running a turn; reload it when the turn ends" };
 					try {
 						const result = await this.projected(
@@ -1181,7 +1186,7 @@ export class Supervisor {
 	}
 	fleetRun(id: string, body: Static<typeof FleetRunRequest>) {
 		const entry = this.fleeting(id);
-		if (entry.turnId || entry.rebase || entry.drafting)
+		if (entry.turn.kind !== "idle" || entry.rebase || entry.drafting)
 			throw new AppProblem("conflict", "Wait for the current turn to finish before starting a fleet run.");
 		return this.projected(id, ACP_FLEET_RUN_METHOD, { sessionId: id, ...body }, FleetRunResult, BRANCH_TIMEOUT_MS);
 	}
@@ -1227,7 +1232,7 @@ export class Supervisor {
 	}
 	async prepareHandoff(id: string, goal: string) {
 		const entry = this.handing(id);
-		if (entry.turnId || entry.rebase || entry.drafting || this.configuring.has(id))
+		if (entry.turn.kind !== "idle" || entry.rebase || entry.drafting || this.configuring.has(id))
 			throw new AppProblem("conflict", "Wait for the current turn to finish before drawing up a handoff.");
 		entry.drafting = true;
 		try {
@@ -1271,7 +1276,7 @@ export class Supervisor {
 	}
 	supersedeDecision(id: string, body: Static<typeof DecisionSupersedeRequest>) {
 		const entry = this.boardWrites(id, "supersede");
-		if (entry.turnId || entry.rebase || entry.drafting)
+		if (entry.turn.kind !== "idle" || entry.rebase || entry.drafting)
 			throw new AppProblem("conflict", "Wait for the current turn to finish before revising a decision.");
 		return this.projected(id, ACP_DECISION_SUPERSEDE_METHOD, { sessionId: id, ...body }, DecisionSuperseded);
 	}
@@ -1348,7 +1353,7 @@ export class Supervisor {
 			};
 		}
 		const contextCommand = body.command === "context" || body.command === "compact";
-		if (contextCommand && (entry.contextCommand || entry.turnId !== null || this.snapshot(id).contextWork?.active))
+		if (contextCommand && (entry.contextCommand || entry.turn.kind !== "idle" || this.snapshot(id).contextWork?.active))
 			throw new AppProblem("conflict", "Context work runs between turns. Wait for the current work to finish.");
 		const request = this.projected(
 			id,
@@ -1445,7 +1450,7 @@ export class Supervisor {
 	/** Restoring changes files a running turn may be reading, so it waits for the turn as the engine does. */
 	snapshotRestore(id: string, n: number) {
 		const { entry, methods } = this.snapshotting(id);
-		if (entry.turnId || entry.rebase || entry.contextCommand || this.configuring.has(id))
+		if (entry.turn.kind !== "idle" || entry.rebase || entry.contextCommand || this.configuring.has(id))
 			throw new AppProblem(
 				"conflict",
 				"Panos is working, so nothing restores now. Wait for the turn to finish, or stop it.",

@@ -8,6 +8,7 @@ import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import type { ChildrenFile } from "../children-file.js";
 import { projectConfigOptions } from "../session-config.js";
+import { nextTurn } from "./turn-life.js";
 import { finishReplay, type TurnSlotsHost } from "./turn-slots.js";
 
 /** The Supervisor members branch moves read and write. */
@@ -29,7 +30,7 @@ export function branching(host: TimelineHost, id: string) {
 
 export function beginRebase(host: TimelineHost, id: string, rebase: NonNullable<Entry["rebase"]>) {
 	const entry = branching(host, id);
-	if (entry.turnId || entry.rebase || entry.drafting || host.configuring.has(id))
+	if (entry.turn.kind !== "idle" || entry.rebase || entry.drafting || host.configuring.has(id))
 		throw new AppProblem("conflict", "Wait for the current turn to finish before changing branches.");
 	entry.rebase = rebase;
 	return entry;
@@ -38,8 +39,7 @@ export function beginRebase(host: TimelineHost, id: string, rebase: NonNullable<
 /** Everything the old transcript said belongs to the branch that was left. */
 export function resetTimeline(host: TimelineHost, entry: Entry) {
 	if (entry.rebase?.mode === "switch") entry.rebase.reset = true;
-	entry.replay = null;
-	entry.turnId = null;
+	entry.turn = nextTurn(entry.turn, { kind: "end" });
 	entry.permissions?.cancel();
 	entry.interviews?.cancel();
 	entry.elicitations?.cancel();
@@ -62,8 +62,7 @@ export function moveTo(host: TimelineHost, entry: Entry, nextId: unknown) {
 	if (entry.rebase?.mode === "move") entry.rebase.moved = true;
 	host.entries.delete(parentId);
 	entry.id = nextId;
-	entry.replay = null;
-	entry.turnId = null;
+	entry.turn = nextTurn(entry.turn, { kind: "end" });
 	host.entries.set(nextId, entry);
 	host.snapshots.set(nextId, {
 		...emptySession(nextId, previous.workspaceId),
@@ -92,7 +91,7 @@ export async function settleMove(host: TimelineHost, entry: Entry, parentId: str
 		type: "session.telemetry",
 		payload: { resource: nextId, revision: host.revision(nextId), telemetry: entry.client.telemetry },
 	});
-	if (entry.replay !== null && entry.turnId) finishReplay(host, entry);
+	finishReplay(host, entry);
 	await host.children.bind(entry.row, nextId);
 	const options = projectConfigOptions(result.configOptions);
 	if (options !== undefined) {

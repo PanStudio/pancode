@@ -14,7 +14,7 @@ export const ENGINE_ENDED = "The PanCode engine process for this session ended u
 /** A frame that failed validation, named by the class of fault the task's notice reports. */
 export class FrameFault extends AppProblem {
 	constructor(
-		readonly faultClass: "non-text chunk" | "no active turn" | "foreign session" | "attribution",
+		readonly faultClass: "non-text chunk" | "no active turn" | "foreign session" | "attribution" | "replay during a turn",
 		detail: string,
 	) {
 		super("upstream_acp", detail);

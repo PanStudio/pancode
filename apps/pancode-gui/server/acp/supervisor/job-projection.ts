@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { randomUUID } from "node:crypto";
 import type { Static, TSchema } from "typebox";
 import { ACP_MAX_JOBS } from "../../../contracts/runtime.js";
 import type { SessionSnapshot } from "../../../contracts/sessions.js";
@@ -27,11 +28,10 @@ export interface JobProjectionHost extends TurnSlotsHost {
  * projection, held back when it only moved a counter or a clock.
  */
 export function jobChanged(host: JobProjectionHost, entry: Entry, job: AcpJob) {
-	if (job.turn && entry.turnId === null && entry.scheduled === undefined && entry.replay === null) {
-		entry.scheduled = job.jobId;
-		entry.activeAt = performance.now();
-		begin(host, entry, scheduledTurnPrompt(job), "live");
-	} else if (!job.turn && entry.scheduled === job.jobId) {
+	if (job.turn) {
+		if (begin(host, entry, scheduledTurnPrompt(job), { kind: "scheduled", turnId: randomUUID(), jobId: job.jobId }))
+			entry.activeAt = performance.now();
+	} else if (entry.turn.kind === "scheduled" && entry.turn.jobId === job.jobId) {
 		finish(host, entry, "end_turn", null, null, new Date().toISOString());
 	}
 	const held = host.snapshots.get(entry.id)?.jobs?.find((row) => row.jobId === job.jobId);

@@ -41,8 +41,8 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
 	clearTimeout(entry.jobTimer);
 	try {
 		const busy =
-			Boolean(entry.turnId || entry.contextCommand || host.snapshot(entry.id).contextWork?.active) &&
-			!entry.queued &&
+			(entry.turn.kind !== "idle" || entry.contextCommand || host.snapshot(entry.id).contextWork?.active) &&
+			entry.turn.kind !== "queued" &&
 			!entry.client.transport.closed;
 		if (busy) {
 			entry.permissions?.cancel();
