@@ -165,9 +165,10 @@ export function conditionalSecretPaths(): string[] {
 	if (configSecretCache?.signature === signature) return configSecretCache.paths;
 	const paths: string[] = [];
 	if (settings !== null && mcp !== null) {
-		// Only a double-quoted escape can spell a key the text does not show, so most settings answer without a YAML parse.
+		// Only a double-quoted escape or a tag such as !!binary can spell a key the text does not show, so most settings
+		// answer without a YAML parse.
 		const headers = (text: string) =>
-			/headers|\\/u.test(text) &&
+			/headers|[\\!]/u.test(text) &&
 			yamlEntries(parseYaml(text), "connections").some((connection) =>
 				nonEmptyMap((connection as { auth?: { headers?: unknown } } | null)?.auth?.headers),
 			);

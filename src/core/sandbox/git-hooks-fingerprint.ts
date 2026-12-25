@@ -341,18 +341,33 @@ interface RepositoryScope {
 	 */
 	dir: string;
 	hooksDirs: ReadonlyArray<string>;
-	configFiles: ReadonlyArray<string>;
+	/** Null where `dir` is itself the git dir: its config is listed every time instead of watched. */
+	configFiles: ReadonlyArray<string> | null;
 }
 
-/** The nearest directory at or above `dir` holding a `.git`, or `dir` itself outside a repository. */
+function present(file: string): boolean {
+	try {
+		lstatSync(file);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether git may take `dir`, which holds no `.git`, as a git dir: a bare repository, which runs filters like any
+ * other once its config names a work tree. Git also checks what `HEAD` says; this needs only what it cannot do without.
+ */
+function mayBeGitDir(dir: string): boolean {
+	const has = (name: string): boolean => present(path.join(dir, name));
+	return has("HEAD") && (has("objects") || has("commondir"));
+}
+
+/** The nearest directory at or above `dir` where git may find a repository, or `dir` itself outside one. */
 function workTreeTop(dir: string): string {
 	for (let at = dir; ; at = path.dirname(at)) {
-		try {
-			lstatSync(path.join(at, ".git"));
-			return at;
-		} catch {
-			if (path.dirname(at) === at) return dir;
-		}
+		if (present(path.join(at, ".git")) || mayBeGitDir(at)) return at;
+		if (path.dirname(at) === at) return dir;
 	}
 }
 
@@ -361,10 +376,11 @@ function repositoryScopes(root: string, tops: ReadonlyArray<string>): Repository
 	return [...new Set([workTreeTop(root), ...tops])].map((dir) => {
 		try {
 			const layout = mainSandboxGitLayout(dir);
+			const isGitDir = !present(path.join(dir, ".git")) && mayBeGitDir(dir);
 			return {
 				dir,
 				hooksDirs: layout?.hooksDirs ?? [],
-				configFiles: layout?.configFiles ?? gitConfigScopeFiles(null, null),
+				configFiles: isGitDir ? null : (layout?.configFiles ?? gitConfigScopeFiles(null, null)),
 			};
 		} catch {
 			// An unreadable layout still leaves the default hooks directory a hook would most likely land in.
@@ -384,7 +400,7 @@ function hooksDirectoriesOf(scopes: ReadonlyArray<RepositoryScope>): string[] {
 
 /** One repository's executable config as last listed. */
 interface ConfigListing {
-	/** {@link statStamp} of the watched files when the listing ran; a listing that failed has none. */
+	/** {@link statStamp} of the watched files when the listing ran; one that failed, or watched none, has none. */
 	stamp: string | null;
 	/** Config files the listing named as origins: includes, besides the scope files. */
 	origins: ReadonlyArray<string>;
@@ -513,37 +529,39 @@ function listExecutableConfig(dir: string): { entries: Map<string, GitHookFile>;
  * moved since `cached`: a scope file, or an origin the last listing named.
  */
 function executableConfigOf(scope: RepositoryScope, cached: ConfigListing | undefined): ConfigListing {
-	const watched = (origins: ReadonlyArray<string>): string[] => [...new Set([...scope.configFiles, ...origins])];
-	const stamp = statStamp(watched(cached?.origins ?? []));
-	if (cached !== undefined && cached.stamp === stamp) return cached;
-	const listed = listExecutableConfig(scope.dir);
-	// A failed listing keeps what was last seen, adds the entry that stands for what it could not read, and lists
-	// again next time.
-	if (listed === null) {
-		const entries = new Map(cached?.entries ?? []);
-		const unlisted: GitHookFile = {
-			path: scope.dir,
-			kind: "config",
-			key: UNLISTED_GIT_CONFIG_KEY,
-			scope: "local",
-			executable: true,
-			size: -1,
-			hash: "",
-			firstLine: "",
-		};
-		entries.set(gitHookEntryId(unlisted), unlisted);
-		return { stamp: null, origins: cached?.origins ?? [], entries };
+	const { configFiles } = scope;
+	const watchedWith = (origins: ReadonlyArray<string>): string[] => [...new Set([...(configFiles ?? []), ...origins])];
+	const stampOf = (files: ReadonlyArray<string>): string | null => (configFiles === null ? null : statStamp(files));
+	let origins = cached?.origins ?? [];
+	for (let attempt = 1; ; attempt += 1) {
+		const watched = watchedWith(origins);
+		const stamp = stampOf(watched);
+		if (cached !== undefined && stamp !== null && cached.stamp === stamp) return cached;
+		const listed = listExecutableConfig(scope.dir);
+		// A failed listing keeps what was last seen, adds the entry that stands for what it could not read, and lists
+		// again next time.
+		if (listed === null) {
+			const entries = new Map(cached?.entries ?? []);
+			const unlisted: GitHookFile = {
+				path: scope.dir,
+				kind: "config",
+				key: UNLISTED_GIT_CONFIG_KEY,
+				scope: "local",
+				executable: true,
+				size: -1,
+				hash: "",
+				firstLine: "",
+			};
+			entries.set(gitHookEntryId(unlisted), unlisted);
+			return { stamp: null, origins, entries };
+		}
+		// The stamp vouches for the listing only if every file git read was watched before the read and none moved
+		// during it. Otherwise it lists once more, with the files it now knows of watched, and then goes unstamped.
+		const held = listed.origins.every((origin) => watched.includes(origin)) && stampOf(watched) === stamp;
+		if (held || stamp === null || attempt === 2)
+			return { stamp: held ? stamp : null, origins: held ? origins : listed.origins, entries: listed.entries };
+		origins = listed.origins;
 	}
-	const sameOrigins =
-		cached !== undefined &&
-		listed.origins.length === cached.origins.length &&
-		listed.origins.every((origin) => cached.origins.includes(origin));
-	// A file the listing names for the first time is stamped after it was read.
-	return {
-		stamp: sameOrigins ? stamp : statStamp(watched(listed.origins)),
-		origins: listed.origins,
-		entries: listed.entries,
-	};
 }
 
 /** Walkers kept for repeat dispatches into the same tree. */
@@ -646,11 +664,10 @@ export interface GitHooksMemory {
 	listings: Map<string, ListedHooks>;
 	hashed: Map<string, HashedFile>;
 	configs: Map<string, ConfigListing>;
-	scopes: Map<string, RepositoryScope>;
 }
 
 export function emptyGitHooksMemory(): GitHooksMemory {
-	return { walked: new Map(), listings: new Map(), hashed: new Map(), configs: new Map(), scopes: new Map() };
+	return { walked: new Map(), listings: new Map(), hashed: new Map(), configs: new Map() };
 }
 
 interface GitHooksFingerprinter {
@@ -659,14 +676,11 @@ interface GitHooksFingerprinter {
 	/**
 	 * The executable config values git reads in the repository holding `dir`,
 	 * by {@link gitHookEntryId}, without walking for hooks. Cheap enough for a
-	 * status probe: a stat per config file, and a `git config` listing only
-	 * after one of them moved.
+	 * status probe: the repository is located again by stat on every call, and
+	 * a `git config` listing runs only after one of its config files moved.
 	 */
 	config(dir: string): ReadonlyMap<string, GitHookFile>;
 }
-
-/** Repository scopes {@link GitHooksFingerprinter.config} keeps beyond those the last walk found. */
-const CONFIG_SCOPES_KEPT = 64;
 
 /**
  * Impure: a fingerprinter for the workspace at `workspace`, with its own
@@ -768,22 +782,13 @@ export function createGitHooksFingerprinter(
 			memory.listings = nextListings;
 			memory.hashed = nextHashed;
 			memory.configs = nextConfigs;
-			memory.scopes = new Map(scopes.map((scope) => [scope.dir, scope]));
 			return { directories, files, capped };
 		},
 		config(dir) {
-			const top = workTreeTop(path.resolve(dir));
-			let scope = memory.scopes.get(top);
-			if (scope === undefined) {
-				scope = repositoryScopes(top, [])[0] as RepositoryScope;
-				if (memory.scopes.size >= CONFIG_SCOPES_KEPT) {
-					const oldest = memory.scopes.keys().next().value;
-					if (oldest !== undefined) memory.scopes.delete(oldest);
-				}
-				memory.scopes.set(top, scope);
-			}
-			const listing = executableConfigOf(scope, memory.configs.get(top));
-			memory.configs.set(top, listing);
+			// The scope is derived again each time: a command may have made or reshaped the repository since the last call.
+			const scope = repositoryScopes(path.resolve(dir), [])[0] as RepositoryScope;
+			const listing = executableConfigOf(scope, memory.configs.get(scope.dir));
+			memory.configs.set(scope.dir, listing);
 			return listing.entries;
 		},
 	};

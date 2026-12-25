@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { Worker } from "node:worker_threads";
+import { SHARE_ENV, Worker } from "node:worker_threads";
 import {
 	createGitHooksFingerprinter,
 	emptyGitHooksMemory,
@@ -33,7 +33,8 @@ function workerUrl(): URL {
  */
 export function startGitHooksBaseline(workspace: string): Promise<GitHooksBaseline> {
 	return new Promise<GitHooksBaseline>((resolve, reject) => {
-		const worker = new Worker(workerUrl(), { workerData: workspace, execArgv: [] });
+		// A worker's own copy of the environment is case-sensitive on Windows, where `Path` would then hide git from it.
+		const worker = new Worker(workerUrl(), { workerData: workspace, execArgv: [], env: SHARE_ENV });
 		worker.once("message", resolve);
 		worker.once("error", reject);
 		worker.once("exit", () => reject(new Error("the git hooks baseline worker ended without an answer")));
