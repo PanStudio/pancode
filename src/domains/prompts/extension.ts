@@ -38,6 +38,7 @@ import {
 import { readHubInventory } from "../hub/index.js";
 import { suggestableSkills } from "../hub/skills/loader.js";
 import { loadMcpServerConfig } from "../mcp/config.js";
+import { loadValidationContract } from "../safety/index.js";
 import { parseRigorOverride, rigorResolution } from "../safety/rigor.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
 import { latestPriorSession } from "../session/history.js";
@@ -681,6 +682,29 @@ function quotedFact(text: string, maxChars: number): string {
 }
 
 /**
+ * The validation contract's words and resources; its path leads to whatever a bound cut. It keeps its own bounds
+ * because the shared cap already drops the last lines of a session that has a prior-session line.
+ */
+function validationContractFact(cwd: string): string | null {
+	const loaded = loadValidationContract(cwd);
+	if (!loaded.ok || loaded.contract === null) return null;
+	const { task, runtime, notes } = loaded.contract;
+	const { kind, nodes, ranks, walltime, modules } = runtime ?? {};
+	const resources = [
+		...(nodes === undefined ? [] : [`nodes ${nodes}`]),
+		...(ranks === undefined ? [] : [`ranks ${ranks}`]),
+		...(walltime === undefined ? [] : [`walltime ${walltime}`]),
+		...(modules?.length ? [`modules ${modules.join(" ")}`] : []),
+	];
+	const asks = [
+		...(task === undefined ? [] : [`task ${quotedFact(task, 200)}`]),
+		...(resources.length === 0 ? [] : [`runtime ${quotedFact([kind, ...resources].join(", "), 200)}`]),
+		...(notes === undefined ? [] : [`notes ${quotedFact(notes, 200)}`]),
+	];
+	return asks.length === 0 ? null : `- Validation contract ${loaded.path}: ${asks.join("; ")}.`;
+}
+
+/**
  * Facts every session should start with and none had: the tree's git state,
  * the evidence bar this repo declares, the one earlier recorded session in
  * this workspace, and where this conversation's record begins. Captured once
@@ -701,6 +725,7 @@ export function sessionStartFacts(
 	let commitFact: string | null = null;
 	let priorFact: string | null = null;
 	let rigorFact: string | null = null;
+	let contractFact: string | null = null;
 	if (workspace?.isGit === true) {
 		const state = [
 			workspace.dirty === true ? "uncommitted changes" : workspace.dirty === false ? "clean tree" : null,
@@ -718,6 +743,7 @@ export function sessionStartFacts(
 		const rigor = rigorResolution({ cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
 		if (rigor.rigor === "high") {
 			rigorFact = `- Rigor: high (${rigor.source === "override" ? "override" : "project policy"}); validate claims.`;
+			contractFact = validationContractFact(cwd);
 		}
 	} catch {
 		// Rigor still gates finishing through the finish contract; the fact is orientation only.
@@ -739,7 +765,7 @@ export function sessionStartFacts(
 		if (fact === null) continue;
 		if ([...bounded, fact].join("\n").length <= SESSION_START_FACTS_MAX_CHARS) bounded.push(fact);
 	}
-	return ["", ...bounded];
+	return ["", ...bounded, ...(contractFact === null ? [] : [contractFact])];
 }
 
 interface CatalogEntry {
