@@ -17,8 +17,9 @@ import {
 	type ReportMask,
 	type ReportPlan,
 	relatedLine,
+	resultLine,
 	SECRET_MASK_ID,
-	sentLine,
+	upgradeHint,
 } from "../../domains/report/index.js";
 import {
 	isKeyRelease,
@@ -426,8 +427,8 @@ function renderSendingBody(state: BatchRenderState, head: string[], w: number): 
 			if (done.kind === "error") lines.push(...warn(`${i + 1}/${total} ${title}: Not sent (${done.message})`));
 			else if (done.outcome.kind === "stopped") lines.push(...note(`${i + 1}/${total} ${title}: Stopped (kept as draft)`));
 			else if (done.outcome.result.status === "failed")
-				lines.push(...warn(`${i + 1}/${total} ${title}: ${sentLine(done.outcome)}`));
-			else lines.push(...plainRows(`${i + 1}/${total} ${title}: ${sentLine(done.outcome)}`, w));
+				lines.push(...warn(`${i + 1}/${total} ${title}: ${resultLine(done.outcome.result)}`));
+			else lines.push(...plainRows(`${i + 1}/${total} ${title}: ${resultLine(done.outcome.result)}`, w));
 		} else if (i === state.sendingIndex) {
 			lines.push(...plainRows(`Sending ${i + 1} of ${total}: ${title}${GLYPH.ellipsis}`, w));
 		} else {
@@ -458,6 +459,7 @@ function renderDoneBody(state: BatchRenderState, head: string[], w: number, rows
 	if (finished === null) return { lines: [...head, sectionRule(theme, w, "Done")] };
 	const doc: string[] = [];
 	let anySucceeded = false;
+	let hint: string | null = null;
 	for (const item of finished.results) {
 		const title = stripTerminalSequences(item.draft.title || item.draft.id);
 		if (item.kind === "error") {
@@ -466,16 +468,18 @@ function renderDoneBody(state: BatchRenderState, head: string[], w: number, rows
 		} else if (item.outcome.kind === "stopped") {
 			doc.push(...plainRows(`${title} (${item.draft.id}): Nothing sent (kept as draft).`, w));
 		} else if (item.outcome.result.status === "failed") {
-			doc.push(...warn(`${title} (${item.draft.id}): ${sentLine(item.outcome)}`));
+			doc.push(...warn(`${title} (${item.draft.id}): ${resultLine(item.outcome.result)}`));
 			doc.push(...note(`  Retry with /report send ${item.draft.id}`));
 		} else {
 			anySucceeded = true;
-			doc.push(...plainRows(`${title}: ${sentLine(item.outcome)}`, w));
+			hint ??= upgradeHint(item.outcome);
+			doc.push(...plainRows(`${title}: ${resultLine(item.outcome.result)}`, w));
 		}
 	}
 	for (const item of finished.forgotten) {
 		doc.push(...plainRows(`Forgotten ${item.id}: ${item.message}`, w));
 	}
+	if (hint !== null) doc.push(...plainRows(hint, w));
 	if (anySucceeded) doc.push("", ...wrapTextWithAnsi(REPORT_THANKS, w));
 	if (finished.kept.length > 0) {
 		doc.push(

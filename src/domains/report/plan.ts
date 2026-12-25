@@ -553,15 +553,19 @@ export async function runReportSend(
 	};
 }
 
-/** The outcome of a send in one line, shared by every surface, and a second one when the reporter's version is far behind. */
-export function sentLine({ result, verdict }: Pick<SentReportOutcome, "result" | "verdict">): string {
-	const line = resultLine(result);
-	return result.status !== "failed" && verdict.kind === "create" && verdict.upgradeHint !== null
-		? `${line}\n${verdict.upgradeHint}`
-		: line;
+/** The advice to upgrade that comes with a new report, when a newer version is out. A batch gives it once, at its end. */
+export function upgradeHint({ result, verdict }: Pick<SentReportOutcome, "result" | "verdict">): string | null {
+	return result.status !== "failed" && verdict.kind === "create" ? verdict.upgradeHint : null;
 }
 
-function resultLine(result: SendResult): string {
+/** What one send came to, for every surface that sends a single report: its line, then the advice to upgrade. */
+export function sentLine(outcome: Pick<SentReportOutcome, "result" | "verdict">): string {
+	const hint = upgradeHint(outcome);
+	return hint === null ? resultLine(outcome.result) : `${resultLine(outcome.result)}\n${hint}`;
+}
+
+/** What one send came to, in one line. */
+export function resultLine(result: SendResult): string {
 	switch (result.status) {
 		case "sent":
 			return `Sent: ${result.url}`;
