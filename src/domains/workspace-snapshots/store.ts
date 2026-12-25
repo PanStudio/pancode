@@ -342,6 +342,8 @@ interface WorkspaceReading {
 const readySnapshots = new Map<string, { at: number; request: WorkspaceSnapshotRequest; reading: WorkspaceReading }>();
 /** A ready snapshot is trusted as long as the plumbing config it was staged under. */
 const READY_MS = 60_000;
+/** By then the request that carries a call's result is out, and the model's answer to it is not back yet. */
+export const AFTER_REQUEST_MS = 100;
 /** Session directories where none could be made ready in time; their calls wait for their own snapshot alone. */
 const neverReady = new Set<string>();
 
@@ -456,7 +458,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		// failed read costs only the pins, never the snapshot or the call.
 		const [staged, refs] = await Promise.all([
 			stageWorkspace(context, repo, deadline),
-			readRefState(repo.root, deadline, branches).then(
+			readRefState(repo, deadline, branches).then(
 				(state): { state: RefState | null; note: string | null } => ({
 					state,
 					note:
@@ -620,15 +622,15 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			next: n + 1,
 			snapshots,
 		});
-		try {
-			await deleteRefs(
-				repo.root,
-				dropped.flatMap((old) => [...(old.ref !== undefined ? [old.ref] : []), ...old.pins.map((pin) => pin.ref)]),
-				deadline,
-			);
-		} catch {
-			// Retention is best effort; the age prune removes what is left.
-		}
+		const droppedRefs = dropped.flatMap((old) => [
+			...(old.ref !== undefined ? [old.ref] : []),
+			...old.pins.map((pin) => pin.ref),
+		]);
+		if (droppedRefs.length > 0)
+			setTimeout(() => {
+				// Retention is best effort; the age prune removes what is left.
+				locked(() => deleteRefs(repo.root, droppedRefs, performance.now() + timeoutMs)).catch(() => undefined);
+			}, AFTER_REQUEST_MS);
 		if (isPrivate && dropped.some((old) => old.ref === undefined)) {
 			try {
 				await compactPrivateObjects(staging, repo, [...snapshots, ...(protect !== undefined ? [protect] : [])], deadline);

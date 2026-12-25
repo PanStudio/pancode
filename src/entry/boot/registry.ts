@@ -33,6 +33,7 @@ import { foldDispatchSkillActivations } from "../../domains/session/skill-activa
 import { createTaskBoardStore } from "../../domains/session/task-board.js";
 import { createUserTasksStore } from "../../domains/user-tasks/store.js";
 import {
+	AFTER_REQUEST_MS,
 	createWorkspaceSnapshots,
 	pruneWorkspaceSnapshots,
 	type WorkspaceSnapshots,
@@ -259,12 +260,12 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		// `acp --read-only` arrives as the server's standing tool limits; otherwise only a client ceiling makes its turns read-only.
 		...(acpMode ? { hostReadOnlySource: acpHostReadOnlySource(options.toolLimits?.readOnly === true) } : {}),
 	});
-	// The call that took the first snapshot does not wait for the prune: its result is out before the prune starts.
+	// Neither the call that took the first snapshot nor the request that carries its result waits for the prune.
 	bus.subscribe("tool.settled", () => {
 		if (pruneAfterCall === null) return;
 		const prune = { stateDir: pancodeStateDir(), cwd: process.cwd(), keepSessionId: pruneAfterCall };
 		pruneAfterCall = null;
-		setImmediate(() => void pruneWorkspaceSnapshots(prune).catch(() => undefined));
+		setTimeout(() => void pruneWorkspaceSnapshots(prune).catch(() => undefined), AFTER_REQUEST_MS);
 	});
 	// Reloaded settings can change what refused a call, so the memory of it goes.
 	bus.subscribe("config.hot_reloaded", () => toolRegistry.forgetRefusals());

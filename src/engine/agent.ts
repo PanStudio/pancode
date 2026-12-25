@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createHostPolicyMessage, isHostPolicyMessage } from "../core/host-policy-message.js";
+import { onceForTools } from "../core/once-for-tools.js";
 import { ProviderCompactionError, providerCheckpointFromMessage } from "../core/provider-checkpoint-handle.js";
 import type { ModelRouteRefusal } from "../core/response-model-id.js";
 import { modelRouteRefusalMessage, servedModelMismatch } from "../core/response-model-id.js";
@@ -579,6 +580,11 @@ export function engineInitialSystemPrompt(agent: EngineAgent): string {
 		: agent.state.systemPrompt;
 }
 
+const declaredToolTokens = onceForTools((tools: ReadonlyArray<EngineAgent["state"]["tools"][number]>) => {
+	const declared = createInitialSystemMessage("", tools.map(toolDeclaration));
+	return declared ? estimateMessageTokens(declared) : 0;
+});
+
 /**
  * Pi's own count of the request these messages make when no usage anchors it:
  * the initial system message with its tool declarations, then every message the
@@ -587,8 +593,8 @@ export function engineInitialSystemPrompt(agent: EngineAgent): string {
  * output floor too.
  */
 export function estimateEngineRequestTokens(agent: EngineAgent, messages: ReadonlyArray<AgentMessage>): number {
-	const initial = createInitialSystemMessage(engineInitialSystemPrompt(agent), agent.state.tools.map(toolDeclaration));
-	let tokens = initial ? estimateMessageTokens(initial) : 0;
+	const prompt = createInitialSystemMessage(engineInitialSystemPrompt(agent), []);
+	let tokens = (prompt ? estimateMessageTokens(prompt) : 0) + declaredToolTokens(agent.state.tools);
 	for (const message of messages)
 		if (LLM_MESSAGE_ROLES.has(message.role)) tokens += estimateMessageTokens(message as Message);
 	return tokens;

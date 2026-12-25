@@ -13,9 +13,18 @@ import {
 import { collectSessionEntries } from "./compaction/session-entries.js";
 import { isSessionEntry, type SessionEntry } from "./entries.js";
 
-function freezeJson(value: unknown): void {
+/**
+ * Freeze a parsed entry. Where `written`, the entry its line was made from, holds an equal string at the same place, the
+ * parsed copy gives way to it: the transcript and the model's messages keep that string anyway.
+ */
+function freezeJson(value: unknown, written?: unknown): void {
 	if (typeof value !== "object" || value === null || Object.isFrozen(value)) return;
-	for (const child of Object.values(value)) freezeJson(child);
+	const parsed = value as Record<string, unknown>;
+	for (const key of Object.keys(parsed)) {
+		const source = (written as Record<string, unknown> | null | undefined)?.[key];
+		if (typeof source === "string" && source === parsed[key]) parsed[key] = source;
+		else freezeJson(parsed[key], source);
+	}
 	Object.freeze(value);
 }
 
@@ -75,7 +84,7 @@ export class SessionEntriesIndex {
 	 * replaced file) leaves the index behind its stat, and the next read
 	 * reconciles from disk through the prefix check.
 	 */
-	noteAppend({ before, after, bytes }: SessionAppendObservation): void {
+	noteAppend({ before, after, bytes }: SessionAppendObservation, written: SessionEntry): void {
 		if (
 			this.entries.length !== this.completeEntries ||
 			!sameSnapshot(this.stat, before) ||
@@ -86,7 +95,7 @@ export class SessionEntriesIndex {
 		const entry: unknown = JSON.parse(bytes.toString("utf8"));
 		// The disk read reports an entry the replay schema refuses.
 		if (!isSessionEntry(entry)) return;
-		freezeJson(entry);
+		freezeJson(entry, written);
 		this.entries.push(entry);
 		this.completeEntries += 1;
 		this.offset += bytes.length;
