@@ -172,6 +172,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 						? {
 								model: mainRoute(settings)?.model ?? null,
 								autonomy: settings.safety.autonomy,
+								yolo: presentation.harnessFacts.yoloMode()?.text ?? null,
 								yoloAccepted: settings.safety.yoloAccepted,
 							}
 						: null;

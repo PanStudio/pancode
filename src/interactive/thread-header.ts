@@ -50,8 +50,8 @@ interface ThreadHeaderDeps {
 	/** The current thread with its live projection, or null before a session exists. May read the disk. */
 	read(rescan: boolean): GoalEntry | null;
 	current(): SessionMeta | null;
-	/** The effective chat model and autonomy, thread layer included, and whether the user file accepted yolo. */
-	settings(): { model: string | null; autonomy: string; yoloAccepted: boolean } | null;
+	/** The effective chat model and autonomy, thread layer included, yolo as the rails name it, and whether the user file accepted yolo. */
+	settings(): { model: string | null; autonomy: string; yolo: string | null; yoloAccepted: boolean } | null;
 	ask: AskUserHandler;
 	/** Resume a member in this process; returns why it cannot, or null. */
 	resume(sessionId: string): Promise<string | null>;
@@ -446,7 +446,7 @@ function fitThreadHeaderRowOne(params: {
 interface FullHeaderRowsInput {
 	width: number;
 	thread: GoalEntry;
-	effective: { model: string | null; autonomy: string; yoloAccepted: boolean } | null;
+	effective: ReturnType<ThreadHeaderDeps["settings"]>;
 	compact: boolean;
 	detailed: boolean;
 	hasOpenWeb: boolean;
@@ -500,7 +500,7 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 		detailed,
 		mainText,
 		effectiveModel: effective?.model,
-		autonomy: config?.autonomy ?? effective?.autonomy ?? "default",
+		autonomy: effective?.yolo ?? config?.autonomy ?? effective?.autonomy ?? "default",
 		extraRoutes,
 		hasOpenWeb,
 	});
@@ -894,7 +894,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			ctx.surface,
 			ctx.mode,
 			effective?.model ?? "",
-			effective?.autonomy ?? "",
+			effective?.yolo ?? effective?.autonomy ?? "",
 			current?.id ?? "",
 			current?.cwd ?? "",
 			stateKind,

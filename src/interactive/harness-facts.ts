@@ -11,6 +11,7 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { OutputStyle, RetrySettings } from "../core/defaults.js";
+import { GLYPH } from "../core/glyphs.js";
 import { peekHarnessProfile } from "../core/harness-profile.js";
 import type { JobRecord } from "../core/job-types.js";
 import { presentationTier } from "../core/presentation-tier.js";
@@ -26,6 +27,7 @@ import type {
 	RuntimeTier,
 } from "../domains/providers/index.js";
 import { modelResidencyForStatus, resolveModelRuntimeCapabilitiesForProviders } from "../domains/providers/index.js";
+import { type AutonomyModeReadout, yoloModeReadout } from "../domains/safety/autonomy-readout.js";
 import type { AutonomyStatus } from "../domains/safety/autonomy-window.js";
 import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { ContextUsageBreakdown, ContextUsageSnapshot } from "../domains/session/context-accounting.js";
@@ -119,7 +121,6 @@ interface HarnessActivityFacts {
 	readonly contextActivity: HarnessContextActivity;
 	readonly lastTurn: TurnSummary | null;
 	readonly lastShell: ShellSettlement | null;
-	readonly lastCompactionStop: "cancelled" | "failed" | null;
 	readonly backgroundCalls: ReadonlyArray<BackgroundCall>;
 	readonly toolCounts: ToolTallySnapshot;
 }
@@ -280,7 +281,6 @@ export interface HarnessFactsProducers {
 	getSemanticTitle?: () => { readonly title: string; readonly state?: string } | null;
 	getLastTurnSummary?: () => TurnSummary | null;
 	getLastShell?: () => ShellSettlement | null;
-	getLastCompactionStop?: () => "cancelled" | "failed" | null;
 	getExtensionStats?: () => { active: number; installed: number; hooks?: number };
 	getLifecycleHint?: () => string | null;
 	getConnections?: () => { mcp: string[]; plugins: string[] };
@@ -314,7 +314,7 @@ export interface HarnessFactsSource {
 	/** Fast O(1) route ids without capability or runtime lookups. */
 	modelIdentity(): { readonly connectionId: string | undefined; readonly modelId: string | undefined };
 	autonomyMode(): string;
-	yoloConfinement(): string;
+	yoloMode(): AutonomyModeReadout | null;
 	agentStatus(): AgentStatus;
 	compaction(): CompactionRailFacts | null;
 	contextActivity(): HarnessContextActivity;
@@ -322,7 +322,6 @@ export interface HarnessFactsSource {
 	settlements(): {
 		readonly lastTurn: TurnSummary | null;
 		readonly lastShell: ShellSettlement | null;
-		readonly lastCompactionStop: "cancelled" | "failed" | null;
 	};
 	/** Fast occupancy-only slice (skips contextState, extensionStats, and ledger when revisioned). */
 	contextOccupancy(): ContextOccupancyFacts;
@@ -543,7 +542,6 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.activity.contextActivity === next.activity.contextActivity &&
 		prev.activity.lastTurn === next.activity.lastTurn &&
 		prev.activity.lastShell === next.activity.lastShell &&
-		prev.activity.lastCompactionStop === next.activity.lastCompactionStop &&
 		sameArray(prev.activity.backgroundCalls, next.activity.backgroundCalls) &&
 		sameToolCounts(prev.activity.toolCounts, next.activity.toolCounts) &&
 		sameRecord(prev.context.budget, next.context.budget) &&
@@ -674,7 +672,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	};
 
 	const autonomyMode = (): string => producers.getSettings?.().safety.autonomy ?? "default";
-	const yoloConfinement = (): string => effectiveYoloConfinement(producers.getSettings?.().safety);
 	const agentStatus = (): AgentStatus => producers.getAgentStatus?.() ?? IDLE_AGENT_STATUS;
 	const contextActivity = (): HarnessContextActivity => producers.getContextActivity?.() ?? null;
 	const compaction = (): CompactionRailFacts | null => runningCompactionFrom(contextActivity());
@@ -682,7 +679,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	const settlements = () => ({
 		lastTurn: producers.getLastTurnSummary?.() ?? null,
 		lastShell: producers.getLastShell?.() ?? null,
-		lastCompactionStop: producers.getLastCompactionStop?.() ?? null,
 	});
 	const contextUsageFields = (usage: ReturnType<NonNullable<HarnessFactsProducers["getContextUsage"]>>) => ({
 		...(usage?.revision
@@ -747,6 +743,14 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		};
 	};
 
+	const yoloMode = (): AutonomyModeReadout | null => {
+		const { mode, yoloConfinement, window } = autonomy();
+		return yoloModeReadout(
+			{ autonomy: mode, yoloConfinement, ...(window ? { osSandbox: window.osSandbox } : {}) },
+			GLYPH.sep,
+		);
+	};
+
 	const activity = (): HarnessActivityFacts => {
 		const hasStatusProducer = producers.getAgentStatus !== undefined;
 		const status = producers.getAgentStatus?.() ?? IDLE_AGENT_STATUS;
@@ -761,7 +765,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			contextActivity,
 			lastTurn: producers.getLastTurnSummary?.() ?? null,
 			lastShell: producers.getLastShell?.() ?? null,
-			lastCompactionStop: producers.getLastCompactionStop?.() ?? null,
 			backgroundCalls: producers.getBackgroundCalls?.() ?? [],
 			toolCounts: producers.getToolCounts?.() ?? EMPTY_TOOL_COUNTS,
 		};
@@ -910,7 +913,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		tier,
 		modelIdentity,
 		autonomyMode,
-		yoloConfinement,
+		yoloMode,
 		agentStatus,
 		compaction,
 		contextActivity,
