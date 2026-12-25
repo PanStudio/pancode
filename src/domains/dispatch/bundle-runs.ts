@@ -95,7 +95,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		assignmentId: import("./assignment.js").AssignmentId,
 		controlRoot: string,
 		receipt: RunResult,
-		status: "succeeded" | "failed" | "canceled",
+		outcome: RunOutcome,
 		outcomeDetail?: string,
 	): void {
 		settlingAssignments.add(assignmentId);
@@ -109,9 +109,9 @@ export function createRunTable(rt: DispatchRuntime) {
 					}
 					// Terminal observers wait for the capacity release to land (#428).
 					try {
-						assignments.settle(assignmentId, receipt, status, outcomeDetail);
+						assignments.settle(assignmentId, receipt, outcome, outcomeDetail);
 					} catch (error) {
-						reportDispatchDiagnostic(`settle assignment ${assignmentId}:${status}`, error);
+						reportDispatchDiagnostic(`settle assignment ${assignmentId}:${outcome}`, error);
 					}
 				} finally {
 					settlingAssignments.delete(assignmentId);
