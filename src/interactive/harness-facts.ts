@@ -50,6 +50,7 @@ import type {
 	VoiceChromeState,
 } from "./footer/widgets.js";
 import type { QuotaProviders } from "./quota-view.js";
+import { finishedTurn } from "./status/index.js";
 
 const IDLE_AGENT_STATUS: AgentStatus = {
 	phase: "idle",
@@ -796,14 +797,14 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			lastCleanTurnSettledAt = null;
 		}
 		const st = producers.getAgentStatus?.();
+		const finished = st ? finishedTurn(st) : null;
 		if (
-			st?.phase === "ended" &&
-			st.summary?.stopReason === "stop" &&
-			st.summary !== observedCleanSummary &&
-			typeof st.settledAt === "number" &&
+			finished?.stopReason === "stop" &&
+			finished !== observedCleanSummary &&
+			typeof st?.settledAt === "number" &&
 			st.settledAt > 0
 		) {
-			observedCleanSummary = st.summary;
+			observedCleanSummary = finished;
 			lastCleanTurnSettledAt = st.settledAt;
 		}
 		return lastCleanTurnSettledAt;

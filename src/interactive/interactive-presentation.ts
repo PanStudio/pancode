@@ -152,6 +152,8 @@ export interface InteractivePresentationDeps {
 	getVoiceState?: () => import("./footer/widgets.js").VoiceChromeState | null;
 	/** Whether a permission prompt owns the keyboard, for the composer's CONFIRM rail. */
 	isAwaitingApproval?: () => boolean;
+	/** Whether a permission request waits on the operator, on screen or behind another overlay. */
+	isApprovalWaiting?: () => boolean;
 	/** True while focus is in the explicit steer composer under an open approval card. */
 	isApprovalSteerFocused?: () => boolean;
 	/** Origin of the open approval card so the steer rail addresses the asking agent. */

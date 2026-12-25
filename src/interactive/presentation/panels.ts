@@ -189,6 +189,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		providers: deps.providers,
 		bus: deps.bus,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
+		...(deps.isApprovalWaiting ? { isApprovalWaiting: deps.isApprovalWaiting } : {}),
 	});
 	const unbindRunReaders = deps.telemetryRunReaders?.bindRunReaders({
 		dispatchSnapshot: () => deps.dispatch.snapshot(),

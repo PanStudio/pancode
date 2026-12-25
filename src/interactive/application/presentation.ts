@@ -247,6 +247,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getShutdownArmed: () => scope.shutdownArmed,
 		getVoiceState: () => scope.voiceState,
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
+		isApprovalWaiting: () => scope.overlayLifecycle?.permissionCards().isWaiting() === true,
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",

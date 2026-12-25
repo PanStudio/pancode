@@ -18,6 +18,7 @@ export const explainProtectedExit = (
 	editorSubmit: EditorSubmitController,
 	operatorExtensions: OperatorExtensions | undefined,
 	notify: InteractivePresentation["notify"],
+	installing: string | null,
 	pressed = "Ctrl+D",
 ): void => {
 	const running = deps.dispatch.snapshot().running;
@@ -44,10 +45,11 @@ export const explainProtectedExit = (
 		actions.push("Esc cancels it");
 	}
 	if (operatorExtensions?.busy) reasons.push("an extension is busy");
+	// No command runs during an install, /quit included.
+	if (installing !== null) {
+		reasons.push(`PanCode ${installing} is being installed, and stopping it halfway can break this copy`);
+		actions.push("Ctrl+C twice stops it and exits");
+	} else actions.push("/quit stops everything and exits");
 	const why = reasons.length > 0 ? reasons.join(", ") : "work is still running";
-	notify(
-		"info",
-		`${pressed}: not exiting, ${why}. ${[...actions, "/quit stops everything and exits"].join(` ${GLYPH.sep} `)}`,
-		"keyboard:exit",
-	);
+	notify("info", `${pressed}: not exiting, ${why}. ${actions.join(` ${GLYPH.sep} `)}`, "keyboard:exit");
 };

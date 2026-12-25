@@ -450,6 +450,8 @@ export interface ChatTurnState {
 	submitGeneration: number;
 	/** Bumped by every stop that is not a redirect, so a submit that started before it knows it lost its admission. */
 	operatorStopSerial: number;
+	/** Turns a person started here or from an attached client that have ended; a job or a machine turn is not one. */
+	personTurnsEnded: number;
 	disposed: boolean;
 	terminalTurnFailure: TurnFailureRecord | undefined;
 	turnRetryAttempts: number;
@@ -742,6 +744,7 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "operatorTurnsBefore"
 	| "pendingPreTurnRead"
 	| "pendingVisionSidecar"
+	| "personTurnsEnded"
 	| "promptInterview"
 	| "promptOrigin"
 	| "providerRetryAttempts"
@@ -960,6 +963,7 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		guardStoppedOwner: null,
 		submitGeneration: 0,
 		operatorStopSerial: 0,
+		personTurnsEnded: 0,
 		disposed: false,
 		terminalTurnFailure: undefined,
 		turnRetryAttempts: 0,

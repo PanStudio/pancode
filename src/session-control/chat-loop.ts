@@ -590,6 +590,11 @@ export interface ChatLoop {
 	runningToolCalls(): number;
 	/** The preparation window alone, for the detached-batch wake. */
 	turnPreparation(): { phase: "idle" | "preparing" };
+	/**
+	 * How often the conversation was stopped, and how many turns a person started have ended. Two readings tell what
+	 * they did in between. A guard's stop counts too, but it can only land on a run that already streams.
+	 */
+	personActivity(): { stops: number; turnsEnded: number };
 	/** Evidence about the newest model request, for a surface that reports a silent wait. */
 	modelRequest(): ModelRequestFacts | null;
 	/** What the running turn is waiting on, which decides whether a route pick moves its request. */
@@ -1154,6 +1159,8 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		turnPreparation() {
 			return { phase: state.phase.kind === "preparing" ? "preparing" : "idle" };
 		},
+
+		personActivity: () => ({ stops: state.operatorStopSerial, turnsEnded: state.personTurnsEnded }),
 
 		onTurnPhase(handler) {
 			phaseListeners.add(handler);
