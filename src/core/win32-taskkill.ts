@@ -95,18 +95,19 @@ async function killTree(child: ChildProcess, signal: NodeJS.Signals, commandId: 
 	const table = (bash !== null && (await toolOutput(path.join(path.dirname(bash), "ps.exe"), []))) || "";
 	// Asked after the wait: Windows gives the pid of a child that has exited to the next program, which can be the user's.
 	const pid = child.exitCode === null && child.signalCode === null ? child.pid : undefined;
-	const orphans = pid === undefined && bash !== null && commandId !== undefined;
-	const roots = pid !== undefined ? [pid] : orphans ? await win32CommandPids(bash, commandId) : [];
+	const named = async (): Promise<number[]> =>
+		bash !== null && commandId !== undefined ? await win32CommandPids(bash, commandId) : [];
+	const roots = pid !== undefined ? [pid] : await named();
 	const known = new Set(roots);
-	for (
-		let doomed = [...roots, ...gitBashFamily(table, known)];
-		doomed.length > 0;
-		doomed = gitBashFamily(table, known)
-	) {
+	let doomed = [...roots, ...gitBashFamily(table, known)];
+	while (doomed.length > 0) {
 		for (const each of doomed) known.add(each);
 		const said = await toolOutput("taskkill.exe", [...doomed.flatMap((each) => ["/PID", String(each)]), "/T", "/F"]);
 		if (said === null) return void child.kill(signal);
 		// Each line names the process it ended first, in every language, then its parent, which can be PanCode itself.
 		for (const line of said.matchAll(/^\D*(\d+)/gmu)) if (Number(line[1]) !== process.pid) known.add(Number(line[1]));
+		doomed = gitBashFamily(table, known);
+		// What started after the table was read is in no list but carries the command id.
+		if (doomed.length === 0) doomed = (await named()).filter((each) => !known.has(each));
 	}
 }

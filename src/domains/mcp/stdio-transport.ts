@@ -20,6 +20,7 @@
 
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
@@ -37,7 +38,7 @@ import { planSandboxedSpawn } from "../../core/sandbox/worker-process.js";
 import { configuredCommandLaunch } from "../../core/self-update.js";
 import { sleep } from "../../core/timers.js";
 import { errorText } from "../../core/type-guards.js";
-import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
+import { killWin32ProcessTree, WIN32_COMMAND_ID, win32TreeAlive } from "../../core/win32-taskkill.js";
 import { createLineFramer, encodeJsonRpcMessage, McpError } from "./protocol.js";
 import type {
 	McpOutboundMessage,
@@ -153,6 +154,7 @@ export function createMcpStdioTransport(
 ): McpTransport {
 	const { stderrTailBytes, maxOutboundBytes, killGraceMs, teardownBoundMs } = options;
 	const framer = createLineFramer(options.maxLineBytes);
+	const commandId = randomUUID();
 	let child: ChildProcess | null = null;
 	let spawned: Promise<boolean> | null = null;
 	let exited: Promise<void> | null = null;
@@ -178,8 +180,6 @@ export function createMcpStdioTransport(
 		events.fatal(error, ended);
 	};
 
-	const isAlive = (): boolean => child !== null && child.exitCode === null && child.signalCode === null;
-
 	/** The group id may be signalled only while the group is known to be ours (see GroupPhase). */
 	const groupOwned = (): boolean => groupPhase === "live" || groupPhase === "cleaning";
 
@@ -199,7 +199,7 @@ export function createMcpStdioTransport(
 		}
 		// Node's handle knows whether this pid was reaped, so the direct child is always safe to address.
 		try {
-			if (process.platform === "win32" && child !== null) void killWin32ProcessTree(child, signalName);
+			if (process.platform === "win32" && child !== null) void killWin32ProcessTree(child, signalName, commandId);
 			else child?.kill(signalName);
 		} catch {
 			// Already exited.
@@ -224,7 +224,7 @@ export function createMcpStdioTransport(
 				return false;
 			}
 		}
-		return isAlive();
+		return child !== null && win32TreeAlive(child);
 	};
 
 	const terminationObserved = (): boolean => leaderExited && !groupAlive();
@@ -263,7 +263,8 @@ export function createMcpStdioTransport(
 			const pgid = child?.pid;
 			if (groupPhase === "live" && pgid !== undefined) {
 				groupPhase = "cleaning";
-				if (groupAlive()) signalGroup("SIGTERM");
+				// Windows has no group to ask once the server is gone, so whatever carries its command id is looked for.
+				if (process.platform === "win32" || groupAlive()) signalGroup("SIGTERM");
 				terminated = await waitForTermination(killGraceMs);
 				if (!terminated) {
 					if (groupAlive()) signalGroup("SIGKILL");
@@ -419,6 +420,7 @@ export function createMcpStdioTransport(
 		let proc: ChildProcess;
 		try {
 			const env = buildSafeToolEnv({ ...(spec.env ?? {}) });
+			if (process.platform === "win32") env[WIN32_COMMAND_ID] = commandId;
 			// A bundle install may have no node on PATH. A plugin's `node` is the one running PanCode; any other
 			// server keeps the operator's own node and falls back to PanCode's only when PATH has none.
 			const ownNode = path.dirname(process.execPath);
