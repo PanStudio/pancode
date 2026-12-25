@@ -17,7 +17,8 @@ import { type ContestInput, resumeContest, runContest, voteContest } from "../to
 import { ownerIsAlive } from "../tools/process-lease.js";
 import { formatGain, type PairedGain } from "../tools/verify/paired-grade.js";
 import { git } from "../tools/worktree-git.js";
-import { answerLines, contestAnswer, hasPassed } from "./contest-answer.js";
+import { formatColumns } from "./argv.js";
+import { contestAnswer, hasPassed } from "./contest-answer.js";
 
 type ContestForm = ContestSettings["form"];
 type ContestLimits = { maxTimeMs?: number; maxCostUsd?: number };
@@ -335,7 +336,9 @@ export function contestText(view: ContestView, words: string): string {
 		const heldOut = facts.holdout === undefined ? null : heldOutLine(facts.holdout);
 		if (heldOut !== null) lines.push(`  held-out check ${facts.holdout?.check}: ${heldOut}`);
 	} else if (form === "climb" && facts.state === "finished") lines.push("  result: no change was good enough to keep");
-	if (facts.answer !== undefined) lines.push(...answerLines(facts.answer));
+	const { verdict = "", table = [] } = facts.answer ?? {};
+	const rows = formatColumns(table.map(([name, ...cells]) => [`  ${name}`, ...cells])).trimEnd();
+	lines.push(...[verdict, rows].filter(Boolean));
 	return lines.join("\n");
 }
 
