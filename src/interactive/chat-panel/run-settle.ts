@@ -20,6 +20,7 @@ import {
 	endedWithFailedChange,
 } from "../../session-control/chat-loop/messages.js";
 import type { RetryStatusPayload } from "../../session-control/chat-loop.js";
+import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import type { SealedCompletion } from "../../tools/finish.js";
 import { closingCompletion } from "../../tools/finish.js";
 import type { ReplayedRunFacts } from "../chat-panel.js";
@@ -30,7 +31,6 @@ import {
 	runStartFallback,
 	turnRetryRow,
 } from "../chat-transcript-model.js";
-import { turnEndedWithWorkers } from "../chat-turn-receipt.js";
 import type { LoweredCompletion } from "../command-output.js";
 import { isGenerationGuardAbort } from "../status/index.js";
 import type { ChatPanelScope } from "./scope.js";
@@ -57,10 +57,10 @@ function loweredCompletion(sealed: SealedCompletion | null | undefined): Lowered
 }
 
 export function createChatRunSettle(scope: ChatPanelScope) {
-	const { options, transcript, entryRenderCache, runs, workerEntries, liveReceipts, now } = scope;
+	const { options, transcript, entryRenderCache, runs, dispatchGroups, liveReceipts, now } = scope;
 	const { invalidateEntryCache } = scope.cache;
 	const { settleUnfinishedToolSegment, closeOpenThinking, canonicalizeMessageText } = scope.segments;
-	const { trackReceipt } = scope.receipts;
+	const { trackReceipt, followWorkers } = scope.receipts;
 	/** The attempts a retry status says went out again. A live run hears of its recovery after its receipt, a replay before. */
 	const noteRunRetries = (status: RetryStatusPayload): void => {
 		const whole = status.phase === "retrying" || status.phase === "recovered" || status.phase === "exhausted";
@@ -171,6 +171,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 			}
 			const index = found ?? transcript.length - 1;
 			const target = transcript[index];
+			const firstRunEntry = scope.runStartIndex ?? runStartFallback(transcript, index);
 			if (target?.role === "assistant") {
 				invalidateEntryCache(target);
 				scope.lastSettledReceipt = target;
@@ -189,17 +190,6 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				const endedAtMs = replayed !== undefined ? replayed.endedAtMs : now();
 				const coldReasons = replayed !== undefined ? (replayed.coldReasons ?? []) : scope.runColdReasons;
 				const callIds = runCallIds(messages);
-				// Workers a turn detached keep running past its end, so the turn ended but the work is not done. A replay
-				// counts the ones its ledger and their receipts place still running then.
-				const workersRunning =
-					replayed === undefined
-						? [...workerEntries.values()].filter((entry) => entry.state.pending).length
-						: (replayed.workersRunning ?? 0);
-				// Their calls are the workers' own: the receipt's count stays what the turn made by its end (ns:49-50).
-				const detachedRunIds =
-					replayed === undefined
-						? [...workerEntries.values()].flatMap((entry) => (entry.state.pending ? [entry.state.runId] : []))
-						: (replayed.workerRunIdsRunning ?? []);
 				const humanWaitMs = replayed === undefined ? (options.getHumanWaitMs?.() ?? 0) : (replayed.humanWaitMs ?? 0);
 				// A done the host's seal lowered reads as what it assessed, as the footer says it (FX-38). The seal is live only:
 				// a live settle takes it and journals what it lowered beside the timing, and a replay reads that journal, never
@@ -223,7 +213,6 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					...(elapsedMs === undefined ? {} : { elapsedMs }),
 					...(endedAtMs === undefined ? {} : { endedAtMs }),
 					...(replayed !== undefined ? { replayed: true as const } : {}),
-					...(detachedRunIds.length > 0 ? { detachedRunIds } : {}),
 					...(humanWaitMs > 0 ? { humanWaitMs } : {}),
 					...(coldReasons.length > 0 ? { coldReasons: [...coldReasons] } : {}),
 					...(scope.runRetries > 0 ? { retries: scope.runRetries } : {}),
@@ -253,9 +242,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 														? "Partly done"
 														: endedWithFailedChange(messages)
 															? "Done, last change failed"
-															: workersRunning > 0
-																? turnEndedWithWorkers(workersRunning)
-																: "Done"),
+															: "Done"),
 				};
 				// Only the newest failure is one ↑ away; a later turn's prompt sits in front of an older one.
 				if (scope.promptRecallReceipt?.turnUsage) {
@@ -267,9 +254,22 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					target.turnUsage.promptRecall = true;
 					scope.promptRecallReceipt = target;
 				}
+				const workerCalls = transcript
+					.slice(firstRunEntry)
+					.flatMap((entry) => (entry.role === "assistant" ? entry.segments : []))
+					.flatMap((segment) =>
+						segment.kind === "tool" && (segment.name === "dispatch" || dispatchGroups.has(segment.id)) ? [segment.id] : [],
+					);
+				// A replay reads which workers ran past the turn's end from their recorded spans.
+				const outlived = (state: WorkerEntryState): boolean =>
+					replayed === undefined ? state.pending : replayed.workersOutlived?.has(state.runId) === true;
+				followWorkers(
+					target,
+					workerCalls,
+					workerCalls.some((id) => dispatchGroups.get(id)?.some((card) => outlived(card.state))),
+				);
 				trackReceipt(target);
 			}
-			const firstRunEntry = scope.runStartIndex ?? runStartFallback(transcript, index);
 			for (let other = firstRunEntry; other < transcript.length; other += 1) {
 				if (other === index) continue;
 				const sibling = transcript[other];

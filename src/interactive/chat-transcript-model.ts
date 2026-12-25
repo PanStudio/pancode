@@ -21,7 +21,7 @@ import type { ProviderFailureRoute } from "./renderers/provider-error.js";
 import type { ToolFoldFamily } from "./renderers/tool-fold.js";
 import { type ReasoningUsageView, UNMEASURED_REASONING } from "./status/index.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
-import type { TurnSpend } from "./turn-spend.js";
+import type { TurnSpend, TurnWorkerCounts } from "./turn-spend.js";
 
 /**
  * An assistant turn is a sequence of text and tool segments interleaved in
@@ -66,8 +66,12 @@ export interface ChatPanelTurnUsage {
 	endedAtMs?: number;
 	/** Replayed from the session, so a forked session's copied turn reads the calls its parent journaled. */
 	replayed?: true;
-	/** Worker runs still going when the turn ended; their calls show on their own cards, never in this receipt's count. */
-	detachedRunIds?: ReadonlyArray<string>;
+	/** The run's calls that start workers, whose cards `workers` counts. */
+	workerCalls?: ReadonlyArray<string>;
+	/** Those workers by state, kept current by their cards, once one of them ran past the turn's end; the receipt states them. */
+	workers?: TurnWorkerCounts;
+	/** When `workers` last changed on the panel's clock. */
+	workersChangedAt?: number;
 }
 
 /** What one Markdown layout of the open reply cost and how long the reply was then. */

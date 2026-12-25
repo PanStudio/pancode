@@ -164,10 +164,7 @@ export function footerTelemetry(view: TelemetryView | null | undefined): FooterT
 								turnId,
 								undefined,
 								"session",
-								view
-									.runs()
-									.filter((run) => run.turnId === turnId && run.terminalReason === null)
-									.map((run) => run.runId),
+								view.runs().some((run) => run.turnId === turnId && run.terminalReason === null),
 							)?.calls ?? null,
 					},
 		promptCache: main?.usage

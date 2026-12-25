@@ -49,10 +49,8 @@ export interface ReplayedRunFacts {
 	humanWaitMs?: number;
 	/** Epoch ms of the run's terminal ledger entry; absent when the ledger recorded no usable time. */
 	endedAtMs?: number;
-	/** Workers whose start entry and receipt place them still running at `endedAtMs`. */
-	workersRunning?: number;
-	/** The runs of those workers, whose calls the turn's receipt leaves out. */
-	workerRunIdsRunning?: ReadonlyArray<string>;
+	/** The runs of the workers whose start entry and receipt end them after `endedAtMs`. */
+	workersOutlived?: ReadonlySet<string>;
 	/** What the host's seal lowered a declared `done` to, as the live settle journaled it; absent if the claim stood. */
 	assessed?: LoweredCompletion;
 }
@@ -462,6 +460,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 					for (const member of group)
 						if (member !== existing && member.state.council?.round === council.round) invalidateEntryCache(member);
 				markSettledDispatch(state.parentToolCallId);
+				receipts.workerMoved(state, false);
 				markDirty();
 				return;
 			}
@@ -494,6 +493,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			if (at === null) appendRow(entry);
 			else insertEntryAt(at, entry);
 			markSettledDispatch(state.parentToolCallId);
+			receipts.workerMoved(state, true);
 			markDirty();
 		},
 		workerStates(): ReadonlyArray<WorkerEntryState> {

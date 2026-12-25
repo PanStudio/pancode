@@ -8,8 +8,9 @@
 
 import { performance } from "node:perf_hooks";
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
+import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import type { TranscriptEntry } from "../chat-transcript-model.js";
-import { turnHoldsCalls, turnSpend } from "../turn-spend.js";
+import { type TurnWorkerCounts, turnHoldsCalls, turnSpend } from "../turn-spend.js";
 import type { ChatPanelScope } from "./scope.js";
 
 type Receipt = Extract<TranscriptEntry, { role: "assistant" }>;
@@ -18,9 +19,14 @@ type Receipt = Extract<TranscriptEntry, { role: "assistant" }>;
 const BACKLOG_STEP_MS = 3;
 /** Receipts one step may change: bounds the entries the next frame lays out again on fullscreen and visible slices. */
 const BACKLOG_STEP_CHANGES = 16;
+/**
+ * How long a receipt reads on after its last worker moved. A worker's calls reach the view after its card does, and a
+ * worker that made none never does, so the view cannot say when to stop.
+ */
+const WORKER_SPEND_LAG_MS = 5_000;
 
 export function createChatReceipts(scope: ChatPanelScope) {
-	const { options, workerEntries, liveReceipts } = scope;
+	const { options, workerEntries, dispatchGroups, liveReceipts, now } = scope;
 	const { invalidateEntryCache, releaseEntryRun, markDirty } = scope.cache;
 	const { telemetryShown } = scope.workers;
 	/**
@@ -39,7 +45,10 @@ export function createChatReceipts(scope: ChatPanelScope) {
 	const clearDeferred = (): void => {
 		deferredScrollback.clear();
 	};
+	/** The receipt a settled run's worker-starting calls closed under. */
+	const receiptOfCall = new Map<string, Receipt>();
 	const reset = (): void => {
+		receiptOfCall.clear();
 		backlog = [];
 		deferredScrollback.clear();
 	};
@@ -63,7 +72,7 @@ export function createChatReceipts(scope: ChatPanelScope) {
 			usage.turnId,
 			usage.movedTo === undefined ? undefined : usage.callIds?.at(-1),
 			usage.replayed === true ? "lineage" : "session",
-			usage.detachedRunIds,
+			usage.workers !== undefined,
 		);
 		if (spend === null) return false;
 		const changed = JSON.stringify(spend) !== JSON.stringify(usage.spend);
@@ -79,7 +88,13 @@ export function createChatReceipts(scope: ChatPanelScope) {
 				markDirty();
 			}
 		}
-		if (!runningTurns(view).has(usage.turnId) && turnHoldsCalls(view, usage.turnId, usage.callIds ?? []))
+		const workersMoving =
+			(usage.workers?.running ?? 0) > 0 || now() - (usage.workersChangedAt ?? -Infinity) < WORKER_SPEND_LAG_MS;
+		if (
+			!workersMoving &&
+			!runningTurns(view).has(usage.turnId) &&
+			turnHoldsCalls(view, usage.turnId, usage.callIds ?? [])
+		)
 			liveReceipts.delete(entry);
 		return changed;
 	};
@@ -187,6 +202,31 @@ export function createChatReceipts(scope: ChatPanelScope) {
 		const view = options.getTelemetry?.() ?? null;
 		if (view !== null && !view.seeding) readReceipt(entry, view);
 	};
+	const countWorkers = (calls: ReadonlyArray<string>): TurnWorkerCounts => {
+		const cards = calls.flatMap((id) => dispatchGroups.get(id) ?? []).map((card) => card.state);
+		const running = cards.filter((card) => card.pending).length;
+		const ended = (outcome: string) => cards.filter((card) => !card.pending && card.result?.outcome === outcome).length;
+		const canceled = ended("canceled");
+		return { total: cards.length, running, canceled, failed: cards.length - running - canceled - ended("succeeded") };
+	};
+	/** A settled run's receipt answers for the workers of `calls`; `outlived` when one was still running at its end. */
+	const followWorkers = (entry: Receipt, calls: ReadonlyArray<string>, outlived: boolean): void => {
+		for (const id of calls) receiptOfCall.set(id, entry);
+		if (calls.length > 0)
+			entry.turnUsage = { ...entry.turnUsage, workerCalls: calls, ...(outlived ? { workers: countWorkers(calls) } : {}) };
+	};
+	/** A card moved: the receipt of the call that started it, settled before, counts it again. `placed` for a new card. */
+	const workerMoved = (state: WorkerEntryState, placed: boolean): void => {
+		const entry = state.parentToolCallId === undefined ? undefined : receiptOfCall.get(state.parentToolCallId);
+		const usage = entry?.turnUsage;
+		if (entry === undefined || usage?.workerCalls === undefined) return;
+		if (usage.workers === undefined && !placed && !state.pending) return;
+		const workers = countWorkers(usage.workerCalls);
+		if (JSON.stringify(workers) === JSON.stringify(usage.workers)) return;
+		invalidateEntryCache(entry);
+		entry.turnUsage = { ...usage, workers, workersChangedAt: now() };
+		trackReceipt(entry);
+	};
 
 	const hasPendingBacklog = (): boolean => backlog.length > 0 || deferredScrollback.size > 0;
 
@@ -194,6 +234,8 @@ export function createChatReceipts(scope: ChatPanelScope) {
 		forgetPromptRecall,
 		refreshReceipts,
 		trackReceipt,
+		followWorkers,
+		workerMoved,
 		flushDeferred,
 		clearDeferred,
 		reset,
