@@ -6,12 +6,7 @@ import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { spendSumsOf } from "../../core/telemetry/pricing.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
-import {
-	applyTaskWorktree,
-	discardIdleTaskWorktree,
-	settleTaskWorktree,
-	withWorktreeLandingOutcome,
-} from "../../tools/task-worktree.js";
+import { applyTaskWorktree, settleTaskWorktree, withWorktreeLandingOutcome } from "../../tools/task-worktree.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import type { RunningDelegation } from "./acp-attempt-state.js";
@@ -50,6 +45,7 @@ import {
 	type FinalizingRun,
 	publishedLineage,
 	sealTaskWorktreeReceipt,
+	settleUnappliedTaskWorktree,
 	snapshotUnappliedTaskWorktree,
 } from "./run-finish.js";
 import { hasDurableFinalOutput, MAX_ACP_FAILURE_DETAIL_BYTES } from "./run-outcome-detail.js";
@@ -488,16 +484,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			if (delegation.ledgerSeat !== null)
 				endAttemptSeat(delegation.ledgerSeat, receipt, (receipt.safety?.flowRestrictions?.restrictions.length ?? 0) > 0);
 			await runRegistryRef.persist();
-			if (worktreeReceipt?.applied !== true && req.taskWorktree !== undefined) {
-				try {
-					// A canceled run that never produced work leaves nothing to keep.
-					if (!(finalOutcome === "canceled" && discardIdleTaskWorktree(req.taskWorktree))) {
-						settleTaskWorktree(req.taskWorktree, accounted);
-					}
-				} catch (settleError) {
-					reportDispatchDiagnostic(`settle task worktree ${req.taskWorktree.runId}`, settleError);
-				}
-			}
+			if (worktreeReceipt?.applied !== true) settleUnappliedTaskWorktree({ context }, req, finalOutcome, accounted);
 			recordConnectionOutcome(envelope.id, connectionId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
 			delegation.connectionOutcomeRecorded = true;
 			// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.

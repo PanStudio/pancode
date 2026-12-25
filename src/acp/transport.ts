@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { addAbortListener } from "node:events";
 import { performance } from "node:perf_hooks";
 import type { Readable, Writable } from "node:stream";
@@ -11,9 +11,9 @@ import {
 } from "../core/git-commit-attribution.js";
 import { incompleteInstallationAcpAdvice } from "../core/incomplete-installation.js";
 import { buildSafeToolEnv } from "../core/safe-exec.js";
-import { configuredCommandLaunch } from "../core/self-update.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { isRecord } from "../core/type-guards.js";
+import { spawnConfiguredCommand } from "../core/win32-console.js";
 import { killWin32ProcessTree, win32TreeAlive } from "../core/win32-taskkill.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import {
@@ -567,24 +567,13 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 			author: "human",
 		});
 		reportCommitAttributionDiagnostic(attribution.diagnostic);
-		const {
-			file,
-			args: argv,
-			...verbatim
-		} = configuredCommandLaunch(command, args, {
+		// POSIX detached children lead a new session/process group whose id is
+		// the child pid. That makes negative-pid signaling safe for this owned
+		// group. Windows has no such group; taskkill walks the tree there.
+		this.child = spawnConfiguredCommand(command, args, {
 			cwd: options.cwd,
 			env: attribution.env,
-		});
-		this.child = spawn(file, argv, {
-			...verbatim,
-			cwd: options.cwd,
-			env: attribution.env,
-			stdio: ["pipe", "pipe", "pipe"],
-			// POSIX detached children lead a new session/process group whose id is
-			// the child pid. That makes negative-pid signaling safe for this owned
-			// group. Windows has no such group; taskkill walks the tree there.
-			detached: process.platform !== "win32" || options.outlivesParent === true,
-			windowsHide: true,
+			...(options.outlivesParent === true ? { detached: true } : {}),
 		});
 		this.child.stdout.setEncoding("utf8");
 		this.child.stderr.setEncoding("utf8");

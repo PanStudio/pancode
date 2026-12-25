@@ -76,6 +76,7 @@ import { fileURLToPath } from "node:url";
 import { traceBoot } from "../core/boot-trace.js";
 import { enablePancodeCompileCache } from "../core/compile-cache.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
+import { openStartFilesAhead } from "../core/open-ahead.js";
 import { installProxyFromEnv } from "../core/proxy-env.js";
 import { extractGlobalFlags, parseFlags, printError } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
@@ -456,7 +457,8 @@ function enableCompileCache(command?: string, subArgs: ReadonlyArray<string> = [
 	// `fleet help` and `fleet hosts help` answer help too; for `run` the word is the task.
 	if (command !== "run" && options.includes("help")) return;
 	if (command === "acp" && subArgs.includes("--guardian")) return;
-	enablePancodeCompileCache();
+	const compileCache = enablePancodeCompileCache();
+	if (command === undefined || command === "run" || command === "acp") openStartFilesAhead(compileCache);
 }
 
 /**

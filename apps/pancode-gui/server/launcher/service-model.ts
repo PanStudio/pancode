@@ -222,11 +222,12 @@ export function taskScript(action: ServiceAction) {
 				"if ($null -eq $t) { '{}' } else { $a = @($t.Actions)[0]; $i = Get-ScheduledTaskInfo -InputObject $t; @{ state = [int]$t.State; enabled = [bool]$t.Settings.Enabled; execute = [string]$a.Execute; arguments = [string]$a.Arguments; pid = 0; lastResult = [int]$i.LastTaskResult } | ConvertTo-Json -Compress }",
 			].join("; ");
 		case "enable":
+			// Priority 5 is normal. Without one a task gets 7, below normal, and every command a session runs inherits it.
 			return [
 				strict,
 				"$action = New-ScheduledTaskAction -Execute $env:PANCODE_TASK_EXECUTE -Argument $env:PANCODE_TASK_ARGUMENTS",
 				"$trigger = New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)",
-				"$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)",
+				"$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -Priority 5",
 				`Register-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME -Action $action -Trigger $trigger -Settings $settings -Description 'Keeps the PanCode graphical application running while you are signed in' -Force | Out-Null`,
 				`Start-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME`,
 			].join("; ");
@@ -260,7 +261,7 @@ export function taskScript(action: ServiceAction) {
 			return [
 				strict,
 				taskLookup,
-				`if ($null -ne $t) { $action = New-ScheduledTaskAction -Execute $env:PANCODE_TASK_EXECUTE -Argument $env:PANCODE_TASK_ARGUMENTS; Set-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME -Action $action | Out-Null }`,
+				`if ($null -ne $t) { $t.Settings.Priority = 5; $action = New-ScheduledTaskAction -Execute $env:PANCODE_TASK_EXECUTE -Argument $env:PANCODE_TASK_ARGUMENTS; Set-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME -Action $action -Settings $t.Settings | Out-Null }`,
 			].join("; ");
 	}
 }

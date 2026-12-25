@@ -3,7 +3,7 @@
 
 import type { AcpHostReport } from "../../acp/commands.js";
 import { modelBootstrapGenerate, resolveBootstrapRoute } from "../../cli/bootstrap-generate.js";
-import { killLiveCommandGroups } from "../../core/bash-exec.js";
+import { endWin32CommandLeftovers, killLiveCommandGroups } from "../../core/bash-exec.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { hostFramedTexts } from "../../core/reminder-framing.js";
 import { mainRoute, routeLayersOf, routeOf } from "../../core/route-layers.js";
@@ -202,7 +202,7 @@ function wireBackgroundShellLifecycle(deps: {
 	termination: ReturnType<typeof getTerminationCoordinator>;
 	emitNotice: (text: string) => void;
 	bootStderr: (text: string) => void;
-}): { noteSession: (sessionId: string | null) => void; unsubscribe: () => void } {
+}): { noteSession: (sessionId: string | null) => void; stop: () => Promise<void>; unsubscribe: () => void } {
 	let rememberedSessionId: string | null = deps.session?.current()?.id ?? null;
 	// Track lazily created sessions when a shell starts so replacing that conversation retires it (#58).
 	const unsubscribeStart = deps.backgroundWork.subscribe((shell, change) => {
@@ -219,7 +219,7 @@ function wireBackgroundShellLifecycle(deps: {
 		deps.emitNotice(`Background commands stopped (conversation replaced): ${ids}`);
 	});
 	let exitNoticeWritten = false;
-	const stopOnExit = (): void => {
+	const stop = (): Promise<void> => {
 		if (!exitNoticeWritten) {
 			const running = deps.backgroundWork.list().filter((shell) => shell.state === "running");
 			if (running.length > 0) {
@@ -230,11 +230,14 @@ function wireBackgroundShellLifecycle(deps: {
 		}
 		deps.backgroundWork.abortAll("PanCode exiting");
 		killLiveCommandGroups();
+		return endWin32CommandLeftovers();
 	};
 	// Detached shell command groups outlive PanCode unless reaped before exit when drain times out or force-exits.
-	deps.termination.onTerminate(stopOnExit);
-	deps.termination.onForceExit(stopOnExit);
+	// Windows needs a moment to find them; a forced exit leaves that to the watcher.
+	deps.termination.onTerminate(stop, { timeoutMs: 5_000 });
+	deps.termination.onForceExit(stop);
 	return {
+		stop,
 		noteSession(sessionId) {
 			if (sessionId !== null) rememberedSessionId = sessionId;
 		},
@@ -765,6 +768,7 @@ export function startBootChat(input: BootChatInput) {
 		mcpSubmit,
 		runContextInit,
 		startSessionExtensionHost,
+		stopCommands: backgroundLifecycle.stop,
 		taskMemoryTier,
 		unsubscribeChatShutdown,
 		wikiRuntime,

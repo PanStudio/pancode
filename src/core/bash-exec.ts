@@ -35,7 +35,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
 import { watchWin32Command } from "./win32-command-watch.js";
-import { killWin32ProcessTree, WIN32_COMMAND_ID } from "./win32-taskkill.js";
+import { killWin32Leftovers, killWin32ProcessTree, WIN32_COMMAND_ID, win32CommandPids } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -842,6 +842,44 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
+/** Starts the id of every command this process ran; null until the first. */
+let win32CommandOwner: string | null = null;
+
+/**
+ * Ends what this process's commands left running on Windows, such as a server started with `&`. A session and a
+ * dispatched worker call it at their end, where the sandbox or killLiveCommandGroups does it on Linux: a server would
+ * keep its port, and a worker's its worktree's folder. The watcher does the same for a process that was killed.
+ */
+export async function endWin32CommandLeftovers(): Promise<void> {
+	if (process.platform === "win32" && win32CommandOwner !== null) await killWin32Leftovers(win32CommandOwner);
+}
+
+/** The programs of commands that the last search on Windows found. */
+let win32Running: number[] = [];
+
+/**
+ * Whether something this process's commands started still runs: a command in the background, or a server that a
+ * finished one left with `&`. Windows is searched, about 0.2 s, only once nothing of the last search is left. A
+ * search that failed counts as yes, because on a no the client may end this process and the server with it.
+ */
+export async function commandsStillRun(): Promise<boolean> {
+	if (process.platform !== "win32")
+		return [...liveCommandGroups].some(
+			([pgid, record]) => processGroupExists(pgid) && liveCommandGroupStillOwned(pgid, record),
+		);
+	win32Running = win32Running.filter((pid) => {
+		try {
+			return process.kill(pid, 0);
+		} catch {
+			return false;
+		}
+	});
+	if (win32Running.length > 0 || win32CommandOwner === null) return win32Running.length > 0;
+	const found = await win32CommandPids(win32CommandOwner);
+	win32Running = found ?? [];
+	return found === null || found.length > 0;
+}
+
 /**
  * A Windows program such as cmd, PowerShell or a .NET tool writes a pipe in its console's code page, 437 or 850, where a
  * character the page lacks is lost before PanCode can decode it. The hidden console is this command's own, so it is set
@@ -895,8 +933,11 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
 	}
-	const commandId = randomUUID();
-	const unwatch = watchWin32Command(commandId);
+	if (win32CommandOwner === null) {
+		win32CommandOwner = randomUUID();
+		watchWin32Command(win32CommandOwner);
+	}
+	const commandId = `${win32CommandOwner}-${randomUUID()}`;
 	return new Promise<BashCommandResult>((deliver) => {
 		const timeout = clampTimerDelayMs(options.timeoutMs ?? BASH_DEFAULT_TIMEOUT_MS);
 		let aborted = false;
@@ -1261,5 +1302,5 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				if (!hasOwnedProcesses()) settleExit(code, signalName);
 			}, DETACHED_SETSID_PIPE_GRACE_MS);
 		});
-	}).finally(unwatch);
+	});
 }

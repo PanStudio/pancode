@@ -25038,7 +25038,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_06d903ad"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a422e74d"
 								}
 							}
 						},
@@ -26134,7 +26134,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_06d903ad"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a422e74d"
 								}
 							}
 						},
@@ -26403,7 +26403,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_06d903ad"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a422e74d"
 								}
 							}
 						},
@@ -27171,7 +27171,7 @@
 								"schema": {
 									"type": "array",
 									"items": {
-										"$ref": "#/components/schemas/Object_config_contextWork_fleet_06d903ad"
+										"$ref": "#/components/schemas/Object_config_contextWork_fleet_a422e74d"
 									}
 								}
 							}
@@ -27747,7 +27747,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/Object_config_contextWork_fleet_06d903ad"
+									"$ref": "#/components/schemas/Object_config_contextWork_fleet_a422e74d"
 								}
 							}
 						},
@@ -34293,7 +34293,7 @@
 										"minimum": 1
 									},
 									"telemetry": {
-										"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
+										"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_eeac8cc9"
 									}
 								},
 								"additionalProperties": false
@@ -39467,7 +39467,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_autonomy_budget_commandsRevision_892a19a9": {
+			"Object_autonomy_budget_commandsRevision_eeac8cc9": {
 				"type": "object",
 				"properties": {
 					"autonomy": {
@@ -39505,12 +39505,12 @@
 						"minimum": 0
 					},
 					"readouts": {
-						"$ref": "#/components/schemas/Object_autonomy_retry_skills_c940d2cd"
+						"$ref": "#/components/schemas/Object_autonomy_commandsRunning_retry_65125eed"
 					}
 				},
 				"additionalProperties": false
 			},
-			"Object_autonomy_retry_skills_c940d2cd": {
+			"Object_autonomy_commandsRunning_retry_65125eed": {
 				"type": "object",
 				"required": ["autonomy", "throughput", "skills", "retry"],
 				"properties": {
@@ -39525,6 +39525,10 @@
 					},
 					"retry": {
 						"$ref": "#/components/schemas/Union_4bf0a9b3"
+					},
+					"commandsRunning": {
+						"type": "boolean",
+						"const": true
 					}
 				},
 				"additionalProperties": false
@@ -42314,7 +42318,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_config_contextWork_fleet_06d903ad": {
+			"Object_config_contextWork_fleet_a422e74d": {
 				"type": "object",
 				"required": [
 					"id",
@@ -42372,7 +42376,7 @@
 						"$ref": "#/components/schemas/Object_connection_options_e6e8e548"
 					},
 					"telemetry": {
-						"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_892a19a9"
+						"$ref": "#/components/schemas/Object_autonomy_budget_commandsRevision_eeac8cc9"
 					},
 					"contextWork": {
 						"$ref": "#/components/schemas/Object_active_latest_version_957fa474"
