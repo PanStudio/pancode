@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isAbsolute, relative, resolve } from "node:path";
+import { setImmediate as loopTurn } from "node:timers/promises";
 import type { PancodeSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
@@ -154,8 +155,11 @@ export function createPromptsBundle(
 		return context.getContract("agents");
 	}
 
-	/** Names and purposes only; every route below re-checks readiness and admission when used. */
-	function captureCatalogs(cwd: string): CatalogSnapshot {
+	/**
+	 * Names and purposes only; every route below re-checks readiness and admission when used. Each catalog reads its
+	 * own files, and the loop goes round between them, so a key typed while a prompt compiles waits for one, not all.
+	 */
+	async function captureCatalogs(cwd: string): Promise<CatalogSnapshot> {
 		const snapshot: CatalogSnapshot = {
 			skills: [],
 			explicitSkills: [],
@@ -195,6 +199,7 @@ export function createPromptsBundle(
 		} catch {
 			// dispatch({list:true}) remains the authoritative roster.
 		}
+		await loopTurn();
 		try {
 			// A playbook needing an unregistered command is setup the operator owes, not a runnable playbook.
 			snapshot.playbooks = listPlaybooks(cwd).flatMap((listing) =>
@@ -203,6 +208,7 @@ export function createPromptsBundle(
 		} catch {
 			// `pancode playbook list` shows every playbook with its error; the index only names runnable ones.
 		}
+		await loopTurn();
 		try {
 			snapshot.mcpServers =
 				options.noMcp === true
@@ -213,6 +219,7 @@ export function createPromptsBundle(
 		} catch {
 			// Project and malformed declarations stay behind gateway find, which reports them.
 		}
+		await loopTurn();
 		try {
 			const inventory = readHubInventory({
 				cwd,
@@ -293,7 +300,7 @@ export function createPromptsBundle(
 				projectContext?.orientationObservedAt,
 			),
 			pancodeRepoAwareness: pancodeRepoAwarenessFragments(cwd),
-			catalogs: captureCatalogs(cwd),
+			catalogs: await captureCatalogs(cwd),
 			mailLaunchedChild: isMailLaunchedChild(sessionId),
 		};
 	}

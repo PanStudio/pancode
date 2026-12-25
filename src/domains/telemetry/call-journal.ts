@@ -35,8 +35,13 @@ import {
 } from "../../core/telemetry/producer.js";
 import type { ObjectRef } from "../../core/telemetry/schemas.js";
 import type { SegmentScan } from "../../core/telemetry/segment.js";
-import { encodeTelemetryLine, scanTelemetrySegment, scanTelemetrySegmentParts } from "../../core/telemetry/segment.js";
-import { runInTurns } from "../../core/telemetry/turns.js";
+import {
+	encodeTelemetryLine,
+	scanTelemetrySegment,
+	scanTelemetrySegmentParts,
+	seekTelemetryRows,
+} from "../../core/telemetry/segment.js";
+import { runInTurns, runWhole } from "../../core/telemetry/turns.js";
 import { flushJournalBatch } from "./call-journal/flush.js";
 import { openJournalSegment } from "./call-journal/open-segment.js";
 import { sealJournalScope } from "./call-journal/seal-writer.js";
@@ -588,8 +593,8 @@ export interface CallJournalRead {
 
 /**
  * Read-only readers preserve future records and never repair a writer's file (#434). `wanted` is for a caller that
- * reads only `records` whose line holds one of those strings, such as their kinds: lines `scanTelemetrySegment` proves
- * hold no such record are not decoded, so `records` may lack others and `skipped` undercounts, while `damaged`, `modes`, `writer` and each wanted
+ * reads only `records` whose line holds one of those strings, such as their kinds: `seekTelemetryRows` looks at no other
+ * line, so `records` lacks the rest and `skipped` and `damaged` undercount, while `modes`, `writer` and each wanted
  * record with its origin are as an unfiltered read's. `cut` reads only the bytes before a `cutPublishedTelemetry` cut, asked after each file is read.
  */
 export async function readCallJournal(
@@ -630,10 +635,9 @@ async function readCallJournalSnapshot(
 		const rotated = upTo && telemetrySegmentFile(upTo.sequence + 1);
 		const end = rotated && files.includes(rotated) ? rotated : TELEMETRY_JOURNAL_FILE;
 		if (upTo && file !== end && (telemetrySegmentSequence(file) ?? Number.POSITIVE_INFINITY) > upTo.sequence) continue;
-		appendScannedSegment(
-			result,
-			await runInTurns(scanTelemetrySegmentParts(upTo && file === end ? bytes.subarray(0, upTo.size) : bytes, wanted)),
-		);
+		if (upTo && file === end) bytes = bytes.subarray(0, upTo.size);
+		if (wanted) foldSegmentRows(result, await runInTurns(seekTelemetryRows(bytes, wanted)), undefined);
+		else appendScannedSegment(result, await runInTurns(scanTelemetrySegmentParts(bytes)));
 	}
 	// A rotation during the read may have swapped the file a name held, so the read starts over.
 	const after = telemetryJournalFiles(await readdir(directory)).sort();
@@ -753,7 +757,7 @@ export function readCallJournalSync(directory: string, wanted?: readonly string[
 			try {
 				for (const file of files) {
 					const bytes = readRegularFileFromSync(join(directory, file), () => 0).bytes;
-					appendScannedSegment(result, scanTelemetrySegment(bytes, wanted));
+					foldSegmentRows(result, runWhole(seekTelemetryRows(bytes, wanted)), undefined);
 				}
 				if ([...files].sort().join("\n") === [...names()].sort().join("\n")) return result;
 			} catch (error) {

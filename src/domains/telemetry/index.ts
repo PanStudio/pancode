@@ -43,7 +43,11 @@ export {
 	readSettledRun,
 	readVerifiedRun,
 } from "./run-record.js";
-export { readSessionContextSnapshots, readSessionPromptCompiles } from "./session-artifacts.js";
+export {
+	newestSessionContextSnapshot,
+	newestSessionPromptCompile,
+	readSessionPromptCompiles,
+} from "./session-artifacts.js";
 export {
 	freshShareSource,
 	packShare,
