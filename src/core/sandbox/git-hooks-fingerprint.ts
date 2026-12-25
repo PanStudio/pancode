@@ -530,38 +530,38 @@ function listExecutableConfig(dir: string): { entries: Map<string, GitHookFile>;
  */
 function executableConfigOf(scope: RepositoryScope, cached: ConfigListing | undefined): ConfigListing {
 	const { configFiles } = scope;
-	const stampWith = (origins: ReadonlyArray<string>): string | null =>
-		configFiles === null ? null : statStamp([...new Set([...configFiles, ...origins])]);
-	const stamp = stampWith(cached?.origins ?? []);
-	if (cached !== undefined && stamp !== null && cached.stamp === stamp) return cached;
-	const listed = listExecutableConfig(scope.dir);
-	// A failed listing keeps what was last seen, adds the entry that stands for what it could not read, and lists
-	// again next time.
-	if (listed === null) {
-		const entries = new Map(cached?.entries ?? []);
-		const unlisted: GitHookFile = {
-			path: scope.dir,
-			kind: "config",
-			key: UNLISTED_GIT_CONFIG_KEY,
-			scope: "local",
-			executable: true,
-			size: -1,
-			hash: "",
-			firstLine: "",
-		};
-		entries.set(gitHookEntryId(unlisted), unlisted);
-		return { stamp: null, origins: cached?.origins ?? [], entries };
+	const watchedWith = (origins: ReadonlyArray<string>): string[] => [...new Set([...(configFiles ?? []), ...origins])];
+	const stampOf = (files: ReadonlyArray<string>): string | null => (configFiles === null ? null : statStamp(files));
+	let origins = cached?.origins ?? [];
+	for (let attempt = 1; ; attempt += 1) {
+		const watched = watchedWith(origins);
+		const stamp = stampOf(watched);
+		if (cached !== undefined && stamp !== null && cached.stamp === stamp) return cached;
+		const listed = listExecutableConfig(scope.dir);
+		// A failed listing keeps what was last seen, adds the entry that stands for what it could not read, and lists
+		// again next time.
+		if (listed === null) {
+			const entries = new Map(cached?.entries ?? []);
+			const unlisted: GitHookFile = {
+				path: scope.dir,
+				kind: "config",
+				key: UNLISTED_GIT_CONFIG_KEY,
+				scope: "local",
+				executable: true,
+				size: -1,
+				hash: "",
+				firstLine: "",
+			};
+			entries.set(gitHookEntryId(unlisted), unlisted);
+			return { stamp: null, origins, entries };
+		}
+		// The stamp vouches for the listing only if every file git read was watched before the read and none moved
+		// during it. Otherwise it lists once more, with the files it now knows of watched, and then goes unstamped.
+		const held = listed.origins.every((origin) => watched.includes(origin)) && stampOf(watched) === stamp;
+		if (held || stamp === null || attempt === 2)
+			return { stamp: held ? stamp : null, origins: held ? origins : listed.origins, entries: listed.entries };
+		origins = listed.origins;
 	}
-	const sameOrigins =
-		cached !== undefined &&
-		listed.origins.length === cached.origins.length &&
-		listed.origins.every((origin) => cached.origins.includes(origin));
-	// A file the listing names for the first time is stamped after it was read.
-	return {
-		stamp: sameOrigins ? stamp : stampWith(listed.origins),
-		origins: listed.origins,
-		entries: listed.entries,
-	};
 }
 
 /** Walkers kept for repeat dispatches into the same tree. */

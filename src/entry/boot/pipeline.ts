@@ -585,7 +585,8 @@ async function runBootFoundation(
 	// The interactive graph loads while Stage 0 takes keys, before the chat loop starts producers whose notices reach
 	// only the built application, so the import that starts the application finds it loaded. Fleet history loads later.
 	if (lease) await seams.loadInteractiveIndex();
-	// A lease closed during that load stops boot here, before anything builds against it.
+	const hookBaseline = await preamble.hookBaseline;
+	// A lease closed during either wait stops boot here, before anything builds against it.
 	await bootPhaseBoundary?.();
 
 	const autonomy = buildBootAutonomy({
@@ -595,7 +596,7 @@ async function runBootFoundation(
 		capabilityGate,
 		config,
 		flowLedger: sessionStart.flowLedger,
-		hookBaseline: await preamble.hookBaseline,
+		hookBaseline,
 		interactive,
 		middlewareRegistrar,
 		options,
