@@ -93,5 +93,6 @@ export {
 	readLedgerSource,
 	readWorkspaceLedgers,
 	releaseHostLedger,
+	warmWorkspaceLedgers,
 	workspaceSharedEntries,
 } from "./writer-registry.js";

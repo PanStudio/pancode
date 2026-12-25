@@ -114,10 +114,10 @@ export function createDeferredDispatchContract(
 			now("workerPermissionRefusal").workerPermissionRefusal(runId, requestId),
 		workerPermissionWindow: (requestId) => now("workerPermissionWindow").workerPermissionWindow(requestId),
 		workerRunEndsWithTurn: (runId) => now("workerRunEndsWithTurn").workerRunEndsWithTurn(runId),
-		warmWorker: () => {
+		warmWorkers: (count, api) => {
 			// The call itself reports an engine that does not load.
 			void engine.load().then(
-				(loaded) => loaded.warmWorker(),
+				(loaded) => loaded.warmWorkers(count, api),
 				() => undefined,
 			);
 		},

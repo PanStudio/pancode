@@ -69,6 +69,20 @@ interface CompatUniverse {
 	streamSimple(model: Model<Api>, context: Context, options?: SimpleStreamOptions): AssistantMessageEventStream;
 }
 
+/** The module each API streams through, which a call otherwise loads on its first request. */
+const API_MODULES: Partial<Record<string, () => Promise<unknown>>> = {
+	"anthropic-messages": () => import("@earendil-works/pi-ai/api/anthropic-messages"),
+	"google-generative-ai": () => import("@earendil-works/pi-ai/api/google-generative-ai"),
+	"openai-codex-responses": () => import("@earendil-works/pi-ai/api/openai-codex-responses"),
+	"openai-completions": () => import("@earendil-works/pi-ai/api/openai-completions"),
+	"openai-responses": () => import("@earendil-works/pi-ai/api/openai-responses"),
+};
+
+/** Load what a call over `api` needs before there is one. A module that does not load is reported by the call. */
+export async function preloadApi(api: string): Promise<void> {
+	await API_MODULES[api]?.().catch(() => undefined);
+}
+
 const registry = new Map<Api, RegistryEntry>();
 const builtinInstances = new Map<Api, EngineRegisteredApiProvider>();
 let compatUniverse: CompatUniverse | undefined;

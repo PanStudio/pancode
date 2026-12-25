@@ -6,6 +6,7 @@
  * Lifted from createDispatchBundle; the bundle passes dispatch, its contract and the settings reader.
  */
 
+import { AdmissionCanceledError } from "./admission-error.js";
 import type {
 	DispatchAdmissionObserver,
 	DispatchContract,
@@ -13,10 +14,8 @@ import type {
 	DispatchPreparationOptions,
 	DispatchRequest,
 } from "./contract.js";
-import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { type BatchVerificationGate, createBatchVerificationGate } from "./host-verification.js";
-import { releaseDispatchReservationMemberAsync } from "./reservation-store.js";
 import type { RunResult } from "./types.js";
 
 /** What a batch dispatch reads from the dispatch bundle; createDispatchBundle passes its own. */
@@ -104,37 +103,35 @@ export async function dispatchBatch(
 		reqs.length > 1 && getEffectiveSettings()?.fleet.staggerSharedPrefix === true
 			? new Map<string, DispatchPrefixGroup>()
 			: undefined;
-	const staggered = prefixGroups === undefined ? preparation : { ...preparation, prefixGroups };
 	const releaseGroups = (): void => {
 		for (const group of prefixGroups?.values() ?? []) group.release();
 	};
-	// A follower's handle returns at admission and only its worker start holds, so admission never waits on a leader.
-	const handles: Array<Awaited<ReturnType<typeof dispatch>> & { agentId: string }> = [];
-	try {
-		for (const req of reqs) {
-			const handle = await dispatch(req, undefined, staggered, settlement);
-			handles.push({ ...handle, agentId: req.agentId });
-		}
-	} catch (error) {
+	// Every member's admission starts now and takes its place in the queue in this order. The first that fails ends the
+	// ones still waiting.
+	const refused = new AbortController();
+	const failures: unknown[] = [];
+	const signal = preparation?.signal ? AbortSignal.any([preparation.signal, refused.signal]) : refused.signal;
+	const members = await Promise.allSettled(
+		reqs.map((req) =>
+			dispatch(req, undefined, { ...preparation, ...(prefixGroups ? { prefixGroups } : {}), signal }, settlement).catch(
+				(error: unknown) => {
+					failures.push(error);
+					refused.abort(new AdmissionCanceledError());
+					throw error;
+				},
+			),
+		),
+	);
+	const handles = members.flatMap((member, index) =>
+		member.status === "fulfilled" ? [{ ...member.value, agentId: reqs[index]?.agentId ?? "" }] : [],
+	);
+	if (failures.length > 0) {
 		// Held followers start (and are aborted unless detached) at once rather than waiting out the cap.
 		releaseGroups();
-		if (preparation?.detached === true) {
+		for (const handle of handles) {
 			// Detached workers that already started outlive the dispatching turn; leave them running.
-			for (const handle of handles) {
-				handle.finalPromise.catch(() => {});
-			}
-			// Release held reservation members for requests that were not started, because an earlier
-			// sibling may have consumed its slot and prevented rollbackUnconsumed from rolling back.
-			for (const unstarted of reqs.slice(handles.length)) {
-				if (unstarted.reservation === undefined || unstarted.lineage !== undefined) continue;
-				try {
-					await releaseDispatchReservationMemberAsync(unstarted.reservation.ownerId, unstarted.reservation.memberId);
-				} catch (releaseError) {
-					reportDispatchDiagnostic(`release reservation member ${unstarted.reservation.memberId}`, releaseError);
-				}
-			}
-		} else {
-			for (const handle of handles) {
+			if (preparation?.detached === true) handle.finalPromise.catch(() => {});
+			else {
 				try {
 					contract.abort(handle.runId);
 				} catch {
@@ -142,7 +139,7 @@ export async function dispatchBatch(
 				}
 			}
 		}
-		throw error;
+		throw failures[0];
 	}
 	const batchId = `batch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 	const assignmentIds = handles.map((handle) => handle.runId);

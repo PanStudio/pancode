@@ -43,6 +43,7 @@ process.env.AI_AGENT = AI_AGENT_NAME;
 // inherit the unfiltered environment and write into PanCode's cache.
 deleteInjectedCompileCacheFrom(process.env);
 
+import { preloadApi } from "../engine/api-registry.js";
 import {
 	setModelLoadReportSink,
 	setProtectedModelsProvider,
@@ -402,8 +403,10 @@ async function main(): Promise<number> {
 	process.stdin.on("error", linkEnded);
 	process.stdin.resume();
 
-	// The announcement reads this registry, and a worker started ahead of its run has the time to build it now.
+	// A worker started ahead of its run has the time now for what no run changes: the registry its announcement reads,
+	// and the provider module its parent expects the run to stream through.
 	bareWorkerToolRegistry();
+	void preloadApi(process.argv.find((arg) => arg.startsWith("--api="))?.slice("--api=".length) ?? "");
 	const spec = await demux.readSpec();
 	const diagnosticSecrets = collectDiagnosticSecrets(spec);
 	activeSecrets = spec.detach !== undefined ? diagnosticSecrets : [];

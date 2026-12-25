@@ -65,7 +65,7 @@ export function createChatLoopTurnRuntime(
 		onMemoryRequestSubmitted: deps.onMemoryRequestSubmitted,
 		turnIdentity: () => state.submitGeneration,
 		interactiveGuidance: deps.interactiveGuidance === true,
-		warmWorker: deps.outcomeDispatch?.warmWorker,
+		warmWorkers: deps.outcomeDispatch?.warmWorkers,
 		state,
 		gatewayCapabilityNames: () => deps.toolRegistry?.listGateway().map((spec) => spec.name) ?? [],
 		getSettings: deps.getSettings,

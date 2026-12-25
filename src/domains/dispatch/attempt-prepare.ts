@@ -95,7 +95,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		} else if ((placement?.spawn ?? rt.core.spawnWorker) === spawnNativeWorker) {
 			// The run holds its capacity lease, so its process may start and load its modules while the spec is built.
 			// A batch follower's loads during its prefix hold: the same peak memory, up to 15 s longer, for a sooner request.
-			attempt.prelaunched = prelaunchNativeWorker(lifecycle.cwd);
+			attempt.prelaunched = prelaunchNativeWorker(lifecycle.cwd, lifecycle.connection.runtimeResolution.apiFamily);
 		}
 		const routeBinding = modelRoute?.binding;
 		const ledgerMember = attempt.ledgerSeat?.member;

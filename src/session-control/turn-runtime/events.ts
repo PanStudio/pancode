@@ -442,16 +442,21 @@ export function createAgentEventHandler(
 					: undefined;
 			if (extractedDelta !== undefined)
 				assessStreamGrowth(scope, repetitionCheck, assistantEvent.partial, extractedDelta, isThinkingDelta);
-			if (assistantEvent.type === "toolcall_start") {
-				const content = assistantEvent.partial?.content;
+			if (assistantEvent.type === "toolcall_start" || assistantEvent.type === "toolcall_delta") {
+				const { partial } = assistantEvent;
+				const content = partial?.content;
 				const call = Array.isArray(content) ? content[assistantEvent.contentIndex ?? 0] : undefined;
-				if (call?.type === "toolCall" && call.name === ToolNames.Bash) renewRepositoryProbe();
+				if (assistantEvent.type === "toolcall_start" && call?.type === "toolCall" && call.name === ToolNames.Bash)
+					renewRepositoryProbe();
 				if (
+					partial?.role === "assistant" &&
 					call?.type === "toolCall" &&
 					call.name === ToolNames.Dispatch &&
 					turnAllowsTool(state.currentTurnConstraints, call.name)
-				)
-					deps.warmWorker?.();
+				) {
+					const { tasks } = call.arguments ?? {};
+					deps.warmWorkers?.(Array.isArray(tasks) ? Math.max(1, tasks.length) : 1, partial.api);
+				}
 			}
 			// Some adapters end every call block only when the stream ends, so the calls before a starting one are judged
 			// at its start: their arguments are complete by then, and the stop lands while the flood is still streaming.
