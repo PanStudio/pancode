@@ -363,6 +363,8 @@ interface RepositoryScope {
 	dir: string;
 	hooksDirs: ReadonlyArray<string>;
 	configFiles: ReadonlyArray<string>;
+	/** Folders git wants before it takes a git dir, watched for being there and not for their mtime. */
+	requiredDirs: ReadonlyArray<string>;
 	/** What git may follow or search in the repository and PanCode cannot read. */
 	unread: ReadonlyArray<string>;
 }
@@ -425,6 +427,7 @@ function repositoryScopes(root: string, tops: ReadonlyArray<string>): Repository
 			dir,
 			hooksDirs: layouts.flatMap((layout) => layout.hooksDirs ?? []),
 			configFiles: [...gitConfigScopeFiles(null, null), ...layouts.flatMap((layout) => layout.configFiles ?? [])],
+			requiredDirs: layouts.flatMap((layout) => layout.requiredDirs ?? []),
 			unread: [
 				...layouts.flatMap((layout) => layout.unread ?? []),
 				...(named === undefined && unreadGitPointer(dotGit) ? [dotGit] : []),
@@ -441,6 +444,7 @@ function layoutOr<T>(gitDir: string, read: () => T): T | Omit<RepositoryScope, "
 		return {
 			hooksDirs: [path.join(gitDir, "hooks")],
 			configFiles: [path.join(gitDir, "config")],
+			requiredDirs: [],
 			unread: [gitDir],
 		};
 	}
@@ -453,23 +457,22 @@ function hooksDirectoriesOf(scopes: ReadonlyArray<RepositoryScope>): string[] {
 
 /** One repository's executable config as last listed. */
 interface ConfigListing {
-	/** {@link statStamp} of the watched files when the listing ran; one that failed, or whose files moved, has none. */
+	/** {@link statStamp} of what was watched when the listing ran; one that failed, or whose files moved, has none. */
 	stamp: string | null;
 	/** Config files the listing named as origins: includes, besides the scope files. */
 	origins: ReadonlyArray<string>;
 	entries: ReadonlyMap<string, GitHookFile>;
 }
 
-function statStamp(files: ReadonlyArray<string>): string {
-	return files
-		.map((file) => {
-			try {
-				return `${file}\0${fileIdentity(statSync(file))}`;
-			} catch {
-				return `${file}\0-`;
-			}
-		})
-		.join("\n");
+function statStamp(files: ReadonlyArray<string>, requiredDirs: ReadonlyArray<string>): string {
+	const stamps = files.map((file) => {
+		try {
+			return `${file}\0${fileIdentity(statSync(file))}`;
+		} catch {
+			return `${file}\0-`;
+		}
+	});
+	return [...stamps, ...requiredDirs.map((dir) => `${dir}\0${searchable(dir)}`)].join("\n");
 }
 
 /** Whether git reading `file` could wait for ever: a pipe, or a device other than the null one. */
@@ -598,7 +601,7 @@ function executableConfigOf(scope: RepositoryScope, cached: ConfigListing | unde
 	let origins = cached?.origins ?? [];
 	for (let attempt = 1; ; attempt += 1) {
 		const watched = [...new Set([...scope.configFiles, ...origins])];
-		const stamp = statStamp(watched);
+		const stamp = statStamp(watched, scope.requiredDirs);
 		if (cached?.stamp === stamp) return cached;
 		const listed = watched.some(mayBlock) ? null : listExecutableConfig(scope.dir);
 		// A failed listing keeps what was last seen, adds the entry that stands for what it could not read, and lists
@@ -620,7 +623,8 @@ function executableConfigOf(scope: RepositoryScope, cached: ConfigListing | unde
 		}
 		// The stamp vouches for the listing only if every file git read was watched before the read and none moved
 		// during it. Otherwise it lists once more, with the files it now knows of watched, and then goes unstamped.
-		const held = listed.origins.every((origin) => watched.includes(origin)) && statStamp(watched) === stamp;
+		const held =
+			listed.origins.every((origin) => watched.includes(origin)) && statStamp(watched, scope.requiredDirs) === stamp;
 		if (held || attempt === 2)
 			return { stamp: held ? stamp : null, origins: held ? origins : listed.origins, entries: listed.entries };
 		origins = listed.origins;

@@ -333,6 +333,11 @@ interface MainSandboxGitLayout {
 	 * one of them moves.
 	 */
 	configFiles?: ReadonlyArray<string>;
+	/**
+	 * The folders git wants in a git dir before it takes it for one. Only
+	 * whether git can search them counts: every commit moves their mtime.
+	 */
+	requiredDirs?: ReadonlyArray<string>;
 	/** What git may follow or search here and PanCode cannot read, so what it holds is unknown. */
 	unread?: ReadonlyArray<string>;
 	/**
@@ -400,7 +405,8 @@ function pointedDir(base: string, text: string): string | null {
 	const name = text.replace(/[\r\n]+$/u, "").split("\0", 1)[0] ?? "";
 	if (name === "") return null;
 	try {
-		return realDir(realpathSync.native(path.isAbsolute(name) ? name : `${base}/${name}`));
+		const real = realpathSync.native(path.isAbsolute(name) ? name : `${base}/${name}`);
+		return isDirectory(real) ? real : null;
 	} catch {
 		return null;
 	}
@@ -535,7 +541,7 @@ function gitCommonDir(gitDir: string): string {
 	return (text === null ? null : pointedDir(gitDir, text)) ?? gitDir;
 }
 
-type GitGuardLayout = Required<Pick<MainSandboxGitLayout, "hooksDirs" | "configFiles" | "unread">>;
+type GitGuardLayout = Required<Pick<MainSandboxGitLayout, "hooksDirs" | "configFiles" | "requiredDirs" | "unread">>;
 
 /**
  * Impure: the hooks directories core.hooksPath names for the git dir `gitDir`
@@ -550,7 +556,8 @@ function gitDirGuardLayout(top: string, commonDir: string, gitDir: string, watch
 	for (const file of files) watched?.add(file);
 	return {
 		hooksDirs,
-		configFiles: [...files, path.join(commonDir, "objects"), path.join(commonDir, "refs")],
+		configFiles: [...files],
+		requiredDirs: [path.join(commonDir, "objects"), path.join(commonDir, "refs")],
 		unread: [path.join(gitDir, "commondir")].filter(unreadGitPointer),
 	};
 }
