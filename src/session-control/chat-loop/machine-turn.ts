@@ -46,7 +46,8 @@ export function createChatLoopMachineTurn(
 			return refused(
 				"The attended turn projection is detached; delivery remains with its job controller until the host is available.",
 			);
-		const paused = deps.autonomy?.halted() ?? null;
+		// A bound host answers for the pause itself: it knows its session's level, which may not be the settings' one.
+		const paused = machineProjectionBinding === null ? (deps.autonomy?.halted() ?? null) : null;
 		if (paused !== null)
 			return refused(`YOLO is paused for the operator (${paused.detail}); delivery remains with its job controller.`);
 		if (!loop.late.api.machineTurnAvailable?.())

@@ -62,10 +62,25 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 		options.chat.isStreaming();
 	const boundSession = (): AcpServerSession | undefined =>
 		scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
-	/** Whether a turn PanCode starts now would be shown, for a caller that can wait instead of being deferred. */
+	/** What paused a session at yolo. Asked only between turns, when the chat resolves the settings' level and not its own. */
+	const yoloPause = (session: AcpServerSession): string | null => {
+		if (session.autonomy !== "yolo") return null;
+		options.onActiveSessionAutonomyChange?.(session.autonomy);
+		try {
+			return options.chat.autonomyStatus?.()?.halted?.detail ?? null;
+		} finally {
+			options.onActiveSessionAutonomyChange?.(null);
+		}
+	};
+	/** Whether a turn PanCode starts now would be admitted and shown, for a caller that can wait instead of being deferred. */
 	const canShowTurn = (): boolean => {
 		const session = boundSession();
-		return session !== undefined && options.session?.current()?.id === session.id && !conversationHeld(session);
+		return (
+			session !== undefined &&
+			options.session?.current()?.id === session.id &&
+			!conversationHeld(session) &&
+			yoloPause(session) === null
+		);
 	};
 
 	/**
@@ -96,6 +111,9 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 		if (conversationHeld(session)) {
 			return deferred("The conversation is busy; the job keeps its pending delivery.");
 		}
+		const paused = yoloPause(session);
+		if (paused !== null)
+			return deferred(`YOLO is paused for the operator (${paused}); delivery remains with its job controller.`);
 		const active = createActivePromptState({ enabled: scope.handshake.toolProgressEnabled, now: scope.now });
 		// A queue send-now would resubmit through this lease and strand the successor with no observer.
 		active.acceptsContinuation = false;
