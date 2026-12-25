@@ -20,13 +20,7 @@ import { factKnownValue } from "../core/telemetry/known.js";
 import { processTelemetryContext } from "../core/telemetry/producer.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { AgentLedger, ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
-import {
-	closeCollective,
-	hostLedger,
-	readContest,
-	releaseHostLedger,
-	withoutSeat,
-} from "../domains/agentives/index.js";
+import { closeCollective, hostLedger, readContest, releaseHostLedger, seatName } from "../domains/agentives/index.js";
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
@@ -434,7 +428,7 @@ async function runRounds(
 				tooling: start,
 				protectedPaths: heldOutPaths.map((path) => join(root, path)),
 				pick: climb ? "improve" : settings.pick,
-				without: unit === undefined ? undefined : { ...unit, candidate: withoutSeat(round) },
+				without: unit && { ...unit, candidate: seatName(settings, round, 1) === "without" ? 1 : 2 },
 				record: soFar === null ? undefined : climbRecord(soFar, secrets),
 				trials: settings.trials,
 				minGain: settings.minGain,

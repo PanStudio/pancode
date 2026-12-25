@@ -521,15 +521,12 @@ export type ContestStop = Omit<Extract<BodyOf<"contest">, { act: "stop" }>, "kin
 type ContestVote = Omit<Extract<BodyOf<"contest">, { act: "vote" }>, "kind" | "act" | "round">;
 
 /**
- * The candidate of `round` that does without the unit. It alternates, so the coder that starts first, whose requests a
- * local server caches or queues first, is not always the same one.
+ * What a round's coder goes by: a letter, which says nothing of who built what, or whether it has the unit. The seats
+ * take turns at that, because a local server caches or queues first the requests of the coder that starts first.
  */
-export const withoutSeat = (round: number): number => (round % 2 === 1 ? 2 : 1);
-
-/** What a round's coder goes by: a letter, which says nothing of who built what, or what tells it from the other one. */
 export function seatName({ without }: ContestSettings, round: number, seat: number): string {
 	if (without === undefined) return String.fromCharCode(64 + seat);
-	return seat === withoutSeat(round) ? "without" : "with";
+	return (round + seat) % 2 === 1 ? "without" : "with";
 }
 
 export interface ContestRoundView extends Omit<Extract<BodyOf<"contest">, { act: "round" }>, "kind" | "act"> {

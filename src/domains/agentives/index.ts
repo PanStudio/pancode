@@ -28,7 +28,6 @@ export {
 	readContest,
 	readContests,
 	seatName,
-	withoutSeat,
 } from "./contests.js";
 export { createPeerDelivery } from "./delivery.js";
 export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";
