@@ -131,10 +131,6 @@ export interface BootPipelineSeams {
 	projectKeymap: (settings: Readonly<PancodeSettings>) => KeymapView;
 	readFlowSessionEntries: (sessionId: string) => ReadonlyArray<unknown>;
 	readOrchTurnToolCallBudget: typeof readOrchTurnToolCallBudget;
-	readRecentSessionEntriesForContract: {
-		(sessionId: string): SessionEntry[];
-		(sessionId: string | undefined): SessionEntry[] | null;
-	};
 	readSessionEntriesForCompact: (sessionId: string) => SessionEntry[];
 	releasePancodeLoadedModelsOnExit: typeof releasePancodeLoadedModelsOnExit;
 	replayCurrentSession: typeof replayCurrentSession;
@@ -858,7 +854,6 @@ async function runBootRuntime(
 		middlewareRegistrar,
 		options,
 		prompts: sessionStart.prompts,
-		readRecentSessionEntriesForContract: seams.readRecentSessionEntriesForContract,
 		resolveEffectiveAutonomy: autonomy.resolveEffectiveAutonomy,
 		restoreResumedRoute: settings.restoreResumedRoute,
 		runWatchdogReview: seams.runWatchdogReview,

@@ -38,7 +38,6 @@ import {
 	oneShotTokens,
 } from "../domains/providers/one-shot.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../domains/providers/side-call-auth.js";
-import { DEFAULT_RECENT_ENTRY_LIMIT } from "../domains/safety/finish-entries.js";
 import { collectSessionEntries } from "../domains/session/compaction/session-entries.js";
 import type { SessionContract, SessionMeta } from "../domains/session/contract.js";
 import type { CompactionTrigger, SessionEntry } from "../domains/session/entries.js";
@@ -58,14 +57,7 @@ import {
 	INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
 	readOrchTurnToolCallBudget,
 } from "../engine/loop-guard.js";
-import {
-	cwdHash,
-	openSession,
-	readSessionEntriesHolding,
-	readSessionTailTurns,
-	sessionCurrentPath,
-	sessionPaths,
-} from "../engine/session.js";
+import { cwdHash, openSession, readSessionEntriesHolding, sessionPaths } from "../engine/session.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import {
 	actionKeyLabel,
@@ -253,28 +245,6 @@ function readFlowSessionEntries(sessionId: string): ReadonlyArray<unknown> {
 }
 
 /**
- * The finish-contract only inspects the window since the last user message
- * (`recentEntries`, capped at 80), so it reads a bounded tail of the ledger
- * instead of parsing the whole file every turn_end. 160 = twice the 80-entry cap
- * leaves ample margin above any entries appended after the assistant turn, so the
- * assessed window is byte-identical to the whole-file read (see the
- * behaviour-equivalence contract test) while cost stays bounded by session
- * *shape*, not session *length*.
- */
-const FINISH_CONTRACT_TAIL_ENTRIES = DEFAULT_RECENT_ENTRY_LIMIT * 2;
-
-/** No session reads as none, which disables the finish contract's assessment for the turn. */
-function readRecentSessionEntriesForContract(sessionId: string): SessionEntry[];
-function readRecentSessionEntriesForContract(sessionId: string | undefined): SessionEntry[] | null;
-function readRecentSessionEntriesForContract(sessionId: string | undefined): SessionEntry[] | null {
-	if (sessionId === undefined) return null;
-	return collectSessionEntries(
-		readSessionTailTurns(sessionId, FINISH_CONTRACT_TAIL_ENTRIES).entries,
-		sessionCurrentPath(sessionId),
-	);
-}
-
-/**
  * Compose the production chat-loop compaction callback. Errors intentionally
  * propagate: the chat loop owns activity failure reporting and distinguishes
  * a thrown read/model/persistence failure from the legitimate no-op that
@@ -394,7 +364,6 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		projectKeymap,
 		readFlowSessionEntries,
 		readOrchTurnToolCallBudget,
-		readRecentSessionEntriesForContract,
 		readSessionEntriesForCompact,
 		releasePancodeLoadedModelsOnExit,
 		replayCurrentSession,
