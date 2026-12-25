@@ -2,12 +2,22 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	linkSync,
+	lstatSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	unlinkSync,
+} from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { copyGitIndex } from "../../core/git-index-copy.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { type GitCall, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
+import { type GitCall, type RawDiffEntry, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
 import type { SnapshotSkip, WorkspaceSnapshotRecord } from "./store.js";
 
 export interface Repository {
@@ -15,6 +25,8 @@ export interface Repository {
 	commonDir: string;
 	/** The operator's own index, read only to seed the private one. */
 	realIndex: string;
+	/** The empty tree in the repository's hash. */
+	emptyTree: string;
 }
 
 export interface StagedWorkspace {
@@ -61,6 +73,79 @@ export async function plumbingConfig(repo: Repository, deadline: number): Promis
 	}
 	plumbingConfigCache.set(repo.commonDir, { at: now, config });
 	return config;
+}
+
+/**
+ * A call that stores or writes files as the bytes in the work tree: no line-end, ident or encoding conversion, whatever
+ * `core.autocrlf` and `.gitattributes` say. Attributes are read from the empty tree, which a Git before 2.41 does not
+ * do, and `$GIT_DIR/info/attributes` still applies.
+ */
+export function bytesCall(repo: Repository, call: GitCall): GitCall {
+	return {
+		...call,
+		config: [...(call.config ?? []), "core.autocrlf=false", "core.attributesFile=/dev/null"],
+		env: { ...call.env, GIT_ATTR_NOSYSTEM: "1", GIT_ATTR_SOURCE: repo.emptyTree },
+	};
+}
+
+/** A second name for an index: Git replaces one by a rename and never edits it in place, so the name keeps this state. */
+export function nameIndex(from: string, to: string): void {
+	rmSync(to, { force: true });
+	try {
+		linkSync(from, to);
+	} catch {
+		// A file system without hard links.
+		copyGitIndex(from, to);
+	}
+}
+
+/** The private index as first staged. Its entries copied from the operator's index name what Git's conversion stored. */
+const firstIndex = (ctx: StagingContext): string => path.join(ctx.dir, "index.first");
+
+/**
+ * Which of `diff`'s `<from>` blobs are not the bytes the work tree had. An unchanged file keeps the blob the operator's
+ * index names, since storing every file again as bytes takes longer than a snapshot may (5000 CRLF files: 44 s on
+ * Windows), so its CRLF is an LF blob there. The first index has the size the file had, and another size than the blob's
+ * means converted. `converted` holds those paths, for a checkout with the operator's conversion; `entries` is `diff`
+ * without the ones whose file still has those bytes, although it was stored again since.
+ */
+export async function readConverted(
+	ctx: StagingContext,
+	repo: Repository,
+	diff: RawDiffEntry[],
+	deadline: number,
+): Promise<{ entries: RawDiffEntry[]; converted: ReadonlySet<string> }> {
+	const wanted = new Set(diff.filter((entry) => entry.status !== "A").map((entry) => `${entry.fromId} ${entry.path}`));
+	if (wanted.size === 0 || !existsSync(firstIndex(ctx))) return { entries: diff, converted: new Set() };
+	const call = { cwd: repo.root, deadline };
+	const listed = await runGit(["ls-files", "-s", "-z", "--debug"], { ...call, indexFile: firstIndex(ctx) });
+	const first = [...listed.stdout.matchAll(/\d{6} ([0-9a-f]+) 0\t([^\0]+)\0(?: {2}.*\n)*? {2}size: (\d+)\t.*\n/gu)]
+		.map(([, id = "", rel = "", size]) => ({ id, rel, size: Number(size) }))
+		.filter(({ id, rel, size }) => size > 0 && wanted.has(`${id} ${rel}`));
+	if (first.length === 0) return { entries: diff, converted: new Set() };
+	const blobs = await runGit(
+		["cat-file", "--batch-check=%(objectsize)"],
+		objectsCall(ctx.privateObjects, repo, { ...call, input: `${first.map(({ id }) => id).join("\n")}\n` }),
+	);
+	const blobSizes = blobs.stdout.split("\n");
+	const converted = first.filter(({ size }, index) => size !== Number(blobSizes[index]));
+	const sameSize = converted.filter(({ rel, size }) => {
+		// hash-object takes one path a line, and a leading quote as the start of a quoted one.
+		if (/^"|\n/u.test(rel)) return false;
+		const stat = lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false });
+		return stat?.isFile() === true && stat.size === size;
+	});
+	const unchanged = new Set<string>();
+	if (sameSize.length > 0) {
+		const config = await plumbingConfig(repo, deadline);
+		const input = `${sameSize.map(({ rel }) => rel).join("\n")}\n`;
+		const ids = (await runGit(["hash-object", "--stdin-paths"], { ...call, config, input })).stdout.split("\n");
+		for (const [index, { id, rel }] of sameSize.entries()) if (ids[index] === id) unchanged.add(`${id} ${rel}`);
+	}
+	return {
+		entries: diff.filter((entry) => entry.fromMode !== entry.toMode || !unchanged.has(`${entry.fromId} ${entry.path}`)),
+		converted: new Set(converted.map(({ rel }) => rel)),
+	};
 }
 
 /**
@@ -177,13 +262,16 @@ async function addAll(
 	const specs = [".", ...skipped.map((skip) => `:(exclude,literal)${skip.path}`)].join("\0");
 	const { stdout } = await runGit(
 		["add", "-A", ...flags, "--pathspec-from-file=-", "--pathspec-file-nul"],
-		objectsCall(ctx.privateObjects, repo, {
-			cwd: repo.root,
-			deadline,
-			indexFile: ctx.indexFile,
-			config: await plumbingConfig(repo, deadline),
-			input: `${specs}\0`,
-		}),
+		bytesCall(
+			repo,
+			objectsCall(ctx.privateObjects, repo, {
+				cwd: repo.root,
+				deadline,
+				indexFile: ctx.indexFile,
+				config: await plumbingConfig(repo, deadline),
+				input: `${specs}\0`,
+			}),
+		),
 	);
 	return stdout;
 }
@@ -314,5 +402,6 @@ export async function stageWorkspace(
 		return stageWorkspace(ctx, repo, deadline);
 	}
 	if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new SnapshotUnavailableError("git write-tree returned no tree");
+	if (seed !== "existing" || !existsSync(firstIndex(ctx))) nameIndex(ctx.indexFile, firstIndex(ctx));
 	return { tree, skipped, untracked };
 }

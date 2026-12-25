@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { copyGitIndex } from "../../core/git-index-copy.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { errorText } from "../../core/type-guards.js";
@@ -23,8 +22,10 @@ import {
 import { applyRewind, ignoredOccupiedPaths, placePins, planRewind } from "./rewind.js";
 import {
 	compactPrivateObjects,
+	nameIndex,
 	objectsCall,
 	type Repository,
+	readConverted,
 	repositoryStamp,
 	type StagedWorkspace,
 	type StagingContext,
@@ -370,6 +371,12 @@ export function workspaceSnapshotRepositoryPresent(cwd: string): boolean {
 	}
 }
 
+/** Git knows these two trees without the object being stored. */
+const EMPTY_TREE = {
+	sha1: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+	sha256: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+};
+
 async function resolveRepository(cwd: string, deadline: number): Promise<Repository> {
 	if (!existsSync(cwd)) throw new SnapshotUnavailableError(`workspace ${cwd} does not exist`);
 	// One call answers every case: a bare repository and a .git directory print
@@ -384,10 +391,11 @@ async function resolveRepository(cwd: string, deadline: number): Promise<Reposit
 			"--git-common-dir",
 			"--git-path",
 			"index",
+			"--show-object-format",
 		],
 		{ cwd, deadline, allowExit: [128] },
 	);
-	const [bare, inside, root, commonDir, realIndex] = lines(out.stdout);
+	const [bare, inside, root, commonDir, realIndex, format] = lines(out.stdout);
 	if (bare === undefined) {
 		const detail = lines(out.stderr)[0] ?? "";
 		throw new SnapshotUnavailableError(
@@ -397,7 +405,12 @@ async function resolveRepository(cwd: string, deadline: number): Promise<Reposit
 	if (bare === "true") throw new SnapshotUnavailableError("bare repository");
 	if (inside !== "true" || root === undefined || commonDir === undefined || realIndex === undefined)
 		throw new SnapshotUnavailableError("not inside a git work tree");
-	return { root: path.resolve(root), commonDir: path.resolve(cwd, commonDir), realIndex: path.resolve(cwd, realIndex) };
+	return {
+		root: path.resolve(root),
+		commonDir: path.resolve(cwd, commonDir),
+		realIndex: path.resolve(cwd, realIndex),
+		emptyTree: EMPTY_TREE[format === "sha256" ? "sha256" : "sha1"],
+	};
 }
 
 async function deleteRefs(cwd: string, refs: ReadonlyArray<string>, deadline: number, gitDir?: string): Promise<void> {
@@ -496,13 +509,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		readySnapshots.delete(dir);
 		rmSync(ahead.indexFile, { force: true });
 		if (existsSync(indexFile)) {
-			// Git replaces an index by a rename and never edits one in place, so a second name serves as the copy.
-			try {
-				linkSync(indexFile, ahead.indexFile);
-			} catch {
-				// A file system without hard links.
-				copyGitIndex(indexFile, ahead.indexFile);
-			}
+			nameIndex(indexFile, ahead.indexFile);
 		}
 		const at = performance.now();
 		const reading = await readWorkspace([], deadline, ahead);
@@ -674,7 +681,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		try {
 			const deadline = performance.now() + timeoutMs;
 			const repo = await resolveRepository(cwd, deadline);
-			const outcome = await applyRewind({ dir, privateObjects, repo, target, pre, deadline });
+			const outcome = await applyRewind({ ctx: staging, repo, target, pre, deadline });
 			if (outcome.kind === "restored") recordPendingRewindNote(dir, outcome);
 			return outcome;
 		} catch (error) {
@@ -732,9 +739,10 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 							input: records.map((record) => `${record.tree} ${current}\n`).join(""),
 						}),
 					);
-					const entries = parseRawDiff(out.stdout).filter(
+					const files = parseRawDiff(out.stdout).filter(
 						(entry) => records[entry.pair] !== undefined && entry.fromMode !== GITLINK_MODE && entry.toMode !== GITLINK_MODE,
 					);
+					const { entries } = await readConverted(staging, repo, files, deadline);
 					const ignoredPaths = await ignoredOccupiedPaths(
 						repo,
 						entries.map((entry) => entry.path),
@@ -762,7 +770,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 					const deadline = performance.now() + timeoutMs;
 					const repo = await resolveRepository(cwd, deadline);
 					const current = (await stage(repo, deadline)).tree;
-					const plan = await planRewind(privateObjects, repo, target, current, deadline);
+					const { converted: _, ...plan } = await planRewind(staging, repo, target, current, deadline);
 					return { kind: "plan" as const, plan: { ...plan, refs: await placePins(repo, target, deadline) } };
 				});
 			} catch (error) {
