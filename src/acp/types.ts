@@ -545,6 +545,8 @@ export type AcpEmptyResult = Static<typeof AcpEmptyResult>;
 
 export interface AcpErrorDetail {
 	code: string;
+	/** The session a -32002 refusal names; ACP carries it as `data.sessionId`, outside `_meta`. */
+	sessionId?: string;
 	reason?: string;
 	/** A turn that failed before the model call: the failure's stage (`auth`, `admission`, `transport`, `provider`). */
 	stage?: string;

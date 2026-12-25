@@ -14,7 +14,7 @@ import { SessionLiveError, sessionLiveOwner } from "../lib/heartbeat/live-owner.
 import { restoreSession as restoreControlledSession } from "../session-control/index.js";
 import type { McpClientServerSpec } from "../tools/gateway/mcp-capability-types.js";
 import { assertNoAdditionalDirectories, parseClientMcpServers } from "./client-mcp-servers.js";
-import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import { AcpRequestError, acpErrorMessage, sessionNotActive, unknownSession } from "./errors.js";
 import { safeConfiguredIdentifier, safeStoredIdentifier } from "./server-bounds.js";
 import { replayDispatchTerminals } from "./server-event-frames.js";
 import { ACP_MAX_SESSION_ID_BYTES, assertCeilingEnforceable, assertParamKeys, sessionIdOf } from "./server-guards.js";
@@ -100,7 +100,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			throw new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
 		}
 		if (scope.closingSessions.has(id) || !scope.sessions.has(id)) {
-			throw new AcpRequestError(-32002, "session is closing", { code: "session_not_bound" });
+			throw sessionNotActive(id, "session is closing");
 		}
 	};
 	options.transport.onRequest("session/new", async (params) => {
@@ -381,7 +381,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			scope.guards.canonicalSessionCwd(request.cwd);
 			const clientMcpServers = parseClientMcpServers(request.mcpServers, replayToClient);
 			const entry = scope.guards.workspaceSession(id);
-			if (entry === null) throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+			if (entry === null) throw unknownSession(id);
 			if (entry.kind === "unreadable") throw unreadableLoadFailure(entry.session);
 			const stored = entry.meta;
 			// A record whose owner is gone crashed, and resuming claims it atomically, as the terminal's /resume does.

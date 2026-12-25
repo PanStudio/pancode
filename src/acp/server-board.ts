@@ -6,7 +6,7 @@ import { ToolNames } from "../core/tool-names.js";
 import { turnAllowsTool } from "../core/turn-constraints.js";
 import { jobIsComplete } from "../domains/scheduling/index.js";
 import { ACP_BOARD_METHOD, projectSessionBoard } from "./board.js";
-import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import { AcpRequestError, acpErrorMessage, sessionNotActive } from "./errors.js";
 import type { AcpFleetControl } from "./fleet-run.js";
 import {
 	ACP_FLEET_MAX_REASON_BYTES,
@@ -57,7 +57,7 @@ export function registerAcpServerBoard(scope: AcpServerScope): void {
 		}
 		const session = scope.guards.getSession(request);
 		if (session.id !== scope.boundSessionId) {
-			throw new AcpRequestError(-32002, "session is not the bound session", { code: "session_not_bound" });
+			throw sessionNotActive(session.id, "session is not the bound session");
 		}
 		// Live jobs first, then the newest finished ones, so the cap drops history rather than work in flight.
 		const ranked = [...listJobs()].sort(
