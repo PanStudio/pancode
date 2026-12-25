@@ -3,15 +3,15 @@
 import { randomUUID } from "node:crypto";
 import type { Static, TSchema } from "typebox";
 import { ACP_MAX_JOBS } from "../../../contracts/runtime.js";
-import type { SessionSnapshot } from "../../../contracts/sessions.js";
 import { ACP_JOBS_LIST_METHOD, type AcpJob, AcpJobList } from "../../../contracts/wire.js";
+import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
+import { DROPPED_FRAMES_PER_TURN, TURN_UNREADABLE } from "../child-lifecycle.js";
 import { JOB_QUIET_MS, jobChangeIsStructural, scheduledTurnPrompt } from "../jobs.js";
-import { begin, finish, type TurnSlotsHost } from "./turn-slots.js";
+import { begin, failTurn, finish, type TurnSlotsHost } from "./turn-slots.js";
 
 /** The Supervisor members the job projection reads and writes. */
 export interface JobProjectionHost extends TurnSlotsHost {
-	readonly snapshots: Map<string, SessionSnapshot>;
 	projected<S extends TSchema>(
 		id: string,
 		method: string,
@@ -32,7 +32,9 @@ export function jobChanged(host: JobProjectionHost, entry: Entry, job: AcpJob) {
 		if (begin(host, entry, scheduledTurnPrompt(job), { kind: "scheduled", turnId: randomUUID(), jobId: job.jobId }))
 			entry.activeAt = performance.now();
 	} else if (entry.turn.kind === "scheduled" && entry.turn.jobId === job.jobId) {
-		finish(host, entry, "end_turn", null, null, new Date().toISOString());
+		if ((entry.droppedFrames ?? 0) > DROPPED_FRAMES_PER_TURN)
+			failTurn(host, entry, entry.turn.turnId, new AppProblem("upstream_acp", TURN_UNREADABLE));
+		else finish(host, entry, entry.turn.turnId, "end_turn", null, null, new Date().toISOString());
 	}
 	const held = host.snapshots.get(entry.id)?.jobs?.find((row) => row.jobId === job.jobId);
 	const now = performance.now();

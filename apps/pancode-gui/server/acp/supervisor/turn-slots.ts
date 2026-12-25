@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { SessionDelta, Turn } from "../../../contracts/sessions.js";
+import type { SessionDelta, SessionSnapshot, Turn } from "../../../contracts/sessions.js";
 import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import { ENGINE_ENDED } from "../child-lifecycle.js";
 import { acpProblem } from "../client.js";
-import { nextTurn, type OpenTurn } from "./turn-life.js";
+import { heldTurn, nextTurn, type OpenTurn } from "./turn-life.js";
 
 /** The Supervisor members turn slots read and write. */
 export interface TurnSlotsHost {
 	readonly entries: Map<string, Entry>;
 	readonly waiting: Entry[];
+	readonly snapshots: Map<string, SessionSnapshot>;
 	readonly turnCapacity: number;
 	publish(event: SessionDelta): void;
 	revision(id: string): number;
@@ -21,16 +22,18 @@ export interface TurnSlotsHost {
 export function runningTurns(host: TurnSlotsHost) {
 	let count = 0;
 	for (const entry of host.entries.values())
-		if (entry.turn.kind === "running" || entry.turn.kind === "scheduled") count++;
+		if (entry.turn.kind === "running" || entry.turn.kind === "crossed" || entry.turn.kind === "scheduled") count++;
 	return count;
 }
 
 /** Send queued turns to their agents, oldest first, while slots are free. */
 export function admit(host: TurnSlotsHost) {
-	while (host.waiting.length > 0 && runningTurns(host) < host.turnCapacity) {
-		const entry = host.waiting.shift();
-		const turn = entry?.turn;
-		if (!entry || turn?.kind !== "queued") continue;
+	while (runningTurns(host) < host.turnCapacity) {
+		// One behind a job's turn keeps its place in the line, and a child on its way out takes nothing more.
+		const entry = host.waiting.find((row) => row.turn.kind === "queued" && !row.closing && !row.parking);
+		if (entry?.turn.kind !== "queued") return;
+		const { turn } = entry;
+		host.waiting.splice(host.waiting.indexOf(entry), 1);
 		entry.turn = nextTurn(turn, { kind: "admit" });
 		host.publish({
 			type: "turn.admitted",
@@ -45,7 +48,7 @@ export function admit(host: TurnSlotsHost) {
 	}
 }
 
-/** Records and publishes a turn; false when the session already holds one. */
+/** Records and publishes a turn; false when the session holds one that this one cannot open beside. */
 export function begin(
 	host: TurnSlotsHost,
 	entry: Entry,
@@ -56,8 +59,9 @@ export function begin(
 	/** A replayed turn's start as its ledger recorded it; never the current clock. */
 	recordedAt: string | null = null,
 ) {
-	entry.turn = nextTurn(entry.turn, { kind: "begin", turn: open });
-	if (entry.turn !== open) return false;
+	const held = entry.turn;
+	entry.turn = nextTurn(held, { kind: "begin", turn: open });
+	if (entry.turn === held) return false;
 	const origin = open.kind === "replaying" ? "replay" : "live";
 	const queued = open.kind === "queued";
 	const turn: Turn = {
@@ -83,20 +87,46 @@ export function begin(
 	return true;
 }
 
+/** Puts a message the agent refused for a job's turn back in the line, first: it held a slot. False for any other turn. */
+export function putBack(host: TurnSlotsHost, entry: Entry, turnId: string) {
+	const row = host.snapshots.get(entry.id)?.turns.find((turn) => turn.id === turnId);
+	if (heldTurn(entry.turn, turnId)?.kind !== "crossed" || !row) return false;
+	const held = entry.turn;
+	entry.turn = nextTurn(held, { kind: "put-back" });
+	if (entry.turn === held) return false;
+	host.waiting.unshift(entry);
+	host.publish({
+		type: "turn.started",
+		payload: {
+			resource: entry.id,
+			revision: host.revision(entry.id),
+			turn: { ...row, startedAt: null, queued: true },
+		},
+	});
+	admit(host);
+	return true;
+}
+
+/** Ends the open turn `turnId` names, the session's own or the one behind a job's; any other has ended already. */
 export function finish(
 	host: TurnSlotsHost,
 	entry: Entry,
+	turnId: string | null,
 	stopReason: string,
 	usage: Turn["usage"],
 	problem: Turn["problem"],
 	finishedAt: string | null,
 	details?: Turn["details"],
 ) {
-	const { turn } = entry;
-	if (turn.kind === "idle") return;
-	entry.permissions?.cancel();
-	entry.interviews?.cancel();
-	entry.elicitations?.cancel();
+	const turn = heldTurn(entry.turn, turnId);
+	if (!turn) return;
+	// What the agent asks belongs to the turn it runs, never to one behind it.
+	if (turn === entry.turn) {
+		entry.permissions?.cancel();
+		entry.interviews?.cancel();
+		entry.elicitations?.cancel();
+		entry.droppedFrames = 0;
+	}
 	host.publish({
 		type: "turn.finished",
 		payload: {
@@ -110,13 +140,13 @@ export function finish(
 			...(details ? { details } : {}),
 		},
 	});
-	entry.turn = nextTurn(turn, { kind: "end" });
+	entry.turn = nextTurn(entry.turn, { kind: "end", turnId });
 	entry.activeAt = performance.now();
 	if (turn.kind === "queued") {
 		const index = host.waiting.indexOf(entry);
 		if (index >= 0) host.waiting.splice(index, 1);
-		turn.drop();
-	}
+		turn.done();
+	} else if (turn.kind === "running" || turn.kind === "crossed") turn.message?.done();
 	if (entry.bound && !entry.closing && hasQueue(entry)) void host.queue(entry.id).catch(() => {});
 	// Whatever ended this turn freed its slot.
 	admit(host);
@@ -128,11 +158,11 @@ export function finishReplay(host: TurnSlotsHost, entry: Entry) {
 	const { stopReason, usage = null, finishedAt = null, details } = entry.turn.recorded;
 	const problem =
 		stopReason === "error" ? new AppProblem("upstream_acp", "The recorded turn ended with an error.").problem : null;
-	finish(host, entry, stopReason, usage, problem, finishedAt, details);
+	finish(host, entry, entry.turn.turnId, stopReason, usage, problem, finishedAt, details);
 }
 
-export function failTurn(host: TurnSlotsHost, entry: Entry, problem: AppProblem) {
-	finish(host, entry, "failed", null, problem.problem, new Date().toISOString());
+export function failTurn(host: TurnSlotsHost, entry: Entry, turnId: string | null, problem: AppProblem) {
+	finish(host, entry, turnId, "failed", null, problem.problem, new Date().toISOString());
 }
 
 /** A prompt that failed because the child ended on its own says so, rather than repeating the transport's words. */

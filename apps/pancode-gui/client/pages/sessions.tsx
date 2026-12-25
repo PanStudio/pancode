@@ -45,7 +45,7 @@ import { MENU_FORMS, menuActions, type SlashAction } from "../chat/slash-actions
 import { TelemetryChips } from "../chat/TelemetryChips.js";
 import { memoryGuardianMark } from "../chat/telemetry-model.js";
 import { TRANSCRIPT_PAGE_SIZE } from "../chat/transcript-view-model.js";
-import { type ChatTurn, groupTurns, turnStatuses } from "../chat/turns.js";
+import { type ChatTurn, groupTurns, turnStatuses, waitingLast } from "../chat/turns.js";
 import { useOutputDetail } from "../chat/use-output-detail.js";
 import { useShown } from "../chat/use-shown.js";
 import { useTranscriptView } from "../chat/use-transcript-view.js";
@@ -377,8 +377,8 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	const turns = useMemo(() => {
 		const next = groupTurns(snapshot?.timeline ?? [], statuses, previousTurns.current);
 		previousTurns.current = next;
-		return next;
-	}, [snapshot?.timeline, statuses]);
+		return waitingLast(next, turnRows);
+	}, [snapshot?.timeline, statuses, turnRows]);
 	const fleet = snapshot?.fleet;
 	// The server's count outlives the feed's bound; the feed counts only while the overview does not list this task.
 	const serverWorkers = useSessionWorkers(client, id)?.count;

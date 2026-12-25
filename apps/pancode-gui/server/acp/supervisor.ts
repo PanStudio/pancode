@@ -132,8 +132,17 @@ import { occupant, requireFree } from "./supervisor/occupancy.js";
 import { openSession } from "./supervisor/open-session.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
 import { beginRebase, branching, resetTimeline, settleMove } from "./supervisor/timeline.js";
-import { nextTurn } from "./supervisor/turn-life.js";
-import { admit, begin, failTurn, finish, finishReplay, runningTurns, turnFailure } from "./supervisor/turn-slots.js";
+import { heldTurn, nextTurn, type QueuedTurn } from "./supervisor/turn-life.js";
+import {
+	admit,
+	begin,
+	failTurn,
+	finish,
+	finishReplay,
+	putBack,
+	runningTurns,
+	turnFailure,
+} from "./supervisor/turn-slots.js";
 import { sessionResultTelemetry } from "./telemetry.js";
 
 /** A branch change reads and replays a whole session, which a long one makes slow. */
@@ -473,27 +482,28 @@ export class Supervisor {
 		const capturedControl = this.requireControl(entry, control);
 		entry.activeAt = performance.now();
 		const turnId = randomUUID();
-		const run = () =>
+		const send = () => {
 			entry.client
 				.prompt(id, text, images, files, capturedControl)
-				.then((result) => {
-					if (entry.turn.turnId === turnId)
-						finish(this, entry, result.stopReason, result.usage, null, new Date().toISOString(), result.details);
-				})
+				.then(({ stopReason, usage, details }) =>
+					finish(this, entry, turnId, stopReason, usage, null, new Date().toISOString(), details),
+				)
 				.catch((error) => {
-					if (entry.turn.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
+					const problem = turnFailure(entry, error);
+					if (problem.problem.code !== "conflict" || !putBack(this, entry, turnId)) failTurn(this, entry, turnId, problem);
 				});
-		// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
-		if (runningTurns(this) >= this.turnCapacity)
-			entry.prompt = new Promise<void>((resolve) => {
-				const queued = { kind: "queued", turnId, admit: () => resolve(run()), drop: () => resolve() } as const;
-				begin(this, entry, text, queued, images.length, files.length);
+		};
+		entry.prompt = new Promise<void>((done) => {
+			const message: QueuedTurn = { kind: "queued", turnId, admit: send, done };
+			// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
+			if (runningTurns(this) >= this.turnCapacity) {
+				begin(this, entry, text, message, images.length, files.length);
 				this.waiting.push(entry);
-			});
-		else {
-			begin(this, entry, text, { kind: "running", turnId }, images.length, files.length);
-			entry.prompt = run();
-		}
+			} else {
+				begin(this, entry, text, { kind: "running", turnId, message }, images.length, files.length);
+				send();
+			}
+		});
 		return { turnId };
 	}
 	/** Keeps the task's newest 32 distinct notice texts. */
@@ -640,29 +650,31 @@ export class Supervisor {
 	async cancel(id: string, turnId: string, control?: BoundHostGrant) {
 		const entry = this.active(id);
 		const required = this.requireControl(entry, control);
-		// Only the running turn can be stopped. Answering a stale id with success would tell the
+		// Only an open turn can be stopped. Answering a stale id with success would tell the
 		// operator a stop landed while the current turn runs on.
-		const { turn } = entry;
-		if (turn.turnId !== turnId) {
+		const turn = heldTurn(entry.turn, turnId);
+		if (!turn) {
 			const ended = this.snapshot(id).turns.some((row) => row.id === turnId && row.status !== "running");
-			const another = turn.kind !== "idle" ? " Another turn is running now; stop that one instead." : "";
+			const another = entry.turn.kind !== "idle" ? " Another turn is running now; stop that one instead." : "";
 			throw new AppProblem(
 				"conflict",
 				`${ended ? "That turn already ended" : "That turn is not running in this session"}, so PanCode stopped nothing.${another}`,
 			);
 		}
-		// A queued turn never reached the agent, so there is nothing to cancel there.
-		if (turn.kind === "queued") finish(this, entry, "cancelled", null, null, new Date().toISOString());
+		// The agent never took a queued turn, and one behind a job's it does not run: a cancel there would stop the job's.
+		if (turn.kind === "queued" || turn !== entry.turn)
+			finish(this, entry, turnId, "cancelled", null, null, new Date().toISOString());
 		else if (turn.stopUnconfirmed) {
 			// The operator asked twice and the agent confirmed neither. The child goes, the saved session stays.
-			failTurn(this, entry, new AppProblem("upstream_acp", STOP_FORCED));
 			entry.parking = true;
+			failTurn(this, entry, turnId, new AppProblem("upstream_acp", STOP_FORCED));
 			await retire(this, entry);
 		} else await this.cancelEntry(entry, required);
 		return {};
 	}
 	/** A stop the agent has not confirmed keeps the session: a busy agent answering late is normal. */
 	async cancelEntry(entry: Entry, control?: BoundHostGrant) {
+		const { turnId } = entry.turn;
 		try {
 			await entry.client.request(
 				ACP_SESSION_CANCEL_METHOD,
@@ -677,7 +689,8 @@ export class Supervisor {
 			entry.elicitations?.cancel();
 		} catch (error) {
 			if (error instanceof AppProblem && error.problem.code === "conflict") throw error;
-			entry.turn = nextTurn(entry.turn, { kind: "stop-unconfirmed" });
+			// A turn that ended meanwhile may have let the message behind it go out; that one was never asked to stop.
+			if (entry.turn.turnId === turnId) entry.turn = nextTurn(entry.turn, { kind: "stop-unconfirmed" });
 			throw new AppProblem("upstream_acp", STOP_UNCONFIRMED);
 		}
 	}
@@ -870,7 +883,7 @@ export class Supervisor {
 				shell.timeoutMs + 15_000,
 			)
 			.then((raw) => {
-				if (entry.turn.turnId !== turnId) return;
+				if (!heldTurn(entry.turn, turnId)) return;
 				const outcome = Value.Clean(ShellOutcome, structuredClone(raw));
 				if (!Value.Check(ShellOutcome, outcome))
 					throw new AppProblem("upstream_acp", "PanCode returned an invalid shell result.");
@@ -897,11 +910,9 @@ export class Supervisor {
 							},
 						},
 					});
-				finish(this, entry, outcome.cancelled ? "cancelled" : "end_turn", null, null, new Date().toISOString());
+				finish(this, entry, turnId, outcome.cancelled ? "cancelled" : "end_turn", null, null, new Date().toISOString());
 			})
-			.catch((error) => {
-				if (entry.turn.turnId === turnId) failTurn(this, entry, turnFailure(entry, error));
-			});
+			.catch((error) => failTurn(this, entry, turnId, turnFailure(entry, error)));
 		return { turnId };
 	}
 	interrupt(id: string, reason?: string, control?: BoundHostGrant) {

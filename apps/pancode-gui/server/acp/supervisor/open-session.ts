@@ -28,7 +28,7 @@ import type { EventHub } from "../../services/event-hub.js";
 import { AppProblem, checkSchema } from "../../services/problem.js";
 import type { WorkspaceService } from "../../services/workspaces.js";
 import type { Entry } from "../child-entry.js";
-import { DROPPED_FRAMES_PER_TURN, FrameFault, STDERR_TAIL_BYTES } from "../child-lifecycle.js";
+import { DROPPED_FRAMES_PER_TURN, FrameFault, STDERR_TAIL_BYTES, TURN_UNREADABLE } from "../child-lifecycle.js";
 import type { ChildRow } from "../children-file.js";
 import { AcpClient, acpProblem, record } from "../client.js";
 import { Elicitations } from "../elicitations.js";
@@ -383,6 +383,7 @@ function dropFrame(host: OpenSessionHost, entry: Entry, faultClass: string, kind
 	}
 	if (entry.turn.kind === "idle") return;
 	entry.droppedFrames = (entry.droppedFrames ?? 0) + 1;
-	if (entry.droppedFrames > DROPPED_FRAMES_PER_TURN)
-		failTurn(host, entry, new AppProblem("upstream_acp", "Too many unreadable updates from PanCode in one turn."));
+	// The agent goes on with a job's turn until its bracket closes, and a message sent before that is refused.
+	if (entry.droppedFrames > DROPPED_FRAMES_PER_TURN && entry.turn.kind !== "scheduled")
+		failTurn(host, entry, entry.turn.turnId, new AppProblem("upstream_acp", TURN_UNREADABLE));
 }

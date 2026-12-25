@@ -6,6 +6,7 @@ import { AppProblem } from "../services/problem.js";
 export const CANCEL_TIMEOUT_MS = 10_000;
 /** A turn that drops more frames than this is failed rather than left drawing a partial picture. */
 export const DROPPED_FRAMES_PER_TURN = 64;
+export const TURN_UNREADABLE = "Too many unreadable updates from PanCode in one turn.";
 export const STDERR_TAIL_BYTES = 4096;
 export const STOP_UNCONFIRMED =
 	"PanCode has not confirmed the stop yet. The turn may still end on its own; ask again to force it.";

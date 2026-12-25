@@ -38,7 +38,7 @@ export function beginRebase(host: TimelineHost, id: string, kind: "moving" | "sw
 /** Everything the old transcript said belongs to the branch that was left. */
 export function resetTimeline(host: TimelineHost, entry: Entry) {
 	if (entry.work?.kind === "switching") entry.work.arrived = true;
-	entry.turn = nextTurn(entry.turn, { kind: "end" });
+	entry.turn = nextTurn(entry.turn, { kind: "end", turnId: entry.turn.turnId });
 	entry.permissions?.cancel();
 	entry.interviews?.cancel();
 	entry.elicitations?.cancel();
@@ -61,7 +61,7 @@ export function moveTo(host: TimelineHost, entry: Entry, nextId: unknown) {
 	if (entry.work?.kind === "moving") entry.work.arrived = true;
 	host.entries.delete(parentId);
 	entry.id = nextId;
-	entry.turn = nextTurn(entry.turn, { kind: "end" });
+	entry.turn = nextTurn(entry.turn, { kind: "end", turnId: entry.turn.turnId });
 	host.entries.set(nextId, entry);
 	host.snapshots.set(nextId, {
 		...emptySession(nextId, previous.workspaceId),

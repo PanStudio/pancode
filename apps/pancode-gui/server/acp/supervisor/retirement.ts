@@ -52,11 +52,9 @@ async function retireEntry(host: RetirementHost, entry: Entry) {
 	} catch {
 		await entry.client.transport.forceTerminate();
 	}
-	failTurn(
-		host,
-		entry,
-		new AppProblem("upstream_acp", entry.crashed ? ENGINE_ENDED : "ACP session closed during its turn."),
-	);
+	const ended = new AppProblem("upstream_acp", entry.crashed ? ENGINE_ENDED : "ACP session closed during its turn.");
+	// One behind a job's turn ends here too: the agent it waited for is gone.
+	while (entry.turn.kind !== "idle") failTurn(host, entry, entry.turn.turnId, ended);
 	if (!(await childRunning(entry.row.pid))) {
 		await host.recoverLedger({ ...entry.row, sessionId: entry.id });
 		await host.children.remove(entry.row);
