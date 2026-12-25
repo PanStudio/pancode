@@ -729,7 +729,9 @@ export async function collectDoctorFindings(options: DoctorCollectOptions = {}):
 }
 
 function formatUnknownKeyEntry(entry: UnknownSettingsKeyEntry): string {
-	const base = entry.line !== undefined ? `${entry.path} (line ${entry.line})` : entry.path;
+	const key =
+		entry.value !== undefined && entry.suggestedKey === undefined ? `${entry.path}: ${entry.value}` : entry.path;
+	const base = entry.line !== undefined ? `${key} (line ${entry.line})` : key;
 	return entry.suggestedKey !== undefined ? `${base} -> ${entry.suggestedKey}` : base;
 }
 
@@ -743,7 +745,7 @@ async function repairUnknownKeysInFile(
 	const toRename = listed.keys.filter((entry) => entry.suggestedKey !== undefined);
 	const toRemove = listed.keys.filter((entry) => entry.suggestedKey === undefined);
 	const renameSummary = toRename.map(formatUnknownKeyEntry).join(", ");
-	const removeSummary = toRemove.map(formatUnknownKeyEntry).join(", ");
+	const removeSummary = toRemove.map(formatUnknownKeyEntry).join("; ");
 	const actionPhrase =
 		toRename.length > 0 && toRemove.length > 0
 			? `rename ${renameSummary} and remove ${removeSummary} in ${listed.file}`
@@ -777,7 +779,7 @@ async function repairUnknownKeysInFile(
 		out.push({
 			ok: true,
 			name,
-			detail: `removed ${result.removed.map(formatUnknownKeyEntry).join(", ")}`,
+			detail: `removed from ${listed.file}: ${result.removed.map(formatUnknownKeyEntry).join("; ")}`,
 			repaired: true,
 		});
 	}
