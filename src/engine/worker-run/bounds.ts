@@ -94,7 +94,7 @@ export function createWorkerBounds(scope: WorkerRunScope) {
 					}, synthesisDelayMs);
 		synthesisTimer?.unref();
 		// DESIGN 4.5: at 85% of the wall clock the next round is the handback round, and the host stops the run at the
-		// wall. A run the wall clock moved to handback seals timed_out with what it reports (fleet M8).
+		// wall. A run that reports in that round is graded on its report; any other seals timed_out (fleet M8).
 		const handbackDelayMs = wallLimits === undefined ? undefined : Math.max(0, wallLimits.handbackAt - now());
 		const wallTimer =
 			wallLimits === undefined || handbackDelayMs === undefined
