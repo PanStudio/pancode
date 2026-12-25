@@ -10,8 +10,10 @@
 	right: 0;
 	bottom: calc(100% + var(--space-2));
 	z-index: var(--layer-composer);
-	display: grid;
+	display: flex;
+	flex-direction: column;
 	gap: var(--space-1);
+	max-height: var(--room-above, 100dvh);
 	padding: var(--space-2);
 	border: 1px solid var(--line-float);
 	border-radius: var(--radius-md);
@@ -19,6 +21,7 @@
 	box-shadow: var(--shadow-panel);
 }
 .slash-palette__list {
+	min-height: 0;
 	max-height: min(22rem, 46dvh);
 	overflow: auto;
 	overscroll-behavior: contain;

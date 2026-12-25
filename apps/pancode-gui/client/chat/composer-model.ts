@@ -229,7 +229,6 @@ export function steeringCheck(capabilities: {
 /** The empty field's prompt: what this window can do with the task right now. */
 export function composerPlaceholder(
 	sessionState: SessionSnapshot["state"],
-	viewing: string | null,
 	running: boolean,
 	steering: SteeringAffordances,
 	initialFocus: boolean,
@@ -240,7 +239,6 @@ export function composerPlaceholder(
 		return narrow ? "Conversation not open" : "This conversation is not open";
 	}
 	if (controlBlock) return CONTROL_BLOCK_REASON[controlBlock];
-	if (viewing !== null) return narrow ? "Viewing only" : `Viewing. ${viewing} controls this session.`;
 	if (running) return steering.steer || steering.queue ? "Steer Panos while it works" : "Draft your next message";
 	if (initialFocus) return narrow ? "Describe a task" : "Describe a task or ask a question";
 	return narrow ? "Reply or ask a question" : "Reply or ask for the next change";
@@ -1090,7 +1088,7 @@ export function composerDelivery(
 	if (situation.controlBlock)
 		return {
 			label: situation.controlBlock === "unknown" ? "Checking control" : "Control reserved",
-			detail: CONTROL_BLOCK_REASON[situation.controlBlock],
+			detail: situation.controlBlock === "unknown" ? CONTROL_BLOCK_REASON.unknown : RESERVED_DETAIL,
 			tone: "warn",
 		};
 	if (situation.viewing !== undefined)

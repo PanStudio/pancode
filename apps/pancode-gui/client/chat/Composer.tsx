@@ -107,6 +107,7 @@ import { contextBaseline, invokeContextCommand } from "./context-command.js";
 import type { ContextOperationRef } from "./context-command-model.js";
 import { commandPresentation, contextCommandKind, startedByCommand } from "./context-command-model.js";
 import { draftStore } from "./draft-store.js";
+import { useFitAbove } from "./fit-above.js";
 import { foldFleetRuns, isLiveRun, steerOutcome } from "./fleet-facts.js";
 import { SuggestionPalette, suggestionOptionId } from "./MentionPalette.js";
 import {
@@ -198,6 +199,7 @@ export const Composer = memo(function Composer({
 	const [actionsInitial, setActionsInitial] = useState<string | null>(null);
 	const [actionDrafts, setActionDrafts] = useState<Record<string, CommandFields>>({});
 	useDetailsDismiss(options);
+	useFitAbove(options, optionsOpen);
 	const [attachments, setAttachments] = useState<Attachment[]>(() => savedAttachments(sessionId));
 	const [attachmentsStored, setAttachmentsStored] = useState(true);
 	const [reviewingAttachment, setReviewingAttachment] = useState<string | null>(null);
@@ -792,6 +794,7 @@ export const Composer = memo(function Composer({
 	});
 	const intent = submitIntent(draft, situation);
 	const sendingLabel = sendingButtonLabel(situation);
+	const controlFault = transfer.error?.message ?? controlError?.message;
 	const delivery = composerDelivery(situation, draft.mode, contextRunning, readingAttachments);
 	const reviewedAttachment = attachments.find((item) => item.id === reviewingAttachment) ?? null;
 	const { canAttachImages, canAttachFiles, canAttach, attachLabel } = attachAbility(capabilities.data, sessionState);
@@ -923,6 +926,7 @@ export const Composer = memo(function Composer({
 			<form
 				className="composer composer--conversation"
 				data-steering={steerChoice ? "" : undefined}
+				data-watching={viewing !== null || controlBlock === "reserved" ? "" : undefined}
 				data-unsent-attachments={readingAttachments || attachments.length > 0 ? "" : undefined}
 				onSubmit={(event) => {
 					event.preventDefault();
@@ -939,7 +943,10 @@ export const Composer = memo(function Composer({
 			>
 				<div className="composer__delivery-note" data-tone={delivery.tone} data-quiet={delivery.quiet}>
 					<strong>{delivery.label}</strong>
-					<span>{transfer.error?.message ?? controlError?.message ?? delivery.detail}</span>
+					{/* Who may take control, and when, is moot beside the button that takes it. */}
+					{controlFault === undefined && cs.kind === "reserved" && cs.canReclaim ? null : (
+						<span>{controlFault ?? delivery.detail}</span>
+					)}
 					{liveControl ? (
 						<ControlTransferControls
 							sessionId={sessionId}
@@ -1057,7 +1064,7 @@ export const Composer = memo(function Composer({
 						rows={1}
 						// A paused task keeps its draft editable without waking its agent.
 						disabled={sessionState !== "open" && sessionState !== "parked"}
-						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow, controlBlock)}
+						placeholder={composerPlaceholder(sessionState, running, steering, initialFocus, narrow, controlBlock)}
 						onChange={(event) => {
 							store.write(event.target.value);
 							setCaret(event.target.selectionStart);
