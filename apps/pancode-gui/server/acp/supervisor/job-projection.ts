@@ -25,12 +25,20 @@ export interface JobProjectionHost extends TurnSlotsHost {
  * Opens or closes a turn PanCode started, a loop's or mail's: its `session/update` frames have no `session/prompt`
  * around them. The prompt stays empty, since nobody asked: the first frame carries what was sent, and its heading.
  */
-export function selfTurnChanged(host: TurnSlotsHost, entry: Entry, jobId: string, open: boolean, canceled = false) {
+export function selfTurnChanged(
+	host: TurnSlotsHost,
+	entry: Entry,
+	jobId: string,
+	open: boolean,
+	canceled = false,
+	failure?: AppProblem,
+) {
 	if (open) {
 		if (begin(host, entry, "", { kind: "scheduled", turnId: randomUUID(), jobId })) entry.activeAt = performance.now();
 	} else if (entry.turn.kind === "scheduled" && entry.turn.jobId === jobId) {
 		if ((entry.droppedFrames ?? 0) > DROPPED_FRAMES_PER_TURN)
 			failTurn(host, entry, entry.turn.turnId, new AppProblem("upstream_acp", TURN_UNREADABLE));
+		else if (failure !== undefined) failTurn(host, entry, entry.turn.turnId, failure);
 		else {
 			// The bracket closes before the run settles, so `last` still names the run before this one.
 			const stopped = entry.turn.stop !== undefined || canceled;

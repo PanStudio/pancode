@@ -201,10 +201,10 @@ export interface ActivePrompt {
 	/** Set while the prompt's `@path` attachments expand; session/cancel aborts a slow PDF read through it. */
 	expansionAbort?: AbortController;
 	/**
-	 * Set on a scheduled main turn, which no `session/prompt` brackets. The first frame it sends, or the
-	 * first message it refuses, opens the client's turn through `job.changed`; releasing the lease closes it (#411).
+	 * Set on a turn no `session/prompt` brackets: a scheduled one, or one a person started otherwise. The first frame it
+	 * sends, or the first message it refuses, opens the client's turn; its end closes it (#411).
 	 */
-	scheduled?: { readonly jobId: string; opened: boolean; open(): void };
+	scheduled?: { opened: boolean; open(): void };
 }
 
 /**
