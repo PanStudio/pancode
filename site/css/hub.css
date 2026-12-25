@@ -157,6 +157,8 @@ html[data-theme="light"] {
 			width: 100%;
 			/* A fast scroll moves the page before the next picture is drawn; hub-stage.js keeps the extra height ahead of it. */
 			height: calc(100dvh + 200px);
+			/* It moves with the scroll, so a reload that anchored to it would lose the reader's place. */
+			overflow-anchor: none;
 			max-width: none;
 			pointer-events: none;
 		}
