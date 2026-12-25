@@ -311,14 +311,15 @@ function exitSpend(
 	const callTime = sentCallTime(view, visitFrom);
 	const cacheRead = view.quantity(factRef({ scope: "session", owner: view.sessionId, metric: "cacheRead" }));
 	// The visit's own calls, as in the time these sit beside: a resumed card once read `1.8s · 26.2s in tools`.
-	const visitTime = (metric: FactMetric, filter: { roles?: ["main"] }) => {
-		const { calls } = view.calls({ ...filter, from: visitFrom });
-		const attemptIds = calls.map((call) => call.attemptId);
+	const { calls } = view.calls({ from: visitFrom });
+	const mainCalls = calls.filter((call) => call.agent.role === "main");
+	const visitTime = (metric: FactMetric, timed: typeof calls) => {
+		const attemptIds = timed.map((call) => call.attemptId);
 		return positiveDuration(view.attempts(attemptIds, metric));
 	};
-	const toolTime = visitTime("toolTime", { roles: ["main"] });
-	const harnessTime = visitTime("harnessTime", { roles: ["main"] });
-	const admissionWait = visitTime("admissionWait", {});
+	const toolTime = visitTime("toolTime", mainCalls);
+	const harnessTime = visitTime("harnessTime", mainCalls);
+	const admissionWait = visitTime("admissionWait", calls);
 	return {
 		kind: "ready",
 		// The total's own gap counts a call that reported in and out but no cache read as a call with no usage data, so
