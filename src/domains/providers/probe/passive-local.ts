@@ -7,7 +7,7 @@
  * shared deadline, with no redirects, no credentials, and strict body/row/ID
  * bounds. Never saves, caches, adopts, prompts, or starts anything.
  */
-import { get } from "node:http";
+import { get } from "../../../core/node-http.js";
 import { isLoopbackHost } from "../../../core/project-connection-urls.js";
 import { timeoutAbortReason } from "../../../core/timeout-reason.js";
 import { offeredAsChatModel } from "../model-discovery.js";
