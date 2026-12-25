@@ -161,10 +161,6 @@ export interface InteractivePresentationDeps {
 	focusedRailHint?: () => import("./keyboard-owner.js").RailFocusHint | null;
 	/** Which empty-composer arrow destinations are live now (keys spec row E). */
 	edgeTargets?: () => { readonly workers: boolean; readonly tasks: boolean };
-	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
-	getPermissionInspection?: () => import("./permission-hint.js").PermissionInspectionHint;
-	/** Whether that prompt's terms are open, so the rail's Esc says it hides them rather than denying. */
-	getPermissionTerms?: () => import("./permission-hint.js").PermissionTermsHint;
 	getCwd?: () => string;
 	/**
 	 * True when this process resumed an existing session at boot (`--continue`,

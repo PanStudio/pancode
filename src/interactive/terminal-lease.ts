@@ -16,7 +16,6 @@ import { incompleteInstallationAdvice } from "../core/incomplete-installation.js
 import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { getTerminationCoordinator, setShutdownTextWrapper } from "../core/termination.js";
 import { writeCrashRecord } from "../domains/report/crash.js";
-import { yoloModeReadout } from "../domains/safety/autonomy-readout.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import type { ApplicationInputTui } from "../engine/tui.js";
 import {
@@ -29,7 +28,6 @@ import {
 	truncateToWidth,
 	VStack,
 } from "../engine/tui.js";
-import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { createProcessInteractiveShell } from "./interactive-shell.js";
 import { EXIT_IDLE, type ExitArm, nextExitArm } from "./interrupt-window.js";
@@ -302,42 +300,17 @@ function recoveryText(
 export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOptions): TerminalLease {
 	const settings = options.settings;
 	const keybindings = createKeybindingManager(settings, process.env, detectTerminalKeyHost());
-	let editorChrome: EditorChrome = {
-		getYoloMode: () =>
-			yoloModeReadout(
-				{
-					autonomy: settings.safety.autonomy,
-					yoloConfinement: effectiveYoloConfinement(settings.safety),
-					// No probe has run yet, so the setting is the only fact about the sandbox boot holds.
-					...(settings.safety.sandbox === "off" ? { osSandbox: false } : {}),
-				},
-				GLYPH.sep,
-			),
-		getSubmitKeyLabel: () => keybindings.getKeys("tui.input.submit")[0] ?? "Enter",
-		getNewlineKeyLabel: () => keybindings.getKeys("tui.input.newLine")[0] ?? "Ctrl+J",
-	};
+	let editorChrome: EditorChrome = {};
 	// Presentation drives the lease's editor through this proxy. Required makes
 	// the next new input-owned chrome field a type error here.
-	const editorChromeProxy: Required<Omit<EditorChrome, "getBesideCard">> = {
+	const editorChromeProxy: Required<EditorChrome> = {
 		getApprovalActor: () => editorChrome.getApprovalActor?.() ?? "",
-		getYoloMode: () => editorChrome.getYoloMode?.() ?? null,
 		isAwaitingApproval: () => editorChrome.isAwaitingApproval?.() ?? false,
 		isApprovalSteerFocused: () => editorChrome.isApprovalSteerFocused?.() ?? false,
 		getApprovalSteerTarget: () => editorChrome.getApprovalSteerTarget?.() ?? null,
-		getPermissionInspection: () => editorChrome.getPermissionInspection?.() ?? "none",
-		getPermissionTerms: () => editorChrome.getPermissionTerms?.() ?? "closed",
 		getTurnPhase: () => editorChrome.getTurnPhase?.() ?? null,
 		getDraftOperator: (text) => editorChrome.getDraftOperator?.(text) ?? null,
 		getSteerRecipient: (token) => editorChrome.getSteerRecipient?.(token) ?? null,
-		getQueuedFollowUpCount: () => editorChrome.getQueuedFollowUpCount?.() ?? 0,
-		getQueueReviewKeyLabel: () => editorChrome.getQueueReviewKeyLabel?.() ?? null,
-		isShellDraftLearned: () => editorChrome.isShellDraftLearned?.() ?? false,
-		showCompactKeysDoor: () => editorChrome.showCompactKeysDoor?.() ?? false,
-		onCompactKeysDoorShown: () => editorChrome.onCompactKeysDoorShown?.(),
-		getSubmitKeyLabel: () => editorChrome.getSubmitKeyLabel?.() ?? "Enter",
-		getNewlineKeyLabel: () => editorChrome.getNewlineKeyLabel?.() ?? "Ctrl+J",
-		getLoops: () => editorChrome.getLoops?.() ?? [],
-		now: () => editorChrome.now?.() ?? Date.now(),
 	};
 	let undeliveredMessages: TerminalLeaseAdoption["undeliveredMessages"];
 	const shell =

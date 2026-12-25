@@ -17,6 +17,7 @@ import type { ProvidersContract } from "../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import { type Component, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { type MotionClock, tuiMotionAllowed } from "./motion.js";
 import {
 	drawFirstLight,
 	FIRST_LIGHT_INK,
@@ -39,6 +40,11 @@ import { skinEpoch } from "./theme/tokens.js";
 const ROWS_BELOW = 6;
 /** A shorter terminal keeps its rows for the chat. */
 const MIN_PICTURE_ROWS = 20;
+/** The rising line leaves these to the first message, so that it stands on the screen from the first frame on. */
+const MESSAGE_ROWS = 4;
+/** How long the line takes to rise, and the shortest time between two pictures of it. */
+const RISE_MS = 300;
+const RISE_STEP_MS = 16;
 const DAY_MS = 86_400_000;
 
 interface WelcomeLastSession {
@@ -66,6 +72,8 @@ interface WelcomeDashboardDeps {
 	isPlaceTaken?: () => boolean;
 	/** The regular screen's top scrolls away with the chat, so there the header holds no words that may still change. */
 	scrollsAway?: boolean;
+	/** Draws the change from the welcome to the header; without it, and with reduced motion, the header stands at once. */
+	motionClock?: Pick<MotionClock, "start">;
 	/** Called when an off-render read lands, so the frame owner can ask for one. */
 	onFactsRefreshed?: () => void;
 	now?: () => number;
@@ -108,16 +116,32 @@ function placeLine(words: FirstLightWords, width: number): string {
 	return edgeRow(theme, title && theme.style("title", title, { bold: true }), theme.fg("annotation", place), width);
 }
 
-function draw(words: FirstLightWords, width: number, rows: number, welcome: boolean, scrollsAway: boolean): string[] {
+const hasPicture = (width: number, rows: number): boolean =>
+	pancodeTheme().truecolor &&
+	!asciiOnly() &&
+	!screenReaderMode() &&
+	width >= FIRST_LIGHT_MIN_COLS &&
+	rows >= MIN_PICTURE_ROWS;
+
+/** `risen` is how far the line has come from the welcome at 0 to the header at rest at 1. */
+function draw(
+	words: FirstLightWords,
+	width: number,
+	rows: number,
+	welcome: boolean,
+	risen: number,
+	scrollsAway: boolean,
+) {
 	const theme = pancodeTheme();
-	const plain = !theme.truecolor || asciiOnly() || screenReaderMode();
-	if (!plain && width >= FIRST_LIGHT_MIN_COLS && rows >= MIN_PICTURE_ROWS) {
+	if (hasPicture(width, rows)) {
 		const ink = FIRST_LIGHT_INK[terminalBackground() === "light" ? "light" : "dark"];
 		const shown = welcome || !scrollsAway ? words : { ...words, folder: "", branch: "", title: "" };
-		return drawFirstLight(shown, width, rows - ROWS_BELOW, welcome ? 0 : 1, {
+		const room = rows - ROWS_BELOW;
+		const picture = drawFirstLight(shown, width, room, welcome ? 0 : risen, {
 			...ink,
 			ground: terminalBackgroundColor() ?? ink.ground,
 		});
+		return welcome ? picture : picture.slice(0, room - MESSAGE_ROWS);
 	}
 	if (!welcome) return scrollsAway ? [] : [placeLine(words, width)];
 	const place = [words.folder, words.branch].filter(Boolean).join(` ${GLYPH.sep} `);
@@ -153,6 +177,9 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 	const now = deps.now ?? Date.now;
 	const { scrollsAway = false } = deps;
 	let launchpad = true;
+	let risen = 1;
+	/** The last frame showed the welcome as a picture, from which the line can rise. */
+	let pictured = false;
 	let disposed = false;
 	/** The earlier session here, read once per folder; `value` is absent until the read lands. */
 	let earlier: { cwd: string; value?: WelcomeLastSession | null } | null = null;
@@ -224,8 +251,9 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 			const welcome = isLaunchpadVisible();
 			const rows = deps.getTerminalRows?.() ?? process.stdout.rows ?? 24;
 			const said = words(welcome);
-			const key = [skinEpoch(), width, rows, welcome, said.folder, said.branch, said.title, ...said.say].join("\0");
-			return top(key, () => draw(said, width, rows, welcome, scrollsAway));
+			const key = [skinEpoch(), width, rows, welcome, risen, said.folder, said.branch, said.title, ...said.say];
+			pictured = welcome && hasPicture(width, rows);
+			return top(key.join("\0"), () => draw(said, width, rows, welcome, risen, scrollsAway));
 		},
 		// The key holds everything the rows are made of, and pi invalidates on reports that change none of it.
 		invalidate() {},
@@ -243,6 +271,21 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 		collapseToSessionHeader() {
 			const was = launchpad;
 			launchpad = false;
+			if (was && pictured && !scrollsAway && deps.motionClock && tuiMotionAllowed()) {
+				const start = performance.now();
+				risen = 0;
+				deps.motionClock.start("first-light", {
+					kind: "oneshot",
+					intervalMs: RISE_STEP_MS,
+					onTick() {
+						risen = Math.min(1, (performance.now() - start) / RISE_MS);
+						return risen < 1;
+					},
+					onFinish() {
+						risen = 1;
+					},
+				});
+			}
 			return was;
 		},
 		/** The session just left is now the earlier session here, so it is read again. */

@@ -36,8 +36,8 @@ export interface FooterRenderUiContext {
 	readonly workspaceLine?: string | null;
 }
 
-/** Minimal harness-backed callbacks remaining on `EditorChrome` (approval actor and composer surface mode). */
-export type HarnessEditorChrome = Pick<EditorChrome, "getApprovalActor" | "getYoloMode">;
+/** The harness-backed callback on `EditorChrome`. */
+export type HarnessEditorChrome = Pick<EditorChrome, "getApprovalActor">;
 
 function formatPancodeMdState(value: HarnessFactsSnapshot["context"]["pancodeMdState"]): string | null {
 	return value ? `PANCODE.md ${value}` : null;
@@ -206,10 +206,7 @@ export function projectFooterRenderState(
 	};
 }
 
-/**
- * Minimal harness-backed callbacks on `EditorChrome`: actor name for docked approval cards
- * and the yolo mode the rails name.
- */
+/** The harness-backed callback on `EditorChrome`: who asks on a docked approval card. */
 export function harnessEditorChrome(facts: HarnessFactsSource): HarnessEditorChrome {
 	return {
 		// The card names the model as the status bar below it does, `gpt-6-luna` rather than the rail's `GPT-6-luna`.
@@ -217,6 +214,5 @@ export function harnessEditorChrome(facts: HarnessFactsSource): HarnessEditorChr
 			const modelId = facts.modelIdentity().modelId;
 			return modelId ? abbreviateModelId(modelId) : modelNickname(modelId);
 		},
-		getYoloMode: () => facts.yoloMode(),
 	};
 }

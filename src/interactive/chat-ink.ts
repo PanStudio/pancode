@@ -21,6 +21,15 @@ export const USER_BAR = GLYPH.userBar;
 
 export const PROSE_GUTTER = "  ";
 export const PROSE_GUTTER_WIDTH = 2;
+
+/**
+ * The columns words keep to, gutter included: your prompts, prose, thinking and errors. Four cells stay free at the
+ * right, one of which the full screen has already given to the scrollbar. Code, tables and diffs take the whole width.
+ */
+export function readingWidth(width: number, fullscreen: boolean): number {
+	return Math.max(1, Math.min(width - (fullscreen ? 3 : 4), 112));
+}
+
 /** A fullscreen copy mark for a row whose gutter (a glyph and a space, or two spaces) is not copied (#453). */
 export const GUTTER_ROW_MARK = copyMark("row", PROSE_GUTTER_WIDTH);
 
