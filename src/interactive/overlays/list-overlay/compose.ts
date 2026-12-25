@@ -238,7 +238,14 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 	let filterRows: string[] = [];
 	if (ctx.options.filterable) {
 		ctx.input.focused = ctx.isFilterFocused;
-		if (ctx.filterText.length === 0 && width > 6) {
+		if (ctx.options.explicitSearch === true && !ctx.isFilterFocused) {
+			// Until "/" opens the search a letter is a command of the list, so the line has no caret to type at.
+			const line =
+				ctx.filterText.length === 0
+					? theme.fg("annotation", "  press / to search")
+					: theme.base("searchQuery", `> ${ctx.filterText}`);
+			filterRows = [truncateToWidth(line, width, GLYPH.ellipsis, false)];
+		} else if (ctx.filterText.length === 0 && width > 6) {
 			// The prompt and its cursor at their own width, so the words follow the cursor instead of the padding.
 			const prompt = ctx.input.render(3).map((line) => theme.base("searchQuery", line))[0] ?? "";
 			const placeholder = ctx.options.filterPlaceholder ?? "type to filter";
