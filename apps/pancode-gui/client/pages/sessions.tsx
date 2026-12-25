@@ -851,7 +851,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 									view={contextView}
 									compact
 									cancelling={stopContext.stopping === contextView.id}
-									cancelLabel={running ? "Stop session and context work" : "Stop context work"}
+									cancelLabel={running && holdsSession(contextActivity) ? "Stop session and context work" : "Stop context work"}
 									{...(contextView.live
 										? { onCancel: () => stopContext.stop(contextView.id) }
 										: {
