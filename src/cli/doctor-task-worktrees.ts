@@ -6,7 +6,7 @@ import { shellQuote } from "../core/shell-quote.js";
 import { rawDurationMs } from "../core/timers.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { gitCheckoutRoot, type PreservedTaskWorktree } from "../tools/task-worktree.js";
-import { clearStaleTaskClaim, listPreservedTaskWorktrees } from "../tools/task-worktree-claims.js";
+import { clearStaleTaskClaim, inspectCommand, listPreservedTaskWorktrees } from "../tools/task-worktree-claims.js";
 import {
 	allowedWorktreeParents,
 	HOST_WORKTREE_ROOT_FACTS,
@@ -38,7 +38,7 @@ function describe(entry: PreservedTaskWorktree, now: number, root: string, inRam
 	const release = existsSync(entry.path) ? `git worktree remove --force ${shellWord(entry.path)}` : "git worktree prune";
 	return (
 		`${entry.branch} (${entry.state}, ${ageLabel(entry.createdAt, now)}, ${entry.reason})${inRam ? " [held in RAM]" : ""}: ` +
-		`inspect with git log ${entry.base}..${entry.branch}; drop with cd ${shellWord(root)} && ` +
+		`inspect with ${inspectCommand(entry)}; drop with cd ${shellWord(root)} && ` +
 		`${release} && ` +
 		`git branch -D ${entry.branch} && rm ${shellWord(entry.claimPath)}`
 	);
