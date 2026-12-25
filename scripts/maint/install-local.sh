@@ -188,7 +188,7 @@ cd "$repo_root"
 
 need_cmd node
 if [[ $skip_deps -eq 0 || $no_build -eq 0 ]]; then
-	command -v pnpm >/dev/null 2>&1 || fail "pnpm is required; run corepack enable pnpm or npm install -g pnpm@12.26.0"
+	command -v pnpm >/dev/null 2>&1 || fail "pnpm is required; run corepack enable pnpm or npm install -g pnpm@12.30.1"
 fi
 verify_node_engine
 
