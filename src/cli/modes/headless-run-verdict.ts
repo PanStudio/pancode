@@ -393,14 +393,12 @@ export function resolveHeadlessTerminalVerdict(params: {
 			stderrMessage = failureMessage;
 		}
 		// The delegation failed after its workers ran. An earlier cause keeps the exit; this line still says where their
-		// work is and how to land it.
+		// work is and how to land it. A run canceled through steer never explains the failure: steer runs between the main
+		// agent's calls, so it reaches a detached run and not one a failed call waited for.
 		const workerFailure =
 			settlement.undelivered.length > 0
 				? `pancode run: ${settlement.undelivered.length} dispatched worker(s) did not deliver: ${describeRuns(settlement.undelivered)}`
-				: runStats.changeAsked &&
-						runStats.failedDispatch?.started === true &&
-						settlement.canceled.length === 0 &&
-						!changedWorkspace(runStats)
+				: runStats.changeAsked && runStats.failedDispatch?.started === true && !changedWorkspace(runStats)
 					? `pancode run: the delegated task failed (${runStats.failedDispatch.reason})`
 					: null;
 		if (workerFailure !== null && terminal.exitCode === 0) terminal = failed(workerFailure, "dispatched_worker_failed");
