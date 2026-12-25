@@ -1010,7 +1010,7 @@ export class PancodeEditor extends Editor {
 		}
 		return lines.map((line) => {
 			const mark = leadingCopyMark(line);
-			return mark === undefined ? paint(line) : `${mark}${paint(line.slice(mark.length))}`;
+			return mark === undefined ? paint(line) : `${line.slice(0, mark.length)}${paint(line.slice(mark.length))}`;
 		});
 	}
 
@@ -1156,8 +1156,8 @@ export class PancodeEditor extends Editor {
 		const bar = theme.fg(attention ? "attentionRail" : "composerRail", GLYPH.userBar);
 		const box = this.paintComposerBody(
 			drafted.map((line) => {
-				const mark = leadingCopyMark(line) ?? "";
-				return `${mark}${bar}${line.slice(mark.length + 1)}`;
+				const mark = leadingCopyMark(line)?.length ?? 0;
+				return `${line.slice(0, mark)}${bar}${line.slice(mark + 1)}`;
 			}),
 			width,
 		);

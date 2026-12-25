@@ -200,69 +200,6 @@ export function paintRoleTransition(
 	);
 }
 
-export interface RailSweepOptions {
-	fromRole: PancodeToken;
-	toRole: PancodeToken;
-	/** 0..1 progress of the one-shot OKLCH tone crossfade between `fromRole` and `toRole`. */
-	toneProgress: number;
-	/** 0..1 position of a single arrival light pass across `totalWidth`, or `null` when idle. */
-	sweepPhase: number | null;
-	glyph?: string;
-	bold?: boolean;
-}
-
-/**
- * Paint a segment of a structural rail with a one-shot OKLCH tone transition and optional
- * single-pass Emerald -> Teal -> Azure arrival sweep. Never loops; falls back cleanly to static
- * role paint outside truecolor or when reduced motion is active.
- */
-export function paintRailSweep(
-	theme: PancodeTheme,
-	columns: number,
-	offset: number,
-	totalWidth: number,
-	options: RailSweepOptions,
-): string {
-	const count = Math.max(0, Math.floor(columns));
-	if (count === 0) return "";
-	const glyph = options.glyph ?? GLYPH.laneRule;
-	const bold = options.bold ?? true;
-	const toneT = Math.max(0, Math.min(1, options.toneProgress));
-	const sweep = options.sweepPhase;
-	if (!tuiMotionAllowed() || !theme.truecolor) {
-		return theme.style(options.toRole, glyph.repeat(count), { bold });
-	}
-	const from = roleColor(theme, options.fromRole);
-	const to = roleColor(theme, options.toRole);
-	if (from === null || to === null) return theme.style(options.toRole, glyph.repeat(count), { bold });
-	if (sweep === null && (toneT <= 0 || toneT >= 1 || options.fromRole === options.toRole)) {
-		return theme.style(toneT <= 0 ? options.fromRole : options.toRole, glyph.repeat(count), { bold });
-	}
-	const pan = roleColor(theme, "wordmark");
-	const code = roleColor(theme, "wordmarkCode");
-	const base = toneT <= 0 ? from : toneT >= 1 ? to : mixOklab(from, to, easePancode(toneT));
-	if (sweep === null || pan === null || code === null) {
-		return styleText(glyph.repeat(count), { fg: base, ...(bold ? { bold: true } : {}) }, "truecolor");
-	}
-	const band = 9;
-	const span = Math.max(1, totalWidth);
-	const head = Math.max(0, Math.min(1, sweep)) * (span + band * 2) - band;
-	let out = "";
-	for (let index = 0; index < count; index += 1) {
-		const column = offset + index;
-		const distance = Math.abs(column - head);
-		if (distance > band) {
-			out += styleText(glyph, { fg: base, ...(bold ? { bold: true } : {}) }, "truecolor");
-			continue;
-		}
-		const envelope = 0.5 * (1 + Math.cos((Math.PI * distance) / band));
-		const local = (head - column + band) / (band * 2);
-		const wave = mixColors(pan, code, local, "oklch");
-		out += styleText(glyph, { fg: mixOklab(base, wave, envelope), ...(bold ? { bold: true } : {}) }, "truecolor");
-	}
-	return out;
-}
-
 /**
  * One-shot cold-boot diagonal OKLCH lightness sheen across the block PAN/CODE wordmark,
  * with a subtle warm ∀-bar glint on the inverted-A crossbar of PAN. Returns `null` when static
