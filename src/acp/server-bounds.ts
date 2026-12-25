@@ -26,6 +26,7 @@ import type {
 import { WIRE_TRUNCATION_SUFFIX as ACP_TRUNCATION_SUFFIX } from "../core/views/diff-rows.js";
 import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
 import { redactSecretString, redactToolArgs, redactUrlCredentials } from "../lib/secrets/redaction.js";
+import { hideFileSecrets } from "../tools/diff-engine/keyed-secrets.js";
 import { AcpRequestError } from "./errors.js";
 import { ACP_MAX_RAW_DIFF_BYTES, ACP_MAX_RAW_RECORD_BYTES, ACP_MAX_STRING_BYTES } from "./types.js";
 import { hasControlCharacters, utf8Bytes } from "./wire-text.js";
@@ -195,6 +196,7 @@ function originalRawRecordBytes(value: unknown): number | null {
 function boundRawRecord(
 	value: unknown,
 	scrub: (text: string) => string = redactUrlCredentials,
+	original = value,
 ): Record<string, unknown> {
 	const bounded = isRecord(value)
 		? (boundRawValue(value, 0, undefined, undefined, scrub) as Record<string, unknown>)
@@ -207,12 +209,12 @@ function boundRawRecord(
 	}
 	// Nothing about this record can be measured, so the elision carries whatever
 	// size the original could still report and 0 when it could not report one.
-	if (serialized === undefined) return { truncated: true, bytes: originalRawRecordBytes(value) ?? 0 };
+	if (serialized === undefined) return { truncated: true, bytes: originalRawRecordBytes(original) ?? 0 };
 	const boundedBytes = Buffer.byteLength(serialized, "utf8");
 	if (boundedBytes <= ACP_MAX_RAW_RECORD_BYTES) return bounded;
 	// The bounded size is the fallback: an unserializable original has no size of
 	// its own, and reporting the copy's is closer than reporting nothing.
-	return { truncated: true, bytes: originalRawRecordBytes(value) ?? boundedBytes };
+	return { truncated: true, bytes: originalRawRecordBytes(original) ?? boundedBytes };
 }
 
 /** Output scrub for tool results and diffs: URL credentials first, then command-output secret patterns. */
@@ -739,7 +741,8 @@ function boundChainStep(step: unknown, depth: number, slots: DiffDocSlot[]): unk
 			}
 			bounded[safeKey] = stepResult;
 		} else {
-			bounded[safeKey] = boundRawValue(entry, depth + 1, entryKey, undefined, redactDiffOutput);
+			const safe = hideFileSecrets(entry, ACP_MAX_STRING_BYTES);
+			bounded[safeKey] = boundRawValue(safe, depth + 1, entryKey, undefined, redactDiffOutput);
 		}
 	}
 	return bounded;
@@ -837,11 +840,11 @@ export function redactCallText(value: string): string {
 
 /**
  * A call's `rawInput`, projected for display as the title is: a secret-named argument or environment block blanked and
- * every string scrubbed with the title's rule before its bound. The `tool_call` card and the permission ask send this one
+ * every string scrubbed with the title's rule before its bound, and the text of a file as in its diff. The `tool_call` card and the permission ask send this one
  * record, so a credential the title hides never rides beside it (M-53). Execution keeps the original arguments.
  */
 export function boundRawInput(args: unknown): Record<string, unknown> {
-	return boundRawRecord(redactToolArgs(args), redactCallText);
+	return boundRawRecord(redactToolArgs(hideFileSecrets(args, ACP_MAX_STRING_BYTES)), redactCallText, args);
 }
 
 export function requireBoundedClientString(
