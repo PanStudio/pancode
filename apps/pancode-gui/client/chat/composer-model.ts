@@ -32,6 +32,7 @@ import { STATUS_GLYPHS } from "../design/status-model.js";
 import type { KeyEventLike } from "../interaction/keybindings.js";
 import { attachmentCapabilityIssue } from "./attachment-review-model.js";
 import { type Attachment, attachmentRefusal } from "./attachments-model.js";
+import { RESERVED_DETAIL } from "./control-model.js";
 import { PROMPT_TEXT_MAX_CHARACTERS } from "./prompt-limit.js";
 import { isSlashAlias } from "./slash-model.js";
 import type { TurnEnding } from "./turns.js";
@@ -176,7 +177,7 @@ const viewingReason = (controller: string) =>
 	`${controller} controls this session. Only the current holder can hand over input control.`;
 const CONTROL_BLOCK_REASON: Readonly<Record<"unknown" | "reserved", string>> = {
 	unknown: "Checking session control…",
-	reserved: "Control reserved. Only the owner can reclaim.",
+	reserved: `Control reserved. ${RESERVED_DETAIL}`,
 };
 
 export interface ShellLine {

@@ -194,7 +194,7 @@ export class Supervisor {
 	/** Host child retirement hook so stale child links are purged on park/close/crash. */
 	onControlChildRetired?: (sessionId: string, child: AcpClient) => void;
 	/** Host child parked-wake hook so an unbound starter is released before the session becomes open. */
-	onControlChildWoken?: (sessionId: string, workspaceId: string, child: AcpClient) => Promise<void>;
+	onControlChildWoken?: (sessionId: string, child: AcpClient) => Promise<void>;
 	constructor(
 		readonly workspaces: WorkspaceService,
 		files: AppFiles,
@@ -407,16 +407,9 @@ export class Supervisor {
 		let job = this.waking.get(id);
 		if (!job) {
 			job = this.track(
-				openSession(
-					this,
-					this.snapshot(id).workspaceId,
-					id,
-					true,
-					undefined,
-					async ({ sessionId, workspaceId, client }) => {
-						await this.onControlChildWoken?.(sessionId, workspaceId, client);
-					},
-				),
+				openSession(this, this.snapshot(id).workspaceId, id, true, undefined, async ({ sessionId, client }) => {
+					await this.onControlChildWoken?.(sessionId, client);
+				}),
 			)
 				.then(() => undefined)
 				.finally(() => this.waking.delete(id));

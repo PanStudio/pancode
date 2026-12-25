@@ -19,6 +19,9 @@ export type ControlState =
 	  }
 	| { kind: "viewing"; controller: ControlLink };
 
+/** Who can take a task that nobody holds, true for the owner's own window and for every other one. */
+export const RESERVED_DETAIL = "Its owner can reclaim control now, any other window 30 seconds after the owner left.";
+
 /** Deliberate handover target bound to the session, opaque host grantId, and exact live target link. */
 export interface HandoverSelection {
 	readonly sessionId: string;
@@ -29,8 +32,8 @@ export interface HandoverSelection {
 
 /**
  * Monotonically merges an incoming host control view into the cached query data.
- * Rejects stale/equal seq (`<=`) on the same link and prevents a late transfer response from an old link
- * from overwriting a newer bound link.
+ * Rejects an older seq on the same link and prevents a late transfer response from an old link from overwriting a
+ * newer bound link. A query takes an equal seq: when an owner leaves for good, only `canReclaim` changes.
  */
 export function mergeSessionControl(
 	current: SessionControl | undefined,
@@ -47,7 +50,7 @@ export function mergeSessionControl(
 		return incoming;
 	}
 	if (incoming.state === "unknown") return incoming;
-	if (current.linkId !== null && incoming.linkId === current.linkId && incoming.seq <= current.seq) return current;
+	if (current.linkId !== null && incoming.linkId === current.linkId && incoming.seq < current.seq) return current;
 	return incoming;
 }
 
@@ -128,7 +131,7 @@ export function interviewAccess(
 			canReclaim,
 			reason: canReclaim
 				? "Control is reserved after disconnect. Reclaim control to answer this question."
-				: "Control is reserved after disconnect. Only the verified owner can reclaim control.",
+				: `Control is reserved after disconnect. ${RESERVED_DETAIL}`,
 		};
 	}
 	if (state.kind === "viewing") {
@@ -190,7 +193,7 @@ export function elicitationAccess(
 			canReclaim,
 			reason: canReclaim
 				? "Control is reserved after disconnect. Reclaim control to answer this MCP request."
-				: "Control is reserved after disconnect. Only the verified owner can reclaim control.",
+				: `Control is reserved after disconnect. ${RESERVED_DETAIL}`,
 		};
 	}
 	if (state.kind === "viewing") {
@@ -234,7 +237,7 @@ export function approvalAccess(
 			canApprove: false,
 			reason: state.canReclaim
 				? "Control is reserved after disconnect. Reclaim control to decide this approval."
-				: "Control is reserved after disconnect. Only the verified owner can reclaim control.",
+				: `Control is reserved after disconnect. ${RESERVED_DETAIL}`,
 		};
 	}
 	if (state.kind === "viewing") {
@@ -262,7 +265,7 @@ export function controlBanner(state: ControlState): { title: string; detail: str
 			title: "Control is reserved after disconnect.",
 			detail: state.canReclaim
 				? "Reclaim control from the message box to continue."
-				: "Watching read-only. Only the verified owner can reclaim control.",
+				: `Watching read-only. ${RESERVED_DETAIL}`,
 		};
 	}
 	return null;

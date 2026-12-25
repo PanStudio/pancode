@@ -17,8 +17,9 @@ import {
 import { ConversationBanner } from "./SessionStates.js";
 
 /**
- * Who holds input control of a live session, plus explicit holder-only handover and owner-only reclaim.
- * Updates arrive over the event stream (`session.control`); this query never polls for unlock.
+ * Who holds input control of a live session, plus explicit holder-only handover and reclaim.
+ * Updates arrive over the event stream (`session.control`). An owner that stays away for 30 s sends none, so a
+ * window without control also asks every 15 s.
  */
 export function useSessionControl(client: Client, sessionId: string, live: boolean) {
 	const queries = useQueryClient();
@@ -30,6 +31,7 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 			return mergeSessionControl(queries.getQueryData<SessionControl>(["session-control", sessionId]), incoming, "query");
 		},
 		enabled: live,
+		refetchInterval: ({ state }) => (["viewing", "reserved"].includes(controlState(state.data).kind) ? 15_000 : false),
 	});
 	const transfer = useMutation({
 		mutationFn: (body: SessionControlAction) =>
