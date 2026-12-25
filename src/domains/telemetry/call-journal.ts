@@ -35,7 +35,8 @@ import {
 } from "../../core/telemetry/producer.js";
 import type { ObjectRef } from "../../core/telemetry/schemas.js";
 import type { SegmentScan } from "../../core/telemetry/segment.js";
-import { encodeTelemetryLine, scanTelemetrySegment } from "../../core/telemetry/segment.js";
+import { encodeTelemetryLine, scanTelemetrySegment, scanTelemetrySegmentParts } from "../../core/telemetry/segment.js";
+import { runInTurns } from "../../core/telemetry/turns.js";
 import { flushJournalBatch } from "./call-journal/flush.js";
 import { openJournalSegment } from "./call-journal/open-segment.js";
 import { sealJournalScope } from "./call-journal/seal-writer.js";
@@ -631,7 +632,7 @@ async function readCallJournalSnapshot(
 		if (upTo && file !== end && (telemetrySegmentSequence(file) ?? Number.POSITIVE_INFINITY) > upTo.sequence) continue;
 		appendScannedSegment(
 			result,
-			scanTelemetrySegment(upTo && file === end ? bytes.subarray(0, upTo.size) : bytes, wanted),
+			await runInTurns(scanTelemetrySegmentParts(upTo && file === end ? bytes.subarray(0, upTo.size) : bytes, wanted)),
 		);
 	}
 	// A rotation during the read may have swapped the file a name held, so the read starts over.

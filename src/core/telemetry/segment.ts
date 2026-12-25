@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
+import { crc32 as crc32Of } from "node:zlib";
 import type { RecordRead, SegmentHeader, TelemetryRecord } from "./envelope.js";
 import { readTelemetryRecord } from "./envelope.js";
-
-const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
-	let crc = index;
-	for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-	return crc >>> 0;
-});
+import type { Parts } from "./turns.js";
+import { runWhole } from "./turns.js";
 
 /** IEEE CRC32 over UTF-8 bytes; corruption detection, never a content commitment (#434). */
 export function crc32(bytes: Uint8Array): string {
-	let crc = 0xffffffff;
-	for (const byte of bytes) crc = (crc >>> 8) ^ (crcTable[(crc ^ byte) & 0xff] ?? 0);
-	return ((crc ^ 0xffffffff) >>> 0).toString(16).padStart(8, "0");
+	return crc32Of(bytes).toString(16).padStart(8, "0");
 }
 
 export function encodeTelemetryLine(value: TelemetryRecord | SegmentHeader): Buffer {
@@ -29,9 +24,8 @@ export function frameJsonLine(text: string): Buffer {
 
 /** The JSON bytes of one framed line without its newline, or null when its checksum suffix is missing or wrong. */
 export function unframeLine(line: Buffer): Buffer | null {
-	const suffix = line.subarray(-10).toString("ascii");
 	const json = line.subarray(0, -10);
-	return /^\t#[0-9a-f]{8}$/.test(suffix) && crc32(json) === suffix.slice(2) ? json : null;
+	return line.toString("latin1", json.length) === `\t#${crc32(json)}` ? json : null;
 }
 
 /**
@@ -105,8 +99,13 @@ const SEGMENT_OPEN = "segment.open";
  * only `rows` loses those lines, so a fold over it counts fewer `skipped` and holds no record of an unwanted kind.
  */
 export function scanTelemetrySegment(bytes: Buffer, wanted?: readonly string[]): SegmentScan {
+	return runWhole(scanTelemetrySegmentParts(bytes, wanted));
+}
+
+/** `scanTelemetrySegment` for a reader that shares its thread: it yields after every `SCAN_PART_BYTES` it read. */
+export function scanTelemetrySegmentParts(bytes: Buffer, wanted?: readonly string[]): Parts<SegmentScan> {
 	// Without `keepPlace` the scan never pushes a null row.
-	return scanSegment(bytes, wanted, false) as SegmentScan;
+	return scanSegment(bytes, wanted, false) as Parts<SegmentScan>;
 }
 
 /**
@@ -114,13 +113,25 @@ export function scanTelemetrySegment(bytes: Buffer, wanted?: readonly string[]):
  * where its record would be, so `rows[n]` is line `n + 1` for a reader that walks the bytes line by line.
  */
 export function scanTelemetrySegmentLines(bytes: Buffer, wanted: readonly string[]): SegmentLineScan {
-	return scanSegment(bytes, wanted, true);
+	return runWhole(scanSegment(bytes, wanted, true));
 }
 
-function scanSegment(bytes: Buffer, wanted: readonly string[] | undefined, keepPlace: boolean): SegmentLineScan {
+/** About 40 records, one to three milliseconds of schema checks. */
+const SCAN_PART_BYTES = 32 * 1024;
+
+function* scanSegment(
+	bytes: Buffer,
+	wanted: readonly string[] | undefined,
+	keepPlace: boolean,
+): Parts<SegmentLineScan> {
 	const result: SegmentLineScan = { rows: [], validBytes: 0, tornTailBytes: 0, corruptOffset: null };
 	let offset = 0;
+	let part = SCAN_PART_BYTES;
 	while (offset < bytes.length) {
+		if (offset >= part) {
+			yield;
+			part = offset + SCAN_PART_BYTES;
+		}
 		const newline = bytes.indexOf(0x0a, offset);
 		if (newline < 0) {
 			result.tornTailBytes = bytes.length - offset;
