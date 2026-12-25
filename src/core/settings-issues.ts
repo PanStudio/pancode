@@ -75,11 +75,36 @@ function keyCommands({ path, line }: SettingsIssue): string {
 	return commands.length > 0 ? `Run ${commands.join(", or ")}.` : "";
 }
 
+/**
+ * An unknown key under `safety`, or one that looks like a mistyped `safety`. A guess at what it meant could switch off
+ * the sandbox or the approvals, and dropping it could undo a limit the person set, so no repair touches it.
+ */
+export function isUnknownSafetyKey(issue: SettingsIssue): boolean {
+	return issue.unknownKey === true && (issue.path.startsWith("safety.") || issue.suggestedKey === "safety");
+}
+
+/** What to type for each unknown safety key, with its line. */
+export function safetyKeyRemedy(keys: ReadonlyArray<SettingsIssue>): string {
+	const leaf = (path: string): string => `\`${path.slice(path.lastIndexOf(".") + 1)}\``;
+	const edits = keys.map(({ path, line, suggestedKey }) => {
+		const where = line !== undefined ? `line ${line}, ` : "";
+		return suggestedKey !== undefined
+			? `${where}type ${leaf(suggestedKey)} instead of ${leaf(path)}`
+			: `${where}type the key you meant instead of ${leaf(path)}, or delete it`;
+	});
+	return `No repair changes a safety key. Edit the file: ${edits.join("; ")}.`;
+}
+
 function repairCommands(issues: ReadonlyArray<SettingsIssue>): string {
 	if (issuesKind(issues) !== "schema") return "";
-	const unknown = issues.some((issue) => issue.unknownKey === true)
-		? "Run `pancode doctor --fix --yes` to repair the unknown keys."
-		: "";
+	const safetyKeys = issues.filter(isUnknownSafetyKey);
+	const repairable = issues.some((issue) => issue.unknownKey === true && !isUnknownSafetyKey(issue));
+	const unknown = [
+		...(safetyKeys.length > 0 ? [safetyKeyRemedy(safetyKeys)] : []),
+		...(repairable
+			? [`Run \`pancode doctor --fix --yes\` to repair the ${safetyKeys.length > 0 ? "other " : ""}unknown keys.`]
+			: []),
+	].join(" ");
 	// A broken connections list breaks every route that names it, and no route command repairs the list.
 	const brokenList = issues.some((issue) => issue.path.startsWith("connections"));
 	const faults = brokenList ? issues.filter((issue) => issue.unknownConnection === undefined) : issues;
