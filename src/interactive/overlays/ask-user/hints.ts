@@ -5,10 +5,10 @@ import type { DecisionPresentation } from "../../../domains/safety/decision-pres
 import { getKeybindings, stripTerminalSequences, type TUI, visibleWidth } from "../../../engine/tui.js";
 import type { AskUserAnswer, AskUserQuestion } from "../../../tools/ask-user.js";
 import { type EscapeLayers, escapeHintEntry } from "../../escape-layers.js";
-import { decisionKeys, type StoneAsk } from "../../footer/stone.js";
 import { formatKeyLabel } from "../../keybinding-manager.js";
 import { fitHintEntries, fitHintEntryList, type HintEntry, keyLegendRows } from "../../overlay-frame.js";
 import { GLYPH } from "../../theme/index.js";
+import { decisionKeys, type StoneAsk } from "../../theme/stone.js";
 import { type QuestionState, SEP } from "../ask-user-model.js";
 
 /** The key that moves between a round's questions, spelled once for the rail, the legend and the position row. */

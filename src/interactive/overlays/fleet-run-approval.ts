@@ -37,7 +37,6 @@ import {
 	islandVerdict,
 	wordCut,
 } from "../decision-island.js";
-import { decisionKeys } from "../footer/stone.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	type Fact,
@@ -49,6 +48,7 @@ import {
 	type Tone,
 	toneRole,
 } from "../theme/index.js";
+import { decisionKeys } from "../theme/stone.js";
 import { scrollJump } from "./confirm-once.js";
 
 const FLEET_RUN_APPROVAL_OVERLAY_TITLE = "Fleet run approval";

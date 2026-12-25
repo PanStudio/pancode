@@ -40,6 +40,7 @@ import { continuousMotionAllowed } from "../motion.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
 import { animationStep, GLYPH, onRaisedTheme, paintRaisedSurfaceRow, pancodeTheme } from "../theme/index.js";
+import type { StoneAsk } from "../theme/stone.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { projectFooterRenderState } from "./chrome-projection.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
@@ -50,7 +51,6 @@ import type { FleetBand } from "./fleet-band.js";
 import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
 import { footerFacts, footerMoves, renderFooterRows } from "./status-line.js";
-import type { StoneAsk } from "./stone.js";
 import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot, WorkspaceFacts } from "./widgets.js";
 import { fitDashboardLine } from "./widgets.js";
 
@@ -198,7 +198,6 @@ export interface FooterDashboardRenderState {
 	now: number;
 	/** Revision from `HarnessFactsSnapshot` for width x tier x revision memoization. */
 	factsRevision?: number;
-	/** Projected thinking effort facts for Row 1. */
 	thinking?: ThinkingRailFacts;
 	/** Session-scoped scheduled loops for Row 2 / compact busy Row 1. */
 	loops?: ReadonlyArray<JobRecord>;

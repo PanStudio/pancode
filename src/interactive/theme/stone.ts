@@ -10,7 +10,7 @@
 import type { ColorDepth } from "../../core/terminal-preferences.js";
 import { hexRgb, rgbXterm } from "../../core/theme-sgr.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
-import { GLYPH } from "../theme/glyphs.js";
+import { GLYPH } from "./glyphs.js";
 
 type Ink = readonly [number, number, number];
 /** Words in one ink; the third part is bold. */
@@ -311,8 +311,8 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	const forms: Run[][] = yolo
 		? [
 				...(yolo.limit !== null
-					? [...each((model) => loud(`${model}, ${yolo.limit}`)), loud(yolo.limit)]
-					: small
+					? [...each((model) => loud(`${model}, ${yolo.limit}`)), loud(yolo.limit), [[yolo.limit, k.dark, true] as const]]
+					: small || ask !== null
 						? []
 						: each((model) => loud(`${model} acts without asking`))),
 				...each(loud),

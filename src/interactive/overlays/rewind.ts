@@ -31,7 +31,6 @@ import {
 	islandVerdict,
 } from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
-import { decisionKeys } from "../footer/stone.js";
 import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	chip,
@@ -46,6 +45,7 @@ import {
 	statusChip,
 	titleRow,
 } from "../theme/index.js";
+import { decisionKeys } from "../theme/stone.js";
 import { type ListOverlayHandle, openListOverlay } from "./list-overlay.js";
 import { detailWithHead, type ListOverlayItem } from "./list-overlay-model.js";
 

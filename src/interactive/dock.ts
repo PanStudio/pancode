@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TUI, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
-import type { StoneAsk } from "./footer/stone.js";
+import type { StoneAsk } from "./theme/stone.js";
 
 /**
  * The dock: the composer's own slot, where every modal surface now lives.

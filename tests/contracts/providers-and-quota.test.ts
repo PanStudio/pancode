@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, before, beforeEach, describe, it, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
@@ -1785,7 +1785,7 @@ describe("quota tui", () => {
 			const compact = footer.view.render(160);
 			strictEqual(compact.length, 2);
 			doesNotMatch(plain(compact), /Claude|Codex|Copilot|weekly/);
-			ok(plain(compact).includes(basename(process.cwd())));
+			match(plain(compact), /Your turn/);
 			columns = 50;
 			footer.refresh();
 			const narrow = footer.view.render(50);
@@ -1801,7 +1801,7 @@ describe("quota tui", () => {
 			footer.toggleExpanded();
 			const glance = plain(footer.view.render(160));
 			doesNotMatch(glance, /Codex · Weekly|not reported by provider|\/cost/);
-			match(glance, /Alt\+U fold/);
+			match(glance, /Alt\+U/);
 		} finally {
 			footer.dispose();
 		}

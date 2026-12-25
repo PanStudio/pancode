@@ -25,12 +25,12 @@ import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
 import { GLYPH, pancodeTheme } from "../theme/index.js";
 import { modelNames } from "../theme/labels.js";
+import { drawStone, type StoneAsk, type StoneFacts } from "../theme/stone.js";
 import { approvalWaitWords, dockedWorkerApprovalRun } from "../worker-activity.js";
-import { type ContextOccupancyFacts, contextUsagePercent } from "./context-rail.js";
+import type { ContextOccupancyFacts } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactLine } from "./extension-facts.js";
 import type { Notification } from "./notifications.js";
-import { drawStone, type StoneAsk, type StoneFacts } from "./stone.js";
 
 /** A yolo window with less than this left is nearly used up. */
 const WINDOW_ENDING_MS = 5 * 60_000;
@@ -59,8 +59,6 @@ export function contextOccupancyFrom(state: FooterDashboardRenderState): Context
 		toolSchemaTokens: state.context.toolSchemaTokens,
 		breakdown: state.context.breakdown ?? null,
 		ledger: ledger ?? null,
-		compactAtPercent:
-			ledger?.compactionAuto === true && ledger.compactionThreshold != null ? ledger.compactionThreshold * 100 : null,
 	};
 }
 
@@ -232,7 +230,7 @@ export function footerFacts(state: FooterDashboardRenderState): StoneFacts {
 		(row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status),
 	).length;
 	const shells = (state.backgroundShells ?? []).filter((shell) => shell.state === "running").length;
-	const percent = contextUsagePercent(contextOccupancyFrom(state));
+	const { used, contextWindow } = contextOccupancyFrom(state);
 	const yolo = session.autonomy === "yolo" ? yoloFacts(state) : null;
 	return {
 		tasks,
@@ -242,9 +240,9 @@ export function footerFacts(state: FooterDashboardRenderState): StoneFacts {
 		ask: state.ask ?? (yolo?.paused ? PAUSED : workerAsk(state)),
 		model: modelNames(session.modelId),
 		level: !session.modelId || !thinking || thinking.quiet ? "" : (LEVEL_WORDS[thinking.label] ?? thinking.label),
-		autonomy: "asks first",
+		autonomy: session.modelId ? "asks first" : "",
 		yolo,
-		used: percent === null ? null : Math.min(1, percent / 100),
+		used: used === null || !contextWindow ? null : Math.min(1, used / contextWindow),
 	};
 }
 

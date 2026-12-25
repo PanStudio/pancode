@@ -70,10 +70,10 @@ function workspaceFactsFrom(snapshot: WorkspaceSnapshot | null, branchFallback: 
 
 export function projectThinkingRail(facts: HarnessThinkingFacts): ThinkingRailFacts {
 	if (facts.alwaysThinks) {
-		return { label: "on", hasLevels: false, supportedLevels: [], note: "this model always thinks" };
+		return { label: "on", note: "this model always thinks" };
 	}
 	if (facts.unprobed) {
-		return { label: facts.requestedLevel, hasLevels: false };
+		return { label: facts.requestedLevel };
 	}
 	const capability = facts.capability;
 	const note =
@@ -87,8 +87,6 @@ export function projectThinkingRail(facts: HarnessThinkingFacts): ThinkingRailFa
 				: capability?.mechanism === "none"
 					? "unavailable"
 					: (capability?.display ?? facts.requestedLevel),
-		hasLevels: capability?.mechanism === "effort-levels" || capability?.mechanism === "budget-tokens",
-		supportedLevels: capability?.supportedLevels ?? [],
 		...(note !== null ? { note } : {}),
 		...(capability?.mechanism === "none" && (note === null || facts.isDefaultRequest || facts.noteDelivered)
 			? { quiet: true }
