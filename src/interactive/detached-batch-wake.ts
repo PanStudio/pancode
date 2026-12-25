@@ -82,9 +82,10 @@ export function detachedBatchDecisions(
 ): DetachedBatchDecision[] {
 	const detached = dispatch.detached;
 	if (!detached || !dispatch.grants) return [];
-	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch));
+	const owner = dispatchOwnerOf(dispatch);
+	const ownership = dispatchOwnership(owner);
 	const decisions: DetachedBatchDecision[] = [];
-	for (const record of detached.list()) {
+	for (const record of detached.list({ owner })) {
 		if (!ownership.ownsBatch(record)) continue;
 		const runIds = record.runs.flatMap((run) => [run.runId, run.assignmentId]);
 		// A worker's request for wider write roots parks on the same broker as a

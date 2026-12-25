@@ -261,10 +261,13 @@ function trimMentionUri(uri: string): string {
 	return trimmed;
 }
 
-function mcpMentions(text: string, servers: ReadonlySet<string>): McpMention[] {
-	if (servers.size === 0 || !text.includes("@")) return [];
+function mcpMentions(text: string, reader: McpSubmitReader): McpMention[] {
+	const matches = [...text.matchAll(MCP_MENTION)];
+	// Naming the servers loads every MCP declaration, so only text that holds a mention asks for them.
+	if (matches.length === 0) return [];
+	const servers = reader.mentionServers();
 	const mentions: McpMention[] = [];
-	for (const match of text.matchAll(MCP_MENTION)) {
+	for (const match of matches) {
 		const [, lead = "", serverId = "", raw = ""] = match;
 		if (!servers.has(serverId)) continue;
 		const uri = trimMentionUri(raw);
@@ -285,7 +288,7 @@ async function expandMcpMentions(
 	signal: AbortSignal | undefined,
 	expandFiles: (text: string) => Promise<FileExpansion>,
 ): Promise<FileExpansion & { notes: string[] }> {
-	const mentions = reader === undefined ? [] : mcpMentions(text, reader.mentionServers());
+	const mentions = reader === undefined ? [] : mcpMentions(text, reader);
 	if (reader === undefined || mentions.length === 0) return { ...(await expandFiles(text)), notes: [] };
 	const nonce = randomUUID();
 	const placeholder = (index: number): string => `\u0000mcp-mention-${nonce}-${index}\u0000`;

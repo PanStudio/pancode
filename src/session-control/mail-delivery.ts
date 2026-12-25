@@ -206,7 +206,7 @@ function runFailureNote(event: Extract<ChatLoopEvent, { type: "agent_end" }>): s
 async function detachedBatchesOf(sessionId: string): Promise<string[]> {
 	try {
 		const { listDetachedBatches } = await import("../domains/dispatch/detached-batches.js");
-		return listDetachedBatches()
+		return listDetachedBatches({ owner: { sessionId } })
 			.filter((batch) => batch.sessionId === sessionId)
 			.map((batch) => batch.id);
 	} catch {

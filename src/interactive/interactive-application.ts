@@ -170,6 +170,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const sessionFile = createSessionFileRecorder({
 		...(deps.sessionFile ? { path: deps.sessionFile } : {}),
 		snapshot: () => exitSummary.snapshot(),
+		session: () => exitSummary.namedSession(),
 		cwd: process.cwd(),
 		onLiveChange: (activity, sessionName) => {
 			// The exit summary names no session until its first model turn ends; the live record needs it from the start (#103).

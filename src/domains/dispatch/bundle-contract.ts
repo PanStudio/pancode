@@ -398,7 +398,9 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 				),
 		},
 		detached: {
-			register: registerDetachedBatch,
+			// A call that names no session still sits on this session's ledger, so its batch belongs to this session.
+			register: (input) =>
+				registerDetachedBatch({ ...input, sessionId: input.sessionId ?? options?.getSessionId?.() ?? null }),
 			get: getDetachedBatch,
 			list: listDetachedBatches,
 			markCollected: markDetachedBatchCollected,
