@@ -52,29 +52,9 @@ export interface InteractiveUpgradeFlow {
  */
 type UpgradePhase =
 	| { readonly kind: "idle" }
-	| { readonly kind: "checking" }
-	| { readonly kind: "asking" }
+	/** Checking the release or waiting for an answer. */
+	| { readonly kind: "busy" }
 	| { readonly kind: "installing"; readonly to: string };
-
-type UpgradeEvent =
-	| { readonly kind: "start" }
-	| { readonly kind: "ask" }
-	| { readonly kind: "install"; readonly to: string }
-	| { readonly kind: "settle" };
-
-/** Returns `phase` itself for an event it refuses: a second /upgrade, which is told so, or an install nobody approved. */
-function nextUpgradePhase(phase: UpgradePhase, event: UpgradeEvent): UpgradePhase {
-	switch (event.kind) {
-		case "start":
-			return phase.kind === "idle" ? { kind: "checking" } : phase;
-		case "ask":
-			return phase.kind === "idle" ? phase : { kind: "asking" };
-		case "install":
-			return phase.kind === "asking" ? { kind: "installing", to: event.to } : phase;
-		case "settle":
-			return { kind: "idle" };
-	}
-}
 
 const UPGRADE_NOW = "Upgrade now";
 const NOT_NOW = "Not now";
@@ -93,13 +73,6 @@ const AFTER_QUIT = "Install after quit";
  */
 export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): InteractiveUpgradeFlow {
 	let phase: UpgradePhase = { kind: "idle" };
-	const move = (event: UpgradeEvent): void => {
-		phase = nextUpgradePhase(phase, event);
-	};
-	const ask: AskUserHandler = (questions) => {
-		move({ kind: "ask" });
-		return deps.openAskUser(questions);
-	};
 
 	const start = (): void => {
 		if (phase.kind !== "idle") {
@@ -114,7 +87,7 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 			);
 			return;
 		}
-		move({ kind: "start" });
+		phase = { kind: "busy" };
 		void (async () => {
 			try {
 				const plan = deps.plan
@@ -177,7 +150,7 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 						deps.record?.("info", text);
 					};
 					if (first?.pending) return pendingNotice();
-					const approval = await ask([
+					const approval = await deps.openAskUser([
 						{
 							header: "Upgrade",
 							question:
@@ -216,7 +189,7 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 					plan.installation.kind === "installer" && plan.installation.installer
 						? `This installs it beside the current version under ${plan.installation.installer.root} and switches the launcher; the current version stays for rollback. `
 						: `This replaces only the npm package in ${plan.installation.prefix}. `;
-				const approval = await ask([
+				const approval = await deps.openAskUser([
 					{
 						header: "Upgrade",
 						question:
@@ -247,18 +220,19 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 					`Upgrading PanCode to ${plan.available}; do not close this process while the package manager is running.`,
 					"lifecycle:upgrade-running",
 				);
-				move({ kind: "install", to: plan.available });
+				phase = { kind: "installing", to: plan.available };
 				const result = await (deps.run ?? runApprovedSelfUpgrade)({
 					plan,
 					signal: deps.signal,
 					cwd: deps.cwd ?? process.cwd(),
 				});
+				phase = { kind: "busy" };
 				deps.signal.throwIfAborted();
 				deps.dismissUpdateHint();
 				const restartNotice = `PanCode ${result.to} is installed. Restart before the next turn; your current session is saved and available through /resume.`;
 				deps.notify("warning", restartNotice, "lifecycle:restart-required", 0);
 				deps.record?.("warn", restartNotice);
-				const restart = await ask([
+				const restart = await deps.openAskUser([
 					{
 						header: "Restart",
 						question: `PanCode ${result.to} installed successfully. Exit now so you can restart on the new version?`,
@@ -280,7 +254,7 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 				deps.notify("error", failure, "lifecycle:upgrade-failed");
 				deps.record?.("error", failure);
 			} finally {
-				move({ kind: "settle" });
+				phase = { kind: "idle" };
 			}
 		})();
 	};
