@@ -82,6 +82,7 @@ export {
 	canonicalizeWireModelId,
 	chatModelCandidatesForStatus,
 	hasLiveModelCatalog,
+	listRulesOutModel,
 	modelCandidatesForStatus,
 	modelIdsForStatus,
 	modelListNoteForStatus,

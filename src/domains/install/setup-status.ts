@@ -277,14 +277,18 @@ export function describeMissing(
 
 /**
  * The first missing item for a connection the providers domain has already checked, for the terminal's model banner.
- * Reads only the status fields: `reason` is the domain's `missing auth (ENV or store:PROVIDER)` text.
+ * Reads only the status fields: `reason` is the domain's `missing auth (ENV or store:PROVIDER)` text. `unlistedModel` is
+ * the chat model when the connection's list rules it out.
  */
-export function missingFromConnectionStatus(status: {
-	connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } };
-	available: boolean;
-	reason: string;
-	health: { status: string; lastError: string | null };
-}): Missing | null {
+export function missingFromConnectionStatus(
+	status: {
+		connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } };
+		available: boolean;
+		reason: string;
+		health: { status: string; lastError: string | null };
+	},
+	unlistedModel?: string,
+): Missing | null {
 	const connection = status.connection;
 	if (!status.available) {
 		const component = missingRuntimeComponent(status.reason);
@@ -296,7 +300,9 @@ export function missingFromConnectionStatus(status: {
 			? { kind: "env", connection: connection.id, variable }
 			: { kind: "credential", connection: connection.id, provider };
 	}
-	if (status.health.status === "down" && connection.url !== undefined) {
+	// An HTTP status is an answer, so a check that ended with one never reads as "did not answer".
+	const replied = /\bHTTP \d{3}\b/u.test(status.health.lastError ?? "");
+	if (status.health.status === "down" && connection.url !== undefined && !replied) {
 		return {
 			kind: "unreachable",
 			connection: connection.id,
@@ -304,7 +310,7 @@ export function missingFromConnectionStatus(status: {
 			detail: status.health.lastError ?? "no reply",
 		};
 	}
-	return null;
+	return unlistedModel !== undefined ? { kind: "model", connection: connection.id, model: unlistedModel } : null;
 }
 
 /**
