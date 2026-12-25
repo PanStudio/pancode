@@ -919,6 +919,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): BuiltinToolSu
 							// The runner confines cwd to this root; an admitted outside cwd is its own root.
 							workspaceRoot: isSameOrDescendant(request.cwdExecution, workspaceRoot) ? workspaceRoot : request.cwdExecution,
 							timeoutMs: request.timeoutMs,
+							utf8Console: true,
 							env: process.platform === "win32" ? { ...bashToolPath(request.interpreterPath), ...request.env } : request.env,
 							signal: runSignal,
 							...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),

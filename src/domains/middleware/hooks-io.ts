@@ -41,6 +41,7 @@ import {
 	planMainSandboxSpawn,
 } from "../../core/sandbox/main-session.js";
 import { layeredConfineList, layeredMainHomeReads } from "../../core/settings-layers.js";
+import { utf8ConsoleStart } from "../../core/win32-console.js";
 import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
 import {
 	captureProjectSurface,
@@ -380,7 +381,9 @@ export function spawnAsyncCommandRunner(
 
 			let child: ChildProcess;
 			try {
-				child = spawn(command, args, {
+				const { file, args: startArgs, ...startOptions } = utf8ConsoleStart(command, args, env);
+				child = spawn(file, startArgs, {
+					...startOptions,
 					...(cwd !== undefined ? { cwd } : {}),
 					shell: false,
 					env,

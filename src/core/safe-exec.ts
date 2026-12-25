@@ -38,6 +38,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls } from "./tool-env-controls.js";
+import { utf8ConsoleStart } from "./win32-console.js";
 import { killWin32ProcessTree } from "./win32-taskkill.js";
 
 // Defaults for an internal tool subprocess whose caller names no bound; every caller with a budget passes its own (#66).
@@ -176,6 +177,8 @@ export interface RunCommandVectorOptions {
 	/** The main session's `safety.resources.main` ceilings for an agent command; a worker's come from its spec. */
 	resourceLimits?: ResourceLimits;
 	output?: SafeCommandOutputSink;
+	/** Windows: the program may start others that print in the console's code page; see {@link utf8ConsoleStart}. */
+	utf8Console?: boolean;
 	/**
 	 * Milliseconds between SIGTERM and SIGKILL when the runner stops the
 	 * process group (default 3000). Zero sends both at once.
@@ -816,7 +819,12 @@ export function runCommandVector(
 		const stdio: Array<"inherit" | "ignore" | "pipe"> = inherit
 			? ["inherit", "inherit", "inherit"]
 			: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"];
-		const child = spawn(contained.spawnFile, contained.spawnArgs, {
+		const start = options.utf8Console
+			? utf8ConsoleStart(contained.spawnFile, contained.spawnArgs, contained.spawnEnv)
+			: { file: contained.spawnFile, args: contained.spawnArgs };
+		const { file: startFile, args: startArgs, ...startOptions } = start;
+		const child = spawn(startFile, startArgs, {
+			...startOptions,
 			cwd,
 			env: contained.spawnEnv,
 			detached: process.platform !== "win32",
