@@ -188,7 +188,6 @@ export function nextTurnPhase(prev: TurnPhase, event: TurnPhaseEvent): TurnPhase
 	}
 }
 
-/** A local request stage must stay distinct from an invoked stream stall (#424). */
 /**
  * Whether this change ends the turn that last ran. The end of an attempt or of a run does not: a retry, a compaction
  * or a continuation may still carry the turn on. It is over once nothing is out, or once another prompt's run starts.
@@ -197,6 +196,7 @@ export function turnIsOver(next: TurnPhase, prev: TurnPhase): boolean {
 	return next.kind === "idle" || (next.kind === "streaming" && prev.kind !== "streaming" && !next.continues);
 }
 
+/** A local request stage must stay distinct from an invoked stream stall (#424). */
 export type PreInvocationStage = "transform" | "auth" | "budget admission" | "admission";
 
 export type TurnStop =

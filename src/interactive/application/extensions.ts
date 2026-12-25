@@ -136,10 +136,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 				() => (deps.getSettings ? (mainRoute(deps.getSettings())?.connection ?? "") : ""),
 			)
 		: undefined;
-	if (turnObservations)
-		deps.chat.onTurnPhase((phase) => {
-			if (phase.kind === "idle") turnObservations.atRest();
-		});
+	if (turnObservations) deps.chat.onTurnPhase(turnObservations.turnPhase);
 	// The dev scope is a terminal concept: only this surface sets the overlay,
 	// so headless runs, ACP and workers never load a package under development.
 	const devSession: ExtensionDevSession | undefined =
@@ -162,6 +159,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 				extensionsSettled(() => operatorExtensions.hook(extensionId, event, timeoutMs, signal)),
 			notify: (message) => scope.notify("warning", message, "operator-extensions:hook"),
 			advise: (message, key) => scope.notify("info", message, `operator-extensions:advice:${key}`),
+			observeTurnOver: () => turnObservations?.turnOver(),
 			observeTurnStart: (text) => turnObservations?.turnStart(text),
 			tool: (extensionId, name, input, signal) =>
 				extensionsSettled(() => operatorExtensions.tool(extensionId, name, input, signal)),

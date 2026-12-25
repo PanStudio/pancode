@@ -5,6 +5,7 @@ import type { Fact } from "../core/telemetry/fact.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { sumFacts } from "../core/telemetry/pricing.js";
 import { callSettlementFromMessage } from "../domains/telemetry/call-facts.js";
+import type { TurnPhase } from "../session-control/turn-state.js";
 
 /**
  * Bus facts api 2 extensions may observe, as observations. Only metadata is
@@ -95,7 +96,7 @@ const openTurn = (): OpenTurn => ({
  * An extension must never hear a second `turn_end` for one `turn_start`, nor a `turn_start` whose end never comes. A
  * run's `agent_end` therefore ends nothing here: a retry, a compaction or a request the harness adds may follow it.
  *
- * | turn out | `turnStart`              | `chatEvent` | `atRest`       |
+ * | turn out | `turnStart`              | `chatEvent` | `turnOver`     |
  * | -------- | ------------------------ | ----------- | -------------- |
  * | none     | sends start              | refused     | refused        |
  * | one      | sends its end, the start | folds in    | sends its end  |
@@ -110,8 +111,13 @@ export function createTurnObservations(
 	toolEnd(toolName: string, toolCallId: string, isError: boolean): void;
 	/** Every chat event. Only roles, model ids, stop reasons and usage are read; message content never leaves here. */
 	chatEvent(event: unknown): void;
-	/** The turn phase reads `idle`: nothing can follow the turn out any more. */
-	atRest(): void;
+	/** Another prompt reached the prompt gate, so nothing can follow the turn out any more. */
+	turnOver(): void;
+	/**
+	 * A retry waits inside `streaming` and stays in its turn, while the `waiting` countdown leads to a prompt of its own,
+	 * so the turn out is over when that countdown begins, as it is at `idle`.
+	 */
+	turnPhase(next: Pick<TurnPhase, "kind">): void;
 } {
 	const started = new Map<string, number>();
 	let turn = 0;
@@ -123,7 +129,7 @@ export function createTurnObservations(
 			// Passive delivery; the turn goes on.
 		}
 	};
-	const atRest = (): void => {
+	const turnOver = (): void => {
 		if (open === null) return;
 		const { modelId, outcome, ...usage } = open;
 		open = null;
@@ -144,9 +150,12 @@ export function createTurnObservations(
 		});
 	};
 	return {
-		atRest,
+		turnOver,
+		turnPhase({ kind }) {
+			if (kind === "idle" || kind === "waiting") turnOver();
+		},
 		turnStart(text) {
-			atRest();
+			turnOver();
 			open = openTurn();
 			send({ event: "turn_start", turnId: `turn-${turn + 1}`, text });
 		},

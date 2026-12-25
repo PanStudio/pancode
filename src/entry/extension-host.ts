@@ -121,7 +121,8 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 	options.runtimeHooks.bind({
 		hook: (extensionId, event, timeoutMs, signal) => settled(() => operator.hook(extensionId, event, timeoutMs, signal)),
 		notify: (message) => options.notify(message),
-		observeTurnStart: (text) => turns.turnStart(text),
+		observeTurnOver: turns.turnOver,
+		observeTurnStart: turns.turnStart,
 		tool: (extensionId, name, input, signal) => settled(() => operator.tool(extensionId, name, input, signal)),
 		interview: (extensionId, interview, signal) => {
 			const ask = options.ask;
@@ -143,9 +144,7 @@ export function startExtensionHost(options: ExtensionHostOptions): ExtensionHost
 			options.bus.subscribe(channel, () => operator.invalidateContext(channel === "session.reattached")),
 		),
 		subscribeExtensionObservations(options.bus, observeV2),
-		options.chat.onTurnPhase((phase) => {
-			if (phase.kind === "idle") turns.atRest();
-		}),
+		options.chat.onTurnPhase(turns.turnPhase),
 		options.chat.onEvent((event) => {
 			turns.chatEvent(event);
 			observeChatTools(event, turns);
