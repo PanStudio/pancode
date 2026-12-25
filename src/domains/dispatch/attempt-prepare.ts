@@ -341,8 +341,16 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// write record is incomplete still counts its edits there and in the exit summary (bt-11). The test-removal
 	// check and slate acceptance below keep reading it for a subprocess runtime only.
 	// Taken off the event loop and awaited before the worker gets its spec; runs spawned against this cwd meanwhile
-	// share it.
-	const checkoutBaselineTaken = req.taskWorktree === undefined ? takeCheckoutBaseline(lifecycle.cwd) : null;
+	// share it. PanCode's own loop changes nothing in a run without write roots, commands or MCP servers.
+	const { exec, write } = attempt.spec.envelope;
+	const cannotWrite =
+		lifecycle.runtimeKind === "http" &&
+		write.mode === "none" &&
+		exec.shell === "none" &&
+		exec.checks === "none" &&
+		attempt.spec.permit.ceiling.mcp === undefined;
+	const checkoutBaselineTaken =
+		req.taskWorktree === undefined && !cannotWrite ? takeCheckoutBaseline(lifecycle.cwd) : null;
 	const checkoutBaseline: CheckoutSnapshot | null = null;
 
 	// A held follower's worker starts after its run row exists; this moves the row onto the real process.

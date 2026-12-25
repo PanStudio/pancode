@@ -347,7 +347,15 @@ async function sealAttemptReceiptBody(rt: DispatchRuntime, attempt: FinalizingAt
 		complete: toolTelemetryComplete && observedRunEffects.writeRecordComplete,
 		downgrades,
 	});
-	await runRegistryRef.persist();
+	// No result leaves before its run.settled is on disk. Startup recovery ends the row from that record, so the row's own
+	// write holds nothing up; nor does the slot of a success nothing continues, whose worker has exited.
+	void rt.runs.persistLedgerInBackground(runRegistryRef, envelope.id);
+	if (
+		settling.finalOutcome === "succeeded" &&
+		evidence.obligationUnmet === undefined &&
+		!rt.retry.writeRootPark.isStaged(envelope.id)
+	)
+		rt.runs.releaseMemberCapacityDurably(rt.control.controlRootOf(envelope.id));
 	if (worktreeReceipt?.applied === true && req.taskWorktree !== undefined) {
 		try {
 			// v1 SSH deliveries never delete a user's remote checkout automatically (#41).
