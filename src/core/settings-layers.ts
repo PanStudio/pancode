@@ -2084,51 +2084,48 @@ function assertNotSymlink(path: string): void {
 	}
 }
 
-function withProjectLocalSettingsLock<T>(
+/** Runs `run` under the lock of one of the project's two settings files, the shared one or the private local one. */
+function withProjectSettingsLock<T>(
 	cwd: string,
-	run: (ctx: {
-		localFile: string;
-		readLocalBlob: () => Record<string, unknown>;
-		commitLocal: (saved: unknown) => void;
-	}) => T,
+	origin: "project" | "project.local",
+	run: (ctx: { file: string; readBlob: () => Record<string, unknown>; commit: (saved: unknown) => void }) => T,
 ): T {
-	const root = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
-	const configDir = join(root, ".pancode");
+	const projectFile = projectSettingsPath(cwd);
+	const configDir = dirname(projectFile);
 	const localFile = join(configDir, "settings.local.yaml");
+	const [file, own, other] = origin === "project" ? ([projectFile, 0, 1] as const) : ([localFile, 1, 0] as const);
 	assertNotSymlink(configDir);
-	return withStateFileLockSync(localFile, () => {
-		for (const path of [configDir, join(configDir, "settings.yaml"), localFile]) assertNotSymlink(path);
-		const beforeSurface = captureProjectSurface(cwd, "settings");
-		const bothAbsent = beforeSurface.files.every((file) => file.text === null && file.error === undefined);
-		if (beforeSurface.verdict !== "trusted" && !bothAbsent) {
-			throw new Error(
-				`project settings are ${beforeSurface.verdict}; review with pancode config trust settings before saving`,
-			);
+	return withStateFileLockSync(file, () => {
+		for (const path of [configDir, projectFile, localFile]) assertNotSymlink(path);
+		const before = captureProjectSurface(cwd, "settings");
+		const bothAbsent = before.files.every((entry) => entry.text === null && entry.error === undefined);
+		if (before.verdict !== "trusted" && !bothAbsent) {
+			throw new Error(`project settings are ${before.verdict}; review with pancode config trust settings before saving`);
 		}
-		const readLocalBlob = (): Record<string, unknown> => {
-			const localIssues: SettingsLayerIssue[] = [];
-			const local = readRawLayer("project.local", localFile, localIssues, beforeSurface.files[1]?.text ?? undefined);
-			if (localIssues.length > 0 || (local.blob === undefined && beforeSurface.files[1]?.text !== null)) {
-				throw new Error("project local settings cannot be parsed for saving");
+		const text = before.files[own]?.text ?? null;
+		const readBlob = (): Record<string, unknown> => {
+			const issues: SettingsLayerIssue[] = [];
+			const layer = readRawLayer(origin, file, issues, text ?? undefined);
+			if (issues.length > 0 || (layer.blob === undefined && text !== null)) {
+				throw new Error(`${file} cannot be parsed for saving`);
 			}
-			return local.blob ?? {};
+			return layer.blob ?? {};
 		};
-		const commitLocal = (saved: unknown): void => {
-			const bytes = renderYamlPreservingLayout(beforeSurface.files[1]?.text ?? null, saved);
-			const teamBefore = beforeSurface.files[0]?.hash;
+		const commit = (saved: unknown): void => {
+			const bytes = renderYamlPreservingLayout(text, saved);
 			assertOperatorTrustWriter();
-			safeResourceWrite(localFile, bytes, { mode: 0o600 });
-			const afterSurface = captureProjectSurface(cwd, "settings");
+			safeResourceWrite(file, bytes, { mode: 0o600 });
+			const after = captureProjectSurface(cwd, "settings");
 			if (
-				afterSurface.files[0]?.hash !== teamBefore ||
-				afterSurface.files[1]?.text !== bytes ||
-				!afterSurface.contentHash
+				after.files[other]?.hash !== before.files[other]?.hash ||
+				after.files[own]?.text !== bytes ||
+				!after.contentHash
 			) {
 				throw new Error("project settings changed while saving; review with pancode config trust settings");
 			}
-			recordProjectSurfaceTrust(cwd, "settings", afterSurface.contentHash);
+			recordProjectSurfaceTrust(cwd, "settings", after.contentHash);
 		};
-		return run({ localFile, readLocalBlob, commitLocal });
+		return run({ file, readBlob, commit });
 	});
 }
 
@@ -2145,13 +2142,13 @@ export function updateProjectLocalSettings(
 	mutate: SettingsMutator,
 	options: { pin?: string } = {},
 ): PancodeSettings {
-	return withProjectLocalSettingsLock(cwd, ({ localFile, readLocalBlob, commitLocal }) => {
+	return withProjectSettingsLock(cwd, "project.local", ({ file, readBlob, commit }) => {
 		const current = readStrictLayeredSettings(cwd).settings;
 		const candidate = structuredClone(current);
 		const next = mutate(candidate) ?? candidate;
 		const validation = validateSettings(JSON.parse(JSON.stringify(next)));
 		if (validation.issues.length > 0) throw new SettingsChangeError(validation.issues);
-		const delta = applySettingsDelta(readLocalBlob(), current, validation.settings);
+		const delta = applySettingsDelta(readBlob(), current, validation.settings);
 		const saved = options.pin !== undefined ? pinSettingsLeaf(delta, validation.settings, options.pin) : delta;
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
@@ -2184,7 +2181,7 @@ export function updateProjectLocalSettings(
 			user,
 			{
 				...prepared,
-				local: { origin: "project.local", path: localFile, blob: strippedLocal },
+				local: { origin: "project.local", path: file, blob: strippedLocal },
 			},
 			stackIssues,
 			threadLayerSource?.() ?? null,
@@ -2195,7 +2192,7 @@ export function updateProjectLocalSettings(
 		) {
 			throw new Error("project settings save would not produce the requested effective settings");
 		}
-		commitLocal(saved);
+		commit(saved);
 		const committed = readStrictLayeredSettings(cwd).settings;
 		if (!settingsValuesEqual(committed, validation.settings)) {
 			throw new Error("project settings save was overridden by another settings layer");
@@ -2304,37 +2301,53 @@ export function writeUserRoutes(routes: RouteTableRaw, cwd: string | null, route
 	});
 }
 
-/** `writeUserRoutes` for the project-local file. */
-export function writeProjectLocalRoutes(routes: RouteTableRaw, cwd: string, routeSets?: RouteSetsRaw): void {
-	const normalized = validatedEntries(routes);
-	withProjectLocalSettingsLock(cwd, ({ localFile, readLocalBlob, commitLocal }) => {
-		const saved = mutateRawRoutesBatch(readLocalBlob(), normalized, routeSets);
-		const userIssues: SettingsLayerIssue[] = [];
-		const user = readRawLayer("user", settingsPath(), userIssues);
-		const judgeIssues: SettingsLayerIssue[] = [];
-		stripProjectJudgeRoutes(saved, "project.local", judgeIssues, user.blob);
-		if (judgeIssues.length > 0) throw new Error(`${judgeIssues[0]?.path}: ${judgeIssues[0]?.message}`);
-		const stackIssues: SettingsLayerIssue[] = [];
-		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
-		if (stackIssues.length > 0) throw new Error(`project settings cannot be saved: ${stackIssues[0]?.message}`);
-		// The stack as it stands may already carry notices (a project connections list replacing the user's); only an
-		// issue this route adds refuses the save.
-		const standing: SettingsLayerIssue[] = [];
-		validateLayerStack(user, prepared, standing, threadLayerSource?.() ?? null);
-		const known = new Set(standing.map((issue) => `${issue.origin}\u0000${issue.path}\u0000${issue.message}`));
-		validateLayerStack(
-			user,
-			{ ...prepared, local: { origin: "project.local", path: localFile, blob: saved } },
-			stackIssues,
-			threadLayerSource?.() ?? null,
-		);
-		const added = [
-			...userIssues,
-			...stackIssues.filter((issue) => !known.has(`${issue.origin}\u0000${issue.path}\u0000${issue.message}`)),
-		];
-		if (added.length > 0) throw new SettingsChangeError(added);
-		commitLocal(saved);
-	});
-}
+const projectRouteWriter =
+	(origin: "project" | "project.local") =>
+	(routes: RouteTableRaw, cwd: string, routeSets?: RouteSetsRaw): void => {
+		const normalized = validatedEntries(routes);
+		withProjectSettingsLock(cwd, origin, ({ file, readBlob, commit }) => {
+			const userIssues: SettingsLayerIssue[] = [];
+			const user = readRawLayer("user", settingsPath(), userIssues);
+			const broken = [...userIssues, ...strictIssuesForUser(user, user.path)];
+			if (broken.length > 0) throw new SettingsValidationError(broken);
+			const layerIssues: SettingsLayerIssue[] = [];
+			const prepared = prepareProjectLayers(cwd, layerIssues, user.blob);
+			const issuesWith = (blob: Record<string, unknown>): SettingsLayerIssue[] => {
+				const issues: SettingsLayerIssue[] = [];
+				stripProjectJudgeRoutes(blob, origin, issues, user.blob);
+				const layer = { origin, path: file, blob };
+				// The private file stays out of the shared one's check: other checkouts lack it, and it can hide a route.
+				const layers =
+					origin === "project"
+						? { ...prepared, project: layer, local: { ...prepared.local, blob: undefined } }
+						: { ...prepared, local: layer };
+				validateLayerStack(user, layers, issues, null);
+				return issues;
+			};
+			const key = (issue: SettingsLayerIssue): string => `${issue.origin}\u0000${noticeKey(issue)}`;
+			const before = readBlob();
+			const saved = mutateRawRoutesBatch(before, normalized, routeSets);
+			// The stack may already carry notices (a project connections list replacing the user's), so only an issue these
+			// routes bring refuses the save.
+			const others = mutateRawRoutesBatch(
+				before,
+				normalized.map((entry) => ({ ...entry, value: null })),
+				undefined,
+			);
+			const standing = new Set(issuesWith(others).map(key));
+			const added = [
+				// The other file's sets arrive without the judge route they may not hold, so only its issue tells of it.
+				...layerIssues.filter((issue) => issue.origin !== origin && issue.path.startsWith(`routeSets.${routes.use}.`)),
+				...issuesWith(saved).filter((issue) => !standing.has(key(issue))),
+			];
+			if (added.length > 0) throw new SettingsChangeError(added);
+			commit(saved);
+		});
+	};
+
+/** `writeUserRoutes` for the project's private local file. */
+export const writeProjectLocalRoutes = projectRouteWriter("project.local");
+/** `writeUserRoutes` for the project's shared file. Only `pancode routes` passes it, so no session writes a tracked file. */
+export const writeProjectRoutes = projectRouteWriter("project");
 
 registerRouteWriters({ user: writeUserRoutes, "project.local": writeProjectLocalRoutes });
