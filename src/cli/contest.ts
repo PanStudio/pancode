@@ -25,7 +25,7 @@ type ContestLimits = { maxTimeMs?: number; maxCostUsd?: number };
 
 /** One contest command as typed, whichever surface it was typed on. */
 export type ContestRequest = { form: ContestForm; json: boolean } & (
-	| ({ act: "start"; settings: ContestInput["settings"]; without?: string } & ContestLimits)
+	| ({ act: "start"; settings: ContestInput["settings"] } & ContestLimits)
 	| ({ act: "resume"; id: string; hint?: string } & ContestLimits)
 	/** `candidate` is 1 for A; null keeps none of them, and `tie` says why. */
 	| { act: "vote"; id: string; round?: number; candidate: number | null; tie: boolean }
@@ -468,14 +468,7 @@ export async function playContest(
 			const { hint } = request;
 			return await resumeContest({ ...common, id, limits, ...(hint !== undefined ? { hint } : {}) });
 		}
-		const { settings, without } = request;
-		return await runContest({
-			...common,
-			cwd: process.cwd(),
-			id,
-			settings: { ...settings, ...limits },
-			...(without !== undefined ? { without } : {}),
-		});
+		return await runContest({ ...common, cwd: process.cwd(), id, settings: { ...request.settings, ...limits } });
 	} finally {
 		running.delete(id);
 	}

@@ -191,8 +191,8 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 			rounds: rounds ?? (without === undefined ? 1 : 8),
 			...(trials !== undefined ? { trials } : {}),
 			...(gain !== undefined ? { minGain: gain } : {}),
+			...(without !== undefined ? { without: { unit: without } } : {}),
 		},
-		...(without !== undefined ? { without } : {}),
 		...limits(),
 	};
 }

@@ -82,10 +82,11 @@ export interface ContestInput extends ContestRun {
 	cwd: string;
 	/** Defaults to a new one. */
 	id?: string;
-	/** `start` defaults to the checkout's HEAD, and no `routes` means the one model the agent runs on here. */
-	settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks" | "without"> & { start?: string };
-	/** The unit, as the operator named it, that the second coder of each round does without. It takes one route. */
-	without?: string;
+	/** `start` defaults to the checkout's HEAD, no `routes` to the model the agent runs on here; `without` names a unit. */
+	settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks" | "without"> & {
+		start?: string;
+		without?: { unit: string };
+	};
 }
 
 type ContestEntry = BodyOf<"contest"> extends infer Body ? (Body extends unknown ? Omit<Body, "kind"> : never) : never;
@@ -203,7 +204,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	const { cwd } = input;
 	if (!isGitRepository(cwd)) throw new Error(`a contest needs a git repository; ${cwd} is not in one`);
 	const root = git(cwd, ["rev-parse", "--show-toplevel"]);
-	const { start, ...chosen } = input.settings;
+	const { start, without, ...chosen } = input.settings;
 	const taskBytes = Buffer.byteLength(JSON.stringify(chosen.task)) - 2;
 	if (taskBytes > CONTEST_TASK_MAX_BYTES) {
 		throw new Error(
@@ -214,18 +215,14 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	if (chosen.pick === "score" && chosen.score === undefined)
 		throw new Error(`${chosen.form} by score needs a check, a metric and a direction`);
 	const { checks, routes, ...resolved } = resolveContest(input, { ...chosen, root });
-	const from = git(root, ["rev-parse", "--verify", `${start ?? "HEAD"}^{commit}`]);
-	const unit =
-		input.without === undefined
-			? undefined
-			: await resolveContestUnit(input.deps, { root, start: from, routes }, resolved.base, input.without);
+	const at = { root, start: git(root, ["rev-parse", "--verify", `${start ?? "HEAD"}^{commit}`]) };
+	const unit = without && (await resolveContestUnit(input.deps, { ...at, routes }, resolved.base, without.unit));
 	const settings: ContestSettings = {
 		...chosen,
 		// Both coders of a round run on the one route.
 		routes: unit === undefined ? routes : routes.flatMap((route) => [route, route]),
 		...(unit !== undefined ? { without: unit.without } : {}),
-		root,
-		start: from,
+		...at,
 		checks,
 		owner: currentProcessLease(),
 	};
