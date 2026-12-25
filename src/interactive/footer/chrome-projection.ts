@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Pure presentation projections over `HarnessFactsSnapshot` / `HarnessFactsSource`.
+ * Pure presentation projections over `HarnessFactsSnapshot`.
  *
  * Every glyph, theme token, width calculation, spinner frame, and English chrome phrase
  * lives here (beside the footer renderers), keeping `src/interactive/harness-facts.ts`
@@ -12,44 +12,22 @@ import { dataClassOf } from "../../core/data-class.js";
 import { dataClassWord } from "../../core/views/data-class-words.js";
 import { copilotContextTierLabel } from "../../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
-import type {
-	HarnessFactsSnapshot,
-	HarnessFactsSource,
-	HarnessRouteReadinessData,
-	HarnessThinkingFacts,
-} from "../harness-facts.js";
-import type { EditorChrome } from "../pancode-editor-model.js";
+import type { HarnessFactsSnapshot, HarnessRouteReadinessData, HarnessThinkingFacts } from "../harness-facts.js";
 import { animationStep, collapseHomePath, formatConnectionLabel, GLYPH } from "../theme/index.js";
-import { abbreviateModelId, modelNickname } from "../theme/labels.js";
 import { thinkingNoteWords } from "../thinking-note.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import type { ExtensionFact } from "./extension-facts.js";
-import type { ComposerKeyContext, KeyHintFacts } from "./key-hints.js";
 import { routeFirstOutput, silenceNoteForms } from "./silence-note.js";
 import { footerTelemetry } from "./spend.js";
 import type { WorkspaceFacts } from "./widgets.js";
 
 export interface FooterRenderUiContext {
-	readonly width: number;
 	readonly now: number;
-	readonly welcomeVisible: boolean;
-	readonly deckOpen?: boolean;
 	readonly readiness?: HarnessRouteReadinessData | null;
-	readonly compactKeysDoor?: boolean;
-	readonly fleetBandVisible?: boolean;
-	readonly fleetBoardOpen?: boolean;
-	readonly fleetDenied?: boolean;
-	readonly whisper?: string | null;
-	readonly contextualMoment?: string | null;
 	readonly extensionFacts?: ReadonlyArray<ExtensionFact>;
 	readonly workspaceLine?: string | null;
-	readonly keyContext?: ComposerKeyContext;
-	readonly keyHintFacts?: KeyHintFacts;
 }
-
-/** Minimal harness-backed callbacks remaining on `EditorChrome` (approval actor and composer surface mode). */
-export type HarnessEditorChrome = Pick<EditorChrome, "getApprovalActor" | "getYoloMode">;
 
 function formatPancodeMdState(value: HarnessFactsSnapshot["context"]["pancodeMdState"]): string | null {
 	return value ? `PANCODE.md ${value}` : null;
@@ -82,10 +60,10 @@ function workspaceFactsFrom(snapshot: WorkspaceSnapshot | null, branchFallback: 
 
 export function projectThinkingRail(facts: HarnessThinkingFacts): ThinkingRailFacts {
 	if (facts.alwaysThinks) {
-		return { label: "on", hasLevels: false, supportedLevels: [], note: "this model always thinks" };
+		return { label: "on", note: "this model always thinks" };
 	}
 	if (facts.unprobed) {
-		return { label: facts.requestedLevel, hasLevels: false };
+		return { label: facts.requestedLevel };
 	}
 	const capability = facts.capability;
 	const note =
@@ -99,8 +77,6 @@ export function projectThinkingRail(facts: HarnessThinkingFacts): ThinkingRailFa
 				: capability?.mechanism === "none"
 					? "unavailable"
 					: (capability?.display ?? facts.requestedLevel),
-		hasLevels: capability?.mechanism === "effort-levels" || capability?.mechanism === "budget-tokens",
-		supportedLevels: capability?.supportedLevels ?? [],
 		...(note !== null ? { note } : {}),
 		...(capability?.mechanism === "none" && (note === null || facts.isDefaultRequest || facts.noteDelivered)
 			? { quiet: true }
@@ -143,6 +119,7 @@ export function projectFooterRenderState(
 		outputStyle: snapshot.tier,
 		...(ui.extensionFacts && ui.extensionFacts.length > 0 ? { extensionFacts: ui.extensionFacts } : {}),
 		...(ui.workspaceLine ? { workspaceLine: ui.workspaceLine } : {}),
+		updateHint: snapshot.extensions.lifecycleHint,
 		quota: telemetry.quota,
 		...(route.runtimeId && route.wireModelId
 			? {
@@ -198,11 +175,7 @@ export function projectFooterRenderState(
 			...(work.operatorInboxWaiting ? { operatorInboxWaiting: work.operatorInboxWaiting } : {}),
 		},
 		silenceNotes,
-		...(ui.fleetDenied === true ? { fleetDenied: true } : {}),
-		...(ui.keyContext ? { keyContext: ui.keyContext } : {}),
-		...(ui.keyHintFacts ? { keyHintFacts: ui.keyHintFacts } : {}),
 		background: activity.backgroundCalls,
-		welcomeVisible: ui.welcomeVisible,
 		notices: notices.live,
 		endedNotices: notices.ended,
 		...(notices.dismissKeyLabel ? { dismissKeyLabel: notices.dismissKeyLabel } : {}),
@@ -217,30 +190,8 @@ export function projectFooterRenderState(
 		tick: frame,
 		now: ui.now,
 		factsRevision: snapshot.revision,
-		...(ui.deckOpen ? { deckOpen: true } : {}),
 		thinking: projectThinkingRail(snapshot.thinking),
 		loops: snapshot.work.loops,
 		...(ui.readiness !== undefined ? { readiness: ui.readiness } : {}),
-		learned: snapshot.learned,
-		...(ui.compactKeysDoor ? { compactKeysDoor: true } : {}),
-		...(ui.fleetBandVisible ? { fleetBandVisible: true } : {}),
-		...(ui.fleetBoardOpen ? { fleetBoardOpen: true } : {}),
-		...(ui.whisper !== undefined ? { whisper: ui.whisper } : {}),
-		...(ui.contextualMoment !== undefined ? { contextualMoment: ui.contextualMoment } : {}),
-	};
-}
-
-/**
- * Minimal harness-backed callbacks on `EditorChrome`: actor name for docked approval cards
- * and the yolo mode the rails name.
- */
-export function harnessEditorChrome(facts: HarnessFactsSource): HarnessEditorChrome {
-	return {
-		// The card names the model as the status bar below it does, `gpt-6-luna` rather than the rail's `GPT-6-luna`.
-		getApprovalActor: () => {
-			const modelId = facts.modelIdentity().modelId;
-			return modelId ? abbreviateModelId(modelId) : modelNickname(modelId);
-		},
-		getYoloMode: () => facts.yoloMode(),
 	};
 }

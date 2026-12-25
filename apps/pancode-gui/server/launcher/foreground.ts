@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import { lstat, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
@@ -16,6 +15,7 @@ import {
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	runningBuildId,
+	safeResourceWrite,
 	startedUnderPancodeAgent,
 	withStateFileLock,
 } from "../pancode/http-shims.js";
@@ -98,13 +98,7 @@ async function changeRecords(change: (apps: AppRecord[]) => AppRecord[]) {
 			const data = { apps: change(await records(file)) };
 			const bytes = JSON.stringify(data);
 			if (!Value.Check(Registry, data) || Buffer.byteLength(bytes) > 128 * 1024) throw invalid();
-			const tmp = `${file}.${randomUUID()}.tmp`;
-			try {
-				await writeFile(tmp, bytes, { mode: 0o600, flag: "wx" });
-				await rename(tmp, file);
-			} finally {
-				await unlink(tmp).catch(() => undefined);
-			}
+			safeResourceWrite(file, bytes, { mode: 0o600, durable: false });
 		},
 		{ timeoutMs: 5000 },
 	);

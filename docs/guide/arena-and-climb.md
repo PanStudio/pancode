@@ -75,7 +75,19 @@ Now it says who built which, and the winner is on a branch. `pancode arena stand
 won here. With `--rounds`, a session takes your vote on a round while the next one runs, and a shell once all are done.
 
 `--pick judge` lets the model of your `verifier` agent choose, without knowing who built what. `--pick check` measures each
-change once and takes the best number, even when it is no better than the start. A judge settles a tie.
+change once and takes the best number, even when it is no better than the start. A judge settles a tie. `--pick none`
+chooses nobody: it compares how often each coder passed its `--gate`, and the tokens, time and cost of a run.
+
+## Example: does this rule help?
+
+```bash
+pancode arena "Add a --json flag to the export command" --without PANCODE.md#tests --gate tests --max-cost-usd 10
+```
+
+Each of 8 rounds runs one coder with the section and one without it, both from your last commit. `--without` takes a
+section (`PANCODE.md#tests`), a rule file that names no paths (`.pancode/rules/style.md`) or `skill:<name>`. At the end
+`show <id>` prints a verdict and a table: how many runs passed the gate, and the median tokens, time and cost of a run.
+Your checkout keeps the rule; only that one coder's copy goes without it. Standings leave these rounds out.
 
 ## Example: a climb
 
@@ -98,6 +110,11 @@ starts from the same commit.
 5. **The winner is measured a second time** against the base, and is kept only when the gain shows again.
 
 At the end the result is measured against the commit you started from, and that gain is the one to quote.
+
+From round 2 on, each coder also reads what earlier rounds changed, what that gained and whether it stayed. On
+`resume`, `--hint "<text>"` adds what you want the coders of later rounds to know; it stays until you give another.
+`--holdout <check>` names a second check that prints the same number. It is measured only when the climb stops, decides
+nothing, and no coder is told of it, so it shows a gain that fits only one benchmark.
 
 In both commands, a change to a file that a check names cannot win. Tests and their configuration are taken from the
 commit you started from, so a coder cannot loosen them.

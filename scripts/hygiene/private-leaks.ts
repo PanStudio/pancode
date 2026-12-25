@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Keeps private development material out of tracked files (#66): scratch and worktree paths, the running
- * user's own home directory, the legacy product name, personal local-model aliases and personal contact
- * addresses. Host names never live here; a maintainer lists them, one regex per line, in
+ * user's own home directory, personal local-model aliases and personal contact addresses. Host names and
+ * any other private word never live here; a maintainer lists them, one regex per line, in
  * PANCODE_HYGIENE_DENY.
  */
 import { execFileSync } from "node:child_process";
@@ -18,7 +18,6 @@ const MAX_SCAN_BYTES = 8 * 1024 * 1024;
 
 const BUILTIN_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 	[/pancode-gym|pancode-wt\//iu, "a private development path"],
-	[/clio[-_ ]?coder/iu, "the legacy product name"],
 	[/qwopus|gemopus|ornith/iu, "a personal local-model alias"],
 	[/a\.kougkas@/iu, "a personal contact address"],
 ];

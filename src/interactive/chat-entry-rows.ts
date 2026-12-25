@@ -31,6 +31,7 @@ import {
 	PROSE_GUTTER_WIDTH,
 	RED_CRIT,
 	RESET,
+	readingWidth,
 	SECONDARY,
 	USER_BAR,
 } from "./chat-ink.js";
@@ -454,9 +455,9 @@ export interface QueuedUserRenderOptions {
  * fullscreen copy marks so body selection copies the typed words without chrome (#453).
  */
 export function renderQueuedUserLines(options: QueuedUserRenderOptions): string[] {
-	const width = Math.floor(options.width);
-	if (width <= 0) return [];
+	if (Math.floor(options.width) <= 0) return [];
 	const marks = options.marks === true;
+	const width = readingWidth(Math.floor(options.width), marks);
 	const kind = options.kind ?? "steer";
 	const held = options.held === true;
 	const { gutterWidth, contentWidth, prefix } = pendingGutter(width);
@@ -522,11 +523,12 @@ export function userRowSpeaker(origin: string | undefined): "You" | "PanCode" {
 
 export function renderUserLines(
 	text: string,
-	width: number,
+	chatWidth: number,
 	status: UserTurnStatus,
 	origin?: string,
 	marks = false,
 ): string[] {
+	const width = readingWidth(chatWidth, marks);
 	// A pending row whose submit joined the active run's queue hides here:
 	// the live queue preview tail shows it until delivery commits the turn.
 	if (status === "queued") return [];
@@ -856,7 +858,7 @@ export function renderEntryLines(
 		return renderUserLines(entry.text, width, entry.status?.() ?? "committed", entry.origin, copyMarks);
 	}
 	if (entry.role === "retryStatus") {
-		return renderRetryStatus(entry.status, width, detail, unboundedToolBodies, terminalRows);
+		return renderRetryStatus(entry.status, readingWidth(width, copyMarks), detail, unboundedToolBodies, terminalRows);
 	}
 	if (entry.role === "worker") {
 		const rows = renderWorkerEntryLines(entry.state, width, {
@@ -891,7 +893,8 @@ export function renderEntryLines(
 				width,
 			),
 		});
-	const proseWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
+	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
+	const wordsWidth = readingWidth(width, copyMarks);
 	// One model answered the whole turn, so its shell rows need not each name it;
 	// after a failover the row says which of the turn's models asked for it.
 	const nameRequester = (entry.models?.length ?? 0) > 1;
@@ -957,8 +960,8 @@ export function renderEntryLines(
 						headTail: [],
 						retryAt: 0,
 					};
-					lines = streamThinkingRail(cached.stream, text, width, limit);
-				} else lines = renderThinkingRail(text, width, limit, unboundedToolBodies, reasoningOpen);
+					lines = streamThinkingRail(cached.stream, text, wordsWidth, limit);
+				} else lines = renderThinkingRail(text, wordsWidth, limit, unboundedToolBodies, reasoningOpen);
 				cached.layouts.set(key, lines);
 				if (cached.layouts.size > 3) {
 					const oldest = cached.layouts.keys().next().value;
@@ -973,7 +976,7 @@ export function renderEntryLines(
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
 		if (split !== undefined && entry.pending && !target.finalized) {
-			const parts = renderTextSegmentParts(target, proseWidth, bareFences, copyMarks);
+			const parts = renderTextSegmentParts(target, contentWidth, bareFences, copyMarks);
 			if (parts.chunks.length === 0 && (parts.tail.length === 0 || parts.tail.every(isBlankRow))) return null;
 			const firstProse = !panosHeaderEmitted;
 			panosHeaderEmitted = true;
@@ -992,7 +995,7 @@ export function renderEntryLines(
 				lines: hung.tail,
 			};
 		}
-		const rendered = renderTextSegmentLines(target, proseWidth, bareFences, copyMarks);
+		const rendered = renderTextSegmentLines(target, contentWidth, bareFences, copyMarks);
 		if (rendered.length === 0 || rendered.every(isBlankRow)) return null;
 		const firstProse = !panosHeaderEmitted;
 		panosHeaderEmitted = true;
@@ -1104,9 +1107,10 @@ export function renderEntryLines(
 			flushReasoning("words");
 			blocks.push(block);
 		} else {
-			let rendered = renderErrorSegmentLines(seg, proseWidth, unboundedToolBodies);
+			const errorWidth = Math.max(1, wordsWidth - PROSE_GUTTER_WIDTH);
+			let rendered = renderErrorSegmentLines(seg, errorWidth, unboundedToolBodies);
 			if (!unboundedToolBodies) {
-				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), proseWidth);
+				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), errorWidth);
 			}
 			if (rendered.length === 0) continue;
 			flushReasoning("words");

@@ -48,7 +48,7 @@ skills:
     sha256: d7e0cb6bea7a017aa49998f431eac3958bf65bff4868c8b44513891149d591a0
   - name: code-review
     path: git/code-review
-    version: 0.1.2
+    version: 0.1.1
     sha256: f96f5270ec8fe1d5fa1bc3e25b8c78ca5b0704ee78142f48128129a7a3587765
   - name: file-ticket
     path: git/file-ticket
@@ -106,7 +106,7 @@ skills:
     sha256: 0cf2b01896bcf4e1f2f95f8721b1d262629f08b1a20b2b7a860aeac676d0895e
   - name: map-codebase
     path: planning/map-codebase
-    version: 0.2.5
+    version: 0.2.4
     sha256: f8c182d7daceb9e4ccde39caec0e352e231a2f5514be4e7c4c613f63b4960c09
   - name: prd
     path: planning/prd

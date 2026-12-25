@@ -3,10 +3,10 @@
 	"tagline": "Every model and coding agent in one terminal window",
 	"summary": "PanCode opens in its own terminal window. Connect any model, delegate to Claude Code or Codex, and verify every change against your tests.",
 	"description": "PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.",
-	"version": "0.9.15",
+	"version": "0.9.16",
 	"origin": "https://pancode.dev",
 	"repository": "https://github.com/panmorphic/pancode",
-	"publishedVersion": "0.9.15",
+	"publishedVersion": "0.9.16",
 	"analytics": {
 		"ga4": "G-65SSCG9E0G"
 	},
@@ -84,8 +84,8 @@
 	},
 	"pages": {
 		"/": {
-			"title": "PanCode: a harness for coding agents, led by Panos",
-			"description": "Tell Panos what you need. It plans the work, gives each part to a coder, a tester or a reviewer on the models you choose, and keeps the session."
+			"title": "PanCode: a team of coding agents on the models you choose",
+			"description": "PanCode is a source-available coding agent for your terminal. Panos, its lead agent, plans the work and gives parts to a coder, a tester or a reviewer."
 		},
 		"/compare.html": {
 			"title": "Is PanCode right for your project? Compare coding workflows",
@@ -114,6 +114,10 @@
 		"/404.html": {
 			"title": "Page not found · PanCode",
 			"description": "Search the PanCode guides for a command or setting, find a tutorial or look up a package in PanHub."
+		},
+		"/about.html": {
+			"title": "About Panmorphic, the publisher of PanCode",
+			"description": "Panmorphic publishes PanCode, a source-available coding agent. Anthony Kougkas founded the company and writes PanCode. Find its other tools and where to write."
 		},
 		"/thanks.html": {
 			"title": "PanCode acknowledgments: research on task memory",

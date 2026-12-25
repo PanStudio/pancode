@@ -761,46 +761,29 @@ function preserveInterruptedReasoning(
 }
 
 /**
- * The gpt-oss chat template raises on an assistant turn that carries text,
- * reasoning and tool calls together ("Cannot pass both content and thinking in
- * an assistant message with tool calls"). Hosted endpoints report it as a bare
- * 400, so one such turn poisons every later request in the session. The
- * template renders either field of a tool turn on the analysis channel, so the
- * text joins the reasoning there: the chain of thought a running tool loop
- * depends on survives, and so do the model's own words. llama.cpp's gpt-oss
- * handler keeps the reasoning too (it erases `content`), so every server
- * renders the same analysis. Request only; the saved transcript never changes.
+ * One shape of tool turn cannot be replayed to gpt-oss: a call that comes with
+ * both answer text and thinking. Its template has a single analysis slot for the
+ * two and refuses to choose, which a hosted server answers with an unexplained
+ * 400, and because the turn stays in the history every request after it fails as
+ * well. Joining them fills that slot once and loses neither the thinking a tool
+ * loop still depends on nor the words the model said. llama.cpp ends up with the
+ * same analysis (it drops `content` and keeps the thinking), so all servers read
+ * one transcript. Request only; the saved transcript never changes.
  */
-function harmonyToolTurnsWithOneAnalysis(context: Context, resolved: ResolvedModelRuntimeCapabilities): Context {
-	if (resolved.response.parser !== "harmony") return context;
-	return {
-		...context,
-		messages: context.messages.map((message) => {
-			if (message.role !== "assistant" || !message.content.some((block) => block.type === "toolCall")) return message;
-			const reasoning = message.content.filter(
-				(block): block is ThinkingContent => block.type === "thinking" && !block.redacted,
-			);
-			const text = message.content
-				.filter((block): block is TextContent => block.type === "text")
-				.map((block) => block.text.trim())
-				.filter((part) => part.length > 0);
-			const first = reasoning[0];
-			if (first === undefined || text.length === 0) return message;
-			const analysis: ThinkingContent = {
-				...first,
-				thinking: [...reasoning.map((block) => block.thinking.trim()).filter((part) => part.length > 0), ...text].join(
-					"\n\n",
-				),
-			};
-			return {
-				...message,
-				content: [
-					analysis,
-					...message.content.filter((block) => block.type !== "text" && !(block.type === "thinking" && !block.redacted)),
-				],
-			};
-		}),
-	};
+function withSingleAnalysis(message: Context["messages"][number]): Context["messages"][number] {
+	if (message.role !== "assistant") return message;
+	const thinking = message.content.filter(
+		(block): block is ThinkingContent => block.type === "thinking" && !block.redacted,
+	);
+	const texts = message.content.filter((block): block is TextContent => block.type === "text");
+	const others = message.content.filter(
+		(block) => block.type !== "text" && (block.type !== "thinking" || block.redacted),
+	);
+	const said = texts.map((block) => block.text.trim()).filter(Boolean);
+	const [lead] = thinking;
+	if (lead === undefined || said.length === 0 || !others.some((block) => block.type === "toolCall")) return message;
+	const thought = thinking.map((block) => block.thinking.trim()).filter(Boolean);
+	return { ...message, content: [{ ...lead, thinking: [...thought, ...said].join("\n\n") }, ...others] };
 }
 
 /**
@@ -1623,7 +1606,12 @@ function streamCompletions<TOptions extends StreamOptions>(
 	const resolved = resolvedCapabilitiesForModel(model, level);
 	const effectiveContext = stripsThinking(resolved)
 		? stripThinkingFromContext(context)
-		: toolTurnsWithoutDeclaredReasoning(harmonyToolTurnsWithOneAnalysis(context, resolved), resolved);
+		: toolTurnsWithoutDeclaredReasoning(
+				resolved.response.parser === "harmony"
+					? { ...context, messages: context.messages.map(withSingleAnalysis) }
+					: context,
+				resolved,
+			);
 	// Pi's credential check reads request headers, while its HTTP client also
 	// reads model headers. Forward both so header-authenticated connections pass both.
 	const transportOptions = model.headers

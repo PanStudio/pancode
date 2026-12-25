@@ -20,7 +20,7 @@ import { ceilChars } from "../domains/session/context-accounting.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { DocsHeadingState } from "./docs-headings.js";
 import { docsHeading } from "./docs-headings.js";
-import { detectDocumentKind, detectSupportedImageMimeType, prepareBoundedImage } from "./file-references.js";
+import { detectSupportedImageMimeType, documentKind, prepareBoundedImage } from "./file-references.js";
 import {
 	commitObservationReservation,
 	finalizeObservation,
@@ -1020,7 +1020,7 @@ export const readTool: BuiltinToolSurface = {
 				widenObservationReservation(reservation, callCap);
 				return await readImage(handle, pathArg, file, reservation, options);
 			}
-			const kind = detectDocumentKind(filePath, first);
+			const kind = documentKind(filePath, first);
 			if (kind !== null) {
 				// A rendered document's size is not its file's: a PDF's text or an archive's listing can exceed it.
 				widenObservationReservation(reservation, callCap);

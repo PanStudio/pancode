@@ -11,6 +11,7 @@ import {
 	unlinkSync,
 	writeSync,
 } from "node:fs";
+import { retryRefusedSync } from "../../core/safe-resource-write.js";
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 
@@ -31,7 +32,7 @@ export function resolveDeliveryIo(overrides?: Partial<DeliveryIo>): DeliveryIo {
 		writeSync: overrides?.writeSync ?? ((fd, buffer, offset, length) => writeSync(fd, buffer, offset, length)),
 		fsyncFileSync: overrides?.fsyncFileSync ?? ((fd) => fsyncSync(fd)),
 		closeSync: overrides?.closeSync ?? ((fd) => closeSync(fd)),
-		renameSync: overrides?.renameSync ?? ((oldPath, newPath) => renameSync(oldPath, newPath)),
+		renameSync: overrides?.renameSync ?? ((oldPath, newPath) => retryRefusedSync(() => renameSync(oldPath, newPath))),
 		fsyncDirSync:
 			overrides?.fsyncDirSync ??
 			((dirPath) => {

@@ -200,8 +200,8 @@
 			"id": "social-link-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-card.png",
-			"sourceSha256": "bc370d33687af4386eccfa00a1da5e20a26f68e2ff9f0f2a0d883dbff8230405",
-			"sha256": "7b8fe8b2a3afc62e3193a60bcd89fea827ee6c18c319db8241d4e306050462fd",
+			"sourceSha256": "0ed0805602380bfb5d4f165b8a3c3e8bb819cbf5492d544bb39803bf6988755c",
+			"sha256": "f847e063a3b8b157e069ba514e117df504ea0711732a9085616816e328f59afb",
 			"sources": [
 				"site/cards/link.html",
 				"site/cards/catalog.mjs",
@@ -224,15 +224,15 @@
 				"linkedin",
 				"release"
 			],
-			"altTextSeed": "PanCode: Tell Panos what you need and keep the team when the models change",
+			"altTextSeed": "PanCode: PanCode runs a team of coding agents on the models you choose",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-link-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-card-light.png",
-			"sourceSha256": "5887a1909439759a336089f8c95bf7d643cc3ccb42d23277f0655b32afca27ad",
-			"sha256": "8686c5590ceaeeee4508d10eda5601e5aa169f9a0101975646836d366766d195",
+			"sourceSha256": "428e68cabf1ae4e2c39ed53ed80356b2f1f9c29394d057b919ede33af7b1b002",
+			"sha256": "f9aaf4c343a8a0aae10605c4fa1be53f8ee8c26f5c77fb4ebcde53954753ad32",
 			"sources": [
 				"site/cards/link-light.html",
 				"site/cards/catalog.mjs",
@@ -255,15 +255,15 @@
 				"linkedin",
 				"release"
 			],
-			"altTextSeed": "PanCode: Tell Panos what you need and keep the team when the models change",
+			"altTextSeed": "PanCode: PanCode runs a team of coding agents on the models you choose",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-square-dark",
 			"template": "site/cards/square.html",
 			"output": "site/assets/social-square.png",
-			"sourceSha256": "3a27e924a64f404e8ce259121ea987cba493e3d780a0aa8636a80fbb75588bb4",
-			"sha256": "ed9a60152f50f22d2acb9ce2f47bcf2ca826f2fabfddff1f782ddd34bbbe6511",
+			"sourceSha256": "1c674c385e2a90442c6c8682d3417921112c6c3cbd20f22f55e817dc29abdce1",
+			"sha256": "e4934aabd03afd0364cdbaca5e7fd1686513a97d21af8fee79e7005a997db0b7",
 			"sources": [
 				"site/cards/square.html",
 				"site/cards/catalog.mjs",
@@ -286,15 +286,15 @@
 				"instagram",
 				"release"
 			],
-			"altTextSeed": "PanCode: Tell Panos what you need and keep the team when the models change",
+			"altTextSeed": "PanCode: PanCode runs a team of coding agents on the models you choose",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-square-light",
 			"template": "site/cards/square-light.html",
 			"output": "site/assets/social-square-light.png",
-			"sourceSha256": "167014179bd47e1637524c92a4e90a36b6eb64f2c24a79678dd9d31a643e482c",
-			"sha256": "f8087fcda0d316512dda20df56181f167d5b4b81376cded1cfc7455b9a09d9a2",
+			"sourceSha256": "0b29fd0289cb6218c0f55b8a7eeabf9f6b8a54e860eb120bc0f25cf0316d83ee",
+			"sha256": "65a1f644e2c40b385bd165f5d67f7ec0d1f2a953875ed08c05e7b7808e58c524",
 			"sources": [
 				"site/cards/square-light.html",
 				"site/cards/catalog.mjs",
@@ -317,14 +317,14 @@
 				"instagram",
 				"release"
 			],
-			"altTextSeed": "PanCode: Tell Panos what you need and keep the team when the models change",
+			"altTextSeed": "PanCode: PanCode runs a team of coding agents on the models you choose",
 			"representation": "illustrative"
 		},
 		{
 			"id": "social-docs-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-docs.png",
-			"sourceSha256": "b37128939406510aa4a659fbadc5cba456e1f01180daa5f922efcba7bab3b7e6",
+			"sourceSha256": "34b1204aa3bd6288939c0f416bf56193420210c0c0670fd78fd5a3a4d02ca9a2",
 			"sha256": "0aef64868616a4f558f2faf9c5195dd491ca98c6d00f48f946cf7e88f829e524",
 			"sources": [
 				"site/cards/link.html",
@@ -355,7 +355,7 @@
 			"id": "social-research-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-research.png",
-			"sourceSha256": "8eda0b083eee4a203c7673cd2865c9aa02c29e0755d5a9847b51a455e7938bc1",
+			"sourceSha256": "318b500ad4c08d2da852bef0fee0a45b151dce737367da84be5a396fbf04dbe8",
 			"sha256": "881abff6093e40d4184e2ff43dcedd21a52ae6a785ec1cb97b386efb8792a9d2",
 			"sources": [
 				"site/cards/link.html",
@@ -386,7 +386,7 @@
 			"id": "social-hub-dark",
 			"template": "site/cards/link.html",
 			"output": "site/assets/social-hub.png",
-			"sourceSha256": "d7eafd591a1235688b7ad19e475e4ffb2418cecb896d7bc6e32ca2f28714537e",
+			"sourceSha256": "bfcc3510f2185ad727c1138fd978dc80bcc7ce61e8eaf2715923125a65390837",
 			"sha256": "55a5be67bd5d62609b37ea251eb3a1d2f0974e7b74691e5c90f72bde31caab72",
 			"sources": [
 				"site/cards/link.html",
@@ -417,7 +417,7 @@
 			"id": "social-docs-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-docs-light.png",
-			"sourceSha256": "36dbb5acfee3e86bce74365e2bc64b894f0761510783ea7e080dc0e1bcf4a795",
+			"sourceSha256": "39486f6c35e1648eaa14c1183e425cedede70ae30a8030c7b887eb96a01522e0",
 			"sha256": "75464a555432f351b939f44bfe1b6901f6fba4b1ac55ac32f367ef874d1434eb",
 			"sources": [
 				"site/cards/link-light.html",
@@ -448,7 +448,7 @@
 			"id": "social-research-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-research-light.png",
-			"sourceSha256": "caf3de8eaa403e141ea281310d145306bb1ba090f7253f0bfb76153b375d087d",
+			"sourceSha256": "aed5ec454e941cb0e431fdea1e1c77ecf15fac0c058f1249824c49835f55a0f6",
 			"sha256": "4b27591dde923e66c4c91a394e3059cab4f511468351348afa962cd9adeb10ec",
 			"sources": [
 				"site/cards/link-light.html",
@@ -479,7 +479,7 @@
 			"id": "social-hub-light",
 			"template": "site/cards/link-light.html",
 			"output": "site/assets/social-hub-light.png",
-			"sourceSha256": "1aae9d3a1779efe7fd3bba546dbaf69ee86abdd5b1488b94d641c394319cd0ba",
+			"sourceSha256": "c072b86e043876f7547ece80163b5e344f33a28054c20f72f3bb426fe86d2099",
 			"sha256": "474c9e01f696db0df0eda78fc2bd9782a4fba86522cca7a7772030610bdbe331",
 			"sources": [
 				"site/cards/link-light.html",

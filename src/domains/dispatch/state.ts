@@ -22,7 +22,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { resolveGuardrail } from "../../core/guardrails.js";
@@ -676,34 +675,25 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 					const writtenRows = [...capped];
 					const contents = JSON.stringify(capped, null, 2);
 					lastWrite = null;
-					for (let attempt = 0; ; attempt += 1) {
-						if (stateRootRemoved()) return;
-						let skipped = false;
-						try {
-							await safeResourceWriteAsync(target, contents, {
-								mode: 0o600,
-								// The awaited fsync is a window an uninstall can land in (#428).
-								withRename: (commit) => {
-									if (stateRootRemoved()) skipped = true;
-									else commit();
-								},
-							});
-							const stamp = fileStamp(target);
-							if (stamp !== null) {
-								lastWrite = { path: target, stamp, rows: writtenRows };
-								syncedPath = target;
-								syncedStamp = stamp;
-							}
-							break;
-						} catch (error) {
-							if (skipped) return;
-							const code = (error as NodeJS.ErrnoException).code;
-							if (process.platform !== "win32" || attempt >= 20 || !["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) {
-								throw error;
-							}
-							// Let pending close callbacks release Windows rename-blocking handles.
-							await sleep(50);
-						}
+					let skipped = false;
+					try {
+						await safeResourceWriteAsync(target, contents, {
+							mode: 0o600,
+							// The awaited fsync is a window an uninstall can land in (#428).
+							withRename: (commit) => {
+								if (stateRootRemoved()) skipped = true;
+								else commit();
+							},
+						});
+					} catch (error) {
+						if (skipped) return;
+						throw error;
+					}
+					const stamp = fileStamp(target);
+					if (stamp !== null) {
+						lastWrite = { path: target, stamp, rows: writtenRows };
+						syncedPath = target;
+						syncedStamp = stamp;
 					}
 					// Bound display feeds and gate decision artifacts with the ledger. Telemetry journals may still be
 					// referenced by retained sessions and belong to the separate reference-aware telemetry prune policy.

@@ -723,7 +723,7 @@ export function actionKeyLabel(
 			: bindings.getKeys(id);
 	const user = bindings.getUserBindings()[actionId];
 	if (Array.isArray(user) && user.length === 0) return null;
-	let letter: string | undefined;
+	let letter = VIEWPORT_LEADER_TARGETS.find(({ id }) => id === actionId)?.key;
 	if (Object.hasOwn(PANCODE_APP_KEYBINDINGS, actionId)) {
 		const descriptor = PANCODE_APP_KEYBINDINGS[actionId as PancodeKeybinding];
 		if ("leader" in descriptor) letter = descriptor.leader;

@@ -85,7 +85,6 @@ function workerEscalationEntry(
 
 function workerApprovalRequestView(
 	entry: WorkerEscalationEntry,
-	queueDepth: number,
 	endsWithTurn: boolean,
 	shellConfined = false,
 ): ApprovalRequestView {
@@ -100,7 +99,6 @@ function workerApprovalRequestView(
 		...(entry.consequence !== undefined ? { consequence: entry.consequence } : {}),
 		...(entry.grant !== undefined ? { workerGrant: entry.grant } : {}),
 		workerFallback: entry.fallback,
-		...(queueDepth > 1 ? { queueDepth } : {}),
 		// A worker's approved command still spawns through its sandbox; the grant does not lift it.
 		...(shellConfined && WORKER_SANDBOXED_TOOLS.has(entry.tool) ? { sandboxed: true as const } : {}),
 	};
@@ -125,9 +123,8 @@ export interface WorkerEscalations {
 		cause: WorkerWithdrawCause | "late-answer",
 	): void;
 	requeue(entry: WorkerEscalationEntry): void;
-	hasQueued(): boolean;
-	/** The asks waiting behind the card on screen, as their cards would show them. */
-	queuedViews(): ApprovalRequestView[];
+	/** How many asks wait behind the card on screen. */
+	queued(): number;
 	notePresence(): boolean;
 	dispose(): void;
 }
@@ -212,17 +209,12 @@ export function createWorkerEscalations(
 			return window?.held === true ? window.ceilingMs : (workerWindows.get(requestId) ?? null);
 		};
 
-	const viewOf = (entry: WorkerEscalationEntry): ApprovalRequestView =>
-		workerApprovalRequestView(
+	const openWorker = (entry: WorkerEscalationEntry): boolean => {
+		const view = workerApprovalRequestView(
 			entry,
-			workerQueue.length,
 			deps.dispatch.workerRunEndsWithTurn?.(entry.runId) === true,
 			deps.dispatch.workerRunShellConfined?.(entry.runId) === true,
 		);
-
-	const openWorker = (entry: WorkerEscalationEntry): boolean => {
-		// The entry is still at the head of the queue here, so the queue's length counts it.
-		const view = viewOf(entry);
 		const { requestId } = entry;
 		if (
 			!deps.openPermissionOverlay(
@@ -370,6 +362,8 @@ export function createWorkerEscalations(
 		workerQueue.push(entry);
 		deps.onOperatorParked?.();
 		maybeOpen();
+		// A card already on screen counts one more.
+		deps.requestRender();
 	};
 	const unsubscribeWorker = deps.bus.subscribe("approval.requested", (payload) => onWorkerRequested(payload));
 	// An ask another PanCode process holds on this state directory (cross-process fleet state): the same card, and when
@@ -462,8 +456,7 @@ export function createWorkerEscalations(
 		requeue: (entry) => {
 			workerQueue.unshift(entry);
 		},
-		hasQueued: () => workerQueue.length > 0,
-		queuedViews: () => workerQueue.map(viewOf),
+		queued: () => workerQueue.length,
 		notePresence,
 		dispose: () => {
 			for (const countdown of workerCountdowns.values()) countdown.cancel();

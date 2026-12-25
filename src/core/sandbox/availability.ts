@@ -490,11 +490,6 @@ export function adoptHostSandboxAvailability(executable: string): void {
 	cachedNetIsolation = null;
 }
 
-/** The host answer once a probe has landed, else null. Never probes, so a render path can read it. */
-export function probedSandboxAvailability(): SandboxAvailability | null {
-	return cached;
-}
-
 /**
  * The full backend this process's probes found, for a local worker to adopt (`WorkerSandboxSpec.probedBackend`);
  * null before any probe, or when the backend is missing or partial. Never probes.
