@@ -36,6 +36,7 @@ import type { Part } from "./read-model/selections.js";
 import { quantity, select } from "./read-model.js";
 import { cacheShares, replayMismatch } from "./read-model-cache.js";
 import type { JournalSource, ReadOptions, SessionSource } from "./read-model-sources.js";
+import { spanRecords } from "./read-model-sources.js";
 
 export function tokenQuantities(view: View, base: Omit<ParsedFactRef, "metric">) {
 	const q = (metric: FactMetric) => quantity(view, { ...base, metric });
@@ -83,11 +84,13 @@ export function pricedByCounts(parts: readonly Part[]): Record<PricedBy, number>
 	return counts;
 }
 
+const recordCount = (journal: JournalSource): number => journal.span?.count ?? journal.records.length;
+
 export function journalCoverage(source: JournalSource, fold: Pick<JournalFold, "coverage">) {
 	return {
 		present: source.present,
 		seeding: source.seeding === true,
-		records: source.records.length,
+		records: recordCount(source),
 		skipped: source.skipped,
 		damaged: source.damaged,
 		gapRecords: fold.coverage.gapRecords,
@@ -126,9 +129,9 @@ export function sessionRevision(source: SessionSource): string {
 	];
 	for (let node: SessionSource | null = source, depth = 0; node && depth < 128; depth += 1) {
 		const journal = node.journal;
-		parts.push(node.sessionId, journal.records.length, journal.skipped, journal.damaged, journal.seeding === true);
+		parts.push(node.sessionId, recordCount(journal), journal.skipped, journal.damaged, journal.seeding === true);
 		for (const [runId, run] of node.runs)
-			parts.push(runId, run.records.length, run.skipped, run.damaged, run.seeding === true);
+			parts.push(runId, recordCount(run), run.skipped, run.damaged, run.seeding === true);
 		node = node.parent?.source ?? null;
 	}
 	return parts.join(":");
@@ -160,7 +163,7 @@ export function sessionTelemetry(source: SessionSource, options: ReadOptions = {
 		projected.inputs.every((input, index) => input === inputs[index])
 	) {
 		const { dto } = projected;
-		const lifetime = { ...dto.lifetime, ...lifecycle(source, options, analysis.growth.span.lifecycle) };
+		const lifetime = { ...dto.lifetime, ...lifecycle(source, options, analysis.growth.lifecycle) };
 		return { ...dto, ...header(options), lifetime };
 	}
 	const dto = projectSession(source, analysis, options);
@@ -172,7 +175,7 @@ function projectSession(source: SessionSource, analysis: Analysis, options: Read
 	const view: View = { session: source };
 	const id = source.sessionId;
 	const ownSelection = select(view, own(id, "usd"));
-	const { first: firstAt, last: lastAt, lifecycle: latestLifecycle } = analysis.growth.span;
+	const { first, last } = source.journal.span ?? spanRecords(source.journal.records);
 	const roles = new Set(analysis.roles.keys());
 	if (analysis.runs.size > 0) roles.add("worker");
 	const latest = analysis.latestMain;
@@ -185,7 +188,11 @@ function projectSession(source: SessionSource, analysis: Analysis, options: Read
 		sessionId: id,
 		modes: [...new Set(source.journal.modes)],
 		journal: journalCoverage(source.journal, analysis.fold),
-		lifetime: { firstRecordAt: firstAt, lastRecordAt: lastAt, ...lifecycle(source, options, latestLifecycle) },
+		lifetime: {
+			firstRecordAt: first?.t ?? null,
+			lastRecordAt: last?.t ?? null,
+			...lifecycle(source, options, analysis.growth.lifecycle),
+		},
 		lineage: source.parent
 			? {
 					parent: { sessionId: source.parent.sessionId, turnId: source.parent.turnId, at: source.parent.at },
