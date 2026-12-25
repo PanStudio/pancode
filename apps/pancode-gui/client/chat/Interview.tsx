@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import type { InterviewRound, InterviewSubmission } from "../../contracts/interviews.js";
@@ -9,6 +9,7 @@ import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, problemCode } from "../api/client.js";
 import { INTERVIEW_DRAFT_PREFIX } from "../api/storage-keys.js";
 import { Icon } from "../design/icons.js";
+import { useModalDialog } from "../interaction/use-focus-trap.js";
 import { useShortcut, useShortcutLayer } from "../interaction/use-shortcut.js";
 import { MarkdownContent } from "../render/Markdown.js";
 import { ControlTransferControls, useSessionControl } from "./ControlBanner.js";
@@ -94,6 +95,7 @@ function InterviewDialog({
 	round,
 	controlState,
 	transfer,
+	resume,
 	onDismiss,
 }: {
 	client: Client;
@@ -101,6 +103,7 @@ function InterviewDialog({
 	round: InterviewRound;
 	controlState: ControlState;
 	transfer: ReturnType<typeof useSessionControl>["transfer"];
+	resume: RefObject<HTMLButtonElement | null>;
 	onDismiss: () => void;
 }) {
 	const queries = useQueryClient();
@@ -116,11 +119,7 @@ function InterviewDialog({
 	const title = useId();
 	const field = useId();
 	useShortcutLayer("interview", true);
-	useEffect(() => {
-		const node = dialog.current;
-		node?.showModal();
-		return () => node?.close();
-	}, []);
+	useModalDialog(dialog, resume);
 	// A newly displayed question or confirmation receives a readable focus target.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: these state changes replace the visible heading.
 	useEffect(() => {
@@ -417,6 +416,7 @@ export function Interview({
 }) {
 	const enabled = sessionOpen && capabilities?.interviews?.version === 1;
 	const [dismissedRoundId, setDismissedRoundId] = useState<string | null>(null);
+	const resume = useRef<HTMLButtonElement>(null);
 	const { state: controlState, transfer } = useSessionControl(client, sessionId, enabled);
 	const pending = useQuery({
 		queryKey: ["session-interview", sessionId],
@@ -445,7 +445,7 @@ export function Interview({
 							action: (
 								<div className="task-state__actions">
 									{access.canAnswer ? (
-										<button type="button" className="primary" onClick={() => setDismissedRoundId(null)}>
+										<button ref={resume} type="button" className="primary" onClick={() => setDismissedRoundId(null)}>
 											Resume question
 										</button>
 									) : null}
@@ -473,6 +473,7 @@ export function Interview({
 			round={round}
 			controlState={controlState}
 			transfer={transfer}
+			resume={resume}
 			onDismiss={() => setDismissedRoundId(round.id)}
 		/>
 	);

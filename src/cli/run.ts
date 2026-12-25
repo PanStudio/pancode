@@ -42,7 +42,6 @@ import { flushRawStdout, handleRunStdoutErrors, restoreStdout, takeOverStdout } 
 import { missingRouteConnectionError, unknownRouteSetError } from "./route-validators.js";
 import { loadScriptedAnswers } from "./run-answers.js";
 import {
-	completionExitCode,
 	noteAgentAnswer,
 	noteAgentRunCompletion,
 	noteMainRunV2,
@@ -421,21 +420,18 @@ export async function runPancodeRun(
 				...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}),
 				...(parsed.timeoutSeconds !== undefined ? { timeoutSeconds: parsed.timeoutSeconds } : {}),
 				limits: requestedRunLimits(parsed),
-				...(parsed.exitCodeVerdict === true ? { exitCode: true as const } : {}),
 				...(parsed.fullUsage === true ? { fullUsage: true as const } : {}),
 				...(keyed !== undefined ? { keyed } : {}),
 			},
 			execute,
 		);
 	}
-	// Text output: the v2 writer is the only JSON writer, so this wrapper adds only text mode's `-o`. `-o` is written
-	// only on exit 0, so `--exit-code` maps the run's exit before the wrapper settles it.
+	// Text output: the v2 writer is the only JSON writer, so this wrapper adds only text mode's `-o`.
 	return withRunFailureReporting(
-		async () => completionExitCode(await execute(), parsed.exitCodeVerdict === true),
+		execute,
 		parsed.outputLastMessage !== undefined
 			? { path: parsed.outputLastMessage, ...(parsed.cwd !== undefined ? { cwd: parsed.cwd } : {}) }
 			: undefined,
-		parsed.exitCodeVerdict === true,
 	);
 }
 
@@ -748,6 +744,7 @@ async function executeRunCommand(
 								...(parsed.steerChannel !== undefined ? { steerChannel: parsed.steerChannel } : {}),
 								...(parsed.failOnNoop ? { failOnNoop: true } : {}),
 								...(parsed.failOnVerify === true ? { failOnVerify: true } : {}),
+								...(parsed.exitCodeVerdict === true ? { exitCodeVerdict: true } : {}),
 								...(parsed.onPermission === "fail" ? { onPermission: "fail" as const } : {}),
 								...(parsed.maxCostUsd !== undefined ? { maxCostUsd: parsed.maxCostUsd } : {}),
 								...(parsed.verify.length > 0

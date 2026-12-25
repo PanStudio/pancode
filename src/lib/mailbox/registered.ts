@@ -12,6 +12,7 @@
  */
 import { createHash } from "node:crypto";
 import { validateSettingsFile } from "../../core/config.js";
+import { isWholeFileIssue } from "../../core/settings-issues.js";
 import { isRecord } from "../../core/type-guards.js";
 
 /** The connection facts of a fleet host, matching the dispatch domain's SSH endpoint shape. */
@@ -144,7 +145,7 @@ function loadUserHostRegistry(): HostRegistryLoad {
 		return { ok: false, reason: "user settings could not be loaded for fleet host registration" };
 	}
 	const fatal = validation.issues.find(
-		(issue) => issue.path === "(root)" || issue.path === "fleet" || issue.path.startsWith("fleet.hosts"),
+		(issue) => isWholeFileIssue(issue) || issue.path === "fleet" || issue.path.startsWith("fleet.hosts"),
 	);
 	if (fatal !== undefined) {
 		return { ok: false, reason: "user settings fleet.hosts configuration is invalid" };

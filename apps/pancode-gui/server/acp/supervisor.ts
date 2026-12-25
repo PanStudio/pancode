@@ -796,12 +796,12 @@ export class Supervisor {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.steering)
 			throw new AppProblem("conflict", "This PanCode build does not expose mid-turn steering.");
-		if (entry.turn.kind === "queued")
-			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		return entry;
 	}
 	async steer(id: string, body: Static<typeof SteerRequest>, control?: BoundHostGrant) {
 		const entry = this.steering(id);
+		if (entry.turn.kind === "queued")
+			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		const controlMeta = this.controlMeta(entry, control);
 		const previous = entry.queueEmpty;
 		const version = ++entry.queueVersion;

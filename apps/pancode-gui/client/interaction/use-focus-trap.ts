@@ -73,24 +73,56 @@ export function useFocusTrap(
 		document.addEventListener("keydown", onKeyDown);
 		return () => {
 			document.removeEventListener("keydown", onKeyDown);
-			// The shell marks the page behind a layer `inert`, and it drops that attribute only on the
-			// render after this cleanup runs. Calling `focus()` inside a still-inert subtree does
-			// nothing and leaves focus on `<body>`, so the restore waits a frame for inert to clear and
-			// tries once more if it has not. A layer opened from nothing (a global chord with no focus)
-			// returns to the message box or the main region rather than leaving focus on `<body>`. Focus
-			// that something else already took, such as a menu a command opened, is left where it is.
-			const restore = (tries: number) =>
-				requestAnimationFrame(() => {
-					const active = document.activeElement;
-					if (active && active !== document.body) return;
-					const target =
-						previouslyFocused?.isConnected && previouslyFocused !== document.body
-							? previouslyFocused
-							: (document.querySelector<HTMLElement>(".composer__field:not(:disabled)") ?? document.getElementById("main"));
-					target?.focus();
-					if (tries > 0 && document.activeElement !== target) restore(tries - 1);
-				});
-			restore(3);
+			restoreFocus(previouslyFocused);
 		};
 	}, [container, active, initial]);
+}
+
+/**
+ * Return focus to `opener` once the layer it opened has gone. The shell marks the page behind a layer
+ * `inert`, and it drops that attribute only on the render after the layer's cleanup runs. Calling
+ * `focus()` inside a still-inert subtree does nothing and leaves focus on `<body>`, so the restore
+ * waits a frame for inert to clear and tries again if it has not. A layer opened from nothing (a
+ * global chord with no focus) returns to `fallback`, the message box or the main region rather than
+ * leaving focus on `<body>`. Focus that something else already took, such as a menu a command opened
+ * or a newer dialog, is left where it is.
+ */
+function restoreFocus(opener: HTMLElement | null, fallback?: RefObject<HTMLElement | null>, tries = 3): void {
+	requestAnimationFrame(() => {
+		const active = document.activeElement;
+		if (active && active !== document.body) return;
+		const target =
+			opener?.isConnected && opener !== document.body
+				? opener
+				: (fallback?.current ??
+					document.querySelector<HTMLElement>(".composer__field:not(:disabled)") ??
+					document.getElementById("main"));
+		target?.focus();
+		if (tries > 0 && document.activeElement !== target) restoreFocus(opener, fallback, tries - 1);
+	});
+}
+
+/**
+ * Show a native `<dialog>` as a modal for as long as its component is mounted. React takes the dialog
+ * out of the page before this cleanup runs, and a dialog closed outside the page returns focus to
+ * nothing, so the restore is done here. An empty message box holds no work to return to: `resume`,
+ * the control that brings a hidden dialog back, comes before it.
+ */
+export function useModalDialog(
+	dialog: RefObject<HTMLDialogElement | null>,
+	resume: RefObject<HTMLElement | null>,
+): void {
+	useEffect(() => {
+		const active = document.activeElement;
+		const opener =
+			active instanceof HTMLElement && !(active instanceof HTMLTextAreaElement && active.value.trim() === "")
+				? active
+				: null;
+		const node = dialog.current;
+		node?.showModal();
+		return () => {
+			node?.close();
+			restoreFocus(opener, resume);
+		};
+	}, [dialog, resume]);
 }

@@ -402,7 +402,8 @@
 	.approval-proposed {
 		grid-template-columns: minmax(0, 1fr);
 	}
-	.approval-decision > div {
+	.approval-decision > div,
+	.approval-plan > li {
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0;
 	}

@@ -77,6 +77,7 @@ import {
 	SettingsValidationError,
 	yamlErrorSummary,
 } from "./settings-issues.js";
+import { formatSettingsLayerIssue } from "./settings-layer-diagnostics.js";
 import { validateSettings } from "./settings-validate.js";
 import { filterKnownAgentRouteTable, knownAgentsCacheKey } from "./settings-validate-sections.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -248,6 +249,14 @@ function readRawLayer(
 		return { origin, path, blob: undefined };
 	}
 	return { origin, path, blob: parsed, text: read.text };
+}
+
+/** The issue of a layer another PanCode version wrote. */
+function layerVersionIssue({ origin, blob, text }: RawLayer): SettingsLayerIssue | null {
+	if (blob?.version === undefined || blob.version === 2) return null;
+	const [issue] = validateSettings({ version: blob.version }).issues;
+	const line = text === undefined ? undefined : createYamlLineLocator(text)?.("version");
+	return issue === undefined ? null : { ...issue, origin, ...(line !== undefined ? { line } : {}) };
 }
 
 /**
@@ -1554,6 +1563,14 @@ function prepareProjectLayers(
 				? undefined
 				: (stripCredentials(localRaw.blob, "project.local", "", issues) as Record<string, unknown>),
 	};
+	for (const { origin, text } of [project, local]) {
+		const unplaced = issues.filter((issue) => issue.origin === origin && issue.kind === undefined);
+		const locate = text === undefined || unplaced.length === 0 ? null : createYamlLineLocator(text);
+		for (const issue of unplaced) {
+			const line = locate?.(issue.path);
+			if (line !== undefined) issue.line = line;
+		}
+	}
 	return { projectFile, localFile, project, local };
 }
 
@@ -1613,6 +1630,7 @@ function downgradeProjectRemovedConnections(
 			origin: connectionsOrigin,
 			path,
 			message: `connection '${value}' from user settings is not in this file's connections list; ${effect}`,
+			notice: true,
 		});
 	};
 	const fleet = isRecord(merged.fleet) ? merged.fleet : {};
@@ -1713,6 +1731,8 @@ function validateLayerStack(
 		}
 		mergeInto(merged, blob, "thread", [], sources);
 	}
+	// Every file has its own version; merged, one file's would silence what is wrong in the others.
+	delete merged.version;
 	const validation = validateSettings(merged);
 	let downgraded: Set<string> = new Set();
 	// Arrays replace wholesale, so a project layer that sets `connections` supplied every entry.
@@ -1729,6 +1749,7 @@ function validateLayerStack(
 				origin: sources.connections,
 				path: "connections",
 				message: PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS,
+				notice: true,
 			});
 		const removed = downgradeProjectRemovedConnections(merged, user.blob, validation, sources.connections);
 		downgraded = removed.paths;
@@ -1788,6 +1809,12 @@ function validateLayerStack(
 		externalAgentIds,
 	);
 	attachRouteLayers(validation.settings, routeLayers);
+	for (const layer of layersByOrigin.values()) {
+		const version = layerVersionIssue(layer);
+		if (version === null) continue;
+		const others = issues.filter((issue) => issue.origin !== layer.origin);
+		issues.splice(0, issues.length, ...others, version);
+	}
 	return { settings: validation.settings, sources, routeLayers };
 }
 
@@ -2089,6 +2116,13 @@ function assertNotSymlink(path: string): void {
 	}
 }
 
+/** Why a save was refused before it began: what the files on disk hold, each fault by its file, line and key. */
+function layerRefusal(layers: SettingsLayerInfo[], faults: ReadonlyArray<SettingsLayerIssue>): Error {
+	return new Error(
+		`nothing was saved: ${faults.map((fault) => formatSettingsLayerIssue({ layers }, fault)).join("; ")}`,
+	);
+}
+
 /** Runs `run` under the lock of one of the project's two settings files, the shared one or the private local one. */
 function withProjectSettingsLock<T>(
 	cwd: string,
@@ -2111,9 +2145,8 @@ function withProjectSettingsLock<T>(
 		const readBlob = (): Record<string, unknown> => {
 			const issues: SettingsLayerIssue[] = [];
 			const layer = readRawLayer(origin, file, issues, text ?? undefined);
-			if (issues.length > 0 || (layer.blob === undefined && text !== null)) {
-				throw new Error(`${file} cannot be parsed for saving`);
-			}
+			const fault = issues[0] ?? layerVersionIssue(layer);
+			if (fault !== null) throw layerRefusal([{ origin, path: file, present: true }], [fault]);
 			return layer.blob ?? {};
 		};
 		const commit = (saved: unknown): void => {
@@ -2148,7 +2181,10 @@ export function updateProjectLocalSettings(
 	options: { pin?: string } = {},
 ): PancodeSettings {
 	return withProjectSettingsLock(cwd, "project.local", ({ file, readBlob, commit }) => {
-		const current = readStrictLayeredSettings(cwd).settings;
+		const layered = readStrictLayeredSettings(cwd);
+		const faults = layered.issues.filter((issue) => !issue.notice);
+		if (faults.length > 0) throw layerRefusal(layered.layers, faults);
+		const current = layered.settings;
 		const candidate = structuredClone(current);
 		const next = mutate(candidate) ?? candidate;
 		const validation = validateSettings(JSON.parse(JSON.stringify(next)));
@@ -2159,7 +2195,6 @@ export function updateProjectLocalSettings(
 		const user = readRawLayer("user", settingsPath(), userIssues);
 		const stackIssues: SettingsLayerIssue[] = [];
 		const prepared = prepareProjectLayers(cwd, stackIssues, user.blob);
-		if (stackIssues.length > 0) throw new Error(`project settings cannot be saved: ${stackIssues[0]?.message}`);
 		const projectConfine =
 			isRecord(prepared.project.blob?.safety) && Array.isArray(prepared.project.blob.safety.confine)
 				? prepared.project.blob.safety.confine
@@ -2189,10 +2224,9 @@ export function updateProjectLocalSettings(
 			stackIssues,
 			threadLayerSource?.() ?? null,
 		).settings;
-		if (
-			stackIssues.some((issue) => !(issue.origin === "user" && issue.notice)) ||
-			!settingsValuesEqual(final, validation.settings)
-		) {
+		const brought = stackIssues.filter((issue) => !issue.notice);
+		if (brought.length > 0) throw layerRefusal(layered.layers, brought);
+		if (!settingsValuesEqual(final, validation.settings)) {
 			throw new Error("project settings save would not produce the requested effective settings");
 		}
 		commit(saved);

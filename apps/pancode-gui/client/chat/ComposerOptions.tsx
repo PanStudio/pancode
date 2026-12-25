@@ -3,7 +3,6 @@
 import type { RefObject } from "react";
 import { Icon } from "../design/icons.js";
 import { Keycaps } from "../interaction/Keycaps.js";
-import { fitAbove } from "./fit-above.js";
 import { OUTPUT_DETAILS, type OutputDetail } from "./output-detail-model.js";
 
 /** The composer's + menu: interrupt the running turn, transcript detail, and whether Enter sends. */
@@ -36,10 +35,7 @@ export function ComposerOptions({
 		<details
 			className="composer__options"
 			ref={options}
-			onToggle={(event) => {
-				onOpenChange(event.currentTarget.open);
-				if (event.currentTarget.open) fitAbove(event.currentTarget, ".composer__options-panel");
-			}}
+			onToggle={(event) => onOpenChange(event.currentTarget.open)}
 			onKeyDown={(event) => {
 				if (event.key !== "Escape") return;
 				event.preventDefault();

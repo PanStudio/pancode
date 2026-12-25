@@ -20,7 +20,7 @@ import {
 	currentAutonomy,
 	UNRECOGNIZED_MODE_NOTE,
 } from "./autonomy-model.js";
-import { fitAbove } from "./fit-above.js";
+import { useFitAbove } from "./fit-above.js";
 import { useSessionTelemetry } from "./session-telemetry.js";
 
 /**
@@ -106,6 +106,7 @@ export function AutonomyPill({
 			announce(`New sessions now start in ${AUTONOMY_LEVEL_META[saved.settings.safety.autonomy].label}.`);
 		},
 	});
+	useFitAbove(panel, open);
 	useMenuShortcut("autonomyMenu", panel, open, setOpen, { enabled: chord && supported && !!current.data });
 	if (!supported || !current.data) return null;
 	const autonomy = currentAutonomy(current.data, pushed);
@@ -129,8 +130,7 @@ export function AutonomyPill({
 			ref={panel}
 			onToggle={(event) => {
 				setOpen(event.currentTarget.open);
-				if (event.currentTarget.open) fitAbove(event.currentTarget, ".autonomy__panel");
-				else {
+				if (!event.currentTarget.open) {
 					setConfirming(false);
 					setConfirmingDefault(false);
 				}
