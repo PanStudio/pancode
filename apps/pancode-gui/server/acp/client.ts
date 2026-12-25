@@ -170,6 +170,9 @@ export function acpProblem(error: unknown) {
 	if (error instanceof AcpProtocolError) {
 		const detail = record(record(record(error.data).data)._meta)[ACP_ERROR_META_KEY];
 		const code = record(detail).code;
+		// The error's own message names the ACP method; a person reads only what the host said.
+		const reply = record(error.data).message;
+		const said = typeof reply === "string" && reply !== "" ? reply : error.message;
 		const modelSelection = code === "invalid_params" ? modelSelectionRefusal(record(detail).modelSelection) : undefined;
 		if (modelSelection)
 			return new AppProblem(
@@ -239,7 +242,7 @@ export function acpProblem(error: unknown) {
 			return new AppProblem("unavailable", "This session is not live for attach on this host.");
 		if (code === "session_already_bound")
 			return new AppProblem("conflict", "This session is already open in this server.");
-		if (code === "session-ended") return new AppProblem("conflict", error.message);
+		if (code === "session-ended") return new AppProblem("conflict", said);
 		if (
 			code === "not-holder" ||
 			code === "stale-grant" ||
@@ -253,7 +256,10 @@ export function acpProblem(error: unknown) {
 			code === "not-authorized" ||
 			code === "control_unavailable"
 		)
-			return new AppProblem("conflict", error.message, undefined, undefined, { controlRefusal: true });
+			return new AppProblem("conflict", said, undefined, undefined, { controlRefusal: true });
+		// The session is in the wrong state for the action, which is no loss of control: the host's sentence says so.
+		if (code === "invalid-work-state" || code === "decision-pending")
+			return new AppProblem("upstream_acp", said);
 		return new AppProblem(
 			"upstream_acp",
 			`PanCode ACP refused the request (${typeof code === "string" && /^[a-z_]{1,80}$/.test(code) ? code : "protocol_error"}).`,
