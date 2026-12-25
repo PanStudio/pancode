@@ -438,23 +438,20 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	});
 	transcript.requestContentRender = options.requestContentRender;
 	options.onTranscript?.(transcript);
-	const dock = new VStack();
 	const slots = aboveEditorSlots(parts, true);
-	const footerStack = footerStackOf(parts.footer);
 	const manager = bottomRegionManagerOf(parts, options, true);
-	if (options.getTerminalRows) {
-		for (const index of slots.keys()) dock.addChild(manager.createFullscreenSlot(index), { shrink: 1, minSize: 0 });
-	} else {
-		for (const slot of slots) dock.addChild(slot.component, { shrink: 1, minSize: 0 });
-	}
-	dock.addChild(parts.editor, { shrink: 1, minSize: MIN_EDITOR_ROWS });
-	for (const part of footerStack) dock.addChild(part, { shrink: 1, minSize: 1 });
 	const root = new VStack();
 	const row = transcriptRow(transcript, parts.transcriptSide);
 	const header = { basis: "auto", grow: 0, shrink: 0, minSize: 0 } as const;
 	if (parts.threadHeader) root.addChild(parts.threadHeader, header);
 	root.addChild(row, FILL);
-	root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
+	// The rows under the transcript are the root's own children: a stack of their own was laid out once to be measured
+	// and once to be drawn, on every frame.
+	for (const [index, slot] of slots.entries()) {
+		root.addChild(options.getTerminalRows ? manager.createFullscreenSlot(index) : slot.component, { minSize: 0 });
+	}
+	root.addChild(parts.editor, { minSize: MIN_EDITOR_ROWS });
+	for (const part of footerStackOf(parts.footer)) root.addChild(part, { minSize: 1 });
 	return { root, transcript };
 }
 
