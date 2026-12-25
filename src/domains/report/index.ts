@@ -66,11 +66,13 @@ export {
 	relatedLine,
 	reportEditTemplate,
 	reportRows,
+	resultLine,
 	runReportSend,
 	type SessionReportStatusRow,
 	sentLine,
 	sessionReportStatus,
 	snapshotReportDraft,
+	upgradeHint,
 	verifyReportDraftSnapshot,
 } from "./plan.js";
 export {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { SessionMeta } from "./contract.js";
+import type { SessionListing, SessionMeta } from "./contract.js";
 import type { SessionEntry } from "./entries.js";
-import { operatorTextOfUserPayload } from "./history.js";
+import { listSessionMetasForCwd, operatorTextOfUserPayload, sessionListingFor } from "./history.js";
 
 const AMBIGUOUS_IDS_SHOWN = 8;
 
@@ -23,6 +23,20 @@ export function resolveSessionTarget(
 	const shown = matches.slice(0, AMBIGUOUS_IDS_SHOWN).map((session) => session.id);
 	const more = matches.length > shown.length ? `, and ${matches.length - shown.length} more` : "";
 	return { miss: `${target} matches ${matches.length} sessions: ${shown.join(", ")}${more}` };
+}
+
+/**
+ * A session about to be opened by its id or an id prefix, without the project's full listing: meta.json holds every id,
+ * and only the target's ledger is read. Anything but one readable hit returns null so the caller takes the full listing,
+ * and misses, ambiguity and unreadable sessions read as they do there. So does a name, whose newest record a ledger may
+ * hold: only the full listing sees that two sessions share it.
+ */
+export function openingListing(cwd: string, target: string): { id: string; listing: SessionListing } | null {
+	const match = resolveSessionTarget(listSessionMetasForCwd(cwd), target);
+	if (!("id" in match) || !match.id.startsWith(target)) return null;
+	const listing = sessionListingFor(cwd, match.id);
+	const hit = listing.sessions[0];
+	return hit ? { id: hit.id, listing } : null;
 }
 
 /** A bounded title from operator text only; no provider or model is involved (#443). */

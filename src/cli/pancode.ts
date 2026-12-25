@@ -441,14 +441,18 @@ export async function runPancodeCommand(
 	// so a miss or an ambiguous prefix ends the launch with exit 2; the orchestrator then receives the full id.
 	if (!savedWorkspaceTarget && options.resume?.kind === "id" && !options.headless && !options.acp) {
 		const requestedId = options.resume.id;
-		const [{ resolveSessionTarget }, { listSessionListing, sessionWithMissingCwd }, { formatUnreadableSessionMessage }] =
-			await Promise.all([
-				import("../domains/session/names.js"),
-				import("../domains/session/history.js"),
-				import("../engine/session.js"),
-			]);
-		const listing = listSessionListing(process.cwd());
-		const match = resolveSessionTarget(listing.sessions, requestedId);
+		const [
+			{ openingListing, resolveSessionTarget },
+			{ listSessionListing, sessionWithMissingCwd },
+			{ formatUnreadableSessionMessage },
+		] = await Promise.all([
+			import("../domains/session/names.js"),
+			import("../domains/session/history.js"),
+			import("../engine/session.js"),
+		]);
+		const opening = openingListing(process.cwd(), requestedId);
+		const listing = opening?.listing ?? listSessionListing(process.cwd());
+		const match = opening ?? resolveSessionTarget(listing.sessions, requestedId);
 		let id = "id" in match ? match.id : undefined;
 		if (id === undefined) {
 			const unreadable = listing.unreadable.find((entry) => entry.id === requestedId);

@@ -94,7 +94,7 @@ export function reachRefusal(
 					: creator !== undefined && creator !== null && creator !== from && creator !== to
 						? `message your creator ${creator} instead`
 						: owner === null
-							? `the operator started ${to} and acts on it from the rail`
+							? `the operator started ${to}`
 							: "message or reply instead";
 			return `${from} may not ${action} workspace peer ${to} (task control is strictly one hop: direct creator and direct children only); ${via}`;
 		}
@@ -104,7 +104,7 @@ export function reachRefusal(
 			if (creator !== undefined && creator !== null && creator !== from && creator !== to)
 				return `${to} is not in ${from}'s direct team (one hop only); message your creator ${creator} instead`;
 			return `${to} is not in ${from}'s direct team (one hop only: a boss and its direct team); ${
-				owner === null ? `the operator started ${to} and acts on it from the rail` : "it is visible, not reachable"
+				owner === null ? `the operator started ${to}` : "it is visible, not reachable"
 			}`;
 	}
 }
