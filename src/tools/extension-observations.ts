@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { ExtensionObservationV2, ExtensionUsage } from "@pancode/sdk/extension";
-import type { Fact } from "../core/telemetry/fact.js";
+import type { ExtensionObservationV2 } from "@pancode/sdk/extension";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { sumFacts } from "../core/telemetry/pricing.js";
 import { callSettlementFromMessage } from "../domains/telemetry/call-facts.js";
 import { endedOnCancelledInterview } from "../session-control/chat-loop/messages.js";
 import type { TurnPhase } from "../session-control/turn-state.js";
+
+type CallUsage = NonNullable<ReturnType<typeof callSettlementFromMessage>["usage"]>;
+
+const tokenSums = (calls: ReadonlyArray<CallUsage>) => ({
+	inputTokens: sumFacts(calls.map((call) => call.input)),
+	outputTokens: sumFacts(calls.map((call) => call.output)),
+	cacheReadTokens: sumFacts(calls.map((call) => call.cacheRead)),
+	cacheWriteTokens: sumFacts(calls.map((call) => call.cacheWrite)),
+});
 
 /**
  * Bus facts api 2 extensions may observe, as observations. Only metadata is
@@ -34,15 +42,8 @@ export function subscribeExtensionObservations(
 		bus.subscribe("run.started", (p) => send({ event: "dispatch_started", runId: p.runId, agentId: p.agentId })),
 		bus.subscribe("run.completed", (p) => {
 			const { usage: tokens, pricing } = p.spend;
-			const usage: ExtensionUsage = {
-				inputTokens: sumFacts([tokens.input]),
-				outputTokens: sumFacts([tokens.output]),
-				cacheReadTokens: sumFacts([tokens.cacheRead]),
-				cacheWriteTokens: sumFacts([tokens.cacheWrite]),
-				costUsd: pricing.pricedBy === "none" ? null : sumFacts([pricing.usd]),
-				model: p.wireModelId,
-				connection: p.connectionId,
-			};
+			const costUsd = pricing.pricedBy === "none" ? null : sumFacts([pricing.usd]);
+			const usage = { ...tokenSums([tokens]), costUsd, model: p.wireModelId, connection: p.connectionId };
 			send({ event: "dispatch_completed", runId: p.runId, agentId: p.agentId, durationMs: p.durationMs, usage });
 		}),
 		bus.subscribe("run.failed", (p) =>
@@ -72,23 +73,10 @@ export function subscribeExtensionObservations(
 
 /** What the turn out has reported so far: the usage of every call it made, a failed attempt's too, and how it stands. */
 interface OpenTurn {
-	readonly input: Fact<number>[];
-	readonly output: Fact<number>[];
-	readonly cacheRead: Fact<number>[];
-	readonly cacheWrite: Fact<number>[];
+	readonly calls: CallUsage[];
 	modelId: string;
 	outcome: "completed" | "aborted" | "error";
 }
-
-/** No run ended yet: a turn that ends here was refused or stopped before one did. */
-const openTurn = (): OpenTurn => ({
-	input: [],
-	output: [],
-	cacheRead: [],
-	cacheWrite: [],
-	modelId: "",
-	outcome: "aborted",
-});
 
 /**
  * Tool and turn facts from the surface that runs the turns, the same for the terminal, a headless run and ACP. A turn
@@ -132,27 +120,20 @@ export function createTurnObservations(
 	};
 	const turnOver = (): void => {
 		if (open === null) return;
-		const { modelId, outcome, ...usage } = open;
+		const { calls, modelId, outcome } = open;
 		open = null;
 		turn += 1;
 		send({
 			event: "turn_end",
 			turnId: `turn-${turn}`,
 			outcome,
-			usage: {
-				inputTokens: sumFacts(usage.input),
-				outputTokens: sumFacts(usage.output),
-				cacheReadTokens: sumFacts(usage.cacheRead),
-				cacheWriteTokens: sumFacts(usage.cacheWrite),
-				costUsd: null,
-				model: modelId,
-				connection: connectionId(),
-			},
+			usage: { ...tokenSums(calls), costUsd: null, model: modelId, connection: connectionId() },
 		});
 	};
 	const turnStart = (text?: string): void => {
 		turnOver();
-		open = openTurn();
+		// Aborted until a run ends: a turn that is over before that was refused or stopped.
+		open = { calls: [], modelId: "", outcome: "aborted" };
 		send({ event: "turn_start", turnId: `turn-${turn + 1}`, ...(text !== undefined ? { text } : {}) });
 	};
 	return {
@@ -183,12 +164,7 @@ export function createTurnObservations(
 			if (event.type !== "message_end" || event.message?.role !== "assistant") return;
 			// Each reply reads its usage as its call.settled does; a reply that never reached a provider adds nothing.
 			const reported = callSettlementFromMessage(event.message, "none").usage;
-			if (reported) {
-				open.input.push(reported.input);
-				open.output.push(reported.output);
-				open.cacheRead.push(reported.cacheRead);
-				open.cacheWrite.push(reported.cacheWrite);
-			}
+			if (reported) open.calls.push(reported);
 		},
 		toolStart(toolCallId) {
 			started.set(toolCallId, performance.now());

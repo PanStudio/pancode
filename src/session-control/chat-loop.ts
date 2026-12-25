@@ -607,10 +607,7 @@ export interface ChatLoop {
 	moveWaitingRequest?(): RouteMoveResult;
 	/** Fires on every change of the turn phase, its counts included. */
 	onTurnPhase(handler: TurnPhaseListener): () => void;
-	/**
-	 * Resolves once the turn reads `idle` and each submit has told its caller how it ended. Unlike `whenSettled`, it also
-	 * waits for a run that replaced the one in flight while the caller was waiting.
-	 */
+	/** Resolves once the turn read `idle`, after every submit's own promise; another turn may have started since. */
 	whenIdle(): Promise<void>;
 	contextUsage(): LiveContextUsage;
 	/**

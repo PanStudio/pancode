@@ -289,8 +289,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	 * while a retry, a compaction or a continuation can still carry it out; the end of each one replaces this.
 	 */
 	let lastEnd: Extract<ChatLoopEvent, { type: "agent_end" }> | null = null;
-	let unsubscribe: (() => void) | null = null;
-	let unsubscribeReset: (() => void) | null = null;
+	let unsubscribers: ReadonlyArray<(() => void) | undefined> = [];
 
 	const publishActiveTool = (): void => {
 		if (disposed || host === null || deps.sessionId() !== host.sessionId) return;
@@ -533,18 +532,17 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 
 	const reconcile = (): void => {
 		if (disposed) return;
-		if (unsubscribe === null) {
+		if (unsubscribers.length === 0) {
 			try {
 				const api = deps.api();
-				const unsubscribers = [api.onEvent(onEvent), api.onTurnPhase(onTurnPhase)];
-				unsubscribe = () => {
-					for (const stop of unsubscribers) stop();
-				};
-				unsubscribeReset =
+				unsubscribers = [
+					api.onEvent(onEvent),
+					api.onTurnPhase(onTurnPhase),
 					api.onSessionReset?.(() => {
 						clearActiveTools();
 						reconcile();
-					}) ?? null;
+					}),
+				];
 			} catch {
 				// The API is bound once composition returns; the next tick subscribes.
 			}
@@ -719,8 +717,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (disposed) return;
 		disposed = true;
 		clearInterval(timer);
-		unsubscribe?.();
-		unsubscribeReset?.();
+		for (const stop of unsubscribers) stop?.();
 		activeTools.clear();
 		host?.setActiveTool?.(null);
 		void host?.close();
