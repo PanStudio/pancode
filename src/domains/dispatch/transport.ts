@@ -177,7 +177,7 @@ const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
 const DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
 const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;
 /**
- * Goes before `buildSshArgs`, since ssh keeps the first value of an option. ssh ends a silent link after
+ * Goes before the other arguments, since ssh keeps the first value of an option. ssh ends a silent link after
  * interval * (count + 1), 9 s here: a detachable worker's link must end before the heartbeat watchdog
  * (`DEFAULT_HEARTBEAT_SPEC`, 15 s) takes the silence for a dead worker, because a lost link reconnects and a dead
  * worker is stopped.
@@ -287,6 +287,15 @@ export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string, tty =
 	return args;
 }
 
+/**
+ * For a link that must notice its own loss, and for a call that may follow one. With `ControlMaster` in the person's
+ * ssh config, ssh is a client of a shared connection: it ignores its own ServerAlive settings, and a call made after
+ * the loss waits on the lost connection. Every other short call has its own time limit and may share.
+ */
+export function buildOwnSshArgs(host: SshHostEndpoint, remoteCommand: string): string[] {
+	return ["-o", "ControlPath=none", ...buildSshArgs(host, remoteCommand)];
+}
+
 function runSshControl(
 	sshBinary: string,
 	host: SshHostEndpoint,
@@ -294,7 +303,7 @@ function runSshControl(
 	label: string,
 	input?: string,
 ): Promise<string | null> {
-	return runCommandVector(sshBinary, buildSshArgs(host, remoteCommand), {
+	return runCommandVector(sshBinary, buildOwnSshArgs(host, remoteCommand), {
 		timeoutMs: SSH_ANSWER_BOUND_MS,
 		maxOutputBytes: 4096,
 		killGraceMs: 200,
@@ -381,7 +390,7 @@ async function invokeSshAttachSingleResponse(
 	sshBinary: string,
 	label: string,
 ): Promise<Record<string, unknown>> {
-	const result = await runCommandVector(sshBinary, buildSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`), {
+	const result = await runCommandVector(sshBinary, buildOwnSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`), {
 		input: `${canonicalDeliveryJson(request)}\n`,
 		timeoutMs: SSH_ANSWER_BOUND_MS,
 		maxOutputBytes: 16 * 1024,
@@ -1282,7 +1291,7 @@ async function runDetachableReconnectLoop(input: {
 
 		const attachWorker = spawnWorkerProcess(
 			sshBinary,
-			[...DETACHABLE_LINK_ALIVE, ...buildSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`)],
+			[...DETACHABLE_LINK_ALIVE, ...buildOwnSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`)],
 			ctx.sshSpec,
 			{
 				...baseSpawnOpts,
@@ -1545,7 +1554,7 @@ function spawnDetachableSshWorker(
 		env: process.env,
 	};
 
-	const launchArgs = [...DETACHABLE_LINK_ALIVE, ...buildSshArgs(host, buildRemoteWorkerCommand(host, cwd))];
+	const launchArgs = [...DETACHABLE_LINK_ALIVE, ...buildOwnSshArgs(host, buildRemoteWorkerCommand(host, cwd))];
 	const worker = spawnWorkerProcess(sshBinary, launchArgs, ctx.sshSpec, {
 		...baseSpawnOpts,
 		admitClock: nowFn,

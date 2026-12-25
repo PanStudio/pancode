@@ -48,7 +48,7 @@ export type RemoteWorkerEvent =
 const MAX_HELD_FRAMES = 64;
 /**
  * How long a host may take to answer one ssh call, a stop included. Above ssh's own 10 s connect timeout, so ssh
- * itself reports a host that does not answer.
+ * itself reports a host that does not answer; a call that shares a lost connection ends only here.
  */
 export const SSH_ANSWER_BOUND_MS = 15_000;
 

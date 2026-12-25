@@ -747,14 +747,15 @@ async function connectLeadProcess(ctx: LeadRelayCtx): Promise<void> {
 	}
 	let args: string[];
 	try {
-		const { buildSshArgs } = await import("../dispatch/index.js");
+		const { buildOwnSshArgs } = await import("../dispatch/index.js");
 		const regAfter = ctx.checkRegistration();
 		if (!regAfter.ok) {
 			ctx.fenceAndStop(regAfter.reason, true);
 			return;
 		}
 		const entry = regAfter.endpoint.pancodeEntry?.trim() || DEFAULT_PANCODE_ENTRY;
-		args = buildSshArgs(regAfter.endpoint, `${entry} --mail`);
+		// The relay dials again when its ssh ends, so ssh has to notice a silent loss.
+		args = buildOwnSshArgs(regAfter.endpoint, `${entry} --mail`);
 	} catch (err) {
 		ctx.problem = err instanceof Error ? err.message : String(err);
 		rejectRelayWaiters(ctx, ctx.problem, true);
