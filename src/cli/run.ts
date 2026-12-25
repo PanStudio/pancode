@@ -1319,11 +1319,14 @@ export function admissionRefusedFrame(
 
 /** The refused shadow run as the user-facing command that covers it, keeping the route flags (DF-3). */
 function shadowStandInCommand(parsed: RunCliArgs, standIn: string): string {
+	// The stand-in reads the route under its own name, not under the refused agent's.
+	const { [parsed.agentId ?? ""]: own, ...others } = parsed.routes ?? {};
+	const routes = own === undefined ? others : { [standIn]: own, ...others };
 	const quote = (value: string): string => (/^[\w./@:=+-]+$/u.test(value) ? value : JSON.stringify(value));
 	const parts = ["pancode run", "--agent", standIn, "--read-only"];
 	if (parsed.cwd !== undefined) parts.push("--cwd", quote(parsed.cwd));
 	if (parsed.review !== undefined) parts.push("--review", quote(parsed.review));
-	for (const [role, target] of Object.entries(parsed.routes ?? {})) parts.push("--route", quote(`${role}=${target}`));
+	for (const [role, target] of Object.entries(routes)) parts.push("--route", quote(`${role}=${target}`));
 	if (parsed.routeSet !== undefined) parts.push("--routes", quote(parsed.routeSet));
 	if (parsed.model !== undefined) parts.push("--model", quote(parsed.model));
 	if (parsed.thinking !== undefined) parts.push("--thinking", parsed.thinking);
