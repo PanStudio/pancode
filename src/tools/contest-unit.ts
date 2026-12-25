@@ -26,6 +26,8 @@ export interface ContestUnit {
 	/** The one spelling of its name, whichever the operator typed. */
 	unit: string;
 	given: NonNullable<ContestSettings["without"]>["given"];
+	/** The files an `on-read` unit is for. */
+	paths?: string[];
 	/** What the operator should know before the first coder starts. */
 	notes: string[];
 	/** The skill one coder is not offered; absent when the unit is in a file. */
@@ -33,12 +35,6 @@ export interface ContestUnit {
 	/** Take the unit out of its file in one coder's own copy. */
 	removeFrom: (worktree: string) => void;
 }
-
-/**
- * The candidate of `round` that does without the unit. It alternates, so the coder that starts first, whose requests a
- * local server caches or queues first, is not always the same one.
- */
-export const withoutSeat = (round: number): number => (round % 2 === 1 ? 2 : 1);
 
 /** What the repository's own files give a coder that starts from the checkout at `cwd`. */
 function unitsOf(cwd: string, base: DispatchRequest, spec: AgentSpec) {
@@ -131,6 +127,7 @@ function ruleUnit(name: string, units: Units, spec: AgentSpec, at: { root: strin
 	return {
 		unit: name,
 		given: always ? "always" : "on-read",
+		...(always ? {} : { paths: rule.paths ?? [] }),
 		notes: always ? [] : [onReadNote(name, rule.paths)],
 		removeFrom: (worktree) => hideFromGit(worktree, name, () => null),
 	};
@@ -175,13 +172,13 @@ function sectionUnit(file: string, heading: string, units: Units, spec: AgentSpe
 	const every = units.handbooks.flatMap(({ path, source }) => compileHandbook(source, path)?.units ?? []);
 	const movedIn = every.filter(({ id }) => after?.unitIds.includes(id) && !unitIds.includes(id));
 	const always = inPrompt.length > 0;
+	const paths = [...new Set(onRead.flatMap((unit) => unit.paths ?? []))];
 	return {
 		unit: name,
 		given: always ? "always" : "on-read",
+		...(always ? {} : { paths }),
 		notes: [
-			always
-				? `a coder's prompt has ${inPrompt.length} of the ${own.length} rules of ${name}`
-				: onReadNote(name, [...new Set(onRead.flatMap(({ paths }) => paths ?? []))]),
+			always ? `a coder's prompt has ${inPrompt.length} of the ${own.length} rules of ${name}` : onReadNote(name, paths),
 			...(movedIn.length > 0
 				? [
 						`without it, ${movedIn.length} other rules take the free room: ${[...new Set(movedIn.map((each) => each.section))]

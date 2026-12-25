@@ -20,7 +20,13 @@ import { factKnownValue } from "../core/telemetry/known.js";
 import { processTelemetryContext } from "../core/telemetry/producer.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { AgentLedger, ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
-import { closeCollective, hostLedger, readContest, releaseHostLedger } from "../domains/agentives/index.js";
+import {
+	closeCollective,
+	hostLedger,
+	readContest,
+	releaseHostLedger,
+	withoutSeat,
+} from "../domains/agentives/index.js";
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
@@ -35,7 +41,7 @@ import {
 	markCompeteGroupCleanupReady,
 	settleRecoveredCompeteDecision,
 } from "./compete-worktrees.js";
-import { type ContestUnit, resolveContestUnit, withoutSeat } from "./contest-unit.js";
+import { type ContestUnit, resolveContestUnit } from "./contest-unit.js";
 import { competeSelectFromArgs } from "./dispatch-admission/settings.js";
 import { resolveDispatchIntent } from "./dispatch-admission.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
@@ -229,7 +235,9 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		...chosen,
 		// Both coders of a round run on the one route.
 		routes: unit === undefined ? routes : routes.flatMap((route) => [route, route]),
-		...(unit !== undefined ? { without: { unit: unit.unit, given: unit.given } } : {}),
+		...(unit !== undefined
+			? { without: { unit: unit.unit, given: unit.given, ...(unit.paths !== undefined ? { paths: unit.paths } : {}) } }
+			: {}),
 		root,
 		start: from,
 		checks,

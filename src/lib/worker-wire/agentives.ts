@@ -174,10 +174,17 @@ const ContestBody = Type.Union([
 		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
 		/**
 		 * What one of a round's two coders does without, and when the other one has it: `always` in its prompt, once it
-		 * reads a file the rules are for, or as a skill it may load.
+		 * reads a file under `paths`, or as a skill it may load.
 		 */
 		without: Type.Optional(
-			Type.Object({ unit: Text(400), given: Type.Enum(["always", "on-read", "offered"] as const) }, Strict),
+			Type.Object(
+				{
+					unit: Text(400),
+					given: Type.Enum(["always", "on-read", "offered"] as const),
+					paths: Type.Optional(Type.Array(Text(256), { maxItems: 64 })),
+				},
+				Strict,
+			),
 		),
 		/** Digest of the gates, the score and the held-out check as the catalog declared them, so a resume runs no others. */
 		checks: Digest,
