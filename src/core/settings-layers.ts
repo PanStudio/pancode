@@ -1819,13 +1819,7 @@ function cloneLayeredSettings(layered: LayeredSettings): LayeredSettings {
 
 function strictIssuesForUser(user: RawLayer, userFile: string): SettingsIssue[] {
 	if (user.blob === undefined) return [];
-	const rawStrictUserIssues = validateSettings(user.blob)
-		.issues.filter((issue) => !issue.notice)
-		.map((issue) => ({
-			path: issue.path,
-			message: issue.message,
-			...(issue.kind ? { kind: issue.kind } : {}),
-		}));
+	const rawStrictUserIssues = validateSettings(user.blob).issues.filter((issue) => !issue.notice);
 	return user.text !== undefined && rawStrictUserIssues.length > 0
 		? attachSettingsIssueLocations(rawStrictUserIssues, userFile, user.text)
 		: rawStrictUserIssues;
@@ -1984,7 +1978,7 @@ export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSetti
 			}),
 		);
 	const same = (a: SettingsIssue, b: SettingsIssue) => a.path === b.path && a.message === b.message && a.kind === b.kind;
-	const all = [...reportedUserIssues, ...strictUserIssues];
+	const all = [...strictUserIssues, ...reportedUserIssues];
 	const userIssues = all.filter((issue, index) => all.findIndex((candidate) => same(candidate, issue)) === index);
 	if (userIssues.length > 0) throw new SettingsValidationError(userIssues);
 	return layered;

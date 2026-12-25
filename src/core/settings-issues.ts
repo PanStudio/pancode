@@ -3,6 +3,8 @@
 /** Settings issues: the collector the validators fill, its scalar checks and repairs, and the text an operator reads. */
 
 import { join } from "node:path";
+import { DEFAULT_SETTINGS } from "./defaults.js";
+import { getAtPath } from "./session-routing.js";
 import { isRecord } from "./type-guards.js";
 import { resolvePancodeDirs } from "./xdg.js";
 
@@ -29,6 +31,8 @@ export interface SettingsIssue {
 	unknownKey?: true;
 	/** Closest valid dotted key path when an unknown key looks like a typo. */
 	suggestedKey?: string;
+	/** The built-in default `doctor --fix` may put in place of a word that is none of the setting's choices. */
+	reset?: SettingsScalarRepair;
 	/** True when the offending entry was skipped with a notice instead of rejecting the whole file. */
 	notice?: true;
 }
@@ -53,8 +57,8 @@ function repairCommands(issues: ReadonlyArray<SettingsIssue>): string {
 	if (issuesKind(issues) !== "schema") return "";
 	const key = issues.find((issue) => issue.unknownKey !== true && !/^routeSets\.|[[(]/u.test(issue.path))?.path;
 	const commands = [
-		...(issues.some((issue) => issue.unknownKey === true)
-			? ["Run `pancode doctor --fix --yes` to repair the unknown keys."]
+		...(issues.some((issue) => issue.unknownKey === true || issue.reset !== undefined)
+			? ["Run `pancode doctor --fix --yes` to repair unknown keys and reset unknown choices to their defaults."]
 			: []),
 		...(key !== undefined
 			? [`Run \`pancode config set ${key} <value>\` to replace a value, or \`pancode config unset ${key}\` to drop it.`]
@@ -342,7 +346,12 @@ export function expectEnum<T extends string>(
 			return spelled as T;
 		}
 	}
-	issues.add(path, `expected one of ${allowed.join(" | ")}, got ${describe(value)}`);
+	const fallback = getAtPath(DEFAULT_SETTINGS, path);
+	issues.list.push({
+		path,
+		message: `expected one of ${allowed.join(" | ")}, got ${describe(value)}`,
+		...(typeof value === "string" && typeof fallback === "string" ? { reset: { path, from: value, to: fallback } } : {}),
+	});
 	return undefined;
 }
 

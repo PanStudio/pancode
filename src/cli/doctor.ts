@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type PancodeSettings, readSettings } from "../core/config.js";
+import { type PancodeSettings, readSettings, validateSettingsFile } from "../core/config.js";
 import {
 	DEFAULT_SETTINGS,
 	type EgressSettings,
@@ -40,6 +40,7 @@ import { hostSandboxStatus, sandboxStatusLine } from "../core/sandbox/status.js"
 import type { SandboxMode } from "../core/sandbox/types.js";
 import { unixSocketHostState } from "../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath } from "../core/sandbox/worker-process.js";
+import type { SettingsScalarRepair } from "../core/settings-issues.js";
 import {
 	type LayeredSettings,
 	layeredConfineList,
@@ -52,6 +53,7 @@ import {
 	listUnknownSettingsKeys,
 	removeUnknownProjectSettingsKeys,
 	removeUnknownSettingsKeys,
+	repairSettingsCoercions,
 	type UnknownSettingsKeyEntry,
 	type UnknownSettingsKeyRepairResult,
 } from "../core/settings-repair.js";
@@ -119,9 +121,10 @@ connection its route cannot reach exits 1. Use --fix to repair structure:
 missing directories, missing template files, and credential permissions.
 --fix also repairs YAML 1.1 on/off booleans, preserving comments and
 formatting. It repairs GUI ownership
-and launchers, and rebuilds incomplete source checkouts. Unknown settings keys
-and model IDs are changed only after confirmation: a terminal asks, and
---fix --yes applies them without asking; sign-ins still require the operator.
+and launchers, and rebuilds incomplete source checkouts. Unknown settings keys,
+words that are none of a setting's choices (reset to the default) and model IDs
+are changed only after confirmation: a terminal asks, and --fix --yes applies
+them without asking; sign-ins still require the operator.
 Plain doctor reports the proposed repairs and running builds that need a restart.
 --fix also records the fleet preflight, which is what admits an SSH host to
 dispatch for the current project root; plain doctor only reports it.
@@ -576,7 +579,7 @@ export function chatReadinessFinding(
 }
 
 const FIX_SCOPE =
-	"local state: dirs, permissions, YAML booleans, stores, sandbox cache, stale claims, GUI launchers, checkout build, fleet preflight recording, and confirmed unknown-key removals and model IDs";
+	"local state: dirs, permissions, YAML booleans, stores, sandbox cache, stale claims, GUI launchers, checkout build, fleet preflight recording, and confirmed unknown-key removals, choice resets and model IDs";
 
 function isAttentionFinding(row: DoctorFinding): boolean {
 	return !row.ok || row.level === "warn" || row.level === "error";
@@ -792,7 +795,28 @@ async function repairUnknownKeysInFile(
 	return out;
 }
 
-async function repairUnknownKeysForDoctor(
+/** Puts the built-in default in place of a word that is none of its setting's choices, once confirmed. */
+async function resetUnknownChoices(confirm: DoctorCollectOptions["confirm"]): Promise<DoctorFinding[]> {
+	const name = "settings.yaml choices";
+	const describe = (resets: ReadonlyArray<SettingsScalarRepair>): string =>
+		`reset ${resets.map(({ path: key, from, to }) => `${key}: "${from}" -> "${to}"`).join(", ")}`;
+	const resets = validateSettingsFile().issues.flatMap((issue) => issue.reset ?? []);
+	if (resets.length === 0) return [];
+	if (!confirm)
+		return [
+			{
+				ok: true,
+				level: "warn",
+				name,
+				detail: `confirmation required to ${describe(resets)}; run \`pancode doctor --fix --yes\``,
+			},
+		];
+	if (!(await confirm(`Change settings.yaml: ${describe(resets)}?`))) return [];
+	const done = repairSettingsCoercions(resets).rewritten.filter((entry) => resets.includes(entry));
+	return done.length === 0 ? [] : [{ ok: true, name, detail: describe(done), repaired: true }];
+}
+
+async function repairSettingsForDoctor(
 	options: Pick<DoctorCollectOptions, "fix" | "confirm">,
 	workspaceRoot: string,
 ): Promise<DoctorFinding[]> {
@@ -810,7 +834,7 @@ async function repairUnknownKeysForDoctor(
 		options.confirm,
 		(paths) => removeUnknownProjectSettingsKeys(workspaceRoot, paths, { renameSuggested: true }),
 	);
-	return [...userFindings, ...projectFindings];
+	return [...userFindings, ...(await resetUnknownChoices(options.confirm)), ...projectFindings];
 }
 
 async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFinding[]> {
@@ -820,12 +844,12 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// Decided before runDoctor so a --fix run, which initializes the home, still
 	// gets every check on the home it just built.
 	const untouched = !fix && isUninitializedHome();
-	const unknownKeyFindings = await repairUnknownKeysForDoctor(options, workspaceRoot);
+	const settingsRepairs = await repairSettingsForDoctor(options, workspaceRoot);
 	const findings = runDoctor({ fix });
-	if (unknownKeyFindings.length > 0) {
+	if (settingsRepairs.length > 0) {
 		const settingsRow = findings.findIndex((row) => row.name === "settings.yaml");
-		if (settingsRow >= 0) findings.splice(settingsRow + 1, 0, ...unknownKeyFindings);
-		else findings.push(...unknownKeyFindings);
+		if (settingsRow >= 0) findings.splice(settingsRow + 1, 0, ...settingsRepairs);
+		else findings.push(...settingsRepairs);
 	}
 	const userSettings = untouched ? null : readUserSettings();
 	const safety = userSettings?.safety ?? DEFAULT_SETTINGS.safety;
