@@ -11,7 +11,8 @@
  * (boss) and the children it created. Live sessions in the same trusted canonical workspace may exchange messages and
  * replies as workspace peers, while `assign`, task receipts, `close`, and foreground command interrupt stay strictly
  * one hop. Heartbeat `createdBy` is read-only metadata for listing the full tree, surfacing orphans and naming the
- * owner in refusal reasons; it never grants authority.
+ * owner in refusal reasons; it never grants authority. Only host-side operator rail messages (`operatorSend`) cross
+ * workspace and hop boundaries (local only — never over cross-host relays).
  */
 import { randomUUID } from "node:crypto";
 import type { RouteEntryValue } from "../../core/route-layers.js";
@@ -132,7 +133,7 @@ export interface MailDelivery {
 	urgent: boolean;
 	/**
 	 * Host-derived authority to stop a foreground `bash` or `run_script` command: set only for explicit
-	 * `urgent: true` messages/replies from this session's ledger-recorded direct creator.
+	 * `urgent: true` messages/replies from this session's ledger-recorded direct creator or the operator rail.
 	 */
 	interruptCommand?: true;
 	/** The held task this delivery starts, `assigner\ntaskId`. */
@@ -147,6 +148,8 @@ export interface MailHost extends AgentCommsOps {
 	readonly sessionId: string;
 	/** This session's direct creator (boss), as its own ledger records it; null when the operator started it. */
 	creator(): SessionAddress | null;
+	/** Operator-initiated message from the rail; crosses hops locally, never over cross-host relays. */
+	operatorSend(input: { to: string; text: string; urgent?: boolean }): Promise<MailSendResult>;
 	/** Whether a held task can still be started (not settled, not timed out). */
 	taskOpen(task: string): boolean;
 	/** The seam handed this task to the model. */
@@ -227,15 +230,20 @@ function brief(text: string): string {
 
 function renderMail(envelope: ReadableMail, name: string | undefined, me: SessionAddress): string {
 	const from = `${envelope.from}${name === undefined ? "" : ` (${quoted(name)})`}`;
-	const header = `[PanCode mail ${envelope.id}] ${RENDER_KIND[envelope.kind]} from ${from}`;
+	const header =
+		envelope.operator === true
+			? `[PanCode mail ${envelope.id}] operator message via ${from}`
+			: `[PanCode mail ${envelope.id}] ${RENDER_KIND[envelope.kind]} from ${from}`;
 	const lines = [header, UNTRUSTED_CONTENT_BANNER, "<mail>"];
 	const after: string[] = [];
 	switch (envelope.kind) {
 		case "message":
 			lines.push(`text: ${quoted(envelope.body.text)}`);
-			after.push(
-				`If it needs an answer: gateway(op="call", capability="agents", args={action:"reply", inReplyTo:"${envelope.id}", text:"..."}).`,
-			);
+			if (envelope.operator !== true) {
+				after.push(
+					`If it needs an answer: gateway(op="call", capability="agents", args={action:"reply", inReplyTo:"${envelope.id}", text:"..."}).`,
+				);
+			}
 			break;
 		case "reply":
 			lines.push(`in reply to: ${envelope.inReplyTo ?? "?"}`, `text: ${quoted(envelope.body.text)}`);
@@ -269,7 +277,7 @@ function renderMail(envelope: ReadableMail, name: string | undefined, me: Sessio
 	return lines.join("\n");
 }
 
-/** Host-derived foreground command-stop authority: explicit urgent mail from the ledger creator only; never peers. */
+/** Host-derived foreground command-stop authority: explicit urgent mail from ledger creator or operator rail only; never peers. */
 function grantsCommandInterrupt(
 	envelope: ReadableMail,
 	creator: SessionAddress | null,
@@ -277,7 +285,7 @@ function grantsCommandInterrupt(
 ): boolean {
 	if (relayedKind === "peer") return false;
 	if ((envelope.kind !== "message" && envelope.kind !== "reply") || envelope.urgent !== true) return false;
-	return envelope.from === creator;
+	return envelope.from === creator || (envelope.kind === "message" && envelope.operator === true);
 }
 
 function deliveryOf(
@@ -292,7 +300,7 @@ function deliveryOf(
 	const label =
 		envelope.kind === "task.assign" || envelope.kind === "task.status"
 			? `${RENDER_KIND[envelope.kind]} ${envelope.body.taskId} from ${who}`
-			: `${RENDER_KIND[envelope.kind]} from ${who}: ${quoted(brief(envelope.body.text))}`;
+			: `${envelope.operator === true ? "operator message via" : `${RENDER_KIND[envelope.kind]} from`} ${who}: ${quoted(brief(envelope.body.text))}`;
 	const interruptCommand = grantsCommandInterrupt(envelope, creator, relayedKind);
 	return {
 		id: envelope.id,
@@ -470,11 +478,23 @@ export async function launchedChild(
 }
 
 /** Pure admission check for one incoming envelope against this session's ledger state and creation tree. */
-function admitRefusal(envelope: Envelope, me: SessionAddress, state: MailState, tree: CreationTree): string | null {
+function admitRefusal(
+	envelope: Envelope,
+	me: SessionAddress,
+	state: MailState,
+	tree: CreationTree,
+	isRelayed: boolean,
+): string | null {
 	let refusal: string | null = null;
 	if (envelope.to !== me) refusal = `addressed to ${envelope.to}, not ${me}`;
 	else if (envelope.from === me) refusal = "a session does not take mail from itself";
-	else {
+	else if (envelope.operator === true) {
+		refusal = isRelayed
+			? "a relay carries agent mail only, never operator mail"
+			: envelope.kind === "message"
+				? null
+				: "operator mail is only a message envelope";
+	} else {
 		refusal = reachRefusal(
 			envelope.from,
 			me,
@@ -514,6 +534,8 @@ function admitRefusal(envelope: Envelope, me: SessionAddress, state: MailState, 
 			refusal = `${me} accepted no mail ${mailId} from ${envelope.from}; there is nothing to withdraw`;
 		} else if (target.kind !== "message" && target.kind !== "reply") {
 			refusal = `mail ${mailId} is a ${RENDER_KIND[target.kind]}; only a message or a reply can be withdrawn`;
+		} else if (target.operator === true) {
+			refusal = `mail ${mailId} is the operator's message; an agent does not withdraw it`;
 		}
 	}
 	return refusal;
@@ -615,39 +637,43 @@ async function admitClaimedEnvelope(
 
 	if (relayed !== undefined) {
 		via = { hostId: relayed.hostId, endpointHash: relayed.endpointHash };
-		const route = mailRoute(addressedSession(envelope.from), sessionId, mailRoot, relayed.side);
-		if (
-			route === null ||
-			route.side !== relayed.side ||
-			route.kind !== relayed.kind ||
-			route.hostId !== relayed.hostId ||
-			route.endpointHash !== relayed.endpointHash
-		) {
-			refusal = `no active authenticated mail route between ${envelope.from} and ${me}`;
-		} else if (route.side === "lead") {
-			const reg = registeredEndpoint(route.hostId);
-			if (!reg.ok) refusal = reg.reason;
-			else if (reg.value.pin.endpointHash !== route.endpointHash) {
-				refusal = `fleet host "${route.hostId}" registration changed; refusing relayed mail`;
+		if (envelope.operator === true) {
+			refusal = "a relay carries agent mail only, never operator mail";
+		} else {
+			const route = mailRoute(addressedSession(envelope.from), sessionId, mailRoot, relayed.side);
+			if (
+				route === null ||
+				route.side !== relayed.side ||
+				route.kind !== relayed.kind ||
+				route.hostId !== relayed.hostId ||
+				route.endpointHash !== relayed.endpointHash
+			) {
+				refusal = `no active authenticated mail route between ${envelope.from} and ${me}`;
+			} else if (route.side === "lead") {
+				const reg = registeredEndpoint(route.hostId);
+				if (!reg.ok) refusal = reg.reason;
+				else if (reg.value.pin.endpointHash !== route.endpointHash) {
+					refusal = `fleet host "${route.hostId}" registration changed; refusing relayed mail`;
+				}
 			}
-		}
-		if (refusal === null && route !== null) {
-			const routedTree = createRoutedCreationTree({
-				me,
-				other: envelope.from,
-				state,
-				route,
-				myCwd: resolveSessionCwd(sessionId, explicitCwd),
-				peerLease: peerLeases.get(envelope.from),
-			});
-			refusal = admitRefusal(envelope, me, state, routedTree);
+			if (refusal === null && route !== null) {
+				const routedTree = createRoutedCreationTree({
+					me,
+					other: envelope.from,
+					state,
+					route,
+					myCwd: resolveSessionCwd(sessionId, explicitCwd),
+					peerLease: peerLeases.get(envelope.from),
+				});
+				refusal = admitRefusal(envelope, me, state, routedTree, true);
+			}
 		}
 	} else {
 		// Reject a local sender attempting to spoof a session id already bound remotely in our ledger.
 		if (state.childVia.has(envelope.from) || (state.creator === envelope.from && state.creatorVia !== null)) {
 			refusal = `session ${envelope.from} is bound to a remote host; refusing local mailbox spoofing`;
 		} else {
-			refusal = admitRefusal(envelope, me, state, ctx.treeOf());
+			refusal = admitRefusal(envelope, me, state, ctx.treeOf(), false);
 		}
 	}
 
@@ -1550,6 +1576,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		sessionId: options.sessionId,
 		...ops.publicOps,
 		creator: () => state.creator,
+		operatorSend: ops.operatorSend,
 		listRemote: ops.listRemote,
 		watchRemote: ops.watchRemote,
 		registeredHosts: ops.registeredHosts,

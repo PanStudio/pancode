@@ -353,7 +353,7 @@ export interface MailState {
 	/** Original remote host pin (or `"return"` marker) of admitted envelopes, by envelope id. */
 	receivedVia: Map<string, HostPin>;
 	/** Messages and replies this session sent, by envelope id, for withdrawals. */
-	sent: Map<string, { to: SessionAddress; kind: "message" | "reply"; via?: HostPin }>;
+	sent: Map<string, { to: SessionAddress; kind: "message" | "reply"; operator: boolean; via?: HostPin }>;
 	/** Every `out` envelope id recorded by this session, with its provenance. */
 	outMeta: Map<string, OutEnvelopeMeta>;
 	/** Outgoing envelope ids that reached terminal acceptance. */
@@ -474,6 +474,7 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 				state.sent.set(rec.env.id, {
 					to: rec.env.to,
 					kind: rec.env.kind,
+					operator: rec.env.operator === true,
 					...(rec.via !== undefined ? { via: rec.via } : {}),
 				});
 			return;

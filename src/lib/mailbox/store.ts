@@ -623,12 +623,14 @@ export function postLocalEnvelope(envelope: Envelope, root: string = mailboxRoot
 
 /**
  * Post one relayed envelope with locally constructed authenticated provenance into a local mailbox (NEVER routes).
+ * Blocks operator mail unconditionally.
  */
 export function postRelayedEnvelope(
 	envelope: Envelope,
 	provenance: RelayedProvenance,
 	root: string = mailboxRoot(),
 ): string | null {
+	if (envelope.operator === true) return "a relay carries agent mail only, never operator mail";
 	const checkedProvenance = parseRelayedProvenance(provenance);
 	if (checkedProvenance === null) return "malformed relayed provenance";
 	const sessionId = addressedSession(envelope.to);
@@ -656,6 +658,9 @@ export function enqueueRoutedEnvelope(
 	route: MailRoute,
 	root: string = mailboxRoot(),
 ): string | null {
+	if (envelope.operator === true) {
+		return `session ${addressedSession(envelope.to)} runs on another host; a relay carries agent mail only, never operator mail`;
+	}
 	const checkedRoute = parseRoute(route);
 	if (checkedRoute === null || checkedRoute.local !== envelope.from || checkedRoute.peer !== envelope.to) {
 		return `no mail route between ${envelope.from} and ${envelope.to}`;

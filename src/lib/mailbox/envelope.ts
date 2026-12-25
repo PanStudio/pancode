@@ -19,7 +19,8 @@
  * has one boss (its creator) and a direct team (the sessions it created). A boss reaches its direct team (message,
  * assign, close), and a team member reaches only its boss (message, reply, and task receipts for tasks that boss
  * assigned). Receipts go only to the assigner. Everything else is refused with a reason naming the owner to go
- * through. Each side records its own half in its own agent ledger; no session writes another's.
+ * through; only an operator rail message (`operator: true`) crosses hops. Each side records its own half in its own
+ * agent ledger; no session writes another's.
  *
  * `task.assign` (v2) carries a task across sessions. The assignee's host enforces the `dependsOn` start gate and the
  * deadline, and sends `task.status` receipts to the assigner for the states `notifyOn` names. A `role` asks the
@@ -155,6 +156,8 @@ const EnvelopeSchema = Type.Object(
 		inReplyTo: Type.Optional(EnvelopeId),
 		/** Deliver at the receiver's next steering slot instead of its next turn boundary. */
 		urgent: Type.Optional(Type.Boolean()),
+		/** Set only by host-side operator rail actions; never set by a model's `agents` tool. */
+		operator: Type.Optional(Type.Literal(true)),
 		createdAt: IsoTime,
 	},
 	Strict,
@@ -169,7 +172,7 @@ type EnvelopeOf<K extends MailKind> = Omit<Static<typeof EnvelopeSchema>, "kind"
 export type Envelope = { [K in MailKind]: EnvelopeOf<K> }[MailKind];
 /** An envelope before its host stamps `v`, `id`, `from` and `createdAt`. */
 export type EnvelopeDraft = {
-	[K in MailKind]: Pick<EnvelopeOf<K>, "to" | "kind" | "body" | "inReplyTo" | "urgent">;
+	[K in MailKind]: Pick<EnvelopeOf<K>, "to" | "kind" | "body" | "inReplyTo" | "urgent" | "operator">;
 }[MailKind];
 
 /** What the receiver answered at admission, written into its mailbox's `receipts/` for the sender to read. */
@@ -234,6 +237,8 @@ export function parseEnvelope(value: unknown): Parsed<Envelope> {
 	const schema = MAIL_BODIES[value.kind as MailKind];
 	if (!Value.Check(schema, value.body)) return { ok: false, reason: firstError(schema, value.body, value.kind) };
 	if (value.kind === "reply" && value.inReplyTo === undefined) return { ok: false, reason: "a reply names inReplyTo" };
+	if (value.operator === true && value.kind !== "message")
+		return { ok: false, reason: "operator mail is only a message envelope" };
 	// A withdraw is handled by the receiving host at once and answers nothing, so neither field means anything on it.
 	if (value.kind === "withdraw" && (value.urgent !== undefined || value.inReplyTo !== undefined))
 		return { ok: false, reason: "a withdraw takes neither urgent nor inReplyTo" };
