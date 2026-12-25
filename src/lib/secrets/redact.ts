@@ -20,6 +20,7 @@ import {
 import {
 	isSecretUrlParamName,
 	redactQuotedSecrets,
+	redactSecretString,
 	redactSubshellAssignments,
 	replaceSecretUrlParams,
 	secretUrlParamValues,
@@ -214,6 +215,11 @@ export function redactCommandOutputSecrets(text: string, tally?: RedactionTally)
 		if (tally) tally.count += 1;
 		return "[redacted:url-param]";
 	});
+}
+
+/** Mask what `redactSecretString` does, then what {@link redactCommandOutputSecrets} does to the text that leaves. */
+export function redactAllSecrets(text: string): string {
+	return redactCommandOutputSecrets(redactSecretString(text));
 }
 
 /** Whether a name gives its value away as a secret, as `DB_PASSWORD` and `apiKey` do and `maxTokens` does not. */

@@ -122,7 +122,8 @@ export const ENV_SECRET_JOIN = String.raw`(?:[ \t]*=[ \t]*|=["'])`;
 const ENV_SECRET_SHAPE: CredentialShape = {
 	kind: "env-secret",
 	re: new RegExp(
-		`(${ENV_SECRET_NAME}${ENV_SECRET_JOIN})(?=${ENV_SECRET_VALUE_CHARS}*\\d)(?=${ENV_SECRET_VALUE_CHARS}*[A-Za-z])(${ENV_SECRET_VALUE_CHARS}{16,})`,
+		// A name with no `=` behind it is not searched for a word.
+		`((?<![A-Za-z0-9_])(?=\\w+[ \\t]*=)${ENV_SECRET_NAME}${ENV_SECRET_JOIN})(?=${ENV_SECRET_VALUE_CHARS}*\\d)(?=${ENV_SECRET_VALUE_CHARS}*[A-Za-z])(${ENV_SECRET_VALUE_CHARS}{16,})`,
 		"g",
 	),
 	keepsHead: true,
