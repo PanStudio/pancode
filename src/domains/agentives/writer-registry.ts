@@ -189,22 +189,18 @@ function readForWorkspace(id: string, root: string, target: string): LedgerSourc
 	return read.source;
 }
 
-let warming = false;
 /** Read the workspace's ledgers ahead of the prompt that shows them, one per turn of the event loop so keys get through. */
 export async function warmWorkspaceLedgers(cwd: string): Promise<void> {
 	const target = workspaceKeyOf(cwd);
-	if (warming || target === null) return;
-	warming = true;
+	if (target === null) return;
 	const root = agentivesRoot();
-	try {
-		for (const id of listHostLedgerIds(root)) {
-			await new Promise<void>((resolve) => setImmediate(resolve));
+	for (const id of listHostLedgerIds(root)) {
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		try {
 			if (heldLedger(id, root) === undefined) readForWorkspace(id, root, target);
+		} catch {
+			// The prompt's own read meets the same ledger and skips it.
 		}
-	} catch {
-		// The prompt's own read meets the same ledger and skips it.
-	} finally {
-		warming = false;
 	}
 }
 
@@ -217,7 +213,9 @@ export function readWorkspaceLedgers(options: { cwd: string; excludeLedger?: str
 	if (target === null) return [];
 	const root = options.root ?? agentivesRoot();
 	const matched: LedgerSource[] = [];
-	for (const id of listHostLedgerIds(root)) {
+	const ids = new Set(listHostLedgerIds(root));
+	for (const id of workspaceReads.ledgers.keys()) if (!ids.has(id)) workspaceReads.ledgers.delete(id);
+	for (const id of ids) {
 		if (id === options.excludeLedger) continue;
 		let source: LedgerSource | null = heldLedger(id, root)?.source ?? null;
 		if (source === null) {

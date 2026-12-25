@@ -6,7 +6,6 @@ import { isAbsolute } from "node:path";
 import { ownerIdentity, ownerIsThisProcess } from "../../core/process-identity.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { warmWorkspaceLedgers } from "../agentives/index.js";
-
 import { activeRunPhase, moveActiveRun } from "./active-run-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchContract } from "./contract.js";
@@ -365,7 +364,8 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			if (rt.drain.draining || rt.core.spawnWorker !== spawnNativeWorker) return;
 			if (getEffectiveSettings()?.safety.workerIsolation === "process") return;
 			// Every worker's prompt shows the workspace's shared findings, and the session's first read of them is slow.
-			if (warmNativeWorkers(count, api)) void warmWorkspaceLedgers(process.cwd());
+			// A list that cannot be read is reported by the prompt that needs it.
+			if (warmNativeWorkers(count, api)) warmWorkspaceLedgers(process.cwd()).catch(() => undefined);
 		},
 		workerRunShellConfined: (runId) => rt.control.currentAssignmentRun(runId)?.shellConfined === true,
 		restartWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.restart(requestId),
