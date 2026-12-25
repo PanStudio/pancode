@@ -19,7 +19,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocations.js";
 import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
-import { pancodeStateDir } from "../../core/xdg.js";
+import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { validateHubCatalog } from "../plugins/catalog.js";
 import type { HubPackEntry } from "../plugins/hub-types.js";
 import { HUB_INDEX_MAX_BYTES } from "../plugins/index.js";
@@ -622,7 +622,7 @@ export function remoteIndexRows(
 	) {
 		return { rows: [], status: "off" };
 	}
-	const stateDir = options.stateDir ?? pancodeStateDir();
+	const stateDir = options.stateDir ?? pancodeStatePath();
 	const state = readHubTrustState(stateDir);
 	if (!state) return { rows: [], status: "none" };
 	const now = (options.now ?? (() => new Date()))().getTime();

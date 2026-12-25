@@ -38,7 +38,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls } from "./tool-env-controls.js";
-import { killWin32ProcessTree } from "./win32-taskkill.js";
+import { killWin32ProcessTree, win32TreeAlive } from "./win32-taskkill.js";
 
 // Defaults for an internal tool subprocess whose caller names no bound; every caller with a budget passes its own (#66).
 export const SAFE_EXEC_DEFAULT_TIMEOUT_MS = 120_000;
@@ -839,7 +839,7 @@ export function runCommandVector(
 		const groupProbe = (): boolean => {
 			const pid = child.pid;
 			if (!pid) return false;
-			if (process.platform === "win32") return child.exitCode === null && child.signalCode === null;
+			if (process.platform === "win32") return win32TreeAlive(child);
 			try {
 				process.kill(-pid, 0);
 				return true;

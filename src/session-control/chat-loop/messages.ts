@@ -45,7 +45,6 @@ import { type TurnConstraints, turnAllowsTool } from "../../core/turn-constraint
 import { asRecord } from "../../core/type-guards.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
 import { toContextOverflowError } from "../../domains/providers/errors.js";
-import type { ResolvedRuntimeConnection } from "../../domains/providers/index.js";
 import { ceilChars } from "../../domains/session/context-accounting.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { AskUserToolPolicy, ToolRegistry } from "../../tools/registry/contract.js";
@@ -54,11 +53,6 @@ import { attachedToolSchemaBytes, attachedToolSchemasFromState } from "../prompt
 /** Minimal structural view of the engine agent used by state-inspection helpers. */
 export interface AgentStateView {
 	state: { messages: AgentMessage[]; errorMessage?: unknown };
-}
-
-/** Minimal structural view of the chat-loop runtime used by tool-surface helpers. */
-interface RuntimeResolutionView {
-	runtimeResolution: ResolvedRuntimeConnection;
 }
 
 /**
@@ -1095,10 +1089,6 @@ export function toolResultSummary(result: unknown): Record<string, unknown> {
 		// the turn so the ledger line renders identically live and on replay.
 		...(observation !== null ? { observation } : {}),
 	};
-}
-
-export function runtimeSupportsTools(agentRuntime: RuntimeResolutionView): boolean {
-	return agentRuntime.runtimeResolution.capabilityDecisions.tools === true;
 }
 
 export function detectTerminalFailureFromState(agent: AgentStateView): TerminalAssistantFailure | null {

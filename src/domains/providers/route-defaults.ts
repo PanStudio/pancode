@@ -169,6 +169,8 @@ export interface PlanRoutesOptions {
 	readonly agents?: ReadonlyArray<RouteInventoryAgent>;
 	readonly knowledgeBase?: KnowledgeBase | null;
 	readonly stateDir?: string;
+	/** Take a confirmed login as still there instead of reading the credential store for it. */
+	readonly assumeKeys?: boolean;
 }
 
 export interface RoutePlan extends DefaultRoutesResult {
@@ -769,13 +771,16 @@ function connectionPricing(
 	conn: ConnectionDescriptor,
 	rt: RuntimeDescriptor | null,
 	defs?: Readonly<FundingDefinitions>,
+	assumeKeys = false,
 ): RoutePricingKind {
 	// Price comes from declared pricing, funding or resolved rates for the connection/default path, never from
 	// a discovered list's first row so reversing returned models cannot change pricing classification (#50, #66).
 	if (conn.pricing === "free") return "flat-rate";
 	const observation =
 		defs && conn.funding && Object.hasOwn(defs, conn.funding.pool) && defs[conn.funding.pool]?.scheme === "detected"
-			? connectionFundingEvidence(conn, rt ?? undefined).observation
+			? assumeKeys
+				? conn.funding.detection
+				: connectionFundingEvidence(conn, rt ?? undefined).observation
 			: undefined;
 	const funding = defs ? resolveFundingBinding(defs, conn.funding, observation) : null;
 	const f = { runtime: rt ?? conn.runtime, funding };
@@ -901,7 +906,7 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 			runtimeId: conn.runtime,
 			runtimeTier: rt?.tier ?? "unknown",
 			...(conn.modelRouter !== undefined ? { modelRouter: conn.modelRouter } : {}),
-			pricing: connectionPricing(conn, rt, options.settings.funding),
+			pricing: connectionPricing(conn, rt, options.settings.funding, options.assumeKeys),
 			chatEligible: rt !== null && isOrchestratorEligibleRuntime(rt) && !workerOnly,
 			agentEligible: rt !== null && isFleetDefaultEligibleRuntime(rt) && !workerOnly,
 			available,

@@ -73,7 +73,7 @@ import {
 
 const HELP = `pancode fleet view <runId|fleetRootId|ledgerId[:collectiveId]> [--follow] [--all]
 pancode fleet view <ledgerId> --collective [<collectiveId>] [--follow | --json] [--all]
-pancode fleet view <runId> --json [--all]
+pancode fleet view <runId|fleetRootId> --json [--all]
 
 Follow one dispatched run from its durable state: the run ledger entry, the
 run's display feed, and the run's sealed record once it settles. Or read an
@@ -89,7 +89,7 @@ A code step id (code-...) a fleet root lists shows the step's settled record
 and its captured command output.
 
   --collective [cN]  read collectives from the ledger (optionally filtered to one collective id)
-  --json       print the snapshot (or collective view) as JSON
+  --json       print the snapshot (or step index, or collective view) as JSON
   --follow     keep tailing whole lines as they land, then stay open (q exits)
   --all        allow inspection across every project (default: this project)
 
@@ -304,7 +304,10 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		}
 		const fleetModel = loadFleetRunViewModel(root.rootId, { scope });
 		if (fleetModel === null) return fail(`unknown fleet run '${root.rootId}'; run 'pancode fleet list' to list roots`);
-		if (parsed.json) return fail("--json takes a run id; view the fleet root without it to list its step run ids");
+		if (parsed.json) {
+			process.stdout.write(`${JSON.stringify(fleetModel, null, 2)}\n`);
+			return 0;
+		}
 		if (parsed.follow) {
 			process.stderr.write("pancode fleet view: --follow applies to a run id, not a fleet root; printing the index\n");
 		}

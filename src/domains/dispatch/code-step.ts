@@ -40,7 +40,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { scrubSandboxEnv } from "../../core/sandbox/env-scrub.js";
 import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox/main-session.js";
 import { signalSandboxPayload } from "../../core/sandbox/signal.js";
-import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
+import { killWin32ProcessTree, win32TreeAlive } from "../../core/win32-taskkill.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import {
@@ -568,7 +568,7 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 		child.stderr?.on("data", (chunk: Buffer) => collect(chunk, false));
 		const groupExists = (): boolean => {
 			if (child.pid === undefined) return false;
-			if (process.platform === "win32") return child.exitCode === null && child.signalCode === null;
+			if (process.platform === "win32") return win32TreeAlive(child);
 			try {
 				process.kill(-child.pid, 0);
 				return true;

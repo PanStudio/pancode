@@ -139,6 +139,8 @@ export interface CompileInputs {
 	safety: string;
 	sessionInputs: SessionPromptInputs;
 	additionalFragments?: ReadonlyArray<RenderedPromptFragment>;
+	/** Return `parts` too. */
+	withParts?: boolean;
 }
 
 /** Stable inputs for one mediated fleet worker's canonical system prompt. */
@@ -203,6 +205,17 @@ export interface RenderedPromptFragment {
 	body: string;
 	contentHash: string;
 	dynamic: boolean;
+	/** The rules, catalogs or files `body` is made of, when a reader of the prompt tells them apart. */
+	pieces?: ReadonlyArray<PromptPiece>;
+}
+
+/** Text the prompt took from one named source, exactly as rendered unless it holds `{PLACEHOLDER}` names. */
+export interface PromptPiece {
+	id: string;
+	source: string;
+	text: string;
+	/** The one section that can hold it; absent on PanCode's own fragments, which the compiler places. */
+	section?: string;
 }
 
 interface PromptSection {
@@ -211,12 +224,22 @@ interface PromptSection {
 	contentHash?: string;
 }
 
+/** What a compiled prompt was put together from, for a reader that lists its units (`promptUnits`, #115). */
+export interface PromptParts {
+	/** Text of each section, in the order of `sections`. */
+	sections: ReadonlyArray<string>;
+	/** Every text a fragment, rule or catalog offered this compile, used or not. */
+	pieces: ReadonlyArray<PromptPiece>;
+}
+
 export interface CompiledSessionPrompt {
 	systemPrompt: string;
 	systemPromptHash: string;
 	tokenEstimate: number;
 	sections: ReadonlyArray<PromptSection>;
 	fragmentManifest: ReadonlyArray<FragmentManifestEntry>;
+	/** Only when the caller asked for them: a run stores this object, and it stores no copy of the prompt's text. */
+	parts?: PromptParts;
 	/** Exact UTF-8 prefix shared across changes to runtime/capability inputs. */
 	stablePrefix?: { bytes: number; hash: string };
 	/** UTF-16 span through harness-awareness, including its separator, for provider slicing (#423). */
@@ -719,6 +742,7 @@ function workerFacts(inputs: WorkerPromptInputs): SessionFacts {
  */
 class FragmentPicker {
 	readonly held = new Map<string, ReadonlyArray<string>>();
+	readonly rendered = new Map<string, LoadedFragment>();
 	constructor(
 		private readonly table: FragmentTable,
 		private readonly facts: SessionFacts,
@@ -741,7 +765,23 @@ class FragmentPicker {
 
 	render(fragment: LoadedFragment): LoadedFragment {
 		const body = renderRowConditions(fragment.body, this.facts);
-		return body === fragment.body ? fragment : { ...fragment, body };
+		const rendered = body === fragment.body ? fragment : { ...fragment, body };
+		this.rendered.set(fragment.id, rendered);
+		return rendered;
+	}
+
+	pieces(additional: ReadonlyArray<RenderedPromptFragment> = []): PromptPiece[] {
+		const piece = ({ id, relPath, body }: { id: string; relPath: string; body: string }): PromptPiece => ({
+			id,
+			source: relPath,
+			text: body.trim(),
+		});
+		return [
+			...[...this.rendered.values()].map(piece),
+			...additional.flatMap((fragment) =>
+				(fragment.pieces ?? [piece(fragment)]).map((each) => ({ ...each, section: fragment.id })),
+			),
+		];
 	}
 
 	manifest(fragment: { id: string; relPath: string; contentHash: string; dynamic: boolean }): FragmentManifestEntry {
@@ -1456,6 +1496,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 		tokenEstimate: estimatePromptTokens(systemPrompt),
 		sections,
 		fragmentManifest,
+		...(inputs.withParts ? { parts: { sections: parts, pieces: picker.pieces(inputs.additionalFragments) } } : {}),
 	};
 }
 

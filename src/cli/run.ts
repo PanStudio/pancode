@@ -621,6 +621,7 @@ async function executeRunCommand(
 					// --dry-run (CLI-L4): resolve and print, before any session, model call or --verify command.
 					if (parsed.dryRun === true) {
 						const { buildRunPlan, planRunSettings, writeRunPlan } = await import("./run-plan.js");
+						const { planSystemPrompt } = await import("./run-prompt-plan.js");
 						// The same layered stack the real run boots from, so a trusted project's main route is the one previewed.
 						const saved = borrowed?.settings ?? (startupLayered ?? readStrictLayeredSettings(process.cwd())).settings;
 						// A run its own start would refuse is refused here too, not previewed.
@@ -634,10 +635,21 @@ async function executeRunCommand(
 							planned.settings,
 							parsed.verifyTimeoutSeconds ?? DEFAULT_VERIFY_TIMEOUT_SECONDS,
 						);
-						// SPEC 6.8: the enforcement the run would use, before any spend.
-						const shown: typeof plan & { outputSchema?: { enforcedBy: "host" } } =
-							outputSchema !== undefined ? { ...plan, outputSchema: { enforcedBy: "host" } } : plan;
-						return writeRunPlan(parsed, shown);
+						const prompt = await planSystemPrompt(parsed, {
+							settings: planned.settings,
+							task: assembled.prompt,
+							workingContextPaths: assembled.workingContextPaths ?? [],
+							noContextFiles: options.noContextFiles === true,
+							noMcp: options.noMcp === true,
+							noSkills,
+							skillPaths,
+						});
+						return writeRunPlan(parsed, {
+							...plan,
+							// SPEC 6.8: the enforcement the run would use, before any spend.
+							...(outputSchema !== undefined ? { outputSchema: { enforcedBy: "host" } } : {}),
+							prompt,
+						});
 					}
 					// No route at all is a configuration refusal before any work: exit 2 under every output format.
 					if (borrowed === null && startupLayered !== undefined) {
