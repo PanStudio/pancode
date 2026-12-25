@@ -247,6 +247,8 @@ export interface DispatchRequest extends JobSpec {
 	 * dispatch tool.
 	 */
 	mainGrantRoute?: { kind: "yield" } | { kind: "refused"; reason: string };
+	/** An approved write-root request widened this attempt or an earlier one, so its roots may overlap a sibling's. */
+	writeRootsWidened?: true;
 	/**
 	 * The arguments named no connection, model or host and no approval sealed the route, so admission chooses it. Set only
 	 * by the argument parser and dropped under an authenticated approval; absent means pinned.

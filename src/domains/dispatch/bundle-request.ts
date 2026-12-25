@@ -294,8 +294,13 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 							? {}
 							: {
 									member: {
-										// One dispatch call's requests, and their retries, share a group.
-										group: req.parentToolCallId ?? req.lineage?.rootRunId ?? req.runIdHint ?? newRunId(),
+										// One dispatch call's requests, and their retries, share a group; widened roots may overlap a sibling's.
+										group:
+											(req.writeRootsWidened ? undefined : req.parentToolCallId) ??
+											req.lineage?.rootRunId ??
+											req.runIdHint ??
+											newRunId(),
+										...(req.writeRootsWidened ? { widened: true as const } : {}),
 										roots: roots.length > 0 ? roots : null,
 										isolated: req.worktree === true || req.taskWorktree !== undefined,
 										agentId: req.agentId,

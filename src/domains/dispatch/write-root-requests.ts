@@ -302,7 +302,7 @@ interface ParkableRun {
 	lineage: { rootRunId: string; attempt: number };
 }
 
-export type WriteRootContinuation = Pick<DispatchRequest, "intent" | "briefing">;
+export type WriteRootContinuation = Pick<DispatchRequest, "intent" | "briefing" | "writeRootsWidened">;
 
 interface WriteRootParkDeps<Run extends ParkableRun, Receipt> {
 	broker: Pick<GrantBroker, "open" | "markExecution" | "revokeRun">;
@@ -338,6 +338,7 @@ export function createWriteRootPark<Run extends ParkableRun, Receipt>(deps: Writ
 		await deps.continueAttempt(run, `write roots widened to ${request.paths.join(", ")}`, {
 			...widenedWriteRootFields(run.req, request.paths),
 			briefing: writeRootContinuationBriefing(run.req.briefing, { previousRunId: run.runId, request }),
+			writeRootsWidened: true,
 		});
 		deps.broker.markExecution(run.runId, WRITE_ROOTS_GRANT_TOOL, "end");
 	}
