@@ -158,7 +158,11 @@ export function judgeByText<T>(judge: () => T): T {
 
 /** Whether a question to the disk about this path would leave this computer in the middle of a judgement. */
 export function isOutOfSight(target: string): boolean {
-	if (!judging) return false;
+	return judging && isOnAnotherComputer(target);
+}
+
+/** Whether a path names a computer that is no part of the work. */
+export function isOnAnotherComputer(target: string): boolean {
 	const host = hostOf(target);
 	return host !== undefined && !ownHosts.has(host);
 }

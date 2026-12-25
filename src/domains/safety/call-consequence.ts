@@ -243,7 +243,7 @@ export function scriptFilesRun(
 	for (const raw of spelled) {
 		if (found.length >= SCRIPTS_READ) break;
 		const resolved = resolve(cwd, raw);
-		const file = canonicalizePath(resolved);
+		const file = judgeByText(() => canonicalizePath(resolved));
 		if (file === null || found.some((script) => script.path === file)) continue;
 		if (!roots.some((root) => isSameOrDescendant(file, root))) continue;
 		try {

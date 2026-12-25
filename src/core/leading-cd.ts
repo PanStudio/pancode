@@ -18,6 +18,7 @@
 
 import { realpathSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { isOnAnotherComputer } from "./path-canonical.js";
 import { shellLikeInvocation } from "./shell-argv.js";
 
 interface LeadingCd {
@@ -53,6 +54,7 @@ function leadingCd(command: string): LeadingCd | null {
 
 /** Whether two paths name one existing directory; one that does not exist is no directory at all. */
 export function sameDirectory(left: string, right: string): boolean {
+	if (isOnAnotherComputer(left)) return false;
 	try {
 		return realpathSync(left) === realpathSync(right);
 	} catch {
