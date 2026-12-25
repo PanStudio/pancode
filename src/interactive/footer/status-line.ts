@@ -46,7 +46,7 @@ import {
 	paintRaisedSurfaceRow,
 	pancodeTheme,
 } from "../theme/index.js";
-import { fitPathLabel } from "../theme/labels.js";
+import { fitPathLabel, pathParts } from "../theme/labels.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { type ContextOccupancyFacts, contextRailUnit, thinkingRailUnit } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
@@ -127,13 +127,11 @@ const CWD_FULL_MAX_CELLS = 24;
 
 /** Candidate cwd forms from fullest to basename (`full`: ~/…/parent/dir; `parent`: parent/dir; `base`: dir). */
 function pathForms(path: string, style: "full" | "parent" | "base"): string[] {
-	const parts = path.split("/");
-	const root = parts[0] === "~" ? "~/" : parts[0] === "" ? "/" : "";
-	const segments = parts.slice(root === "" ? 0 : 1).filter((part) => part.length > 0);
-	const lead = `${root}${GLYPH.ellipsis}/`;
+	const { root, segments, slash } = pathParts(path);
+	const lead = `${root}${GLYPH.ellipsis}${slash}`;
 	const forms: string[] = [];
 	if (style === "full") {
-		const twoSegmentElided = segments.length > 2 ? `${lead}${segments.slice(-2).join("/")}` : null;
+		const twoSegmentElided = segments.length > 2 ? `${lead}${segments.slice(-2).join(slash)}` : null;
 		if (visibleWidth(path) <= CWD_FULL_MAX_CELLS) forms.push(path);
 		if (twoSegmentElided !== null) forms.push(twoSegmentElided);
 		if (visibleWidth(path) > CWD_FULL_MAX_CELLS && twoSegmentElided === null) {
@@ -141,7 +139,7 @@ function pathForms(path: string, style: "full" | "parent" | "base"): string[] {
 		}
 	}
 	if ((style === "full" || style === "parent") && segments.length >= 2) {
-		forms.push(segments.slice(-2).join("/"));
+		forms.push(segments.slice(-2).join(slash));
 	}
 	const base = segments.at(-1);
 	if (base !== undefined) forms.push(base);
