@@ -14,7 +14,9 @@ import { parse as parseYaml } from "yaml";
 import type { DiffDocument, DiffStructuredEntry, DiffSummary } from "../../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../../core/views/diff-rows.js";
 import { isSecretName } from "../../lib/secrets/redact.js";
+import { isEnvReference } from "../../lib/secrets/redaction.js";
 import { computeWordSpans, createSpanBudget, redactLinePreserving, type SpanBudget } from "./budget.js";
+import { HIDDEN, hidesValue, lastWord } from "./keyed-secrets.js";
 
 export type StructuredFormat = "json" | "jsonc" | "yaml" | "toml";
 
@@ -123,6 +125,36 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return proto === Object.prototype || proto === null;
 }
 
+/** A value that a key beside it names a secret. It compares as what it holds and shows only the mark. */
+class HiddenValue {
+	constructor(readonly held: unknown) {}
+	toJSON(): string {
+		return HIDDEN;
+	}
+	toString(): string {
+		return canonicalFingerprint(this.held);
+	}
+}
+
+/** Whether `name` names `value` a secret, as in `{name: "DB_PASSWORD", value: "x"}`. */
+function namesSecret(name: unknown, value: unknown): boolean {
+	if (typeof name !== "string" || value === null || value === "") return false;
+	if (typeof value !== "string") return hidesValue(lastWord(name), String(value));
+	return hidesValue(lastWord(name), "") && !isEnvReference(value);
+}
+
+/** `value` with each `value` hidden that the `name` or `key` of its own object names a secret. */
+function hideNamedValues(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(hideNamedValues);
+	if (!isPlainObject(value)) return value;
+	const names = Object.keys(value).filter((key) => /^(?:name|key)$/iu.test(key));
+	const show = ([key, held]: [string, unknown]): [string, unknown] =>
+		/^value$/iu.test(key) && names.some((name) => namesSecret(value[name], held))
+			? [key, new HiddenValue(held)]
+			: [key, hideNamedValues(held)];
+	return Object.fromEntries(Object.entries(value).map(show));
+}
+
 /** Validate tree depth, node count, and absence of reference cycles. */
 function checkBounds(value: unknown, depth: number, state: { nodes: number }, ancestors: WeakSet<object>): boolean {
 	state.nodes += 1;
@@ -151,6 +183,8 @@ function checkBounds(value: unknown, depth: number, state: { nodes: number }, an
 }
 
 function deepEqual(a: unknown, b: unknown, depth = 0): boolean {
+	if (a instanceof HiddenValue) return deepEqual(a.held, b, depth);
+	if (b instanceof HiddenValue) return deepEqual(a, b.held, depth);
 	if (Object.is(a, b)) return true;
 	if (depth > MAX_STRUCTURED_DEPTH) return false;
 	if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
@@ -210,15 +244,16 @@ function extractLeafKey(path: string): string | undefined {
 }
 
 function isSecretLeafKey(leafKey: string): boolean {
-	return isSecretName(/[\w.-]+$/u.exec(leafKey)?.[0] ?? "");
+	return isSecretName(lastWord(leafKey));
 }
 
 function formatLeafValue(value: unknown, leafKey?: string): { text: string; safeForSpans: boolean } {
+	if (value instanceof HiddenValue) return { text: HIDDEN, safeForSpans: false };
 	const isScalar =
 		typeof value === "string" || typeof value === "number" || typeof value === "boolean" || typeof value === "bigint";
 	if (leafKey !== undefined && ((isScalar && value !== "") || (Array.isArray(value) && value.length > 0))) {
 		if (isSecretLeafKey(leafKey)) {
-			return { text: "[redacted:assignment]", safeForSpans: false };
+			return { text: HIDDEN, safeForSpans: false };
 		}
 	}
 
@@ -414,7 +449,7 @@ export function diffStructured(
 		truncated: false,
 	};
 
-	walkStructuredDiff(parsedBefore.value, parsedAfter.value, "", 0, ctx);
+	walkStructuredDiff(hideNamedValues(parsedBefore.value), hideNamedValues(parsedAfter.value), "", 0, ctx);
 
 	if (before !== after && ctx.entries.length === 0) {
 		return null;

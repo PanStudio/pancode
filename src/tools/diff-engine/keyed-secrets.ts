@@ -11,7 +11,7 @@ import { capDiffLine } from "../../core/views/diff-rows.js";
 import { isSecretName, redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import { isEnvReference, redactSecretString } from "../../lib/secrets/redaction.js";
 
-const HIDDEN = "[redacted:assignment]";
+export const HIDDEN = "[redacted:assignment]";
 
 /** Files whose secret names are mostly variables and words. Every file that is neither, `.env` and `.tfvars` included, is data. */
 const CODE = new RegExp(
@@ -25,11 +25,28 @@ export function isDataFile(filePath: string): boolean {
 }
 
 /** A plural (`tokens`) counts too, unless its value is a number, as in `maxTokens: 4096`. */
-function hidesValue(name: string, value: string): boolean {
+export function hidesValue(name: string, value: string): boolean {
 	return isSecretName(name) || (!/^\d+(?![\w.-])/u.test(value) && isSecretName(name.replace(/s$/u, "")));
 }
 
 const NAME_RE = /[\w.-]+/gu;
+/** The names that can hide their value: `isSecretName` accepts no other, and `data` counts in a Kubernetes Secret. */
+const TELLING_NAME_RE =
+	/(?<![\w.-])(?=[\w.-]*?(?:pass|pwd|secret|token|auth|credential|sig|data|(?:access|api|private)[\d_.-]*key))[\w.-]+/gi;
+
+/** Finds the first of `names` at or after an offset. It keeps one that is further on, so `text` is read once. */
+function nameFinder(text: string, names: RegExp): (from: number) => RegExpExecArray | null {
+	const search = new RegExp(names);
+	let found: RegExpExecArray | null | undefined;
+	return (from) => {
+		if (found === undefined || (found !== null && found.index < from)) {
+			search.lastIndex = from;
+			found = search.exec(text);
+		}
+		return found;
+	};
+}
+
 /** What joins a name to its value: `=`, `:`, `=>`, `:=` or the end of an XML tag, past the quote or the emphasis around the name. */
 const JOIN_RE = /^["'`*_\]]*\s*(?:=>|:=|[:=>])[*_]*[ \t]*/u;
 /** A value on its own after the name, as `.netrc` writes one, or the block a Terraform label opens. */
@@ -47,6 +64,24 @@ export function holdsSecretName(text: string): boolean {
 const scrub = (text: string): string => redactCommandOutputSecrets(redactSecretString(text));
 const indentOf = (line: string): number => /^\s*(?:-\s+)*/u.exec(line)?.[0].length ?? 0;
 const depthOf = (text: string): number => (text.match(/[[{(]/gu)?.length ?? 0) - (text.match(/[\])}]/gu)?.length ?? 0);
+
+/** The last word of `text`, which is the name in `the DB_PASSWORD`. */
+export const lastWord = (text: string): string => /(?<![\w.-])[\w.-]+$/u.exec(text.trimEnd())?.[0] ?? "";
+
+/** A line that hides something: the column it hides from, and what it shows. */
+interface HiddenLine {
+	readonly from: number;
+	readonly show: () => string;
+}
+
+const hiddenFrom = (line: string, from: number, tail = ""): HiddenLine => ({
+	from,
+	show: () => `${scrub(line.slice(0, from))}${HIDDEN}${scrub(tail)}`,
+});
+const indentation = (line: string): number => /^\s*/u.exec(line)?.[0].length ?? 0;
+
+/** Whether `value` only names a variable, as `${DB_PASSWORD}` does. */
+const namesVariable = (value: string): boolean => /^"?\$/u.test(value) && isEnvReference(value.replace(/[,;]$/u, ""));
 
 /** What a line below a hidden value is: more of it, its last line, or no longer part of it. */
 type Rest = (line: string) => "more" | "last" | "over";
@@ -95,7 +130,7 @@ function restOf(line: string, value: string, data: boolean): Rest | null {
 			next.trim() === "" ||
 			indentOf(next) > indent ||
 			// A JSON value or a YAML list may start below its key without an indent.
-			(value === "" && /^\s*(?:-(?:\s|$)|["'][^:]*$)/u.test(next) && /^\s*/u.exec(next)?.[0].length === indent);
+			(value === "" && /^\s*(?:-(?:\s|$)|["'][^:]*$)/u.test(next) && indentation(next) === indent);
 		joined = next.endsWith("\\");
 		return more ? "more" : "over";
 	};
@@ -106,12 +141,156 @@ const PROSE_VALUE_RE = /^(?!<?https?:)(?:\S*[^\s;,(){}](?=\s*$)|(?=\S*\d)(?=\S*[
 const COMMENT_RE = /^\s*(?:#|;|\/\/|--|\*)/u;
 /** An INI or TOML table header. */
 const TABLE_HEADER_RE = /^\[{1,2}[\w."' -]+\]{1,2}\s*(?:[#;].*)?$/u;
-const KUBERNETES_SECRET_RE = /^\s*["']?kind["']?\s*:\s*["']?Secret\b/mu;
+/** Its indentation ends at the line: a `\s*` there reads a run of blank lines again from each one, 68 s on 300 KB. */
+const KUBERNETES_SECRET_RE = /^[^\S\n\r\u2028\u2029]*["']?kind["']?\s*:\s*["']?Secret\b/mu;
+
+type HidesValue = (name: string, value: string) => boolean;
 
 /** Which names in `text` are secret. A Kubernetes Secret holds nothing but secrets under its `data` and `stringData`. */
-function nameRule(text: string, data: boolean): (name: string, value: string) => boolean {
+function nameRule(text: string, data: boolean): HidesValue {
 	if (!data || !KUBERNETES_SECRET_RE.test(text)) return hidesValue;
 	return (name, value) => name === "data" || name === "stringData" || hidesValue(name, value);
+}
+
+/** The keys of a pair, which `valueFrom` is none of. */
+const PAIR_VALUE_RE = /value["']?[ \t]*[:=]/i;
+const PAIR_KEY_RE = /(name|key|value)(["']?)[ \t]*(?:=>|:=|[:=])[ \t]*/iy;
+/** The text a pair gives as its name: in quotes, or up to a comment or the next key. */
+const PAIR_NAME_RE = /"[^"\n]{0,256}|'[^'\n]{0,256}|(?:[^\s,;{}<>=]|[ \t](?!#)){0,256}/uy;
+
+/** A list item, block or object that is still open. */
+interface PairScope {
+	/** The column of its keys, or of the line that opened its brace. */
+	readonly column: number;
+	readonly brace: boolean;
+	/** The secret name it gives. */
+	name?: string;
+}
+
+/** Where a line gives a value whose key is `value`, and the scope that may name it. */
+interface PairValue {
+	readonly line: number;
+	readonly at: number;
+	readonly scope: PairScope;
+}
+
+/**
+ * Every `value` of `text` with the list item or object it is in: `- name: DB_PASSWORD` names the `value: x` below it and no
+ * other. One pass over the characters, as a file may be 2 MB on one line.
+ */
+function pairValues(text: string, yaml: boolean): PairValue[] {
+	const values: PairValue[] = [];
+	const [opener, closer] = /^\s*</u.test(text) ? "<>" : "{}";
+	const open: PairScope[] = [];
+	let top: PairScope | undefined;
+	const close = (): void => {
+		open.pop();
+		top = open.at(-1);
+	};
+	let nextBrace = -1;
+	for (let line = 0, start = 0, end = 0; start < text.length; line += 1, start = end + 1) {
+		end = text.indexOf("\n", start);
+		if (end === -1) end = text.length;
+		let at = start;
+		let column = top?.column ?? 0;
+		let comment = false;
+		let keyOnly = false;
+		if (yaml || !top?.brace) {
+			let dash = -1;
+			for (; at < end; at += 1) {
+				const char = text[at];
+				if (char === " " || char === "\t" || char === "\r") continue;
+				if (char === "#" || (char === "/" && (comment || text[at + 1] === "/"))) comment = true;
+				else if (char === "-" && /\s/u.test(text[at + 1] ?? "\n")) dash = dash === -1 ? at - start : dash;
+				else break;
+			}
+			if (at === end && dash === -1) continue;
+			column = at - start;
+			const first = text[at] ?? "";
+			// A comment ends no item, and neither does a line of template code.
+			if ((!comment || dash !== -1) && !text.startsWith("{{", at)) {
+				const outer = dash === -1 ? column : dash;
+				// YAML indents what a brace holds, so a line that is not shows that the brace was plain text.
+				while (yaml && top?.brace && outer <= top.column && !"\"'{}[],".includes(first)) close();
+				const from = dash === -1 && "[]{}<>-".includes(first) ? column : outer + 1;
+				while (top && !top.brace && top.column >= from) close();
+			}
+			if (yaml && !top?.brace) {
+				// A line of a YAML block has its one key ahead of everything else.
+				if (nextBrace < at) nextBrace = text.indexOf("{", at);
+				if (nextBrace === -1) nextBrace = text.length;
+				keyOnly = nextBrace >= end;
+			}
+		}
+		for (; at < end; at += 1) {
+			const char = text[at] ?? "";
+			if (char === " ") continue;
+			const quoted = char === '"' || (char === "'" && !/\w/u.test(text[at - 1] ?? ""));
+			const from = quoted ? at + 1 : at;
+			if (quoted) for (at = from; at < end && text[at] !== char; at += 1) at += text[at] === "\\" && char === '"' ? 1 : 0;
+			// No key a pair has is longer than `value`.
+			if (quoted ? at - from < 6 : "nkvNKV".includes(char) && !/[\w.-]/u.test(text[at - 1] ?? "")) {
+				PAIR_KEY_RE.lastIndex = from;
+				const [key, word, ending] = PAIR_KEY_RE.exec(text) ?? [];
+				if (key !== undefined && ending === (quoted ? char : "")) {
+					if (top === undefined || !(top.brace || comment || top.column === column)) {
+						top = { column, brace: false };
+						open.push(top);
+					}
+					at = PAIR_KEY_RE.lastIndex;
+					if (word?.toLowerCase() === "value") values.push({ line, at: at - start, scope: top });
+					else {
+						PAIR_NAME_RE.lastIndex = at;
+						const name = lastWord(PAIR_NAME_RE.exec(text)?.[0] ?? "");
+						if (hidesValue(name, "")) top.name = name;
+					}
+					at -= 1;
+					if (keyOnly) break;
+					continue;
+				}
+			}
+			if (keyOnly) break;
+			if (quoted) continue;
+			if (char === "#" || (char === "/" && text[at + 1] === "/")) comment ||= !/\S/u.test(text[at - 1] ?? "");
+			else if (char === opener && !comment) {
+				top = { column, brace: true };
+				open.push(top);
+			} else if (char === closer && !comment && top?.brace) close();
+		}
+	}
+	return values;
+}
+
+/** Hide the values that a pair gives a secret name, on top of the lines `hidden` already. */
+function hidePairs(
+	text: string,
+	lines: readonly string[],
+	hidden: Map<number, HiddenLine>,
+	yaml: boolean,
+	hides: HidesValue,
+) {
+	// Most files have no such key, and in one line of JSON it may be hidden with all that follows a secret.
+	if (!PAIR_VALUE_RE.test(text)) return;
+	if (!lines.some((line, i) => PAIR_VALUE_RE.test(line.slice(0, hidden.get(i)?.from)))) return;
+	for (const { line: i, at, scope } of pairValues(text, yaml)) {
+		if (scope.name === undefined || (hidden.get(i)?.from ?? at + 1) <= at) continue;
+		const line = lines[i] ?? "";
+		if (!hides(scope.name, line.slice(at))) continue;
+		const value = line.slice(at).trimEnd();
+		// The structured diff has hidden what follows such a mark already.
+		if (namesVariable(value) || value.startsWith(`"${HIDDEN}"`)) continue;
+		if (!NO_VALUE_RE.test(value)) hidden.set(i, hiddenFrom(line, at));
+		const rest = restOf(line, value, true);
+		for (
+			let below = i + 1, state: ReturnType<Rest> = "more";
+			rest && state === "more" && below < lines.length;
+			below += 1
+		) {
+			const next = lines[below] ?? "";
+			state = rest(next);
+			if (state !== "over" && !NO_VALUE_RE.test(next.trim())) hidden.set(below, hiddenFrom(next, indentation(next)));
+		}
+	}
 }
 
 export interface MaskedLines {
@@ -127,17 +306,23 @@ export interface MaskedLines {
  */
 export function maskKeyedLines(text: string, filePath = ""): MaskedLines {
 	const lines = text.split("\n");
-	const hidden = new Map<number, () => string>();
+	const hidden = new Map<number, HiddenLine>();
 	const data = isDataFile(filePath);
 	const prose = PROSE.test(filePath);
 	const hides = nameRule(text, data);
-	const tables = data && !/\.(?:json\w?|ya?ml)$/iu.test(filePath);
+	const yaml = /\.ya?ml$/iu.test(filePath);
+	const tables = data && !yaml && !/\.json\w?$/iu.test(filePath);
+	const everyName = nameFinder(text, NAME_RE);
+	const tellingName = nameFinder(text, TELLING_NAME_RE);
+	let telling = false;
 	let table = false;
 	let rest: Rest | null = null;
-	for (const [i, line] of lines.entries()) {
+	for (let i = 0, start = 0, next = 0; i < lines.length; i += 1, start = next) {
+		const line = lines[i] ?? "";
+		next = start + line.length + 1;
 		const state = rest?.(line) ?? "over";
 		if (state !== "over") {
-			if (!NO_VALUE_RE.test(line.trim())) hidden.set(i, () => `${/^\s*/u.exec(line)?.[0]}${HIDDEN}`);
+			if (!NO_VALUE_RE.test(line.trim())) hidden.set(i, hiddenFrom(line, indentation(line)));
 			if (state === "last") rest = null;
 			continue;
 		}
@@ -146,33 +331,42 @@ export function maskKeyedLines(text: string, filePath = ""): MaskedLines {
 			table = holdsSecretName(line);
 			continue;
 		}
-		const firstJoin = line.search(/[:=]/u);
-		for (const { 0: name, index } of line.matchAll(NAME_RE)) {
-			const end = index + name.length;
+		const find = table ? everyName : tellingName;
+		let firstJoin: number | undefined;
+		let wordless = 0;
+		let length: number | undefined;
+		for (let found = find(start); found && found.index < next; found = find(found.index + found[0].length)) {
+			telling = true;
+			const name = found[0];
+			const end = found.index - start + name.length;
 			const after = line.slice(end);
 			const join = JOIN_RE.exec(after)?.[0];
-			const bare =
-				join === undefined && data && (firstJoin === -1 || firstJoin > end) && !COMMENT_RE.test(line)
-					? BARE_JOIN_RE.exec(after)?.[0]
-					: undefined;
-			const at = end + (join ?? bare ?? "").length;
-			const value = line.slice(at).trimEnd();
-			if (join === undefined && bare === undefined) continue;
-			if (!table && !hides(name, value)) continue;
-			if (value.startsWith("$") || value.startsWith('"$')) {
-				if (isEnvReference(value.replace(/[,;]$/u, ""))) continue;
+			let bare: string | undefined;
+			if (join === undefined && data) {
+				firstJoin ??= line.search(/[:=]/u);
+				if ((firstJoin === -1 || firstJoin > end) && !COMMENT_RE.test(line)) bare = BARE_JOIN_RE.exec(after)?.[0];
 			}
-			const word = prose && join?.includes(":") ? PROSE_VALUE_RE.exec(value)?.[0] : undefined;
+			const at = end + (join ?? bare ?? "").length;
+			if (join === undefined && bare === undefined) continue;
+			length ??= line.trimEnd().length;
+			const value = line.slice(at, length);
+			if ((!table && !hides(name, value)) || namesVariable(value)) continue;
+			let word: string | undefined;
+			if (prose && join?.includes(":") && at >= wordless) {
+				word = PROSE_VALUE_RE.exec(value)?.[0];
+				// A later name in the same run of text finds no word either: read again from each, 60 KB of `password:` took 2 s.
+				if (word === undefined && !/^<?https?:/u.test(value)) wordless = at + value.search(/\s|$/u);
+			}
 			// The scrub hides a value quoted on one line, but not one in triple quotes.
 			if (!data && word === undefined && openQuote(value) === undefined && !TRIPLE_QUOTE_RE.test(value)) continue;
-			if (!NO_VALUE_RE.test(value)) {
-				const tail = word === undefined ? "" : value.slice(word.length);
-				hidden.set(i, () => `${scrub(line.slice(0, at))}${HIDDEN}${scrub(tail)}`);
-			}
+			if (!NO_VALUE_RE.test(value))
+				hidden.set(i, hiddenFrom(line, at, word === undefined ? "" : value.slice(word.length)));
 			rest = restOf(line, value, data);
 			break;
 		}
 	}
+	// A name that a pair gives is a telling one too.
+	if (data && telling) hidePairs(text, lines, hidden, yaml, hides);
 	if (/\.[ct]sv$/iu.test(filePath)) hideColumns(lines, hidden, 0, /\.tsv$/iu.test(filePath) ? "\t" : ",");
 	if (prose) {
 		for (const [i, line] of lines.entries()) {
@@ -186,7 +380,7 @@ export function maskKeyedLines(text: string, filePath = ""): MaskedLines {
 		},
 		line(index) {
 			const own = lines[index] ?? "";
-			const shown = hidden.get(index)?.();
+			const shown = hidden.get(index)?.show();
 			if (shown !== undefined || index === 0) return shown ?? scrub(own);
 			// The line above joins the scrub, for a name there whose value opens this one.
 			const pair = scrub(`${lines[index - 1]}\n${own}`);
@@ -198,11 +392,12 @@ export function maskKeyedLines(text: string, filePath = ""): MaskedLines {
 /** Hide the cells under a secret header, down to the end of a CSV file or to the first line that is no Markdown table row. */
 function hideColumns(
 	lines: readonly string[],
-	hidden: Map<number, () => string>,
+	hidden: Map<number, HiddenLine>,
 	header: number,
 	separator: "," | "\t" | "|",
 ): void {
-	const names = lines[header]?.split(separator).map((name) => name.trim().replace(/^["'`*_]+|["'`*_]+$/gu, "")) ?? [];
+	const names =
+		lines[header]?.split(separator).map((name) => name.trim().replace(/^["'`*_]+|(?<!["'`*_])["'`*_]+$/gu, "")) ?? [];
 	if (!names.some((name) => hidesValue(name, ""))) return;
 	const markdown = separator === "|";
 	const marker = markdown ? ` ${HIDDEN} ` : HIDDEN;
@@ -212,13 +407,14 @@ function hideColumns(
 		const line = lines[i] ?? "";
 		if (markdown && !line.includes("|")) return;
 		if (line.trim() === "") continue;
-		hidden.set(i, () => {
+		const show = (): string => {
 			if (quoted || line.includes("\\|")) return HIDDEN;
 			const cells = line.split(separator);
 			return cells
 				.map((cell, col) => (cell.trim() !== "" && hidesValue(names[col] ?? "", cell.trim()) ? marker : scrub(cell)))
 				.join(separator);
-		});
+		};
+		hidden.set(i, { from: 0, show });
 	}
 }
 
