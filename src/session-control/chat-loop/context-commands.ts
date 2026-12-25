@@ -20,11 +20,31 @@ import { compactionFailureReason } from "./submit-fit.js";
 export function createChatLoopContextCommands(
 	loop: Pick<
 		ChatLoopScope,
-		"context" | "continuity" | "deps" | "emit" | "holdPrompt" | "moveTurn" | "prepareCompactionPaint" | "turnRuntime"
+		| "context"
+		| "continuity"
+		| "deps"
+		| "emit"
+		| "holdPrompt"
+		| "moveTurn"
+		| "prepareCompactionPaint"
+		| "queues"
+		| "trackSubmit"
+		| "turnRuntime"
 	>,
 	state: ChatLoopContextCommandsState,
 ): Pick<ChatLoop, "recoverHandoff" | "compact"> {
-	const { context, continuity, deps, emit, holdPrompt, moveTurn, prepareCompactionPaint, turnRuntime } = loop;
+	const {
+		context,
+		continuity,
+		deps,
+		emit,
+		holdPrompt,
+		moveTurn,
+		prepareCompactionPaint,
+		queues,
+		trackSubmit,
+		turnRuntime,
+	} = loop;
 	/** An operator `/context compact` is between its start and its settled card. */
 	let operatorCompactionRunning = false;
 	return {
@@ -63,35 +83,41 @@ export function createChatLoopContextCommands(
 				},
 			);
 			const generation = state.submitGeneration;
-			moveTurn("submit_opened");
-			moveTurn("run_started");
-			operation.start("state", "Recovering paused handoff");
-			try {
-				await new Promise<void>((resolve) => setImmediate(resolve));
-				if (
-					state.activeInterruptReason ||
-					operationSession !== (deps.session?.current()?.id ?? null) ||
-					operationCwd !== process.cwd()
-				)
-					throw new DOMException("Handoff recovery cancelled", "AbortError");
-				await continuity.recover(handoffId, action);
-				await runtime.agent.continue();
-				operation.finish(state.activeInterruptReason ? "cancelled" : "completed", "Handoff recovery settled");
-			} catch (error) {
-				operation.finish(
-					error instanceof Error && error.name === "AbortError" ? "cancelled" : "failed",
-					error instanceof Error ? error.message : String(error),
-				);
-				throw error;
-			} finally {
-				// A reset during recovery already ended its run, and the stream now belongs to whatever ran since.
-				if (state.submitGeneration === generation) {
-					moveTurn("run_ended");
-					clearActiveInterrupt(state);
+			const owner = state.submitOwner;
+			// A reset during the recovery already ended its run, and a prompt that took over since owns the next one.
+			const ownsLiveState = (): boolean => state.submitGeneration === generation && state.submitOwner === owner;
+			// The recovery is a submit like any other: an interrupt and a session switch wait for it, and what was queued
+			// behind it goes out when it ends, however it ends.
+			await trackSubmit(async () => {
+				moveTurn("run_started");
+				operation.start("state", "Recovering paused handoff");
+				try {
+					await new Promise<void>((resolve) => setImmediate(resolve));
+					if (
+						state.activeInterruptReason ||
+						operationSession !== (deps.session?.current()?.id ?? null) ||
+						operationCwd !== process.cwd()
+					)
+						throw new DOMException("Handoff recovery cancelled", "AbortError");
+					await continuity.recover(handoffId, action);
+					await runtime.agent.continue();
+					operation.finish(state.activeInterruptReason ? "cancelled" : "completed", "Handoff recovery settled");
+				} catch (error) {
+					operation.finish(
+						error instanceof Error && error.name === "AbortError" ? "cancelled" : "failed",
+						error instanceof Error ? error.message : String(error),
+					);
+					throw error;
+				} finally {
+					if (ownsLiveState()) {
+						moveTurn("run_ended");
+						clearActiveInterrupt(state);
+						state.activeUserTurnId = null;
+					}
+					await continuity.pause();
+					if (ownsLiveState() && !(await queues.resubmitStranded())) queues.settleSubmit(true);
 				}
-				moveTurn("submit_closed");
-				await continuity.pause();
-			}
+			});
 		},
 		async compact(instructions?: string): Promise<void> {
 			const reply = (text: string, level: ChatNoticeEvent["level"] = "info"): void =>
