@@ -8,6 +8,7 @@ import { parseRouteTable, type RouteLayer } from "../core/routes.js";
 import { cloneDispatchBudgetRequest } from "../core/run-budget-envelope.js";
 import { validateTagName } from "../core/store-paths.js";
 import { isRecord } from "../core/type-guards.js";
+import { rejectedTaskLines } from "../core/views/approval-words.js";
 import { forbidsFileWrites } from "../core/write-prohibition.js";
 import { dispatchJobWrites, resolveDispatchJobRecipe } from "../domains/agents/dispatch-jobs.js";
 import { parseResultSummaryMaxBytes } from "../domains/agents/result-contract-allowance.js";
@@ -227,16 +228,6 @@ function isolatesTaskRefusals(args: Record<string, unknown>): boolean {
 		!hasReviewGateArg(args) &&
 		args.select === undefined &&
 		args.collective === undefined
-	);
-}
-
-/** Each refusal once with the task numbers it covers, in the order the tasks were asked. */
-export function rejectedTaskLines(rejected: ReadonlyArray<DispatchRejectedTask>, verb = " rejected"): string[] {
-	const positions = new Map<string, number[]>();
-	for (const task of [...rejected].sort((a, b) => a.position - b.position))
-		positions.set(task.message, [...(positions.get(task.message) ?? []), task.position]);
-	return [...positions].map(
-		([message, tasks]) => `${tasks.length === 1 ? "task" : "tasks"} ${tasks.join(", ")}${verb}: ${message}`,
 	);
 }
 

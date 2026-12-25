@@ -154,7 +154,8 @@ async function runDetachedCollective(
 				spec?.capabilityClass === "artifact-write");
 		return {
 			kind: "agent",
-			id: `task-${index + 1}`,
+			// The reservation names a task by its place in the call, which a refused sibling leaves a gap in.
+			id: request.reservation?.memberId ?? `task-${index + 1}`,
 			agentId: request.agentId,
 			executionRole: isWorkspace ? "builder" : "explorer",
 			task: request.task,

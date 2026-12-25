@@ -20,6 +20,7 @@ import { UNICODE_GLYPH } from "../../core/glyphs.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
+import { refusedTaskLines } from "../../core/views/approval-words.js";
 import { projectDiff } from "../../core/views/diff-presentation.js";
 import { withoutModelRejectionAdvice } from "../../domains/safety/rejection-feedback.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -50,6 +51,7 @@ import {
 	presentedCall,
 	RAIL_ERROR,
 	RAIL_NORMAL,
+	refusedTasksOf,
 	SEP,
 	type ToolBodyRenderOptions,
 	type ToolExecutionFinished,
@@ -465,7 +467,10 @@ export function renderToolPreview(
 	const finished = "result" in call ? call : undefined;
 	const status = finished !== undefined ? settledStatus(finished) : undefined;
 	const failure =
-		(finished?.isError === true && finished.notRunCause === undefined && status !== "partial") ||
+		(finished?.isError === true &&
+			finished.notRunCause === undefined &&
+			status !== "partial" &&
+			status !== "unfinished") ||
 		finished?.outcome !== undefined;
 	const row = resolveRow(call);
 	const command = row.spec.class === "execute";
@@ -496,6 +501,13 @@ export function renderToolPreview(
 		? renderToolSubline(call, width, policy)
 		: previewActionRows(call, width, liveFact, policy);
 	rows.push(...approvalReceiptRows(call, width, failure, detail.provenance));
+	// Worker cards replace the call's text, so its own rows name the tasks no card will come for, from the start.
+	const refused =
+		finished === undefined || row.context.cardAttached === true
+			? refusedTasksOf(finished?.result ?? options.partialResult)
+			: [];
+	for (const line of refusedTaskLines(refused))
+		rows.push(...cardRows(toolMeta(redactSecretString(sanitizeCallTargetText(line))), width, failure));
 	if (
 		!detail.evidence &&
 		!options.operator &&
@@ -636,7 +648,8 @@ export function renderToolPreview(
 		resultLimit > 0 &&
 		result !== undefined &&
 		!(row.spec.class === "interaction" && !failure) &&
-		row.context.cardAttached !== true
+		row.context.cardAttached !== true &&
+		refused.length === 0
 	) {
 		// A settled question to the operator states what was asked and answered;
 		// its output is the model's copy of the same interview. A call whose
