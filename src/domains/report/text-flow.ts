@@ -25,8 +25,10 @@ import {
 	relatedLine,
 	reportHostProbes,
 	reportRows,
+	resultLine,
 	runReportSend,
 	sentLine,
+	upgradeHint,
 } from "./plan.js";
 import { readReportDraft, saveReportDraft } from "./store.js";
 import { routeFor } from "./transport.js";
@@ -297,7 +299,7 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 			const state = outboxEntry(deps.stateDir, outcome.draft.id)?.state ?? "draft";
 			return {
 				level: result.status === "failed" ? "error" : "success",
-				text: result.status === "failed" ? sentLine(result) : `${sentLine(result)}\n${REPORT_THANKS}`,
+				text: result.status === "failed" ? sentLine(outcome) : `${sentLine(outcome)}\n${REPORT_THANKS}`,
 				report: { draftId: outcome.draft.id, state },
 			};
 		},
@@ -366,6 +368,7 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 			let anyFailed = false;
 			let anyStopped = false;
 			let anySucceeded = false;
+			let hint: string | null = null;
 			for (const item of planned) {
 				const built = bundles.get(item.draft.id);
 				if (built !== undefined) saveBuiltBundle(deps.stateDir, item.draft, built, deps.now?.());
@@ -396,16 +399,18 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 						lines.push(`${item.draft.id}: stopped (${duplicateHint || "duplicate match"})`);
 					} else if (outcome.result.status === "failed") {
 						anyFailed = true;
-						lines.push(`${item.draft.id}: ${sentLine(outcome.result)}`);
+						lines.push(`${item.draft.id}: ${resultLine(outcome.result)}`);
 					} else {
 						anySucceeded = true;
-						lines.push(`${item.draft.id}: ${sentLine(outcome.result)}`);
+						hint ??= upgradeHint(outcome);
+						lines.push(`${item.draft.id}: ${resultLine(outcome.result)}`);
 					}
 				} catch (error) {
 					anyFailed = true;
 					lines.push(`${item.draft.id}: Not sent: ${error instanceof Error ? error.message : String(error)}`);
 				}
 			}
+			if (hint !== null) lines.push(hint);
 			if (anySucceeded) lines.push(REPORT_THANKS);
 			return {
 				level: anyFailed ? "error" : anyStopped ? "warn" : "success",

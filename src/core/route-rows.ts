@@ -70,7 +70,6 @@ export interface RouteProbeConnection {
 	readonly modelStates?: Readonly<Record<string, { readonly state?: string }>> | null;
 	readonly models?: ReadonlyArray<string>;
 	readonly modelsSource?: "probe" | "cache" | "runtime" | "none";
-	readonly quotaExhausted?: boolean;
 }
 
 export interface RouteProbeBreaker {
@@ -80,6 +79,8 @@ export interface RouteProbeBreaker {
 }
 
 export interface RouteProbeSnapshot {
+	/** Whether a fresh quota reading says the account refuses this route now. */
+	readonly quotaDenied?: (connectionId: string, model: string) => boolean;
 	readonly connections?: ReadonlyArray<RouteProbeConnection>;
 	readonly breakers?: ReadonlyArray<RouteProbeBreaker>;
 }
@@ -136,7 +137,7 @@ function probeStateFor(target: RouteTarget | null, probes?: RouteProbeSnapshot):
 	if (target === null || probes === undefined) return null;
 	const conn = probes.connections?.find((item) => item.id === target.connection);
 	if (conn?.available === false || conn?.healthStatus === "down") return "unavailable";
-	if (conn?.quotaExhausted === true) return "quota";
+	if (target.model !== null && probes.quotaDenied?.(target.connection, target.model)) return "quota";
 	const cooling = probes.breakers?.some(
 		(b) =>
 			b.connectionId === target.connection &&
@@ -379,8 +380,10 @@ export function routeProbeSnapshot(
 		readonly discoveredModelStates?: Readonly<Record<string, { readonly state?: string }>> | null | undefined;
 	}>,
 	breakers?: ReadonlyArray<RouteProbeBreaker>,
+	quotaDenied?: RouteProbeSnapshot["quotaDenied"],
 ): RouteProbeSnapshot {
 	return {
+		...(quotaDenied !== undefined ? { quotaDenied } : {}),
 		connections: statuses.map((s) => ({
 			id: s.connection.id,
 			available: s.available,

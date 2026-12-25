@@ -373,7 +373,6 @@ function hasCandidateWikiRecords(filters: Omit<SemanticFilters, "projectId">, in
 		.some(
 			(record) =>
 				record.kind === "wiki" &&
-				(!filters.visibility || filters.visibility.includes(record.visibility)) &&
 				(!filters.runId || record.runId === filters.runId) &&
 				(!filters.mediaType || record.mediaType === filters.mediaType) &&
 				(!filters.after || (record.updatedAt !== undefined && record.updatedAt >= filters.after)) &&

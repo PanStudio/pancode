@@ -135,7 +135,7 @@ export class SemanticIndex {
 				!r.path ||
 				!r.location ||
 				!["project", "global"].includes(r.scope) ||
-				!["project", "global", "private"].includes(r.visibility)
+				!["project", "global"].includes(r.visibility)
 			)
 				throw new Error("Invalid, duplicate or foreign semantic record");
 			if (r.scope === "global" && r.visibility !== "global")
@@ -411,10 +411,8 @@ export class SemanticIndex {
 			if (
 				record.projectId !== filters.projectId ||
 				(record.scope === "global" && !filters.includeGlobal) ||
-				(record.visibility === "private" && !filters.includePrivate) ||
 				(record.kind === "memory" && !memories.has(record.memoryId ?? "")) ||
 				(filters.kinds && !filters.kinds.includes(record.kind)) ||
-				(filters.visibility && !filters.visibility.includes(record.visibility)) ||
 				(filters.runId && record.runId !== filters.runId) ||
 				(filters.mediaType && record.mediaType !== filters.mediaType) ||
 				(filters.after && (!record.updatedAt || record.updatedAt < filters.after)) ||

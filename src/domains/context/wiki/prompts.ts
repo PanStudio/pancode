@@ -338,7 +338,6 @@ interface BuildWikiPagePromptInput {
 	/** The current session board, already scoped to its active branch. */
 	decisions?: ReadonlyArray<DecisionLedgerEntry>;
 	cwd: string;
-	mode: WikiGenerateMode;
 	codewiki: Codewiki;
 	page: WikiPlanPage;
 	/** Every page in the plan, so authored links point at pages that will exist. */

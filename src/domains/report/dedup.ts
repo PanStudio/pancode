@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { compareTriples, readPackagedChangelog, versionTriple } from "../../core/changelog.js";
+import { getVersionInfo } from "../install/index.js";
 import type { RenderedReport } from "./body.js";
 import { type ReportCommandRunner, runReportCommand } from "./command.js";
 import type { ReportDraft } from "./draft.js";
@@ -245,11 +246,13 @@ export async function findRelated(
 	);
 	matches.splice(MAX_MATCHES);
 
-	return { matches, latestVersion, verdict: verdictFor(matches, draft.environment.pancode, latestVersion) };
+	return { matches, latestVersion, verdict: verdictFor(matches, latestVersion) };
 }
 
-function verdictFor(matches: ReadonlyArray<RelatedIssue>, installed: string, latest: string | null): RelatedVerdict {
+function verdictFor(matches: ReadonlyArray<RelatedIssue>, latest: string | null): RelatedVerdict {
 	const top = matches[0];
+	// The version that runs now: a draft saved before an upgrade still names the one it was written on.
+	const installed = getVersionInfo().pancode;
 	const installedTriple = versionTriple(installed);
 	const latestTriple = latest !== null ? versionTriple(latest) : null;
 	const newer = installedTriple !== null && latestTriple !== null && compareTriples(latestTriple, installedTriple) > 0;
@@ -258,14 +261,11 @@ function verdictFor(matches: ReadonlyArray<RelatedIssue>, installed: string, lat
 		if (top.fixedIn !== null) return { kind: "regression", issue: top };
 		if (newer && latest !== null) return { kind: "upgrade", issue: top, installed, latest };
 	}
-	const behind =
-		newer &&
-		installedTriple !== null &&
-		latestTriple !== null &&
-		(latestTriple[0] > installedTriple[0] || latestTriple[1] - installedTriple[1] > 2);
 	return {
 		kind: "create",
-		upgradeHint: behind ? `You are on ${installed}; the latest is ${latest}. \`pancode upgrade\` first may help.` : null,
+		upgradeHint: newer
+			? `You are on ${installed}; the latest is ${latest}. \`pancode upgrade\` may already fix it.`
+			: null,
 	};
 }
 

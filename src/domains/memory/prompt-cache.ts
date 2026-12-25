@@ -28,7 +28,6 @@ export interface MemoryPromptRequest {
 	readonly modelId: string;
 	readonly taskText: string;
 	readonly activePaths: readonly string[];
-	readonly activeSymbols?: readonly string[];
 }
 
 interface MemoryPromptReaderOptions {
@@ -212,7 +211,6 @@ export function createMemoryPromptReader(options: MemoryPromptReaderOptions): Me
 			const relevance = {
 				taskText: request.taskText,
 				activePaths: [...request.activePaths],
-				activeSymbols: [...(request.activeSymbols ?? [])],
 			};
 			const demoted = demotedNow();
 			const key = sha256Hex(
