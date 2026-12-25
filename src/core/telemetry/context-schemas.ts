@@ -5,7 +5,7 @@
 import type { Static } from "typebox";
 import { Type } from "typebox";
 import { vocabulary } from "./enums.js";
-import { CallIdSchema, ExistingId } from "./id-schemas.js";
+import { AttemptIdSchema, CallIdSchema, ExistingId } from "./id-schemas.js";
 import { closed, count, duration, ObjectRefSchema, sha256Hex, UtcSchema as utc } from "./schemas.js";
 import { CONTEXT_SPLIT_SOURCES, CONTEXT_TOTAL_SOURCES } from "./session-vocabulary.js";
 
@@ -267,6 +267,10 @@ export const PromptPrefixCapturedSchema = Type.Object(
 		function: Type.Literal("sha256"),
 		/** A system section hashes its trimmed UTF-8 text; the tool set and each message hash their JSON. */
 		canonicalization: Type.Literal("pancode-prefix-v1"),
+		/** The earlier attempt of this session whose list this one starts with, and for how many blocks; `blocks` holds the rest. */
+		base: Type.Optional(
+			Type.Object({ attemptId: AttemptIdSchema, blocks: Type.Integer({ minimum: 1, maximum: 4096 }) }, closed),
+		),
 		blocks: Type.Array(
 			Type.Object(
 				{
@@ -278,7 +282,7 @@ export const PromptPrefixCapturedSchema = Type.Object(
 				},
 				closed,
 			),
-			{ minItems: 1, maxItems: 4096 },
+			{ maxItems: 4096 },
 		),
 		/** Blocks past the cap, which the list does not name. */
 		omitted: Type.Optional(Type.Integer({ minimum: 1 })),

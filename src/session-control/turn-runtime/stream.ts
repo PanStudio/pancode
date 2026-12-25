@@ -33,7 +33,7 @@ import {
 import { isStreamProgressEvent } from "../../engine/stream-idle.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
-import { prefixBlocksOf } from "../prefix-blocks.js";
+import { prefixBlocksOf, prefixSince } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
 import type { CallTelemetry } from "./calls.js";
 import type { AgentBuildScope } from "./scope.js";
@@ -241,8 +241,12 @@ export function createTranscriptStream(
 					// Research capture: the prefix exactly as this attempt sends it, hashed (#423, #434).
 					attempt.withContext(() => {
 						if (!telemetryCaptures("prompt.prefix_captured")) return;
-						const blocks = prefixBlocksOf(context.compiledSessionPrompt?.() ?? null, sent);
-						if (blocks) telemetryHub().emit("prompt.prefix_captured", blocks);
+						const captured = prefixBlocksOf(context.compiledSessionPrompt?.() ?? null, sent);
+						if (!captured) return;
+						const sessionId = scope.journalLease?.context.sessionId ?? null;
+						const last = scope.rt.capturedPrefix?.sessionId === sessionId ? scope.rt.capturedPrefix : null;
+						telemetryHub().emit("prompt.prefix_captured", prefixSince(captured, last));
+						scope.rt.capturedPrefix = { sessionId, attemptId: attempt.attemptId, blocks: captured.blocks };
 					});
 				}
 				// This attempt carries the host inserts that render on its session's branch; none needs re-issuing after a later cut.

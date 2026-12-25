@@ -21,6 +21,7 @@ import type { createRequestStructures } from "../../engine/request-structure.js"
 import type { AgentMessage } from "../../engine/types.js";
 import type { ToolFinishEvent } from "../../tools/agent-tools.js";
 import type { AttemptReceipt, RequestCursor } from "../attempt-receipt.js";
+import type { CapturedPrefix } from "../prefix-blocks.js";
 import type { ExpectedColdReason } from "../turn-context.js";
 import type { AgentRuntime, PreInvocationStage } from "../turn-state.js";
 import type { createRouteControl } from "./route.js";
@@ -78,6 +79,7 @@ export interface TurnRuntimeBaseScope {
 	// Disturbances owed to the next request that leaves: those taken for one that never left, and a Codex auth reset
 	// that closed the socket after its call, so the next call sends the recovery frame (#434).
 	carriedColdReasons: ExpectedColdReason[];
+	capturedPrefix: CapturedPrefix | null;
 	readonly unreportedUsageSessions: Set<string>;
 	clearCurrentWatchdog: () => void;
 	callWait: () => RunningCallWait;

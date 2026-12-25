@@ -98,6 +98,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		cacheTracker,
 		cacheBaselineGeneration: undefined,
 		carriedColdReasons: [],
+		capturedPrefix: null,
 		unreportedUsageSessions,
 		clearCurrentWatchdog: () => {},
 		callWait: () => "elsewhere",
