@@ -3,7 +3,8 @@
 /**
  * The system prompt part of `pancode run --dry-run` (#115): the text the run would send, cut into the units it is made
  * of. It composes what the run's own compile reads (settings, tools, route, handbook, rules, catalogs) and nothing that
- * writes, connects or reads a credential. Loaded only when the flag is given.
+ * connects or reads a credential. It leaves only the skill header cache and the marker of a fresh PanCode folder on
+ * disk. Loaded only when the flag is given.
  */
 
 import type { PancodeSettings } from "../core/config.js";
@@ -28,7 +29,7 @@ import { PluginsDomainModule } from "../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../domains/prompts/module.js";
 import { type PromptUnit, promptUnits } from "../domains/prompts/prompt-units.js";
 import { resolveRuntimeConnection, synthesizeConnectionModel } from "../domains/providers/index.js";
-import { ProvidersDomainModule } from "../domains/providers/module.js";
+import { createProvidersDomainModule } from "../domains/providers/module.js";
 import type { SafetyContract } from "../domains/safety/contract.js";
 import { createSystemOne, withDecideRoute } from "../domains/system-one/index.js";
 import { effectiveYoloConfinement, headlessAutonomy } from "../lib/autonomy/autonomy.js";
@@ -58,6 +59,7 @@ const NOT_INCLUDED = [
 	"tool schemas, sent beside the system prompt",
 	"tools of MCP servers and of hub extensions, known once they start",
 	"a context window only the server reports; the figure shown comes from the settings or the model catalog",
+	"whether a route's key is set; a missing one can remove the vision line",
 	"the delivery check of approved lessons, which can withhold one listed under memory",
 ];
 
@@ -100,7 +102,7 @@ export async function planSystemPrompt(
 		PluginsDomainModule,
 		createAgentsDomainModule({ loadSkills }),
 		createHubDomainModule({ skills: () => skills }),
-		ProvidersDomainModule,
+		createProvidersDomainModule({ assumeKeys: true }),
 		withoutStart(createContextDomainModule({ memoryCount: () => 0, noContextFiles: options.noContextFiles })),
 		createPromptsDomainModule({
 			fleetInventory: renderFleetInventory,
@@ -137,7 +139,7 @@ export async function planSystemPrompt(
 		const systemOne = createSystemOne({
 			settings: () => withDecideRoute(settings, parsed.systemOne),
 			providers,
-			// No key is read, so a route is shown as if its key were there.
+			// As for the providers above, a route is shown as if its key were there.
 			credentialsPresent: () => ({ has: () => true }) as unknown as ReadonlySet<string>,
 			oneShot: uncalled(),
 		});
