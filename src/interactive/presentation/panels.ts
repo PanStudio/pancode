@@ -141,6 +141,8 @@ export function createPresentationPanels(scope: PresentationScope) {
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,
 		getTurnCompletion: () => deps.chat.lastTurnCompletion?.() ?? null,
+		isCommandRunning: (id) =>
+			deps.backgroundWork?.list().some((shell) => shell.id === id && shell.state === "running") === true,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		getOutputStyle: () => deps.getSettings?.().interface.outputDetail ?? "standard",
 		fleetOwnsLiveProgress,
