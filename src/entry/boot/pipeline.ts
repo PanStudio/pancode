@@ -16,6 +16,7 @@ import { ensureProjectIgnore } from "../../core/project-ignore.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { prewarmSandboxAvailability } from "../../core/sandbox/availability.js";
+import { rememberGitDirs } from "../../core/sandbox/worktree-git.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { StartupTimer } from "../../core/startup-timer.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
@@ -257,6 +258,8 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 	// autonomyPosture, and the interactive footer as Stage 1 hydrates. Starting it here overlaps the bwrap probe with
 	// domain loading so none of them blocks the event loop on it.
 	void prewarmSandboxAvailability();
+	// Before any contained command can write a `.git` that leads elsewhere.
+	rememberGitDirs(process.cwd());
 	const hookBaseline = startGitHooksBaseline(process.cwd());
 	const memoryFingerprint = primeMemoryRepositoryFingerprintAsync(process.cwd());
 	// A hard-killed coordinator leaves compete groups and task worktrees behind.

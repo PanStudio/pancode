@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, strictEqual, throws } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	appendFileSync,
@@ -400,7 +400,7 @@ test("a policy that throws on a read refuses PanCode's config-running read and h
 	);
 });
 
-test("a repository config git cannot list within its bounds refuses PanCode's read and runs its worktree add with hooks off", async (t) => {
+test("a repository config git cannot list within its bounds refuses PanCode's read and its worktree add", async (t) => {
 	t.after(() => installInternalGitPolicy(null));
 	const { root, scratch } = repository();
 	const filterRan = join(scratch, "oversized-filter-ran");
@@ -413,13 +413,13 @@ test("a repository config git cannot list within its bounds refuses PanCode's re
 	filtered(root, "big");
 	probeGit(root);
 	strictEqual(existsSync(filterRan), false, "the filter in the unlistable config did not run");
-	await createTaskWorktree(root, "run-unlisted");
+	await rejects(createTaskWorktree(root, "run-unlisted"), InternalGitRefusedError);
 	strictEqual(existsSync(hookRan), false, "the hook did not run");
 	deepStrictEqual(
 		records.map(({ outcome, unneutralized }) => ({ outcome, unneutralized })),
 		[
 			{ outcome: "skipped", unneutralized: ["(unlisted git config)"] },
-			{ outcome: "hooks-off", unneutralized: ["(unlisted git config)"] },
+			{ outcome: "skipped", unneutralized: ["(unlisted git config)"] },
 		],
 	);
 	match(records[0]?.message ?? "", /cannot list .*git config/u);

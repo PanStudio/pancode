@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isAbsolute, resolve } from "node:path";
+import { separateGitDir, separateGitDirText } from "../../core/sandbox/worktree-git.js";
 import type { PendingSkillToolPolicy, SkillToolSurfaceViolation } from "../../core/skill-activation.js";
 import { evaluateSkillToolSurface } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -26,10 +27,12 @@ import type { SafetyContract, SafetyDecision } from "./contract.js";
 import { CONFIRMED_POSTURE, MAIN_GRANT_POSTURE } from "./contract.js";
 import { classifyBashGit } from "./git-policy.js";
 import {
+	commandInvokesGit,
 	GIT_HOOKS_CHANGED_RULE_ID,
 	type GitHookDriftGuard,
 	type GitHookDriftReport,
 	runsGitHooksOutsideSandbox,
+	SEPARATE_GIT_DIR_RULE_ID,
 } from "./hook-drift.js";
 import type { OperatorDefaultScope, OperatorYoloScope } from "./policy-engine.js";
 import { isSettingsConfirmationRule } from "./routing-settings.js";
@@ -180,6 +183,8 @@ interface AdmissionInput {
 	 * call an operator-only ask, however the file got there.
 	 */
 	hookDrift?: Pick<GitHookDriftGuard, "check">;
+	/** Whether a person can answer now. Without one, a separate git dir stays read-only and the write hint says why. */
+	operatorAnswers?: boolean;
 	/**
 	 * The worker's Git context (Phase C). Read for the worker principal only;
 	 * absent means the permit's allowance is `inspect` and no task worktree is
@@ -647,8 +652,25 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		const index = input.effects.findIndex((effect, at) =>
 			runsGitHooksOutsideSandbox(effect, effectDecisions[at]?.policy?.shellSandbox !== undefined),
 		);
-		const drift = index < 0 ? null : input.hookDrift.check();
+		const effect = input.effects[index];
+		// Only the typed git tool names the folder its git starts in; a shell command can go anywhere.
+		const typed = effect?.projection === "typed-git" && input.effects.length === 1;
+		const cwd = resolve(input.cwd ?? process.cwd(), String(effect?.args?.cwd ?? ""));
+		const drift = effect === undefined ? null : input.hookDrift.check(typed ? { runsIn: cwd } : {});
 		if (drift !== null) return gitHooksChangedAsk(call.tool, drift, effectDecisions[index] ?? decision, level);
+	}
+	if (operatorDefault !== undefined && input.operatorAnswers === true) {
+		for (const [at, effect] of input.effects.entries()) {
+			const effectDecision = effectDecisions[at];
+			const sandbox = effectDecision?.policy?.shellSandbox;
+			const command = effect.args?.command;
+			if (effectDecision === undefined || sandbox === undefined || sandbox.readOnly === true) continue;
+			// The typed git tool runs outside the sandbox, so what that one may write is no question there.
+			if (effect.projection === "typed-git" || typeof command !== "string" || !commandInvokesGit(command)) continue;
+			const separate = separateGitDir(sandbox.workspace);
+			if (separate !== null && separate.declined !== true)
+				return separateGitDirAsk(call.tool, separateGitDirText(separate), effectDecision, level);
+		}
 	}
 
 	const covers = input.authorization !== undefined && input.authorization.actionClass === actionClass;
@@ -938,7 +960,7 @@ function gitHooksChangedAsk(
 			GIT_HOOKS_CHANGED_RULE_ID,
 			drift.summary,
 			{
-				short: `${tool} needs operator approval: git hooks or executable git config changed during this session`,
+				short: `${tool} needs operator approval: it could run git hooks or executable git config you have not accepted`,
 				detail: `${drift.summary}. A hook runs with the operator's privileges; only the operator can approve it.`,
 				hints: [
 					"Approving runs this call and accepts the hook files and config values named here until they change again.",
@@ -950,6 +972,38 @@ function gitHooksChangedAsk(
 		netDecision,
 		level,
 		{ hookDrift: drift },
+	);
+}
+
+/**
+ * The operator-only ask before a contained git command gets a git dir that
+ * does not name the workspace back. The answer holds for the session, and after a no the call still runs.
+ */
+function separateGitDirAsk(
+	tool: string,
+	reason: string,
+	netDecision: SafetyDecision,
+	level: AutonomyLevel,
+): AdmissionDisposition {
+	return askDisposition(
+		"safety-net",
+		"operator",
+		taggedPolicyAsk(
+			netDecision,
+			SEPARATE_GIT_DIR_RULE_ID,
+			reason,
+			{
+				short: `${tool} needs operator approval: this folder's repository is kept in another folder`,
+				detail: `${reason} Allow only if you set it up that way.`,
+				hints: [
+					"Approving lets commands in the sandbox write that git dir for the rest of this session.",
+					"A no keeps that git dir read-only for the rest of this session without asking again. Other command approvals still apply. The git tool can still commit there outside the sandbox.",
+				],
+			},
+			true,
+		),
+		netDecision,
+		level,
 	);
 }
 
