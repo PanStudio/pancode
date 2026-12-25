@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TUI, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
 import type { IslandClock } from "./decision-island.js";
-import { FIRST_LIGHT_ROWS } from "./theme/first-light.js";
+import { FIRST_LIGHT_MIN_ROWS, FIRST_LIGHT_ROWS } from "./theme/first-light.js";
 import type { StoneAsk } from "./theme/stone.js";
 
 /**
@@ -86,7 +86,7 @@ export const MAX_DRAFT_ROWS = 6;
 /** Every open menu shares this body height while the terminal has room. */
 export const DOCK_BODY_ROWS_MAX = 16;
 /** The header, the row under it, and a dock's own band and keys, beside the live footer. */
-const DOCK_RESERVED_ROWS = FIRST_LIGHT_ROWS + 3;
+const reservedRows = (rows: number): number => (rows < FIRST_LIGHT_MIN_ROWS ? 1 : FIRST_LIGHT_ROWS) + 3;
 const DOCK_BODY_ROWS_MIN = 3;
 const DEFAULT_TERMINAL_ROWS = 24;
 /** Height breakpoint thresholds matching the unified TUI layout table (#56). */
@@ -179,7 +179,8 @@ function terminalRows(tui: object): number {
 
 /** A page fills the space between header and footer, down to one body row on a short terminal. */
 export function dockCanvasRows(tui: object): number {
-	return Math.max(1, terminalRows(tui) - DOCK_RESERVED_ROWS - dockFooterRows(tui));
+	const rows = terminalRows(tui);
+	return Math.max(1, rows - reservedRows(rows) - dockFooterRows(tui));
 }
 
 /** Body rows the dock draws on this terminal. */
@@ -201,7 +202,7 @@ export function decisionRows(tui: object): number {
 function resolveRowBudget(source: object | number): { rows: number; canvas: number } {
 	if (typeof source === "number") {
 		const rows = Number.isFinite(source) && source > 0 ? Math.floor(source) : DEFAULT_TERMINAL_ROWS;
-		return { rows, canvas: Math.max(1, rows - DOCK_RESERVED_ROWS - 2) };
+		return { rows, canvas: Math.max(1, rows - reservedRows(rows) - 2) };
 	}
 	return { rows: terminalRows(source), canvas: dockCanvasRows(source) };
 }
