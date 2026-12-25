@@ -10,7 +10,7 @@
 import type { ColorDepth } from "../../core/terminal-preferences.js";
 import { hexRgb, rgbXterm } from "../../core/theme-sgr.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
-import { GLYPH } from "../theme/glyphs.js";
+import { GLYPH } from "./glyphs.js";
 
 type Ink = readonly [number, number, number];
 /** Words in one ink; the third part is bold. */
@@ -22,6 +22,8 @@ const WIDE = 118;
 const STILL = 0.9;
 /** A notice cut shorter than this says nothing. */
 const LEAST_NOTICE = 16;
+/** Nor does what is asked, cut shorter than this. */
+const LEAST_ASKED = 8;
 
 export interface StoneColours {
 	readonly light: boolean;
@@ -229,10 +231,14 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 		const ends = Math.max(wide(beside), visibleWidth(percent + (small ? "" : name))) + 5;
 		const room = 2 * Math.floor(middle - ends - 5) - visibleWidth(keys);
 		const what = small ? ask.brief : ask.wants;
-		const who = cut(ask.who, what === "" ? room : Math.floor(room / 2)) + (what === "" ? "" : small ? ": " : " ");
+		const who = cut(ask.who, what === "" ? room : Math.floor(room / 2));
+		const link = what === "" ? "" : small ? ": " : " ";
+		const told = cut(what, room - visibleWidth(who + link));
+		// A few letters of it say nothing; the card above has it whole.
+		const asks = told !== what && visibleWidth(told) < LEAST_ASKED;
 		said = [
-			[who, k.dark, true],
-			[cut(what, room - visibleWidth(who)), k.dark],
+			[asks ? who : who + link, k.dark, true],
+			[asks ? " asks" : told, k.dark],
 			[keys, k.dark, true],
 		];
 	}
@@ -311,8 +317,8 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	const forms: Run[][] = yolo
 		? [
 				...(yolo.limit !== null
-					? [...each((model) => loud(`${model}, ${yolo.limit}`)), loud(yolo.limit)]
-					: small
+					? [...each((model) => loud(`${model}, ${yolo.limit}`)), loud(yolo.limit), [[yolo.limit, k.dark, true] as const]]
+					: small || ask !== null
 						? []
 						: each((model) => loud(`${model} acts without asking`))),
 				...each(loud),

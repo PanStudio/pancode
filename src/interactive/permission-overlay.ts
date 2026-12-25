@@ -18,7 +18,6 @@ import {
 	islandFrame,
 } from "./decision-island.js";
 import { planDetailText } from "./dispatch-plan-summary.js";
-import type { StoneAsk } from "./footer/stone.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPreview } from "./mutation-preview.js";
 import { pageStep, type RowBudgetedBody } from "./overlay-frame.js";
 import {
@@ -44,6 +43,7 @@ import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "
 import { isWorkerWindow, permissionDecisionPresentation, standingGrantWords } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
 import { choiceRows, GLYPH, pancodeTheme, sectionRule } from "./theme/index.js";
+import type { StoneAsk } from "./theme/stone.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Guard per-frame getters so a throwing callback never breaks an active approval dialog. */

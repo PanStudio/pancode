@@ -27,7 +27,6 @@ import {
 	islandVerdict,
 	wordCut,
 } from "../decision-island.js";
-import { decisionKeys } from "../footer/stone.js";
 import { continuousMotionAllowed, continuousStepMs, MOTION_FLOW_MS, motionClockFor } from "../motion.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
@@ -38,6 +37,7 @@ import {
 	paintBrandShimmer,
 	pancodeTheme,
 } from "../theme/index.js";
+import { decisionKeys } from "../theme/stone.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { scrollJump } from "./confirm-once.js";
 

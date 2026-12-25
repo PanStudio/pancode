@@ -63,13 +63,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 	};
 	const dismissContextBootstrapNotices = (): void => {
 		for (const notice of notifications.list()) {
-			if (
-				/^(?:pancode|pancode): (No PanCode(?:-CODER)?\.md detected|malformed PanCode(?:-CODER)?\.md ignored|Imported agent context changed)/.test(
-					notice.text,
-				)
-			) {
-				notifications.dismiss(notice.id);
-			}
+			if (/^(?:\/context init |stale agent context|malformed )/u.test(notice.text)) notifications.dismiss(notice.id);
 		}
 	};
 	const announceTaskMemorySeedOffer = (): void => {

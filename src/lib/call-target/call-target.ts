@@ -352,11 +352,6 @@ function describedObject(bounded: { object: string; truncated: boolean }): { obj
 	return { object: bounded.object, ...(bounded.truncated ? { truncated: true } : {}) };
 }
 
-/** Argument-free action verb for a shipped tool, or null for unknown/dynamic tools. */
-export function callActionVerb(tool: string): string | null {
-	return Object.hasOwn(CALL_ACTION_VOCABULARY, tool) ? (CALL_ACTION_VOCABULARY[tool]?.verb ?? null) : null;
-}
-
 /**
  * Compose the redacted action descriptor for one tool call. Called at the
  * trusted seams that hold the arguments (the tool registry's admission path,

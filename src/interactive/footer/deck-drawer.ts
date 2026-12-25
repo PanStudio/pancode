@@ -149,7 +149,7 @@ function formatBudgetRow(
 	const bar =
 		hasLedgerTotal && ctxFacts.ledger && ctxFacts.ledger.contextWindow > 0
 			? renderContextMeterBar(ctxFacts.ledger, barCells, theme)
-			: buildSegmentedContextBar(theme, barCells, win ?? 0, breakdown, false);
+			: buildSegmentedContextBar(theme, barCells, win ?? 0, breakdown);
 
 	const qualifier = contextReadingQualifier(ctxFacts);
 	const qual = qualifier ? `${theme.fg("annotation", qualifier)}${qualifier === GLYPH.estimate ? "" : " "}` : "";

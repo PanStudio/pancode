@@ -32,7 +32,6 @@ import {
 	dockUnmount,
 	dockViewportRows,
 } from "./dock.js";
-import type { StoneAsk } from "./footer/stone.js";
 import { keyboardOwner, localKey } from "./keyboard-owner.js";
 import { enterModal, type ModalMarkerSink } from "./modal-marker.js";
 import {
@@ -46,6 +45,7 @@ import {
 	withThemeContext,
 } from "./theme/index.js";
 import { keyName } from "./theme/labels.js";
+import type { StoneAsk } from "./theme/stone.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 export const DEFAULT_SELECT_THEME: SelectListTheme = selectListTheme(pancodeTheme());

@@ -12,12 +12,11 @@
  *
  * Rendering is split from state so the formatters stay pure and unit-testable:
  * callers build a snapshot via {@link NotificationCenter.list}, then format it
- * with {@link topNotification} / {@link formatNotificationPanel}. All
- * color lives in `theme/**`; every emitted line is width-clamped.
+ * with {@link formatNotificationPanel}. All color lives in `theme/**`; every
+ * emitted line is width-clamped.
  */
 
 import { formatElapsed } from "../../core/format-time.js";
-import { type NoticeFloor, tierPolicy } from "../../core/presentation-tier.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import { visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
@@ -107,14 +106,14 @@ const WORK_NOTICE_KEY = /^(?:helper|run-failed|route-move|fleet-run):/u;
 
 const SEVERITY: Record<NotificationLevel, number> = { error: 4, warning: 3, success: 2, info: 1 };
 
-export function notificationGlyph(level: NotificationLevel): string {
+function notificationGlyph(level: NotificationLevel): string {
 	if (level === "error") return GLYPH.error;
 	if (level === "warning") return GLYPH.warn;
 	if (level === "success") return GLYPH.ok;
 	return GLYPH.info;
 }
 
-export function notificationToken(level: NotificationLevel): PancodeToken {
+function notificationToken(level: NotificationLevel): PancodeToken {
 	if (level === "error") return "error";
 	if (level === "warning") return "warning";
 	if (level === "success") return "success";
@@ -407,30 +406,6 @@ function isLive(entry: Notification, now: number): boolean {
 
 function bySeverityThenRecency(a: Notification, b: Notification): number {
 	return SEVERITY[b.level] - SEVERITY[a.level] || b.addedAt - a.addedAt;
-}
-
-/**
- * The one notice a one-slot surface shows: the head of the center's own order, error over warning over success and
- * info, newest first within a level, so a fresh info notice never hides a standing warning or error. Below the tier's
- * notice floor (`noticeFloor`: compact shows warnings and errors only) an info or success notice does not take the
- * slot; it still counts in the row's `+N`. Setting feedback is the operator's own change and always shows.
- */
-export function topNotification(
-	notices: ReadonlyArray<Notification>,
-	now: number,
-	floor: NoticeFloor = tierPolicy().noticeFloor,
-): Notification | undefined {
-	let top: Notification | undefined;
-	for (const entry of notices) {
-		if (!isLive(entry, now) || belowFloor(entry, floor) || isSuppressedTuiNotice(entry)) continue;
-		if (top === undefined || bySeverityThenRecency(entry, top) < 0) top = entry;
-	}
-	return top;
-}
-
-function belowFloor(entry: Notification, floor: NoticeFloor): boolean {
-	if (floor === "info" || entry.presentation === "setting") return false;
-	return entry.level === "info" || entry.level === "success";
 }
 
 export interface NotificationCenterOptions {
