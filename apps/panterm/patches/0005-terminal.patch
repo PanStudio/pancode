@@ -4,14 +4,14 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: route VT progress/refresh reports, collect exit status and grow PTY buffer
 
 diff --git a/frontends/rioterm/src/messenger.rs b/frontends/rioterm/src/messenger.rs
-index 4b57a5c..3ecc0f3 100644
+index 4b57a5c..695e971 100644
 --- a/frontends/rioterm/src/messenger.rs
 +++ b/frontends/rioterm/src/messenger.rs
 @@ -2,13 +2,22 @@ use crate::event::Msg;
  use rio_backend::event::WindowSize;
  use std::borrow::Cow;
  
-+#[derive(Default, Clone)]
++#[derive(Default)]
  pub struct Messenger {
 -    pub channel: corcovado::channel::Sender<Msg>,
 +    channel: Option<corcovado::channel::Sender<Msg>>,
@@ -64,19 +64,18 @@ index 4b57a5c..3ecc0f3 100644
      }
  }
 diff --git a/rio-vt/src/ansi/mode.rs b/rio-vt/src/ansi/mode.rs
-index 0c01d37..2804c05 100644
+index 0c01d37..5632560 100644
 --- a/rio-vt/src/ansi/mode.rs
 +++ b/rio-vt/src/ansi/mode.rs
-@@ -71,6 +71,8 @@ impl PrivateMode {
+@@ -71,6 +71,7 @@ impl PrivateMode {
              2004 => Self::Named(NamedPrivateMode::BracketedPaste),
              2026 => Self::Named(NamedPrivateMode::SyncUpdate),
              2027 => Self::Named(NamedPrivateMode::GraphemeCluster),
 +            7701 => Self::Named(NamedPrivateMode::RefreshRateReport),
-+            7702 => Self::Named(NamedPrivateMode::FrameTicks),
              _ => Self::Unknown(mode),
          }
      }
-@@ -136,6 +138,15 @@ pub enum NamedPrivateMode {
+@@ -136,6 +137,12 @@ pub enum NamedPrivateMode {
      /// width-bearing codepoint. Queryable via DECRQM, which is how
      /// applications detect support. Default: reset.
      GraphemeCluster = 2027,
@@ -86,14 +85,11 @@ index 0c01d37..2804c05 100644
 +    /// immediately and again whenever the window's monitor refresh rate
 +    /// changes (`0` if unknown). Reset (`CSI ? 7701 l`) stops reporting.
 +    RefreshRateReport = 7701,
-+    /// PanTerm refresh ticks: set (`CSI ? 7702 h`) leases them for a moment and
-+    /// reset (`CSI ? 7702 l`) ends the lease, so there is no state to keep here.
-+    FrameTicks = 7702,
  }
  
  /// Mode for clearing line.
 diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
-index 51733b3..888585e 100644
+index 51733b3..32358b2 100644
 --- a/rio-vt/src/crosswords/mod.rs
 +++ b/rio-vt/src/crosswords/mod.rs
 @@ -110,6 +110,8 @@ bitflags! {
@@ -260,7 +256,7 @@ index 51733b3..888585e 100644
          self.mode ^= Mode::ALT_SCREEN;
          self.selection = None;
  
-@@ -2978,6 +3004,16 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -2978,6 +3004,13 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  self.mode.insert(Mode::SYNC_UPDATE);
                  self.sync_update_started = Some(crate::time::Instant::now());
              }
@@ -271,37 +267,30 @@ index 51733b3..888585e 100644
 +                    self.window_id,
 +                );
 +            }
-+            NamedPrivateMode::FrameTicks => self
-+                .event_proxy
-+                .send_event(RioEvent::FrameTicks(self.route_id, true), self.window_id),
          }
      }
  
-@@ -3047,6 +3083,12 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3047,6 +3080,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
              }
              NamedPrivateMode::GraphemeCluster => self.mode.remove(Mode::GRAPHEME_CLUSTER),
              NamedPrivateMode::SyncUpdate => self.end_sync_update(),
 +            NamedPrivateMode::RefreshRateReport => {
 +                self.mode.remove(Mode::REFRESH_RATE_REPORT);
 +            }
-+            NamedPrivateMode::FrameTicks => self
-+                .event_proxy
-+                .send_event(RioEvent::FrameTicks(self.route_id, false), self.window_id),
          }
      }
  
-@@ -3105,6 +3147,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3105,6 +3141,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  NamedPrivateMode::SyncUpdate => {
                      self.mode.contains(Mode::SYNC_UPDATE).into()
                  }
 +                NamedPrivateMode::RefreshRateReport => {
 +                    self.mode.contains(Mode::REFRESH_RATE_REPORT).into()
 +                }
-+                NamedPrivateMode::FrameTicks => ModeState::Reset,
                  NamedPrivateMode::ColumnMode => ModeState::NotSupported,
              },
              PrivateMode::Unknown(_) => ModeState::NotSupported,
-@@ -3433,12 +3479,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3433,12 +3472,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn reset_state(&mut self) {
          if self.mode.contains(Mode::ALT_SCREEN) {
@@ -318,7 +307,7 @@ index 51733b3..888585e 100644
          self.scroll_region = Line(0)..Line(self.grid.screen_lines() as i32);
          self.tabs = TabStops::new(self.grid.columns());
          self.title_stack = Vec::new();
-@@ -3581,8 +3629,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3581,8 +3622,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
  
      fn set_progress_report(&mut self, report: crate::event::ProgressReport) {
@@ -331,7 +320,7 @@ index 51733b3..888585e 100644
      }
  
      fn set_program_status(&mut self, status: crate::event::ProgramStatus) {
-@@ -4120,8 +4170,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4120,8 +4163,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn report_version(&mut self) {
          trace!("Reporting terminal version (XTVERSION)");
@@ -343,7 +332,7 @@ index 51733b3..888585e 100644
          self.event_proxy
              .send_event(RioEvent::PtyWrite(self.route_id, text), self.window_id);
      }
-@@ -8444,17 +8495,17 @@ mod tests {
+@@ -8444,17 +8488,17 @@ mod tests {
          // Verify the event is PtyWrite with the correct format
          match &captured_events[0] {
              RioEvent::PtyWrite(_route_id, text) => {
@@ -366,7 +355,7 @@ index 51733b3..888585e 100644
                  assert_eq!(
                      text, &expected,
                      "XTVERSION response should match expected format"
-@@ -9755,6 +9806,81 @@ mod tests {
+@@ -9755,6 +9799,81 @@ mod tests {
          assert!(!cw.mode().contains(Mode::GRAPHEME_CLUSTER));
      }
  
@@ -478,20 +467,16 @@ index f0deafd..e205af7 100644
              RioErrorType::InvalidConfigurationTheme(message) => {
                  write!(f, "Found an issue in the configured theme:\n\n{message}")
 diff --git a/rio-vt/src/event/mod.rs b/rio-vt/src/event/mod.rs
-index adee234..95ca7b9 100644
+index adee234..8aac198 100644
 --- a/rio-vt/src/event/mod.rs
 +++ b/rio-vt/src/event/mod.rs
-@@ -251,13 +251,22 @@ pub enum RioEvent {
+@@ -251,13 +251,18 @@ pub enum RioEvent {
          Arc<dyn Fn(WindowSize) -> String + Sync + Send + 'static>,
      ),
  
 +    /// Request to immediately report the current monitor refresh rate
 +    /// (`CSI ? 7701 ; <millihertz> n`) to the PTY of `route_id`.
 +    RefreshRateReportRequest(usize),
-+
-+    /// Start or renew (`true`), or end, the refresh ticks
-+    /// (`CSI ? 7702 ; <refresh count> n`) of `route_id`.
-+    FrameTicks(usize, bool),
 +
      /// Cursor blinking state has changed.
      CursorBlinkingChange,
@@ -505,7 +490,7 @@ index adee234..95ca7b9 100644
  
      /// OSC 7501 program status, or a lifecycle event that affects it.
      ProgramStatus(ProgramStatusEvent),
-@@ -287,6 +296,12 @@ pub enum RioEvent {
+@@ -287,6 +292,12 @@ pub enum RioEvent {
      /// Quit request.
      Quit,
  
@@ -518,20 +503,17 @@ index adee234..95ca7b9 100644
      /// Leave current terminal.
      CloseTerminal(usize),
  
-@@ -322,6 +337,12 @@ impl Debug for RioEvent {
+@@ -322,6 +333,9 @@ impl Debug for RioEvent {
              RioEvent::TextAreaSizeRequest(route_id, _) => {
                  write!(f, "TextAreaSizeRequest(route={route_id})")
              }
 +            RioEvent::RefreshRateReportRequest(route_id) => {
 +                write!(f, "RefreshRateReportRequest(route={route_id})")
 +            }
-+            RioEvent::FrameTicks(route_id, on) => {
-+                write!(f, "FrameTicks(route={route_id}, on={on})")
-+            }
              RioEvent::ColorRequest(route_id, index, _) => {
                  write!(f, "ColorRequest(route={route_id}, idx={index})")
              }
-@@ -345,8 +366,8 @@ impl Debug for RioEvent {
+@@ -345,8 +359,8 @@ impl Debug for RioEvent {
              RioEvent::CursorBlinkingChangeOnRoute(route_id) => {
                  write!(f, "CursorBlinkingChangeOnRoute {route_id}")
              }
@@ -542,7 +524,7 @@ index adee234..95ca7b9 100644
              }
              RioEvent::ProgramStatus(event) => write!(f, "ProgramStatus({event:?})"),
              RioEvent::MouseCursorDirty => write!(f, "MouseCursorDirty"),
-@@ -383,6 +404,10 @@ impl Debug for RioEvent {
+@@ -383,6 +397,10 @@ impl Debug for RioEvent {
              }
              RioEvent::Exit => write!(f, "Exit"),
              RioEvent::Quit => write!(f, "Quit"),

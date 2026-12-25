@@ -865,10 +865,10 @@ index 0000000..a2e99bd
 +}
 diff --git a/frontends/rioterm/src/panterm_refresh.rs b/frontends/rioterm/src/panterm_refresh.rs
 new file mode 100644
-index 0000000..3feb5b0
+index 0000000..8b2410a
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_refresh.rs
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,101 @@
 +//! PanTerm monitor refresh-rate reporting (DEC private mode 7701).
 +//!
 +//! Wire contract (agreed with PanCode `src/core/terminal-host.ts`):
@@ -920,12 +920,6 @@ index 0000000..3feb5b0
 +        Self {
 +            last_observed: Some(normalize_millihertz(initial)),
 +        }
-+    }
-+
-+    /// One refresh of the last monitor observed, at 60 Hz when it did not say.
-+    pub fn period(&self) -> std::time::Duration {
-+        let millihertz = self.last_observed.flatten().unwrap_or(60_000);
-+        std::time::Duration::from_secs_f64(1_000.0 / f64::from(millihertz))
 +    }
 +
 +    /// Compare `reading` against the last observed refresh rate.
@@ -1101,148 +1095,6 @@ index 0000000..b6be607
 +        }
 +    }
 +    false
-+}
-diff --git a/frontends/rioterm/src/panterm_ticks.rs b/frontends/rioterm/src/panterm_ticks.rs
-new file mode 100644
-index 0000000..e5cdd3a
---- /dev/null
-+++ b/frontends/rioterm/src/panterm_ticks.rs
-@@ -0,0 +1,136 @@
-+//! PanTerm refresh ticks (DEC private mode 7702).
-+//!
-+//! Wire contract (agreed with PanCode `src/core/terminal-host.ts`):
-+//! - `CSI ? 7702 h` leases ticks for `LEASE`. While the lease runs, PanTerm sends
-+//!   `CSI ? 7702 ; <refresh count> n` just after every refresh of the window, and the
-+//!   client draws at most one frame per tick. `CSI ? 7702 l` ends the lease.
-+//! - The client renews the lease while it draws, so an idle client costs nothing and one
-+//!   that was killed cannot leave ticks running into the shell.
-+//!
-+//! Every platform paints a changed window just after a refresh (`DwmFlush`, the Wayland
-+//! frame callback, `CVDisplayLink`), so the moments the window begins to paint give the
-+//! phase, and the monitor's rate carries it across refreshes with nothing to paint. The
-+//! ticks leave from their own thread: a slow paint does not delay them.
-+
-+use crate::messenger::Messenger;
-+use std::collections::HashMap;
-+use std::sync::{Arc, Mutex};
-+use std::time::{Duration, Instant};
-+
-+const LEASE: Duration = Duration::from_millis(250);
-+/// A clock not corrected for this long has drifted too far to be corrected gently.
-+const STALE: Duration = Duration::from_secs(1);
-+
-+struct RefreshClock {
-+    period: Duration,
-+    /// The refresh `count` was at `at`.
-+    count: u64,
-+    at: Instant,
-+    corrected: Instant,
-+    corrections: u32,
-+}
-+
-+impl RefreshClock {
-+    fn since(&self, now: Instant) -> f64 {
-+        now.saturating_duration_since(self.at).as_secs_f64() / self.period.as_secs_f64()
-+    }
-+
-+    /// The window began to paint at `now`: pull the phase towards it. The first paint after
-+    /// a pause may not have waited for a refresh, so the second one still counts nearly in full.
-+    fn painted(&mut self, now: Instant, period: Duration) {
-+        if period != self.period || now.saturating_duration_since(self.corrected) > STALE {
-+            self.period = period;
-+            self.corrections = 0;
-+        }
-+        let since = self.since(now);
-+        let nearest = since.round();
-+        // A busy event loop only ever paints late, so an early paint says more about the phase.
-+        let gain = match self.corrections {
-+            0 => 1.0,
-+            1 => 0.8,
-+            _ if since < nearest => 0.2,
-+            _ => 0.05,
-+        };
-+        self.at += self
-+            .period
-+            .mul_f64((nearest + (since - nearest) * gain).max(0.0));
-+        self.count += nearest as u64;
-+        self.corrected = now;
-+        self.corrections += 1;
-+    }
-+
-+    /// The first refresh after both `now` and refresh `sent`.
-+    fn next(&self, now: Instant, sent: u64) -> (u64, Instant) {
-+        let ahead = (self.since(now) as u64 + 1).max((sent + 1).saturating_sub(self.count));
-+        (self.count + ahead, self.at + self.period.mul_f64(ahead as f64))
-+    }
-+}
-+
-+/// The refresh clock of one window and the panes that lease its ticks, by route.
-+pub struct FrameTicks {
-+    clock: Arc<Mutex<RefreshClock>>,
-+    leases: HashMap<usize, Arc<Mutex<Option<Instant>>>>,
-+}
-+
-+impl FrameTicks {
-+    pub fn new() -> Self {
-+        let now = Instant::now();
-+        Self {
-+            clock: Arc::new(Mutex::new(RefreshClock {
-+                period: Duration::from_micros(16_667),
-+                count: 0,
-+                at: now,
-+                corrected: now,
-+                corrections: 0,
-+            })),
-+            leases: HashMap::new(),
-+        }
-+    }
-+
-+    pub fn painted(&self, period: Duration) {
-+        self.clock.lock().unwrap().painted(Instant::now(), period);
-+    }
-+
-+    /// Start or renew the ticks of `route_id`, or end them.
-+    pub fn lease(&mut self, route_id: usize, on: bool, messenger: Messenger) {
-+        self.leases
-+            .retain(|route, until| *route == route_id || until.lock().unwrap().is_some());
-+        let lease = self.leases.entry(route_id).or_default().clone();
-+        let running = {
-+            let mut until = lease.lock().unwrap();
-+            let running = until.is_some();
-+            if on || running {
-+                let now = Instant::now();
-+                *until = Some(if on { now + LEASE } else { now });
-+            }
-+            running
-+        };
-+        if !on || running {
-+            return;
-+        }
-+        let clock = self.clock.clone();
-+        let ticker = lease.clone();
-+        let spawned = std::thread::Builder::new()
-+            .name("panterm::ticks".to_owned())
-+            .spawn(move || {
-+                let mut sent = 0;
-+                loop {
-+                    let now = Instant::now();
-+                    let (count, at) = clock.lock().unwrap().next(now, sent);
-+                    std::thread::sleep(at.saturating_duration_since(now));
-+                    let mut until = ticker.lock().unwrap();
-+                    if until.is_none_or(|end| Instant::now() >= end)
-+                        || !messenger
-+                            .try_write(format!("\x1b[?7702;{count}n").into_bytes().into())
-+                    {
-+                        *until = None;
-+                        return;
-+                    }
-+                    sent = count;
-+                }
-+            });
-+        if spawned.is_err() {
-+            *lease.lock().unwrap() = None;
-+        }
-+    }
 +}
 diff --git a/frontends/rioterm/src/panterm_tray.rs b/frontends/rioterm/src/panterm_tray.rs
 new file mode 100644
@@ -1752,10 +1604,10 @@ index 0000000..1ddc2b7
 +}
 diff --git a/frontends/rioterm/src/router/panterm.rs b/frontends/rioterm/src/router/panterm.rs
 new file mode 100644
-index 0000000..dc0efa0
+index 0000000..88773aa
 --- /dev/null
 +++ b/frontends/rioterm/src/router/panterm.rs
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,72 @@
 +use super::*;
 +
 +impl RouteWindow<'_> {
@@ -1780,14 +1632,6 @@ index 0000000..dc0efa0
 +            if subscribed {
 +                item.val.messenger.send_bytes(report.into_bytes());
 +            }
-+        }
-+    }
-+
-+    /// Start, renew or end the refresh ticks of `route_id` (`CSI ? 7702 h` and `l`).
-+    pub fn lease_frame_ticks(&mut self, route_id: usize, on: bool) {
-+        if let Some(item) = self.screen.context_manager.get_by_route_id(route_id) {
-+            self.frame_ticks
-+                .lease(route_id, on, item.val.messenger.clone());
 +        }
 +    }
 +
