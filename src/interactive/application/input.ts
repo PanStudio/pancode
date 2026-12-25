@@ -820,7 +820,7 @@ export function createAppInput(scope: ApplicationScope) {
 		stopLivePromptsCache,
 		commandClipboard,
 	} = scope.appPresentation;
-	const { eventProjection, recordFeature, cancelOperatorWaits } = scope.appProjection;
+	const { eventProjection, recordFeature, openOperatorWaits, cancelOperatorWaits } = scope.appProjection;
 	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = scope.appEditor;
 	const {
 		cancelSelectedDispatch,
@@ -973,6 +973,7 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
+	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
 		onFocusIn: () => {
@@ -986,14 +987,14 @@ export function createAppInput(scope: ApplicationScope) {
 			notifications.add({
 				level: "info",
 				key: "keyboard:escape",
-				text: editorSubmit.hasActiveEditorBash()
+				text: hasStoppableCommand()
 					? `Command still going ${GLYPH.sep} Esc again stops it`
 					: `Run still going ${GLYPH.sep} Esc again cancels`,
 				ttlMs: 2_500,
 			}),
 		explainSlashUnderApproval: (command) =>
 			notify("info", `${command} runs after you answer the card.`, "permission:slash-steer"),
-		hasActiveEditorBash: () => editorSubmit.hasActiveEditorBash(),
+		hasStoppableCommand,
 		noteDraftCleared: () =>
 			notifications.add({ level: "info", key: "keyboard:draft-cleared", text: draftClearedNoticeText(), ttlMs: 4_000 }),
 		cancelSteerDraft: () => {

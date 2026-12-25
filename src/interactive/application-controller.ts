@@ -141,7 +141,8 @@ export interface ApplicationControllerDeps {
 	matchesAction: (data: string, id: PancodeKeybinding) => boolean;
 	dispatchAction: (id: PancodeKeybinding) => boolean;
 	cancelActiveEditorBash: () => boolean;
-	hasActiveEditorBash?: () => boolean;
+	/** Whether `cancelActiveEditorBash` has something to stop. */
+	hasStoppableCommand?: () => boolean;
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
 	getEditorText: () => string;
@@ -539,7 +540,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			isEscapeKey(data) &&
 			lastOwnerEscapeAt > 0 &&
 			deps.clock.now() - lastOwnerEscapeAt < ESC_GUARD_MS &&
-			(deps.isStreaming() || deps.hasActiveEditorBash?.() === true)
+			(deps.isStreaming() || deps.hasStoppableCommand?.() === true)
 		) {
 			// Each absorbed press restarts the window, so a run of presses cannot walk through it.
 			lastOwnerEscapeAt = deps.clock.now();

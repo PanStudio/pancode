@@ -57,7 +57,7 @@ export interface InteractiveInputRuntimeDeps {
 	cancelSteerDraft?: () => boolean;
 	/** Dismiss a visible inline ghost suggestion on closed-composer Esc (#55). */
 	dismissSuggestion?: () => boolean;
-	hasActiveEditorBash?: () => boolean;
+	hasStoppableCommand?: () => boolean;
 	explainSearchUnavailable?: () => void;
 	explainThinkingUnavailable?: () => void;
 	/** The clear-draft key emptied the composer; `undoKey` is the key that brings the draft back. */
@@ -952,7 +952,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			quickHelp.close();
 			return true;
 		},
-		...(deps.hasActiveEditorBash ? { hasActiveEditorBash: deps.hasActiveEditorBash } : {}),
+		...(deps.hasStoppableCommand ? { hasStoppableCommand: deps.hasStoppableCommand } : {}),
 		forwardFocusedInput: (data) => {
 			const active = search();
 			if (active) {

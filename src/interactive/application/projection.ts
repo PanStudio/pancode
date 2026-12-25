@@ -395,8 +395,9 @@ export function createAppProjection(scope: ApplicationScope) {
 		stoppableCommands.add(controller);
 		return { signal: controller.signal, end: () => void stoppableCommands.delete(controller) };
 	};
+	const openOperatorWaits = () => [...submitExpansions, ...stoppableCommands].filter((wait) => !wait.signal.aborted);
 	const cancelOperatorWaits = (): boolean => {
-		const waits = [...submitExpansions, ...stoppableCommands].filter((wait) => !wait.signal.aborted);
+		const waits = openOperatorWaits();
 		for (const wait of waits) wait.abort();
 		return waits.length > 0;
 	};
@@ -458,6 +459,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		recordFeature,
 		expandSubmitCancellable,
 		beginStoppable,
+		openOperatorWaits,
 		cancelOperatorWaits,
 		noticeArcadePaused,
 		openArcadeEgg,
