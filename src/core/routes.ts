@@ -126,6 +126,22 @@ export const RESERVED_ROUTE_NAMES: ReadonlySet<string> = new Set([
 	...SIDE_ROLES.map((spec) => spec.id),
 ]);
 
+/** `routes.<key>`: one entry of `routes` (a role, group, `use`, or `task.<job>`), the single-route edit configure_pancode offers. */
+export function routeKeyOf(path: string): string | null {
+	if (!path.startsWith("routes.")) return null;
+	const key = path.slice("routes.".length);
+	if (
+		!key ||
+		key !== key.trim() ||
+		/\s/u.test(key) ||
+		key === "__proto__" ||
+		key === "constructor" ||
+		key === "prototype"
+	)
+		return null;
+	return key;
+}
+
 /** The role a dispatched agent holds. */
 export function agentRole(id: string, wants: RoleWant): RoleSpec {
 	return role(id, "agents", wants, ["chat"], { tools: true });

@@ -10,7 +10,7 @@ import {
 	hasRedactedControlCredentials,
 	type SettingControl,
 } from "../core/settings-controls.js";
-import { SettingsValidationError } from "../core/settings-issues.js";
+import { SettingsChangeError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { diffSettings } from "../domains/config/classify.js";
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
@@ -51,7 +51,7 @@ export function saveControl(path: string, input: string): void {
 			else cursor[leaf] = value;
 		}
 		const validation = validateSettings(saved);
-		if (validation.issues.length) throw new SettingsValidationError(validation.issues);
+		if (validation.issues.length) throw new SettingsChangeError(validation.issues);
 		return saved;
 	});
 }

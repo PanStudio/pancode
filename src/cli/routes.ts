@@ -2,13 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** `pancode routes`: inspect, explain, edit, switch sets, and plan model-role routes across scopes. */
 
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
-import { parse as parseYaml } from "yaml";
-import { readSettings } from "../core/config.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
-import { pancodeProjectRoot } from "../core/project-root.js";
 import {
 	formatRouteEntry,
 	type RouteEntryValue,
@@ -31,20 +26,10 @@ import {
 	setupInUse,
 	setupWords,
 } from "../core/route-rows.js";
-import { formatRouteTarget, parseRouteTable, ROLE_WANTS, SIDE_ROLES } from "../core/routes.js";
-import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { closestKnownKey, SettingsValidationError } from "../core/settings-issues.js";
-import { readStrictLayeredSettings } from "../core/settings-layers.js";
-import { validateSettings } from "../core/settings-validate.js";
-import { withStateFileLockSync } from "../core/state-file-lock.js";
-import { isRecord } from "../core/type-guards.js";
+import { formatRouteTarget, ROLE_WANTS, SIDE_ROLES } from "../core/routes.js";
+import { closestKnownKey, formatSettingsFailure } from "../core/settings-issues.js";
+import { readStrictLayeredSettings, writeProjectRoutes } from "../core/settings-layers.js";
 import { dataClassWord } from "../core/views/data-class-words.js";
-import {
-	assertOperatorTrustWriter,
-	captureProjectSurface,
-	recordProjectSurfaceTrust,
-} from "../core/workspace-trust.js";
-import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { discoverAgentRecipes } from "../domains/agents/index.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { routedAgents } from "../domains/agents/spec.js";
@@ -111,77 +96,13 @@ const SCOPE_MAP: Readonly<Record<string, WritableRouteScope>> = {
 const displayScope = (scope: WritableRouteScope): "user" | "project" | "local" =>
 	scope === "project.local" ? "local" : scope === "project" ? "project" : "user";
 
-const describeError = (error: unknown): string =>
-	error instanceof SettingsValidationError
-		? error.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")
-		: error instanceof Error
-			? error.message
-			: String(error);
-
 function fail(path: ReadonlyArray<string>, slug: ErrorSlug, message: string, json: boolean, code: number): number {
 	writeCliFailure({ path, slug, message, json });
 	return code;
 }
 
-/** Write one route key to the shared `.pancode/settings.yaml` under the project surface lock and trust guard. */
-function writeProjectRoute(key: string, value: RouteEntryValue | null, cwd: string): void {
-	const configDir = join(pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml"), ".pancode");
-	const projectFile = join(configDir, "settings.yaml");
-	for (const candidate of [configDir, projectFile, join(configDir, "settings.local.yaml")]) {
-		try {
-			if (lstatSync(candidate).isSymbolicLink()) throw new Error(`project settings path is a symlink: ${candidate}`);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		}
-	}
-	withStateFileLockSync(projectFile, () => {
-		const before = captureProjectSurface(cwd, "settings");
-		const bothAbsent = before.files.every((f) => f.text === null && f.error === undefined);
-		if (before.verdict !== "trusted" && !bothAbsent)
-			throw new Error(`project settings are ${before.verdict}; review with pancode config trust settings before saving`);
-		const projectText = before.files[0]?.text ?? null;
-		const parsed = projectText !== null ? parseYaml(projectText) : null;
-		if (parsed !== null && parsed !== undefined && !isRecord(parsed))
-			throw new Error(`${projectFile} does not hold a settings map`);
-		const document: Record<string, unknown> = isRecord(parsed)
-			? (structuredClone(parsed) as Record<string, unknown>)
-			: {};
-		const nextRoutes: Record<string, unknown> = isRecord(document.routes) ? { ...document.routes } : {};
-		if (value === null) delete nextRoutes[key];
-		else nextRoutes[key] = value;
-		if (Object.keys(nextRoutes).length === 0) delete document.routes;
-		else document.routes = nextRoutes;
-
-		if ((key === "judge" || key === "side") && value !== null) {
-			const userIds = new Set(readSettings().connections.map((c) => c.id));
-			const table = parseRouteTable(nextRoutes).table;
-			const entry = table.routes[key];
-			const mainUndeclared =
-				Array.isArray(document.connections) ||
-				(table.routes.main?.to.some((t) => t !== "main" && !userIds.has(t.connection)) ?? false);
-			if (entry?.off) throw new Error(`routes.${key}: project settings cannot turn off the safety judge`);
-			for (const target of entry?.to ?? []) {
-				if (target === "main" ? mainUndeclared : !userIds.has(target.connection))
-					throw new Error(`routes.${key}: project settings can point the safety judge only at a user-declared connection`);
-			}
-		}
-		const validation = validateSettings(document);
-		if (validation.issues.length > 0) throw new SettingsValidationError(validation.issues);
-		assertOperatorTrustWriter();
-		const bytes = renderYamlPreservingLayout(projectText, document);
-		safeResourceWrite(projectFile, bytes, { mode: 0o600 });
-		const after = captureProjectSurface(cwd, "settings");
-		if (after.files[1]?.hash !== before.files[1]?.hash || after.files[0]?.text !== bytes || !after.contentHash)
-			throw new Error("project settings changed while saving; review with pancode config trust settings");
-		recordProjectSurfaceTrust(cwd, "settings", after.contentHash);
-	});
-}
-
 const writeRouteAtScope = (scope: WritableRouteScope, key: string, value: RouteEntryValue | null, cwd: string): void =>
-	setRoute(scope, key, value, {
-		cwd,
-		...(scope === "project" ? { writers: { project: () => writeProjectRoute(key, value, cwd) } } : {}),
-	});
+	setRoute(scope, key, value, { cwd, writers: { project: writeProjectRoutes } });
 
 const ROUTES_LIVE_PROBE_TIMEOUT_MS = 3_000;
 
@@ -231,7 +152,7 @@ async function withRouteEnv(
 			...(providers?.knowledgeBase !== undefined ? { knowledgeBase: providers.knowledgeBase } : {}),
 		});
 	} catch (error) {
-		return fail(path, "io", describeError(error), json, EXIT_CODES.failed);
+		return fail(path, "io", formatSettingsFailure(error), json, EXIT_CODES.failed);
 	} finally {
 		await loaded.stop();
 	}
@@ -442,7 +363,7 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 					EXIT_CODES.failed,
 				);
 		} catch (error) {
-			return fail(path, "usage", describeError(error), json, EXIT_CODES.notStarted);
+			return fail(path, "usage", formatSettingsFailure(error), json, EXIT_CODES.notStarted);
 		}
 		key = "use";
 		value = name;
@@ -472,7 +393,7 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 		}
 		return EXIT_CODES.success;
 	} catch (error) {
-		return fail(path, "usage", describeError(error), json, EXIT_CODES.notStarted);
+		return fail(path, "usage", formatSettingsFailure(error), json, EXIT_CODES.notStarted);
 	}
 }
 

@@ -5,7 +5,7 @@ import { initializePancodeHome } from "../core/init.js";
 import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { agentsRoute, mainRoute } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
-import { SettingsValidationError } from "../core/settings-issues.js";
+import { SettingsChangeError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { renderUsdLimit } from "../core/telemetry/render.js";
 import { openAuthStorage } from "../domains/providers/auth/index.js";
@@ -305,7 +305,7 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 			const preview = readSettings();
 			apply(preview);
 			const validated = validateSettings(preview);
-			if (validated.issues.length) throw new SettingsValidationError(validated.issues);
+			if (validated.issues.length) throw new SettingsChangeError(validated.issues);
 			initializePancodeHome();
 			if (key && descriptor.auth?.apiKeyRef) {
 				const auth = openAuthStorage();

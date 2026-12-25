@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { statfsSync, statSync } from "node:fs";
 import path from "node:path";
+import { SettingsValidationError } from "../core/settings-issues.js";
 import {
 	STORE_DEFAULT_ROOT_NAME,
 	type StoreHostSettings,
@@ -127,6 +128,8 @@ export function storeFindings(cwd: string = process.cwd()): DoctorFinding[] {
 		roots = storeRootSpecs();
 		if (storeBackendKind() === "shared") return [sharedStoreFinding(roots[0] as StoreRoot)];
 	} catch (error) {
+		if (error instanceof SettingsValidationError)
+			return [{ ok: true, level: "info", name: "store root", detail: "not checked until settings.yaml loads" }];
 		return [{ ok: false, name: "store root", detail: error instanceof Error ? error.message : String(error) }];
 	}
 	const configured = roots.length > 1 || roots[0]?.name !== STORE_DEFAULT_ROOT_NAME || roots[0]?.path !== storeRoot();
