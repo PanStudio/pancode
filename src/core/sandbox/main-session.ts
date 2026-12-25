@@ -387,7 +387,7 @@ function moduleWorktree(gitDir: string): string | null {
 	}
 }
 
-/** Includes followed while reading core.hooksPath. */
+/** Includes followed while reading a core value. */
 const GIT_CONFIG_INCLUDE_DEPTH = 4;
 
 /** One git config value: quotes removed, escapes applied, an unquoted comment dropped. */
@@ -417,8 +417,13 @@ function gitConfigPath(value: string, base: string): string {
 	return expanded !== value ? expanded : path.resolve(base, value);
 }
 
-/** Every core.hooksPath value in one config file and in the files it includes, conditionally or not. */
-function configHooksPaths(file: string, depth: number, watched?: Set<string>): string[] {
+/** Every value of `core.<name>` in one config file and in the files it includes, conditionally or not. */
+function configCoreValues(
+	name: "hookspath" | "worktree",
+	file: string,
+	depth: number,
+	watched?: Set<string>,
+): string[] {
 	watched?.add(file);
 	let text: string;
 	try {
@@ -440,13 +445,13 @@ function configHooksPaths(file: string, depth: number, watched?: Set<string>): s
 		const key = (entry[1] ?? "").toLowerCase();
 		const value = gitConfigValue(entry[2] ?? "");
 		if (value === "") continue;
-		if (section === "core" && key === "hookspath") values.push(value);
+		if (section === "core" && key === name) values.push(value);
 		else if (
 			key === "path" &&
 			(section === "include" || section.startsWith("includeif")) &&
 			depth < GIT_CONFIG_INCLUDE_DEPTH
 		) {
-			values.push(...configHooksPaths(gitConfigPath(value, path.dirname(file)), depth + 1, watched));
+			values.push(...configCoreValues(name, gitConfigPath(value, path.dirname(file)), depth + 1, watched));
 		}
 	}
 	return values;
@@ -476,14 +481,45 @@ export function gitConfigScopeFiles(commonDir: string | null, gitDir: string | n
  * Impure: the hooks directories core.hooksPath names for the work tree at
  * `top`, from the system, global, repository and worktree config. Every value
  * counts, not only the one git would pick, and a relative one is taken from
- * the work tree, where git runs hooks. Husky 9 names `.husky/_`, whose stubs
- * run the scripts in `.husky` itself, so that parent counts too.
+ * the work tree, where git runs hooks: `top`, or one core.worktree names.
+ * Husky 9 names `.husky/_`, whose stubs run the scripts in `.husky` itself,
+ * so that parent counts too.
  */
 function configuredHooksDirs(top: string, commonDir: string, gitDir: string, watched?: Set<string>): string[] {
-	const dirs = gitConfigScopeFiles(commonDir, gitDir)
-		.flatMap((file) => configHooksPaths(file, 0, watched))
-		.map((value) => gitConfigPath(value, top));
+	const values = (name: "hookspath" | "worktree"): string[] =>
+		gitConfigScopeFiles(commonDir, gitDir).flatMap((file) => configCoreValues(name, file, 0, watched));
+	const hooksPaths = values("hookspath");
+	if (hooksPaths.length === 0) return [];
+	const workTrees = [top, ...values("worktree").map((value) => gitConfigPath(value, gitDir))];
+	const dirs = hooksPaths.flatMap((value) => workTrees.map((workTree) => gitConfigPath(value, workTree)));
 	return [...new Set(dirs.flatMap((dir) => (path.basename(dir) === "_" ? [dir, path.dirname(dir)] : [dir])))];
+}
+
+/** Impure: the dir `gitDir` shares hooks, config and objects from: the one its `commondir` names, or itself. */
+function gitCommonDir(gitDir: string): string {
+	const file = path.join(gitDir, "commondir");
+	// Git drops the line end and nothing else, so a name that ends in a space stays one.
+	return existsSync(file) ? path.resolve(gitDir, readFileSync(file, "utf8").replace(/[\r\n]+$/u, "")) : gitDir;
+}
+
+/**
+ * Impure: the hooks directories and config files of a git dir no `.git`
+ * names, a bare repository or a linked worktree's admin dir. Git takes such a
+ * folder when a command runs in it or below it. The files include what git
+ * checks before it does, so a folder that becomes a git dir is seen to.
+ */
+export function bareGitDirLayout(gitDir: string): Required<Pick<MainSandboxGitLayout, "hooksDirs" | "configFiles">> {
+	const commonDir = gitCommonDir(gitDir);
+	return {
+		hooksDirs: [path.join(commonDir, "hooks"), ...configuredHooksDirs(gitDir, commonDir, gitDir)],
+		configFiles: [
+			...gitConfigScopeFiles(commonDir, gitDir),
+			path.join(gitDir, "HEAD"),
+			path.join(gitDir, "commondir"),
+			path.join(commonDir, "objects"),
+			path.join(commonDir, "refs"),
+		],
+	};
 }
 
 /** Impure: the directory holding the nearest `.git` at or above `workspace`, or null outside a repository. */
@@ -672,7 +708,7 @@ export function mainSandboxGitLayout(
 			const checkout = moduleWorktree(child);
 			// A submodule's own core.hooksPath is read from its config, relative to its checkout.
 			if (checkout !== null) {
-				for (const value of configHooksPaths(path.join(child, "config"), 0, watched)) {
+				for (const value of configCoreValues("hookspath", path.join(child, "config"), 0, watched)) {
 					hooksDirs.push(gitConfigPath(value, checkout));
 				}
 			}
@@ -710,11 +746,8 @@ export function mainSandboxGitLayout(
 		addModules(path.join(commonDir, "modules"), depth);
 	};
 
-	const commonFile = path.join(gitDir, "commondir");
-	watched.add(commonFile);
-	const commonDir = existsSync(commonFile)
-		? realDir(path.resolve(gitDir, readFileSync(commonFile, "utf8").trim()))
-		: gitDir;
+	watched.add(path.join(gitDir, "commondir"));
+	const commonDir = realDir(gitCommonDir(gitDir));
 	if (commonDir === null) {
 		gitLayoutCache.delete(cacheKey);
 		return undefined;

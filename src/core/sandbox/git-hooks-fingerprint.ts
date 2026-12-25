@@ -18,7 +18,7 @@ import { expandHome } from "../expand-home.js";
 import { sha256Hex } from "../hash.js";
 import { gitExecFileSync } from "../internal-git-run.js";
 import { isStrictDescendant } from "../path-containment.js";
-import { gitConfigScopeFiles, mainSandboxGitLayout } from "./main-session.js";
+import { bareGitDirLayout, gitConfigScopeFiles, mainSandboxGitLayout } from "./main-session.js";
 import type { WorkerSandboxSpec } from "./types.js";
 
 /**
@@ -32,10 +32,11 @@ import type { WorkerSandboxSpec } from "./types.js";
  * The scope is the repository holding the workspace and every repository
  * nested in it that a bounded walk finds, each resolved by the main-session
  * sandbox's git layout: linked worktrees, submodules, a `.git` file naming a
- * separate git dir, and every core.hooksPath value. Once the caches are warm
- * a fingerprint costs a stat per workspace directory and per hook file: a
- * directory is read again only when its mtime moved, and a hook file is
- * hashed again only when its stat identity changed.
+ * separate git dir, and every core.hooksPath value. A folder laid out as a
+ * bare repository is one too: git takes it with no `.git` to name it. Once
+ * the caches are warm a fingerprint costs a stat per workspace directory and
+ * per hook file: a directory is read again only when its mtime moved, and a
+ * hook file is hashed again only when its stat identity changed.
  *
  * Git configuration can name programs too (core.fsmonitor, core.sshCommand,
  * diff.external, filter drivers, credential helpers, `!` aliases and the
@@ -265,9 +266,10 @@ function readContent(file: string, hash: ReturnType<typeof createHash>): { ok: b
 
 /** Extract directory metadata from a `readdir(..., { withFileTypes: true })` listing. */
 function buildListedDirectory(dir: string, key: string, entries: ReadonlyArray<Dirent>): ListedDirectory {
+	const has = (name: string): boolean => entries.some((entry) => entry.name === name);
 	return {
 		key,
-		repository: entries.some((entry) => entry.name === ".git"),
+		repository: has(".git") || holdsGitDir(has),
 		// A link to a directory is not followed: it could lead the walk anywhere.
 		subdirs: entries
 			.filter((entry) => entry.isDirectory() && !DISCOVERY_SKIPPED.has(entry.name))
@@ -341,8 +343,7 @@ interface RepositoryScope {
 	 */
 	dir: string;
 	hooksDirs: ReadonlyArray<string>;
-	/** Null where `dir` is itself the git dir: its config is listed every time instead of watched. */
-	configFiles: ReadonlyArray<string> | null;
+	configFiles: ReadonlyArray<string>;
 }
 
 function present(file: string): boolean {
@@ -355,32 +356,42 @@ function present(file: string): boolean {
 }
 
 /**
- * Whether git may take `dir`, which holds no `.git`, as a git dir: a bare repository, which runs filters like any
- * other once its config names a work tree. Git also checks what `HEAD` says; this needs only what it cannot do without.
+ * Whether git may take a directory holding these names as a git dir, a bare repository or a linked worktree's admin
+ * dir. Git also wants `refs` and a `HEAD` that reads as a ref or an object id, and the operator may have turned such
+ * discovery off (safe.bareRepository). This asks for less, so a folder one write short of a git dir is covered.
  */
-function mayBeGitDir(dir: string): boolean {
-	const has = (name: string): boolean => present(path.join(dir, name));
+function holdsGitDir(has: (name: string) => boolean): boolean {
 	return has("HEAD") && (has("objects") || has("commondir"));
 }
 
-/** The nearest directory at or above `dir` where git may find a repository, or `dir` itself outside one. */
-function workTreeTop(dir: string): string {
+function mayBeGitDir(dir: string): boolean {
+	return holdsGitDir((name) => present(path.join(dir, name)));
+}
+
+/**
+ * Where git may find the repository holding `dir`, nearest first, or `dir` itself outside one. Only a `.git` ends the
+ * search: git passes over a bare layout it does not accept and takes the repository above it.
+ */
+function repositoryTops(dir: string): string[] {
+	const tops: string[] = [];
 	for (let at = dir; ; at = path.dirname(at)) {
-		if (present(path.join(at, ".git")) || mayBeGitDir(at)) return at;
-		if (path.dirname(at) === at) return dir;
+		const named = present(path.join(at, ".git"));
+		if (named || mayBeGitDir(at)) tops.push(at);
+		if (named || path.dirname(at) === at) return tops.length > 0 ? tops : [dir];
 	}
 }
 
 /** The scope of the repository holding `root` and of each nested top. */
 function repositoryScopes(root: string, tops: ReadonlyArray<string>): RepositoryScope[] {
-	return [...new Set([workTreeTop(root), ...tops])].map((dir) => {
+	return [...new Set([...repositoryTops(root), ...tops])].map((dir) => {
 		try {
-			const layout = mainSandboxGitLayout(dir);
-			const isGitDir = !present(path.join(dir, ".git")) && mayBeGitDir(dir);
+			// A folder can be both: git passes over a `.git` it does not accept and takes the bare layout around it.
+			const named = present(path.join(dir, ".git")) ? mainSandboxGitLayout(dir) : undefined;
+			const bare = mayBeGitDir(dir) ? bareGitDirLayout(dir) : undefined;
 			return {
 				dir,
-				hooksDirs: layout?.hooksDirs ?? [],
-				configFiles: isGitDir ? null : (layout?.configFiles ?? gitConfigScopeFiles(null, null)),
+				hooksDirs: [...(named?.hooksDirs ?? []), ...(bare?.hooksDirs ?? [])],
+				configFiles: [...(named?.configFiles ?? gitConfigScopeFiles(null, null)), ...(bare?.configFiles ?? [])],
 			};
 		} catch {
 			// An unreadable layout still leaves the default hooks directory a hook would most likely land in.
@@ -400,7 +411,7 @@ function hooksDirectoriesOf(scopes: ReadonlyArray<RepositoryScope>): string[] {
 
 /** One repository's executable config as last listed. */
 interface ConfigListing {
-	/** {@link statStamp} of the watched files when the listing ran; one that failed, or watched none, has none. */
+	/** {@link statStamp} of the watched files when the listing ran; one that failed, or whose files moved, has none. */
 	stamp: string | null;
 	/** Config files the listing named as origins: includes, besides the scope files. */
 	origins: ReadonlyArray<string>;
@@ -529,14 +540,11 @@ function listExecutableConfig(dir: string): { entries: Map<string, GitHookFile>;
  * moved since `cached`: a scope file, or an origin the last listing named.
  */
 function executableConfigOf(scope: RepositoryScope, cached: ConfigListing | undefined): ConfigListing {
-	const { configFiles } = scope;
-	const watchedWith = (origins: ReadonlyArray<string>): string[] => [...new Set([...(configFiles ?? []), ...origins])];
-	const stampOf = (files: ReadonlyArray<string>): string | null => (configFiles === null ? null : statStamp(files));
 	let origins = cached?.origins ?? [];
 	for (let attempt = 1; ; attempt += 1) {
-		const watched = watchedWith(origins);
-		const stamp = stampOf(watched);
-		if (cached !== undefined && stamp !== null && cached.stamp === stamp) return cached;
+		const watched = [...new Set([...scope.configFiles, ...origins])];
+		const stamp = statStamp(watched);
+		if (cached?.stamp === stamp) return cached;
 		const listed = listExecutableConfig(scope.dir);
 		// A failed listing keeps what was last seen, adds the entry that stands for what it could not read, and lists
 		// again next time.
@@ -557,8 +565,8 @@ function executableConfigOf(scope: RepositoryScope, cached: ConfigListing | unde
 		}
 		// The stamp vouches for the listing only if every file git read was watched before the read and none moved
 		// during it. Otherwise it lists once more, with the files it now knows of watched, and then goes unstamped.
-		const held = listed.origins.every((origin) => watched.includes(origin)) && stampOf(watched) === stamp;
-		if (held || stamp === null || attempt === 2)
+		const held = listed.origins.every((origin) => watched.includes(origin)) && statStamp(watched) === stamp;
+		if (held || attempt === 2)
 			return { stamp: held ? stamp : null, origins: held ? origins : listed.origins, entries: listed.entries };
 		origins = listed.origins;
 	}
@@ -786,10 +794,13 @@ export function createGitHooksFingerprinter(
 		},
 		config(dir) {
 			// The scope is derived again each time: a command may have made or reshaped the repository since the last call.
-			const scope = repositoryScopes(path.resolve(dir), [])[0] as RepositoryScope;
-			const listing = executableConfigOf(scope, memory.configs.get(scope.dir));
-			memory.configs.set(scope.dir, listing);
-			return listing.entries;
+			const entries = new Map<string, GitHookFile>();
+			for (const scope of repositoryScopes(path.resolve(dir), [])) {
+				const listing = executableConfigOf(scope, memory.configs.get(scope.dir));
+				memory.configs.set(scope.dir, listing);
+				for (const [id, entry] of listing.entries) entries.set(id, entry);
+			}
+			return entries;
 		},
 	};
 }
