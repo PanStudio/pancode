@@ -95,7 +95,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 		},
 		onToolResumed: (toolCallId) => statusController.noteToolResumed(toolCallId),
 		onToolJudging: (toolCallId) => statusController.noteToolJudging(toolCallId),
-		onOverlayClosed: () => ambientSurfaces?.refresh(),
+		onOverlayClosed: () => {
+			statusController.noteApprovals();
+			ambientSurfaces?.refresh();
+		},
 		getDispatchRows: () => dispatchBoardStore.workerRows(),
 		// A hand from the overlay submits its own turn; the inbox is told first so it never delivers that hand again.
 		app: {
@@ -159,7 +162,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 			}
 		},
 		suspendTerminalAsync,
-		onOperatorParked: () => desktopNotifications.approvalParked(),
+		onOperatorParked: () => {
+			statusController.noteApprovals();
+			desktopNotifications.approvalParked();
+		},
 		onAskUserRoundOpened: (roundId, questions, origin) =>
 			scope.sessionFile.observeAskUserOpened(roundId, questions, origin),
 		onAskUserRoundClosed: (roundId) => scope.sessionFile.observeAskUserClosed(roundId),

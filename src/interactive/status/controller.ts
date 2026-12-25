@@ -20,6 +20,8 @@ export interface StatusControllerDeps {
 	providers: ProvidersContract;
 	bus?: TelemetryHub;
 	getSettings?: () => Readonly<PancodeSettings>;
+	/** Whether a permission request waits on the operator at this terminal. */
+	isApprovalWaiting?: () => boolean;
 	now?: () => number;
 	setInterval?: (listener: () => void, ms: number) => unknown;
 	clearInterval?: (handle: unknown) => void;
@@ -40,6 +42,8 @@ export interface StatusController {
 	noteToolResumed(toolCallId: string): void;
 	/** The safety judge holds this started call; it runs only once admitted. */
 	noteToolJudging(toolCallId: string): void;
+	/** A permission request began or stopped waiting on the operator. */
+	noteApprovals(): void;
 	dispose(): void;
 }
 
@@ -81,7 +85,6 @@ function statusMetadata(status: AgentStatus): AgentStatusChangedPayload["metadat
 	if (isWaitingOnAskUser(status)) return { toolName: ToolNames.AskUser };
 	if (status.tool) return { toolName: status.tool.toolName };
 	if (status.retry) return { attempt: status.retry.attempt };
-	if (status.dispatch) return { agentName: status.dispatch.agentName };
 	if (status.phase === "ended" && status.summary) return { reason: status.summary.stopReason };
 	return undefined;
 }
@@ -109,13 +112,6 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	let abortCeilingTimer: unknown = null;
 	const listeners = new Set<(status: AgentStatus) => void>();
 	const unsubscribes: Array<() => void> = [];
-	const pendingApprovalIds = new Set<string>();
-	let pendingUnnamedApprovals = 0;
-
-	const clearPendingApprovals = (): void => {
-		pendingApprovalIds.clear();
-		pendingUnnamedApprovals = 0;
-	};
 
 	const currentRoute = () => {
 		const settings = deps.getSettings?.();
@@ -169,10 +165,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	const scheduleSettle = (): void => {
 		clearSettle();
 		settleTimer = setTimeoutFn(() => {
-			if (disposed || status.phase !== "ended") return;
-			const prev = status;
-			status = { ...INITIAL_STATUS, localRuntime: currentRoute().localRuntime };
-			notify(prev, status, true);
+			if (!disposed && status.phase === "ended") apply({ type: "reset" }, true);
 		}, SETTLE_MS);
 	};
 
@@ -207,6 +200,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			...(streaming ? { localRuntime: prev.localRuntime } : currentRoute()),
 			runId: deps.chat.getSessionId(),
 			modelRequest: deps.chat.modelRequest?.() ?? null,
+			approvalWaiting: deps.isApprovalWaiting?.() === true,
 		});
 		if (next === prev) return;
 		status = next;
@@ -244,38 +238,6 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 
 	if (deps.bus) {
 		unsubscribes.push(
-			// A worker ask with the safety judge or the main agent is not waiting on the person yet.
-			deps.bus.subscribe("approval.requested", (payload) => {
-				if (payload.escalation === false) return;
-				const requestId =
-					typeof payload.requestId === "string" && payload.requestId.trim().length > 0
-						? payload.requestId.trim()
-						: undefined;
-				if (requestId !== undefined) pendingApprovalIds.add(requestId);
-				else pendingUnnamedApprovals += 1;
-				apply({ type: "overlay_push", overlay: "tool_blocked" }, true);
-			}),
-			deps.bus.subscribe("approval.resolved", (payload) => {
-				const hadPending = pendingApprovalIds.size + pendingUnnamedApprovals > 0;
-				const requestId =
-					typeof payload.requestId === "string" && payload.requestId.trim().length > 0
-						? payload.requestId.trim()
-						: undefined;
-				if (requestId !== undefined) {
-					const deleted = pendingApprovalIds.delete(requestId);
-					if (!deleted && pendingUnnamedApprovals > 0 && pendingApprovalIds.size === 0) {
-						pendingUnnamedApprovals -= 1;
-					}
-				} else if (pendingUnnamedApprovals > 0) {
-					pendingUnnamedApprovals -= 1;
-				} else {
-					pendingApprovalIds.clear();
-				}
-				const hasPending = pendingApprovalIds.size + pendingUnnamedApprovals > 0;
-				if (!hasPending && (hadPending || requestId === undefined)) {
-					apply({ type: "overlay_pop", overlay: "tool_blocked" }, true);
-				}
-			}),
 			deps.bus.subscribe("context.activity_changed", (event) => {
 				if (event.kind !== "compaction" || !event.operation) return;
 				if (event.operation.sessionId !== deps.chat.getSessionId() || event.operation.cwd !== process.cwd()) return;
@@ -334,20 +296,19 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		noteToolJudging(toolCallId) {
 			apply({ type: "tool_judging", toolCallId }, true);
 		},
+		noteApprovals() {
+			apply({ type: "approvals_changed" }, true);
+		},
 		reset() {
 			if (disposed) return;
 			clearSettle();
 			clearAbortCeiling();
-			clearPendingApprovals();
-			const prev = status;
-			status = { ...INITIAL_STATUS, localRuntime: currentRoute().localRuntime };
-			notify(prev, status, true);
+			apply({ type: "reset" }, true);
 		},
 		dispose() {
 			disposed = true;
 			clearSettle();
 			clearAbortCeiling();
-			clearPendingApprovals();
 			clearIntervalFn(interval);
 			for (const unsubscribe of unsubscribes) unsubscribe();
 			unsubscribes.length = 0;

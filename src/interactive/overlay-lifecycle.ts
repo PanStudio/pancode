@@ -272,7 +272,7 @@ export interface OverlayLifecycleController {
 	/** The approval card on screen, for a second decision source such as an attached approver. */
 	permissionCards(): Pick<
 		import("./overlay-permission-lifecycle.js").OverlayPermissionLifecycle,
-		"cardOnScreen" | "answerOnScreen" | "onCardShown"
+		"cardOnScreen" | "answerOnScreen" | "onCardShown" | "isWaiting"
 	>;
 	/** The open `ask_user` interview on screen, for a second answer source such as an attached v2 client. */
 	askUserQuestions(): Pick<
@@ -389,6 +389,7 @@ function permissionCardsPort(
 	refreshUi: () => void,
 ): ReturnType<OverlayLifecycleController["permissionCards"]> {
 	return {
+		isWaiting: () => overlayPermission?.isWaiting() === true,
 		cardOnScreen: () => overlayPermission?.cardOnScreen() ?? null,
 		answerOnScreen: (requestId, decision, decidedBy) => {
 			const answered = overlayPermission?.answerOnScreen(requestId, decision, decidedBy) === true;
