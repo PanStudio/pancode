@@ -37,6 +37,7 @@ import {
 	modelVisibleSkills,
 	type Skill,
 	type SkillCatalogRowKind,
+	skillFileProblem,
 	skillVerification,
 } from "../../domains/hub/index.js";
 import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
@@ -757,6 +758,12 @@ function runSkillsScope(
 			);
 		}
 
+		const problem = skillFileProblem(name, list);
+		if (problem !== undefined)
+			return skillRefusal(
+				`context: skill "${name}" does not load. ${problem}. Tell the operator what to fix, or fix it if they asked for that. Do not retry this load before then.`,
+				{ name, kind: "not-ready" },
+			);
 		// A marketplace entry is a skill that exists and is not installed. Saying
 		// "unknown skill" about it denies the operator a thing the listing just
 		// offered; name the state and the one move that changes it.

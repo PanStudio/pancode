@@ -1391,6 +1391,13 @@ export function parseSkillCommand(input: string): { name: string; args: string }
 	return { name, args };
 }
 
+/** Why the file of a skill nothing loaded by that name was left out: its path and its mistake. */
+export function skillFileProblem(name: string, skills: SkillList): string | undefined {
+	if (skills.items.some((entry) => entry.name === name)) return undefined;
+	const found = skills.diagnostics.find((entry) => entry.path !== undefined && validationSubject(entry.path) === name);
+	return found && `${found.path}: ${found.message}`;
+}
+
 export function parsePendingSkillRequests(
 	input: string,
 	skills: SkillList,
@@ -1420,6 +1427,10 @@ export function parsePendingSkillRequests(
 		// A package installed by another process can still await session reload.
 		if (installedSkillNames(skills.items, options.cwd ?? process.cwd()).has(name)) {
 			return { text: args, pendingSkillRequests: [{ name, args, source: "slash-command", installed: true }] };
+		}
+		const problem = skillFileProblem(name, skills);
+		if (problem !== undefined) {
+			return { text: args, pendingSkillRequests: [{ name, args, source: "slash-command", installed: false, problem }] };
 		}
 		// Check the local marketplace/discovery contract. Empty means unavailable/offline.
 		const marketplaceSkill = getMarketplaceSkills(options.cwd ? { cwd: options.cwd } : {}).find((s) => s.name === name);

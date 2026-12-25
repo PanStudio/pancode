@@ -66,6 +66,8 @@ export interface PendingSkillRequest {
 	args: string;
 	source: PendingSkillRequestSource;
 	installed: boolean;
+	/** Why a skill file of this name does not load: the file and its mistake. */
+	problem?: string;
 	filePath?: string;
 	marketplaceRef?: string;
 }

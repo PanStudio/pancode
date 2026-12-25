@@ -278,7 +278,11 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			if (uninstalled && deps.chat.refuseSkillRequests?.(submitted.pendingSkillRequests, submitted.workingContextPaths))
 				return;
 			if (uninstalled && !uninstalled.marketplaceRef) {
-				deps.io.stderr(`Skill "${uninstalled.name}" is not installed and no local marketplace entry is available.\n`);
+				deps.io.stderr(
+					uninstalled.problem === undefined
+						? `Skill "${uninstalled.name}" is not installed and no local marketplace entry is available.\n`
+						: `Skill "${uninstalled.name}" does not load. Fix the file, then send the line again. ${uninstalled.problem}\n`,
+				);
 				return;
 			}
 			if (uninstalled) {
