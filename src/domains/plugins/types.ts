@@ -125,6 +125,8 @@ export interface PluginProvenance {
 	canonicalRoot: string;
 	manifestDigest: string;
 	contentDigest: string;
+	/** When this content was installed; installing the same content over itself keeps it. Absent on an extension's copy. */
+	installedAt?: string;
 }
 
 export interface InstalledPlugin {

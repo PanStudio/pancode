@@ -165,7 +165,6 @@ export {
 	canonicalProjectRoot,
 	currentMcpSkillApproval,
 	currentMcpSurfaceApproval,
-	endMcpTrustWithPlugin,
 	judgeMcpSkillApproval,
 	MCP_TRUST_ACTION_CLASSES,
 	type McpSkillApprovalStatus,

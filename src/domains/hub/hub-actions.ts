@@ -27,7 +27,6 @@ import {
 	syncPackBinaries,
 } from "../extensions/index.js";
 import type { HubImportApplyResult, HubImportPlan } from "../interop/import.js";
-import { endMcpTrustWithPlugin } from "../mcp/index.js";
 import {
 	disablePlugin,
 	enablePlugin,
@@ -885,9 +884,7 @@ function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult
 	}
 	if (step.operation === "enable") return enablePlugin(identity.name, scoped);
 	if (step.operation === "disable") return disablePlugin(identity.name, scoped);
-	return endMcpTrustWithPlugin({ id: identity.name, scope: identity.scope }, { cwd: plan.cwd }, () =>
-		removePlugin(identity.name, scoped),
-	);
+	return removePlugin(identity.name, scoped);
 }
 
 type InstallBaselines = Partial<Record<"extensions" | "plugins", ProjectInstallBaseline | null>>;
