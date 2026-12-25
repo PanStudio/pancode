@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { closeSync, lstatSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
+import {
+	chmodSync,
+	closeSync,
+	lstatSync,
+	openSync,
+	readdirSync,
+	renameSync,
+	rmdirSync,
+	rmSync,
+	unlinkSync,
+} from "node:fs";
 import path from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { isStrictDescendant } from "../../core/path-containment.js";
@@ -349,6 +359,7 @@ export async function applyRewind(options: {
 		else if (blocker === null) writable.push(rel);
 		else plan.kept.push({ path: rel, why: blocker });
 	}
+	const modes = writable.map((rel) => lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false }));
 	const unwritten = new Set<string>();
 	for (const convert of [false, true]) {
 		const paths = writable.filter((rel) => plan.converted.has(rel) === convert);
@@ -373,6 +384,14 @@ export async function applyRewind(options: {
 		}
 	}
 	rmSync(indexFile, { force: true });
+	// Git writes 644 or 755 and holds no more of a mode, so a file only the operator could read stays that way.
+	for (const [i, rel] of writable.entries()) {
+		const abs = path.join(repo.root, rel);
+		const was = modes[i];
+		const now = lstatSync(abs, { throwIfNoEntry: false });
+		const sameKind = was?.isFile() === true && now?.isFile() === true && ((was.mode ^ now.mode) & 0o100) === 0;
+		if (sameKind && was.mode !== now.mode) chmodSync(abs, was.mode & 0o7777);
+	}
 	if (target.reason === "land" && failed.length === 0) {
 		const headPin = target.pins.find((pin) => pin.kind === "head");
 		if (headPin !== undefined) {
