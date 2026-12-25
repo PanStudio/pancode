@@ -5,16 +5,12 @@
  * in the contest's own record; the rest is in the run records, which PanCode drops after a while. What they no longer
  * hold is "gone" or "not known" here, and never 0.
  */
-import { relative, resolve } from "node:path";
 import { formatElapsed } from "../core/format-time.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { sumFactSums, sumFacts, sumRunSpend, sumRunTokens } from "../core/telemetry/pricing.js";
 import { renderCompactCount, renderPricingSum } from "../core/telemetry/render.js";
-import { ToolNames } from "../core/tool-names.js";
 import type { ContestSettings, ContestView } from "../domains/agentives/index.js";
-import { compileScopedRules } from "../domains/context/scoped-rule-reminder.js";
-import { readRunFeed } from "../domains/dispatch/run-feed.js";
 import { runResultReader } from "../domains/dispatch/run-result-facts.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -48,7 +44,7 @@ export interface ContestAnswer {
 
 /** From here on a result without a difference says something; it is the default too. */
 const ENOUGH_ROUNDS = 8;
-const HEADING = { always: "in prompt", "on-read": "read", offered: "loaded" };
+const HEADING = { always: "in prompt", offered: "loaded" };
 
 const choose = (from: number, count: number): number => {
 	let ways = 1;
@@ -73,12 +69,11 @@ function smallestGap(high: number, low: number, runs: number): number | undefine
 	return undefined;
 }
 
-function verdictOf({ unit, given: when }: Without, row: AnswerRow, without: number): [ContestAnswer["result"], string] {
+function verdictOf({ unit }: Without, row: AnswerRow, without: number): [ContestAnswer["result"], string] {
 	const { passed, runs, given } = row;
 	if (runs === 0) return ["too-few-runs", "Nothing to compare: in no round did both coders start."];
-	const touched = when === "offered" ? "loaded it" : "read a file it is for";
 	if (given?.yes === 0 && given.known === runs) {
-		const how = when === "offered" ? `offered in ${runs} of ${runs} runs, loaded in none` : `no run ${touched}`;
+		const how = `offered in ${runs} of ${runs} runs, loaded in none`;
 		return ["never-touched", `The run never touched ${unit}: ${how}. The numbers below say nothing about it.`];
 	}
 	const [high, low] = [Math.max(passed, without), Math.min(passed, without)];
@@ -90,7 +85,7 @@ function verdictOf({ unit, given: when }: Without, row: AnswerRow, without: numb
 	if (differs(high, low, runs)) {
 		const result = passed > without ? "helps" : "hurts";
 		// Once run records are gone, this is all that is left of a unit no run ever touched.
-		return [result, `${unit} ${result}: ${counts}.${given?.yes === 0 ? ` No record says that a run ${touched}.` : ""}`];
+		return [result, `${unit} ${result}: ${counts}.${given?.yes === 0 ? ` No record says that a run loaded it.` : ""}`];
 	}
 	const gap = smallestGap(high, low, runs);
 	const shows = gap
@@ -101,29 +96,16 @@ function verdictOf({ unit, given: when }: Without, row: AnswerRow, without: numb
 		: ["no-difference", `No difference shown: ${counts}. ${shows}; a smaller effect may still be there.`];
 }
 
-/** Whether any of them is true; undefined when none is and one cannot tell. */
-const any = (each: ReadonlyArray<boolean | undefined>): boolean | undefined =>
-	each.includes(true) || (each.includes(undefined) ? undefined : false);
-
-/** Whether a coder got the unit, as its runs' own records tell. A rule for some files comes with the first one it touches. */
-function unitReached({ unit, given, paths = [] }: Without): (coder: CoderRun) => boolean | undefined {
+/** Whether a coder got the unit: a rule is in its prompt, a skill once a run loaded it; undefined when none can tell. */
+function unitReached({ unit, given }: Without): (coder: CoderRun) => boolean | undefined {
 	if (given === "always") return () => true;
 	const read = runResultReader();
-	const { rules } = compileScopedRules([{ id: unit, sourcePath: unit, paths, body: unit, enabled: true }]);
-	const got = ({ id, cwd }: RunEnvelope): boolean | undefined => {
-		if (given === "offered") return read(id).record?.settled?.skills.some(({ name }) => `skill:${name}` === unit);
-		const { present, truncated, lines } = readRunFeed(id, { tailBytes: Number.MAX_SAFE_INTEGER });
-		const touched = lines.flatMap((line) => {
-			if (line.kind !== "event" || line.outcome !== "ok" || line.notExecuted !== undefined) return [];
-			if (![ToolNames.Read, ToolNames.Edit, ToolNames.Write].some((name) => name === line.tool)) return [];
-			// A read of several files keeps no path.
-			if (line.callFacts === undefined) return [undefined];
-			const path = relative(cwd, resolve(cwd, line.callFacts.target)).replaceAll("\\", "/");
-			return rules.some(({ matchers }) => matchers.some((each) => each.test(path)));
-		});
-		return any([present && !truncated && rules.length > 0 ? false : undefined, ...touched]);
+	return ({ attempts }) => {
+		const loaded = attempts?.map(({ id }) =>
+			read(id).record?.settled?.skills.some(({ name }) => `skill:${name}` === unit),
+		) ?? [undefined];
+		return loaded.includes(true) || (loaded.includes(undefined) ? undefined : false);
 	};
-	return ({ attempts }) => any(attempts?.map(got) ?? [undefined]);
 }
 
 function rowOf(name: string, all: ReadonlyArray<CoderRun>, reached?: ReturnType<typeof unitReached>) {

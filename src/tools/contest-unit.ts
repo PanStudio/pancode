@@ -3,7 +3,7 @@
 /**
  * `arena --without <unit>`: the one handbook section, rule file or skill that one of a round's two coders does without.
  * It is resolved in a clean checkout of the contest's first commit, with the selection a worker's prompt is built from,
- * so a name that matches nothing and a unit the coder is never given are refused before any model runs.
+ * so a name that matches nothing and a unit a coder gets late or never are refused before any model runs.
  */
 import { rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -70,15 +70,20 @@ export async function resolveContestUnit(
 		const active = selectActiveRules(rules, workingContextPaths);
 		const projectRules = rules.filter((rule) => !active.includes(rule));
 		const handbookUnits = selection?.omittedScopedUnits ?? [];
-		const onRead = packWorkerScopedRules({ cwd, projectRules, handbookUnits }).map(({ id }) => id);
+		const onRead = packWorkerScopedRules({ cwd, projectRules, handbookUnits });
+		/** Whether a run got one of these depends on the files it opened, so its passes say nothing of the rule. */
+		const refuseOnRead = (unit: string, ids: string[]): void => {
+			const paths = [...new Set(onRead.flatMap((each) => (ids.includes(each.id) ? each.paths : [])))].join(", ");
+			if (paths === "") return;
+			throw new Error(
+				`a coder gets ${unit} only after it opens a file under ${paths}, so this comparison cannot say whether it helped`,
+			);
+		};
 		const ruleName = ({ id }: { id: string }): string => `.pancode/rules/${id}`;
-		/** `paths` are the files the unit is for, if a coder is given it only once it reads one; `rest` is `at` without it. */
-		const found = (unit: string, at: string, rest?: string, paths?: string[], notes: string[] = []): ContestUnit => ({
-			without: { unit, ...(paths ? { given: "on-read", paths } : { given: "always" }) },
-			notes: [
-				...(paths ? [`a coder is given ${unit} only once it reads a file under ${paths.join(", ")}`] : []),
-				...notes,
-			],
+		/** `rest` is the file `at` without the unit; absent when the unit is the whole file. */
+		const found = (unit: string, at: string, rest?: string, notes: string[] = []): ContestUnit => ({
+			without: { unit, given: "always" },
+			notes,
 			removeFrom: (worktree) => {
 				// Marked first, so no diff, status or commit of this copy shows the change: the coder is not told, and it never lands.
 				git(worktree, ["update-index", "--skip-worktree", "--", at]);
@@ -89,9 +94,9 @@ export async function resolveContestUnit(
 		const rule = rules.find((each) => ruleName(each) === name);
 		if (rule !== undefined) {
 			if (!rule.enabled) refuse("it says enabled: false");
-			const always = active.includes(rule);
-			if (!always && !onRead.includes(rule.id)) refuse("more rules are scoped to paths than a worker takes");
-			return found(name, name, undefined, always ? undefined : rule.paths);
+			if (active.includes(rule)) return found(name, name);
+			refuseOnRead(name, [rule.id]);
+			refuse("more rules are scoped to paths than a worker takes");
 		}
 		if (loadProjectRules(root).rules.some((each) => ruleName(each) === name))
 			refuse(`it is not in commit ${start.slice(0, 12)}, so no coder's copy has it; commit it first`);
@@ -116,9 +121,12 @@ export async function resolveContestUnit(
 		const { unitIds, droppedIds } = selection;
 		const own = units.filter((each) => each.section === section.title);
 		const inPrompt = own.filter(({ id }) => unitIds.includes(id));
-		const later = own.filter(({ id }) => onRead.includes(`handbook:${id}`));
 		if (own.length === 0) refuse("it holds no rule", unit);
-		if (inPrompt.length + later.length === 0) {
+		if (inPrompt.length === 0) {
+			refuseOnRead(
+				unit,
+				own.map(({ id }) => `handbook:${id}`),
+			);
 			if (own.some(({ id }) => droppedIds.includes(id)))
 				refuse("the rules before it fill the room a worker has for the handbook", unit);
 			refuse(`its rules are for ${[...new Set(own.flatMap(({ audience }) => audience))].join(" and ")} work`, unit);
@@ -132,11 +140,10 @@ export async function resolveContestUnit(
 			(title) => `${title} (${movedIn.flatMap((each) => (each.section === title ? opening(each.text) : [])).join(", ")})`,
 		);
 		const notes = [
-			...(inPrompt.length > 0 ? [`a coder's prompt has ${inPrompt.length} of the ${own.length} rules of ${unit}`] : []),
+			`a coder's prompt has ${inPrompt.length} of the ${own.length} rules of ${unit}`,
 			...(from.length > 0 ? [`without it, ${movedIn.length} other rules take the free room: ${from.join("; ")}`] : []),
 		];
-		const paths = inPrompt.length > 0 ? undefined : [...new Set(later.flatMap((each) => each.paths ?? []))];
-		return found(unit, file, rest, paths, notes);
+		return found(unit, file, rest, notes);
 	});
 }
 

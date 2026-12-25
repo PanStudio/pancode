@@ -25,12 +25,7 @@ import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import {
-	type BodyOf,
-	CONTEST_HINT_MAX_CHARS,
-	CONTEST_TASK_MAX_BYTES,
-	LEDGER_ENTRY_MAX_BYTES,
-} from "../lib/worker-wire/agentives.js";
+import { type BodyOf, CONTEST_HINT_MAX_CHARS, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
 import { climbRecord } from "./climb-record.js";
 import {
 	cleanupCompeteGroup,
@@ -220,9 +215,6 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		checks,
 		owner: currentProcessLease(),
 	};
-	// Beside a long task many globs do not fit the entry. The contest runs without them, and its answer says "not known".
-	if (settings.without && Buffer.byteLength(JSON.stringify(settings)) > LEDGER_ENTRY_MAX_BYTES - 500)
-		delete settings.without.paths;
 	const id = input.id ?? newGateGroupId(settings.form);
 	return holdContest(id, root, async (ledger, found) => {
 		if (found !== null) throw new Error(`contest ${id} already exists`);

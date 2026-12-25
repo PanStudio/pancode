@@ -58,8 +58,8 @@ You see the changes as A, B, C and D, and who built which only after your vote. 
   --pick          who picks the winner: you (vote, the default), a judge model, or a check that prints a number;
                   none only compares how often each coder passed its --gate, and what a run took
   --without       find out whether a rule or a skill helps: each of 8 rounds runs one coder with it and one without it.
-                  Name a section (PANCODE.md#tests), a rule file (.pancode/rules/gui.md) or skill:<name>, and a --gate;
-                  --coder is given once, or left out for the coder agent's own model
+                  Name a section (PANCODE.md#tests), a rule file without paths (.pancode/rules/style.md) or skill:<name>,
+                  and a --gate; --coder is given once, or left out for the coder agent's own model
   --check, --metric, --direction
                   with --pick check: the check to run, the key of its number, and which way is better
   --gate          a check every change must pass to win; checks are declared in .pancode/verifiers.yaml

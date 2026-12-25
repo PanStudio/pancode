@@ -172,17 +172,8 @@ const ContestBody = Type.Union([
 		/** Measured pairs per comparison of a climb, and the smallest median gain it keeps, as a fraction. */
 		trials: Type.Optional(Count(1)),
 		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
-		/** What one of a round's two coders does without. `paths` are the files it is for, absent when they do not fit. */
-		without: Type.Optional(
-			Type.Object(
-				{
-					unit: Text(400),
-					given: Type.Enum(["always", "on-read", "offered"] as const),
-					paths: Type.Optional(Type.Array(Text(256), { maxItems: 64 })),
-				},
-				Strict,
-			),
-		),
+		/** What one of a round's two coders does without: a rule in every prompt, or a skill a coder may load. */
+		without: Type.Optional(Type.Object({ unit: Text(400), given: Type.Enum(["always", "offered"] as const) }, Strict)),
 		/** Digest of the gates, the score and the held-out check as the catalog declared them, so a resume runs no others. */
 		checks: Digest,
 		writes: Paths,
