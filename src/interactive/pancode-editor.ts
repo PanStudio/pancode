@@ -83,6 +83,8 @@ import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 
 /** Fewest rows the `@` viewer takes before the list gives up rows to it. */
 const FILE_VIEW_MIN_ROWS = 6;
+/** Cells a cut title keeps beside `waiting for you`; with fewer the cue goes instead. */
+const CUED_TITLE_MIN = 10;
 
 function sanitizeDictationText(text: string): string {
 	// Strip terminal escape sequences and ASCII control bytes before rail painting or composer insertion.
@@ -1275,25 +1277,16 @@ export class PancodeEditor extends Editor {
 			? { text: closeGlyph, paint: (text: string) => theme.fg("keyboardHint", text) }
 			: null;
 		const required = [rail.yolo, closeUnit].filter((unit): unit is RuleUnit => unit !== null);
-		const choices = pending ? [[pending, ...required], required] : [required];
-		const cells = (units: readonly RuleUnit[]): number =>
-			units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
-		const chrome = (units: readonly RuleUnit[]): number => (units.length > 0 ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE);
-		let fitted: { title: string; units: readonly RuleUnit[] } | null = null;
-		for (const units of choices) {
-			const room = width - cells(units) - chrome(units);
-			if (room <= 0) continue;
-			const label = title.plain(room);
-			if (visibleWidth(label) <= room) {
-				fitted = { title: label, units };
-				break;
-			}
-		}
-		const room = width - cells(required) - chrome(required);
-		const shown = fitted ?? {
-			title: room > 0 ? truncateToWidth(title.plain(room), room, GLYPH.ellipsis, false) : "",
-			units: required,
+		const fit = (units: readonly RuleUnit[]) => {
+			const cells = units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
+			const room = width - cells - (units.length > 0 ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE);
+			const whole = room > 0 ? title.plain(room) : "";
+			const readable = room > 0 && (room >= CUED_TITLE_MIN || visibleWidth(whole) <= room);
+			return { units, readable, title: truncateToWidth(whole, Math.max(0, room), GLYPH.ellipsis, false) };
 		};
+		// The title shortens before the cue goes: that a question waits outranks the rest of its name.
+		const cued = pending === null ? null : fit([pending, ...required]);
+		const shown = cued?.readable ? cued : fit(required);
 		const units = shown.units.map((unit) => unit.paint(unit.text)).join(separator);
 		const right = hasTopRail ? this.dockRight(width, shown.title, units, "top") : units;
 		const line = renderEditorRail(
