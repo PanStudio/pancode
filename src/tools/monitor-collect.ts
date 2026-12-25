@@ -93,19 +93,16 @@ export function durableRunEvidence(envelope: RunEnvelope | null): DurableRunEvid
 			record = null;
 		}
 	}
-	const inspection = inspectRunTrustStatus(record);
-	const integrity = inspection.integrity;
+	const inspection = inspectRunTrustStatus(record, envelope?.endedAt === null);
+	// Without its ledger row the run's scope was never looked for, so nothing is known of its telemetry.
+	const integrity: RunIntegrity =
+		envelope === null ? { state: "unsealed", reason: "run ledger envelope unavailable" } : inspection.integrity;
 	const settled = record?.settled ?? null;
 	if (record === null || settled === null || integrity.state !== "verified") {
-		const reason =
-			envelope === null
-				? "run ledger envelope unavailable"
-				: integrity.state === "verified"
-					? "the run has not settled"
-					: integrity.reason;
+		const reason = integrity.state === "verified" ? "the run has not settled" : integrity.reason;
 		return {
 			run: null,
-			integrity: integrity.state === "verified" ? { state: "unsealed", reason } : integrity,
+			integrity,
 			trustStatus: inspection.status,
 			integrityNote: `run record unavailable as evidence: ${reason}; worker text is ${integrity.state === "failed" ? "withheld as untrusted" : "unavailable"} and validation is unknown.`,
 			integrityFailure: integrity.state === "failed",

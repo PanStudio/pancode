@@ -87,7 +87,10 @@ export function liveSessionRefusal(sessionId: string, owner: PancodeSessionOwner
 	const where = `pid ${owner.pid} on ${owner.host}`;
 	if (owner.host === hostname()) return `session ${sessionId} is open in another process (${where}); end it there first`;
 	const view = liveSessionView(sessionId, nowMs);
-	if (view?.stale)
+	// A running owner rewrites its record every beat, so with none to read there is nothing a plain terminate could ask.
+	if (view === null)
+		return `session ${sessionId} is open in another process (${where}) that keeps no readable live record; if it is gone, run pancode session terminate ${sessionId} --force`;
+	if (view.stale)
 		return `session ${sessionId} is open in another process (${where}) whose heartbeat is stale ${formatWaitClock(view.ageMs)}; run pancode session terminate ${sessionId} --force`;
 	return `session ${sessionId} is open in another process (${where}); end it there first or run pancode session terminate ${sessionId}`;
 }
