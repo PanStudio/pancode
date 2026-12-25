@@ -653,10 +653,12 @@ export function mcpCommandOutput(
 				data,
 			};
 		}
-		if (!declared) return fail(1, `no declared MCP server with id '${id}'`);
-		if (declared.scope === "user")
+		if (declared?.scope === "user")
 			return fail(1, `server '${id}' is a user-scope declaration; it is trusted by authorship`);
+		// A record can outlive its declaration: a server file edited or a branch switched since.
 		const result = untrustMcpServer({ ...options, id });
+		if (!declared && result.ok && !result.removed)
+			return fail(1, `no MCP server '${id}' is declared or trusted here; pancode mcp list shows the declared ones`);
 		return result.ok
 			? { code: 0, text: `mcp: untrusted ${id} (record ${result.removed ? "removed" : "already absent"})`, data: result }
 			: fail(1, result.message);

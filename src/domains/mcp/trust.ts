@@ -18,6 +18,7 @@
  * A record may also carry the operator's network grant for that server's
  * sandboxed process in a fleet worker. The grant sits outside the digest and
  * lasts until untrust or a re-trust without --network replaces the record.
+ * Removing the plugin that declared a server ends its trust in every project.
  *
  * Launch trust lets a server start; the tools it then serves need a second
  * approval, the surface digest (surface.ts). A project or plugin record holds
@@ -34,9 +35,11 @@ import { parseEgressAllowEntry } from "../../core/sandbox/egress/policy.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
+import { listInstalledPlugins, type PluginMutationResult, type PluginScope } from "../plugins/index.js";
 import {
 	isActionClass,
 	loadMcpServerConfig,
+	loadPluginMcpFile,
 	MCP_TRUST_ACTION_CLASSES,
 	type McpConfigDiagnostic,
 	type McpServerDeclaration,
@@ -593,6 +596,39 @@ function untrustMcpServerLocked(options: McpTrustOptions & { id: string }): Untr
 		if (refused !== null) return { ok: false, message: refused };
 	}
 	return { ok: true, removed };
+}
+
+/**
+ * Remove an installed plugin through `remove`, and with it the trust of every server no longer declared where it was
+ * trusted, so installing a plugin again asks again. A server that something else there declares keeps its record.
+ */
+export function endMcpTrustWithPlugin<T extends PluginMutationResult>(
+	plugin: { id: string; scope: PluginScope },
+	options: McpTrustOptions,
+	remove: () => T,
+): T {
+	const { id, scope } = plugin;
+	const copy = listInstalledPlugins(options.cwd, { id }).find((entry) => entry.id === id && entry.scope === scope);
+	const servers =
+		copy === undefined
+			? []
+			: loadPluginMcpFile({ id, scope, rootPath: copy.rootPath, contentDigest: "", workspaceRoot: options.cwd }).servers;
+	const result = remove();
+	if (result.removed === undefined || servers.length === 0) return result;
+	const { state } = readMcpTrustState(options.configDir);
+	for (const record of [...state.records, ...(state.skills ?? [])]) {
+		const { projectRoot } = record;
+		if (projectRoot === undefined || !servers.some((server) => server.id === record.id)) continue;
+		const there = { ...options, cwd: projectRoot };
+		if (loadMcpServerConfig(there).servers.some((server) => server.id === record.id)) continue;
+		const ended = untrustMcpServer({ ...there, id: record.id });
+		if (!ended.ok)
+			result.diagnostics.push({
+				type: "warning",
+				message: `the trust of MCP server ${record.id} was not removed: ${ended.message}`,
+			});
+	}
+	return result;
 }
 
 /** Remove the recorded surface and skill approvals of one user-scope server, whether or not it is still declared. */
