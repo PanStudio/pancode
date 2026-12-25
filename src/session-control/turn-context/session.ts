@@ -282,15 +282,14 @@ export function createTurnContextSession(shared: TurnContextAfterCache) {
 			shared.late.bindMemoryScope();
 			shared.budgetProducer.reset();
 			const session = shared.deps.session?.current();
-			let persisted: ContextSnapshot | null = null;
+			const newest = (wanted: (snapshot: ContextSnapshot) => boolean) =>
+				session ? newestSessionContextSnapshot(pancodeStateDir(), session.id, wanted) : null;
+			const reconciled = (snapshot: ContextSnapshot) =>
+				snapshot.sources.total === "reconciled" && snapshot.reconciledTokens !== undefined;
+			const persisted = newest(() => true);
 			// The figure the session was last measured at, so the journal can set the resumed projection beside it: the
 			// newest reconciled snapshot, since a submit cancelled before usage leaves an estimated one after it.
-			const measured = session
-				? newestSessionContextSnapshot(pancodeStateDir(), session.id, (snapshot) => {
-						persisted ??= snapshot;
-						return snapshot.sources.total === "reconciled" && snapshot.reconciledTokens !== undefined;
-					})
-				: null;
+			const measured = persisted === null || reconciled(persisted) ? persisted : newest(reconciled);
 			shared.resumedBudget = session
 				? {
 						sessionId: session.id,

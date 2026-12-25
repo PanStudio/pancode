@@ -736,58 +736,63 @@ function readCachedSegment(path: string, files: Map<string, CachedSegment>, seen
 }
 
 /**
- * Session switches already read their ledger synchronously; take the journal snapshot in that same cold path (#434).
- * `wanted` filters as `readCallJournal`'s does; a filtered read bypasses the fold cache, whose segments hold every kind.
+ * What `read` makes of a journal's files, oldest first, or null when there is no such journal. A rotation that renames
+ * one meanwhile may have hidden records, so `read` starts over on the new listing.
  */
-export function readCallJournalSync(directory: string, wanted?: readonly string[]): CallJournalRead {
+export function readJournalFilesSync<T>(directory: string, read: (files: readonly string[]) => T): T | null {
 	const names = () => telemetryJournalFiles(readdirSync(directory));
 	for (let retry = 0; retry < 3; retry += 1) {
-		const result: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
 		let files: string[];
 		try {
 			files = names();
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				if (wanted === undefined) journalCache.delete(directory);
-				return result;
-			}
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 			throw error;
 		}
-		if (wanted !== undefined) {
-			try {
-				for (const file of files) {
-					const bytes = readRegularFileFromSync(join(directory, file), () => 0).bytes;
-					foldSegmentRows(result, runWhole(seekTelemetryRows(bytes, wanted)), undefined);
-				}
-				if ([...files].sort().join("\n") === [...names()].sort().join("\n")) return result;
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			}
-			continue;
-		}
-		const cached = journalCache.get(directory) ?? new Map<string, CachedSegment>();
-		const seen = new Map<string, CachedSegment>();
 		try {
-			for (const file of files) {
-				const segment = readCachedSegment(join(directory, file), cached, seen).read;
-				for (const record of segment.records) result.records.push(record);
-				result.skipped += segment.skipped;
-				result.damaged += segment.damaged;
-				if (segment.modes) result.modes = [...(result.modes ?? []), ...segment.modes];
-				if (segment.writer) result.writer = segment.writer;
-			}
-			if (files.join("\n") === names().join("\n")) {
-				journalCache.delete(directory);
-				journalCache.set(directory, seen);
-				for (const oldest of journalCache.keys()) {
-					if (journalCache.size <= CACHED_DIRECTORIES_MAX) break;
-					journalCache.delete(oldest);
-				}
-				return result;
-			}
+			const result = read(files);
+			if (files.join("\n") === names().join("\n")) return result;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 	}
 	throw new Error("call journal rotated repeatedly during read");
+}
+
+/**
+ * Session switches already read their ledger synchronously; take the journal snapshot in that same cold path (#434).
+ * `wanted` filters as `readCallJournal`'s does; a filtered read bypasses the fold cache, whose segments hold every kind.
+ */
+export function readCallJournalSync(directory: string, wanted?: readonly string[]): CallJournalRead {
+	let seen = new Map<string, CachedSegment>();
+	const read = readJournalFilesSync(directory, (files) => {
+		const result: CallJournalRead = { records: [], skipped: 0, damaged: 0 };
+		if (wanted !== undefined) {
+			for (const file of files) {
+				const bytes = readRegularFileFromSync(join(directory, file), () => 0).bytes;
+				foldSegmentRows(result, runWhole(seekTelemetryRows(bytes, wanted)), undefined);
+			}
+			return result;
+		}
+		const cached = journalCache.get(directory) ?? new Map<string, CachedSegment>();
+		seen = new Map();
+		for (const file of files) {
+			const segment = readCachedSegment(join(directory, file), cached, seen).read;
+			for (const record of segment.records) result.records.push(record);
+			result.skipped += segment.skipped;
+			result.damaged += segment.damaged;
+			if (segment.modes) result.modes = [...(result.modes ?? []), ...segment.modes];
+			if (segment.writer) result.writer = segment.writer;
+		}
+		return result;
+	});
+	if (wanted === undefined) {
+		journalCache.delete(directory);
+		if (read !== null) journalCache.set(directory, seen);
+		for (const oldest of journalCache.keys()) {
+			if (journalCache.size <= CACHED_DIRECTORIES_MAX) break;
+			journalCache.delete(oldest);
+		}
+	}
+	return read ?? { records: [], skipped: 0, damaged: 0 };
 }

@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readRegularFileSync } from "../../core/state-boundary.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
-import { telemetryJournalFiles, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
+import { telemetrySessionDirectory } from "../../core/telemetry/paths.js";
 import type { ObjectRef } from "../../core/telemetry/schemas.js";
 import { newestTelemetryRecord } from "../../core/telemetry/segment.js";
 import type { ContextSnapshot } from "../session/context-accounting.js";
 import type { PromptManifestReadResult, SessionPromptCompileRecord } from "../session/prompt-manifest.js";
-import { readCallJournalSync } from "./call-journal.js";
+import { readCallJournalSync, readJournalFilesSync } from "./call-journal.js";
 import type { telemetryPromptStructure } from "./objects.js";
 import { readTelemetryObjectSync } from "./objects.js";
 import { contextSnapshots, promptCompiles } from "./read-model-side-surfaces.js";
@@ -55,18 +54,13 @@ export function readSessionPromptCompiles(stateDir: string, sessionId: string): 
 
 /** What `accept` takes from the newest record of `kind` it does not pass over, decoding only the records it is shown. */
 function newestInJournal<T>(directory: string, kind: string, accept: (record: TelemetryRecord) => T | null): T | null {
-	let names: string[];
-	try {
-		names = readdirSync(directory);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-		throw error;
-	}
-	for (const file of telemetryJournalFiles(names).reverse()) {
-		const taken = newestTelemetryRecord(readRegularFileSync(join(directory, file)), kind, accept);
-		if (taken !== null) return taken;
-	}
-	return null;
+	return readJournalFilesSync(directory, (files) => {
+		for (const file of [...files].reverse()) {
+			const taken = newestTelemetryRecord(readRegularFileSync(join(directory, file)), kind, accept);
+			if (taken !== null) return taken;
+		}
+		return null;
+	});
 }
 
 /** The session's newest readable compile that `wanted` takes; null when none is, or the journal cannot be read. */
