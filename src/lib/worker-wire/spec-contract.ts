@@ -1396,6 +1396,21 @@ export function workerSpecToolNames(spec: Pick<WorkerSpec, "envelope">): ToolNam
 	return [...spec.envelope.tools.direct, ...spec.envelope.tools.gateway].sort() as ToolName[];
 }
 
+/**
+ * Whether anything the run starts can write or commit: PanCode's own loop without write roots, commands or MCP servers
+ * cannot. An external runtime runs its own tools, so it always can.
+ */
+export function workerSpecCanWrite(spec: Pick<WorkerSpec, "envelope" | "permit" | "runtime">): boolean {
+	const { exec, write } = spec.envelope;
+	return (
+		spec.runtime.kind !== "http" ||
+		write.mode !== "none" ||
+		exec.shell !== "none" ||
+		exec.checks !== "none" ||
+		spec.permit.ceiling.mcp !== undefined
+	);
+}
+
 export function parseWorkerSpec(value: unknown): WorkerSpec {
 	const spec = readRecord(value, "WorkerSpec");
 	const version = spec.specVersion;

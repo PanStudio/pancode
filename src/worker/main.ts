@@ -79,6 +79,7 @@ import {
 	envelopePermissionMode,
 	validateRehydratedWorkerRuntime,
 	type WorkerSpec,
+	workerSpecCanWrite,
 	workerSpecToolNames,
 } from "../lib/worker-wire/spec-contract.js";
 import { routeWebFetchThroughHost } from "../tools/web-fetch-network.js";
@@ -431,18 +432,9 @@ async function main(): Promise<number> {
 	configureWorkerResourceLimits(spec.limits.resources);
 	// The dispatching session's own workers may write its dev extension folders; another session's may not.
 	if (spec.devRootOwner !== undefined) adoptDevRootOwner(spec.devRootOwner);
-	const { exec, write } = spec.envelope;
-	// Nothing PanCode's own loop starts for a run without write roots, commands or MCP servers can commit, so that run
-	// needs no commit identity. An external runtime runs its own tools, so it always gets one.
-	const canCommit =
-		spec.runtime.kind !== "http" ||
-		write.mode !== "none" ||
-		exec.shell !== "none" ||
-		exec.checks !== "none" ||
-		spec.permit.ceiling.mcp !== undefined;
 	const attribution = withManagedGitCommitAttributionEnvironment(process.env, {
 		cwd: process.cwd(),
-		enabled: attributionEnabled && canCommit,
+		enabled: attributionEnabled && workerSpecCanWrite(spec),
 	});
 	for (const key of Object.keys(process.env)) {
 		if (!(key in attribution.env)) Reflect.deleteProperty(process.env, key);
@@ -704,6 +696,7 @@ async function main(): Promise<number> {
 		setToolEnvAutonomy(() => spec.envelope.approval.autonomy);
 		// The user's login shell runs only to give a command its environment, so a run that starts none skips it. A check
 		// needs it before the command does: verify asks about an unconfined check until the capture settled.
+		const { exec } = spec.envelope;
 		if (exec.shell !== "none" || exec.checks !== "none") void startLoginEnvCapture();
 		// Slim streaming events before NDJSON serialization: pi's message_update
 		// carries the full cumulative message twice (top-level + assistantMessageEvent
