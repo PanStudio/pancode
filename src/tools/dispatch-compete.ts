@@ -491,6 +491,8 @@ export interface ContestRound {
 	start: string;
 	/** Commit whose check, test and configuration files every gate and score runs with. */
 	tooling: string;
+	/** Files no change may touch, beside the ones the session protects. */
+	protectedPaths: ReadonlyArray<string>;
 	/** `improve` is a score that must beat `start` in paired trials; `vote` ends the round unjudged. */
 	pick: "judge" | "score" | "improve" | "vote";
 	/** What earlier rounds tried, which ends each coder's task. */
@@ -1214,7 +1216,10 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 	if (!isGitRepository(requestedRoot)) {
 		throw new Error(`compete requires a git repository at ${requestedRoot}; scratch worktrees isolate the candidates`);
 	}
-	const protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
+	const protectedPaths = [
+		...(deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? []),
+		...(contest?.protectedPaths ?? []),
+	];
 	// Startup recovery intentionally sweeps only groups that another lifecycle
 	// durably marked cleanup-ready after all of its workers settled. Active groups
 	// (one may hold a judged winner recorded under another root), preserved and

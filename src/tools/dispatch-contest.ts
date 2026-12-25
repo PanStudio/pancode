@@ -10,6 +10,8 @@
  * contest's own entries beside them (`readContest`).
  */
 import { randomInt } from "node:crypto";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
 import { parseRouteTarget } from "../core/routes.js";
@@ -21,7 +23,7 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { AgentLedger, ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
 import { closeCollective, hostLedger, readContest, releaseHostLedger } from "../domains/agentives/index.js";
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
-import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
+import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { type BodyOf, CONTEST_HINT_MAX_CHARS, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
@@ -39,6 +41,7 @@ import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call
 import { competeErrorMessage, runCompete } from "./dispatch-compete.js";
 import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
 import { currentProcessLease, ownerIsAlive } from "./process-lease.js";
+import { pathsNamedByCheck } from "./verify/catalog.js";
 import { measureCommitsInTurn, sweepStaleMeasureCheckouts } from "./verify/measure-commit.js";
 import {
 	formatGain,
@@ -109,9 +112,9 @@ function refuseWhileRunning({ id, stop, settings: { owner } }: ContestView, hint
 
 type ContestChoices = Omit<ContestSettings, "start" | "owner" | "checks">;
 
-/** The coder's request with its gates sealed, and the score rule, as the project's catalog declares them now. */
+/** The coder's request with its gates sealed, the score rule and the held-out one, as the project's catalog declares them now. */
 function resolveContest({ deps, turnConstraints }: ContestRun, settings: ContestChoices) {
-	const { root, gates, score, writes } = settings;
+	const { root, gates, score, holdout: heldOut, writes } = settings;
 	const resolved = resolveDispatchIntent(
 		deps,
 		{ verification: gates.map((check) => ({ check })), ...(writes.length > 0 ? { write_roots: writes } : {}) },
@@ -120,6 +123,9 @@ function resolveContest({ deps, turnConstraints }: ContestRun, settings: Contest
 	if (!resolved.ok) throw new Error(resolved.message);
 	const selected = competeSelectFromArgs(score === undefined ? {} : { select: score }, root);
 	if (!selected.ok) throw new Error(selected.message);
+	// The held-out check answers for the score's number, so it takes its metric and direction.
+	const held = competeSelectFromArgs(heldOut === undefined ? {} : { select: { ...score, check: heldOut } }, root);
+	if (!held.ok) throw new Error(held.message);
 	const base: DispatchRequest = withRunRole(
 		{
 			agentId: settings.agent,
@@ -133,7 +139,11 @@ function resolveContest({ deps, turnConstraints }: ContestRun, settings: Contest
 		dispatchRoleFacts(deps),
 	);
 	const checks = sha256Hex(
-		canonicalJson({ gates: resolved.resolvedVerification, score: selected.select?.resolved ?? null }),
+		canonicalJson({
+			gates: resolved.resolvedVerification,
+			score: selected.select?.resolved ?? null,
+			...(held.select !== undefined ? { holdout: held.select.resolved } : {}),
+		}),
 	);
 	const plan = (request: DispatchRequest, route: string | undefined): string =>
 		plannedRoute(
@@ -148,7 +158,7 @@ function resolveContest({ deps, turnConstraints }: ContestRun, settings: Contest
 		// A judge only reads; the coders' task would have it refused as an agent that cannot write.
 		plan({ ...judge, task: "Judge the candidates." }, settings.judge);
 	}
-	return { base, select: selected.select, checks, routes };
+	return { base, select: selected.select, holdout: held.select, checks, routes };
 }
 
 /**
@@ -190,7 +200,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	if (chosen.form === "climb" && chosen.pick !== "score") throw new Error("a climb picks by score");
 	if (chosen.pick === "score" && chosen.score === undefined)
 		throw new Error(`${chosen.form} by score needs a check, a metric and a direction`);
-	const { base, select, checks, routes } = resolveContest(input, { ...chosen, root });
+	const { checks, routes, ...resolved } = resolveContest(input, { ...chosen, root });
 	const settings: ContestSettings = {
 		...chosen,
 		routes,
@@ -207,7 +217,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		if (settings.form === "climb" && settings.gates.length === 0) {
 			input.warn("this climb has no gate, so a change that breaks the code is kept when its number improves");
 		}
-		await runRounds(input, { id, settings, rounds: [], collectives: [], spentUsd: 0 }, base, select);
+		await runRounds(input, { id, settings, rounds: [], collectives: [], spentUsd: 0 }, resolved);
 	});
 }
 
@@ -229,7 +239,7 @@ export async function resumeContest(
 			throw new Error(`contest ${id} is over; start a new one`);
 		refuseWhileRunning(contest);
 		const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: currentProcessLease() };
-		const { base, select, checks } = resolveContest(input, settings);
+		const { checks, ...resolved } = resolveContest(input, settings);
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
 		await append(ledger, {
@@ -239,7 +249,7 @@ export async function resumeContest(
 			...(hint !== undefined ? { hint } : {}),
 		});
 		input.changed();
-		await runRounds(input, { ...contest, settings }, base, select);
+		await runRounds(input, { ...contest, settings }, resolved);
 	});
 }
 
@@ -316,13 +326,17 @@ function shuffled<T>(items: ReadonlyArray<T>): T[] {
 async function runRounds(
 	run: ContestRun,
 	contest: ContestView,
-	base: DispatchRequest,
-	select: DispatchSelectRule | undefined,
+	{ base, select, holdout }: Pick<ReturnType<typeof resolveContest>, "base" | "select" | "holdout">,
 ): Promise<void> {
 	const { deps, signal, warn, changed } = run;
 	const { id, settings } = contest;
 	const { root, start, deadlineAt, costCapUsd } = settings;
 	const climb = settings.form === "climb";
+	const heldOutPaths = holdout === undefined ? [] : pathsNamedByCheck(holdout.resolved, root);
+	const scorePaths = select === undefined ? [] : pathsNamedByCheck(select.resolved, root);
+	// What would tell a coder of the held-out check: its id, and its files that the score's check does not name too.
+	const ownPaths = heldOutPaths.filter((path) => !scorePaths.includes(path) && existsSync(join(root, path)));
+	const secrets = holdout === undefined ? [] : [holdout.check, ...ownPaths.map((path) => basename(path))];
 	const groups = new Set(contest.collectives.map(competeGroupOf));
 	// Every attempt of every round counts, a retried or canceled one and the judge's included.
 	const own = (run: Readonly<RunEnvelope>): boolean => run.gate !== undefined && groups.has(run.gate.group);
@@ -335,8 +349,8 @@ async function runRounds(
 	const capReached = (): boolean => costCapUsd !== undefined && spent() >= costCapUsd;
 	const interrupted = (): ContestStop["reason"] | null =>
 		signal?.aborted === true ? "canceled" : deadlineAt !== undefined && Date.now() >= deadlineAt ? "deadline" : null;
-	const compare = async (commit: string): Promise<PairedGain> => {
-		if (select === undefined) throw new Error("a climb needs a score");
+	const compare = async (commit: string, rule = select): Promise<PairedGain> => {
+		if (rule === undefined) throw new Error("a climb needs a score");
 		const bounds = [
 			...(signal !== undefined ? [signal] : []),
 			...(deadlineAt !== undefined ? [AbortSignal.timeout(Math.max(0, deadlineAt - Date.now()))] : []),
@@ -346,15 +360,15 @@ async function runRounds(
 			commits: [start, commit],
 			retryAll: true,
 			trials: settings.trials ?? PAIRED_TRIALS,
-			check: select.resolved,
-			metric: select.metric,
+			check: rule.resolved,
+			metric: rule.metric,
 			baseline: start,
 			settings: readLayeredSettings(root).settings,
 			signal: AbortSignal.any(bounds),
 		});
 		if (from?.ok !== true) throw new Error(`the first commit could not be measured: ${from?.reason ?? "no result"}`);
 		if (to?.ok !== true) throw new Error(`the result could not be measured: ${to?.reason ?? "no result"}`);
-		return pairedGain(select.direction, from.values, to.values);
+		return pairedGain(rule.direction, from.values, to.values);
 	};
 
 	/** Each group opened one collective, so their count numbers the one of the last round. */
@@ -393,8 +407,9 @@ async function runRounds(
 				group,
 				start: result,
 				tooling: start,
+				protectedPaths: heldOutPaths.map((path) => join(root, path)),
 				pick: climb ? "improve" : settings.pick,
-				record: soFar === null ? undefined : climbRecord(soFar),
+				record: soFar === null ? undefined : climbRecord(soFar, secrets),
 				trials: settings.trials,
 				minGain: settings.minGain,
 				admission: admission.signal,
@@ -459,15 +474,18 @@ async function runRounds(
 	}
 	if (result !== start && stop.reason !== "failed") {
 		// The result stands whether or not its gain can still be measured.
-		const gain = interrupted() ?? (await compare(result).catch(competeErrorMessage));
-		const cut = interrupted();
-		stop =
-			typeof gain !== "string"
-				? { ...stop, gain }
-				: {
-						reason: cut ?? stop.reason,
-						detail: `its final gain was not measured: ${cut !== null ? "the contest ended first" : gain}`.slice(0, 400),
-					};
+		const measured = async (rule = select): Promise<PairedGain | string> => {
+			const gain = interrupted() ?? (await compare(result, rule).catch(competeErrorMessage));
+			return typeof gain === "string" && interrupted() !== null ? "the contest ended first" : gain;
+		};
+		const gain = await measured();
+		const heldOut = holdout === undefined ? undefined : await measured(holdout);
+		stop = {
+			// Cut off while something was still to be measured, it can be resumed for that alone.
+			reason: (typeof gain === "string" || typeof heldOut === "string" ? interrupted() : null) ?? stop.reason,
+			...(typeof gain === "string" ? { detail: `its final gain was not measured: ${gain}`.slice(0, 400) } : { gain }),
+			...(heldOut !== undefined ? { holdout: typeof heldOut === "string" ? heldOut.slice(0, 400) : heldOut } : {}),
+		};
 	}
 	await note({ act: "stop", ...stop, spentUsd: spent() });
 	changed();

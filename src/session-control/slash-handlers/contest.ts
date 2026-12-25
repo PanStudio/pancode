@@ -161,6 +161,9 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 		throw new Error("an arena compares different coders; name each --coder once");
 	const gates = [...new Set(parsed.flagValues.get("--gate") ?? [])];
 	if (gates.length > 8) throw new Error(`at most 8 --gate checks; got ${gates.length}`);
+	const holdout = value("--holdout");
+	if (holdout !== undefined && (holdout === check || gates.includes(holdout)))
+		throw new Error(`--holdout takes a check the climb does not already run, and ${holdout} is its --check or a --gate`);
 	const trials = count("--trials", 3, MAX_TRIALS);
 	return {
 		...base,
@@ -173,6 +176,7 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 			pick: form === "climb" || pick === "check" ? "score" : pick === "judge" ? "judge" : "vote",
 			gates,
 			...(score !== undefined ? { score } : {}),
+			...(holdout !== undefined ? { holdout } : {}),
 			writes: [],
 			rounds: rounds ?? 1,
 			...(trials !== undefined ? { trials } : {}),
@@ -311,6 +315,7 @@ export const CONTEST_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			[
 				{ name: "--trials", takesValue: true, valueName: "5" },
 				{ name: "--min-gain", takesValue: true, valueName: "5%" },
+				{ name: "--holdout", takesValue: true, valueName: "id" },
 			],
 			{},
 			[{ name: "--hint", takesValue: true, valueName: "text" }],

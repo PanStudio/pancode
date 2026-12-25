@@ -7,7 +7,7 @@ export const spec = defineCommandSpec({
 	summary: "improve one measured number round by round, keeping only real gains",
 	hidden: false,
 	usage:
-		'climb "<task>" --check <id> --metric <key> --direction min|max --rounds <n> [--coder <connection/model> ...] [--gate <id> ...] [--trials <n>] [--min-gain <percent>] [--max-time <duration>] [--max-cost-usd <usd>] [--json]',
+		'climb "<task>" --check <id> --metric <key> --direction min|max --rounds <n> [--coder <connection/model> ...] [--gate <id> ...] [--holdout <id>] [--trials <n>] [--min-gain <percent>] [--max-time <duration>] [--max-cost-usd <usd>] [--json]',
 	effects: ["model", "write-local"],
 	exit: { codes: [0, 1, 2, 4, 124, 129, 130, 143] },
 	longRunning: true,
@@ -46,6 +46,10 @@ From round 2 on, each coder also reads what earlier rounds changed, what that ga
                   the check to run, the key of the number it prints, and which way is better
   --coder         a model that tries each round, up to 4 at once; the default is your coder's model
   --gate          a check every change must pass to stay; checks are declared in .pancode/verifiers.yaml
+  --holdout       a second check that prints the same number, measured only when the climb stops, start against result.
+                  It decides nothing, and no coder is told of it. A coder can still read the list of checks and this
+                  one's files in its copy, so it shows a gain that fits only one benchmark; it does not stop a coder
+                  that goes looking
   --trials        runs of each version in a comparison, 3 to 7 (default 7)
   --min-gain      the smallest gain worth keeping (default 5%)
   --max-time, --max-cost-usd

@@ -166,10 +166,12 @@ const ContestBody = Type.Union([
 		score: Type.Optional(
 			Type.Object({ check: Text(256), metric: Text(200), direction: Type.Enum(["min", "max"] as const) }, Strict),
 		),
+		/** A second check that prints the score's metric, measured only when a climb stops. No coder is told of it. */
+		holdout: Type.Optional(Text(256)),
 		/** Measured pairs per comparison of a climb, and the smallest median gain it keeps, as a fraction. */
 		trials: Type.Optional(Count(1)),
 		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
-		/** Digest of the gates and the score as the catalog declared them, so a resume never runs other ones. */
+		/** Digest of the gates, the score and the held-out check as the catalog declared them, so a resume runs no others. */
 		checks: Digest,
 		writes: Paths,
 		rounds: Count(1),
@@ -203,6 +205,8 @@ const ContestBody = Type.Union([
 		spentUsd: Type.Number({ minimum: 0 }),
 		/** A climb's result measured against its first commit. */
 		gain: Type.Optional(Gain),
+		/** The same by the held-out check, or why it was not measured. */
+		holdout: Type.Optional(Type.Union([Gain, Text(400)])),
 	}),
 ]);
 
