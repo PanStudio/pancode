@@ -1126,10 +1126,11 @@ export function installPermissionBridge(input: {
 					const opt = outcome.optionId;
 					const decidedBy = outcome.decidedBy ?? answerer.decidedBy;
 					const status = opt === "allow-once" || opt === "allow-session-scope" ? "granted" : "denied";
+					let granted: ReturnType<typeof resolve> | undefined;
 					if (opt === "reject-and-stop") {
 						stopAtAsk(`${outcome.decidedBy ?? answerer.name} denied this tool call and stopped the run`, decidedBy);
 					} else if (status === "granted") {
-						await resolve(
+						granted = resolve(
 							{ status: "granted", decidedBy },
 							"grant",
 							undefined,
@@ -1145,6 +1146,9 @@ export function installPermissionBridge(input: {
 					}
 					withdraw({ settled: true, status, decidedBy });
 					outcome.reply({ ok: true });
+					// A granted call runs for as long as it takes. Who approved it hears that the decision counts, not that the call
+					// ended: a client gave up on the answer after 15 s and kept the card.
+					await granted;
 					return;
 				}
 				if (outcome.kind === "settled") {
