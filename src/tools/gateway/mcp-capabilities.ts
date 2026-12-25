@@ -40,7 +40,7 @@ import {
 	publishMcpCatalog,
 	surfaceRefusalFor,
 } from "./mcp-capabilities/catalog-view.js";
-import { discoverMcpServer, installMcpListing } from "./mcp-capabilities/connection.js";
+import { discoverMcpServer, installMcpListing, waitForShared } from "./mcp-capabilities/connection.js";
 import {
 	closeReport,
 	createMcpDeclarationReloader,
@@ -323,11 +323,10 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 				if (result.status === "rejected") throw result.reason;
 			}
 			// Wait for initial prompt and resource listings so `mcp list --refresh` records them before closing.
-			if (!invokeOptions?.signal?.aborted) {
-				await Promise.allSettled(
-					all.flatMap((state) => [state.promptsListing, state.resourcesListing].filter((p) => p !== undefined)),
-				);
-			}
+			await waitForShared(
+				Promise.allSettled(all.flatMap((state) => [state.promptsListing, state.resourcesListing])),
+				invokeOptions?.signal,
+			);
 			return { servers: all.map(listingFor), diagnostics: [...diagnostics] };
 		},
 		catalog() {

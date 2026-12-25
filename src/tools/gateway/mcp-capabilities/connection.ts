@@ -375,11 +375,14 @@ export async function discoverMcpServer(
 		forgetListing(scope, state);
 		startMcpConnection(scope, state);
 	}
-	const joined = connection.now();
-	connection.send({ type: "want", at: performance.now() });
-	if (joined.kind === "connecting") {
+	// A caller whose launch crashed waits out the teardown too, so it finds the launch that a caller already waiting there
+	// starts next. It joins that one, but no third, so a server that crashes at every launch still gets an answer.
+	for (let joins = 0; joins < 2; joins += 1) {
+		const joined = connection.now();
+		connection.send({ type: "want", at: performance.now() });
+		if (joined.kind !== "connecting") break;
 		try {
-			await waitForShared(joined.launch.ready, signal);
+			await waitForShared(joined.launch.ready.then(connection.ended), signal);
 		} catch (error) {
 			connection.send({ type: "cancel", launch: joined.launch });
 			throw error;

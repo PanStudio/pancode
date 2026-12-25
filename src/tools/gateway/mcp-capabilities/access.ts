@@ -103,8 +103,9 @@ export async function refreshMcpServer(
 	const refusal = state.connection.started() ? null : readOnlyLaunchRefusal(state.declaration, invokeOptions?.readOnly);
 	if (refusal !== null) return { listing: listingForMcpServer(scope, state), reason: refusal };
 	await scope.discover(state, invokeOptions?.signal, true);
-	await Promise.allSettled(
-		[state.skillsListing, state.promptsListing, state.resourcesListing].filter((p) => p !== undefined),
+	await waitForShared(
+		Promise.allSettled([state.skillsListing, state.promptsListing, state.resourcesListing]),
+		invokeOptions?.signal,
 	);
 	const failure = state.connection.failure();
 	return {

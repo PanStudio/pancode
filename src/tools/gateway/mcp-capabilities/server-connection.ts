@@ -20,10 +20,10 @@ export interface McpLaunch {
 /** A reload waits for tool calls alone; the idle sweep waits for every use, an open event stream included. */
 type McpUse = "calls" | "others";
 
-export type McpConnection =
+type McpConnection =
 	| { kind: "down" }
-	/** Starting and listing its tools, for `waiters` callers. */
-	| { kind: "connecting"; launch: McpLaunch; waiters: number }
+	/** Starting and listing its tools, for `waiters` callers. `reason` is why the launch before it failed. */
+	| { kind: "connecting"; launch: McpLaunch; waiters: number; reason: string | null }
 	| ({ kind: "up"; launch: McpLaunch; client: McpClient; lastUsed: number; relist: Promise<void> | null } & Record<
 			McpUse,
 			number
@@ -64,7 +64,7 @@ function stepMcpConnection(prev: McpConnection, event: McpConnectionEvent): McpC
 		case "start":
 			// Refused while a launch lives or is being torn down: one server never has two process groups.
 			return prev.kind === "down" || prev.kind === "failed"
-				? { kind: "connecting", launch: event.launch, waiters: 0 }
+				? { kind: "connecting", launch: event.launch, waiters: 0, reason: prev.kind === "failed" ? prev.reason : null }
 				: prev;
 		case "want":
 			if (prev.kind === "connecting") return { ...prev, waiters: prev.waiters + 1 };
@@ -121,7 +121,7 @@ export interface McpConnectionOwner {
 	started(): boolean;
 	/** The client of a server that is up. */
 	client(): McpClient | null;
-	/** Why the server failed, until its next start, or that it is retired. */
+	/** Why its last launch failed, until one serves, or that it is retired. */
 	failure(): string | null;
 	send(event: McpConnectionEvent): void;
 	/** Wait until the processes of a connection that has ended are gone; one in use is left alone. */
@@ -150,7 +150,7 @@ export function createMcpConnectionOwner(): McpConnectionOwner {
 		client: () => (now.kind === "up" ? now.client : null),
 		failure() {
 			if (now.kind === "retired") return "a reload or the end of its session closed it";
-			return now.kind === "failed" ? now.reason : null;
+			return now.kind === "failed" || now.kind === "connecting" ? now.reason : null;
 		},
 		send,
 		ended,
