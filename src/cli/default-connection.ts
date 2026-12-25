@@ -149,6 +149,20 @@ export function firstMissing(
 	return status.stage === "needs" ? (status.missing[0] ?? null) : null;
 }
 
+/**
+ * `firstMissing` with what the home's files already say about the route. A bare launch does not ask: the terminal it
+ * opens reads the same list, and this would only load the providers domain earlier.
+ */
+export async function firstRecordedMissing(settings: Readonly<PancodeSettings>): Promise<Missing | null> {
+	const facts = setupFactsFor(settings);
+	const saved = settings.connections.find((entry) => entry.id === facts.connection?.id);
+	if (facts.connection === undefined || saved === undefined) return null;
+	const { recordedRouteFacts } = await import("../domains/providers/connection-check-record.js");
+	const recorded = recordedRouteFacts(saved, facts.chat.model ?? saved.defaultModel);
+	const status = setupStatus({ ...facts, connection: { ...facts.connection, ...recorded } });
+	return status.stage === "needs" ? (status.missing[0] ?? null) : null;
+}
+
 /** The key or sign-in a saved connection still needs from this shell, or null when it has what it needs. */
 export function credentialMissing(settings: Readonly<PancodeSettings>, connectionId: string): Missing | null {
 	const status = setupStatus(setupFactsFor(applyCallRoutes(settings, { routes: { main: connectionId } })));

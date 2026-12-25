@@ -70,10 +70,13 @@ export async function nextStepLines(
 		lines.push(`${INDENT}Your settings need a repair first. Run: pancode doctor`);
 		return lines;
 	}
-	const { classifyDefaultConnection, firstMissing } = await import("./default-connection.js");
+	const { classifyDefaultConnection, firstMissing, firstRecordedMissing } = await import("./default-connection.js");
 	if (classifyDefaultConnection(settings, inspect).kind === "usable") {
 		const main = mainRoute(settings);
 		lines.push(`${INDENT}Chat uses ${main?.connection ?? "(none)"}${main?.model ? ` / ${main.model}` : ""}.`);
+		const gap = await firstRecordedMissing(settings);
+		// Right after an install nothing has answered yet, which is no gap to report here.
+		if (gap !== null && gap.kind !== "untested") lines.push(`${INDENT}${describeMissing(gap).sentence}`);
 		lines.push(...extraMissingComponentLines(settings, null, inspect));
 		return lines;
 	}
