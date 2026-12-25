@@ -6,6 +6,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { SpawnedDelegation } from "./acp-attempt-state.js";
+import { WORKING } from "./active-run-state.js";
 import { joinAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
@@ -242,10 +243,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		task: req.task,
 		cwd: lifecycle.cwd,
 		host: null,
-		aborted: false,
-		abortDetail: null,
-		abortCause: null,
-		stallKilled: false,
+		state: WORKING,
 		stallTimeoutMs: lifecycle.agentConfig.stallTimeoutMs ?? DEFAULT_ACP_STALL_TIMEOUT_MS,
 		peerQuestionOpen: () => delegation.peerQuestionsOpen > 0,
 		// ACP delegation is admitted as unpriced.

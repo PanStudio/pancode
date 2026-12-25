@@ -3,6 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { GrantExecution } from "../../core/telemetry/session-vocabulary.js";
+import { onceClockReaches } from "../../core/timers.js";
 import type { ApprovalAuthority } from "../safety/admission.js";
 import { type GrantEffectDescriptor, grantEffectDigest } from "../safety/grant-effect.js";
 
@@ -15,21 +16,67 @@ import { type GrantEffectDescriptor, grantEffectDigest } from "../safety/grant-e
  * supplies. A decision reaches the worker only through `deliver`, bound to
  * the exact request, attempt and argument digest the worker parked.
  *
- * States: pending, authorized, executing, completed, denied, expired,
- * canceled. `completed`, `denied`, `expired` and `canceled` are terminal and
- * each record reaches exactly one of them. A duplicate decision returns the
- * existing state and never delivers twice, so one grant executes at most once.
- * A new call with identical arguments is a new request with its own record.
+ * Must never: one grant executes twice, or an approval counts after the
+ * request's time ran out. A request with a window (`windowMs`) ends when that
+ * window does, and the broker times only the others. A duplicate decision
+ * returns the existing state and never delivers twice. A new call with
+ * identical arguments is a new request with its own record.
  */
 
 export type GrantState = "pending" | "authorized" | "executing" | "completed" | "denied" | "expired" | "canceled";
 type GrantIssuer = "main" | "operator";
 export type GrantDecision = "approve" | "deny";
 
-const TERMINAL_STATES: ReadonlySet<GrantState> = new Set(["completed", "denied", "expired", "canceled"]);
+type GrantEvent =
+	| GrantDecision
+	/** The request goes to the operator. */
+	| "forward"
+	/** Another session holds the request from now on. */
+	| "adopt"
+	| "expire"
+	/** An abort or the end of the session took the request back. */
+	| "revoke"
+	/** The approval found the worker's channel closed. */
+	| "undeliverable"
+	/** The worker settled its parked call without this broker's decision. */
+	| "worker_approved"
+	| "worker_denied"
+	| "start"
+	| "end"
+	| "not_executed"
+	/** The worker is gone after an approval, so nothing more is reported. */
+	| "worker_exit";
 
-function isTerminalGrantState(state: GrantState): boolean {
-	return TERMINAL_STATES.has(state);
+/** Where each event takes a record. An event a state does not name is refused; an empty row is a terminal state. */
+const NEXT: Readonly<Record<GrantState, Readonly<Partial<Record<GrantEvent, GrantState>>>>> = {
+	pending: {
+		approve: "authorized",
+		deny: "denied",
+		forward: "pending",
+		adopt: "pending",
+		expire: "expired",
+		revoke: "canceled",
+		worker_approved: "canceled",
+		worker_denied: "expired",
+	},
+	// Refuses a second decision, an expiry, a revoke and an end nobody started.
+	authorized: {
+		undeliverable: "canceled",
+		worker_denied: "completed",
+		start: "executing",
+		not_executed: "completed",
+		worker_exit: "completed",
+	},
+	// Refuses a second start, so a grant runs once.
+	executing: { end: "completed", not_executed: "completed", worker_exit: "completed" },
+	completed: {},
+	denied: {},
+	expired: {},
+	canceled: {},
+};
+
+function takes(record: GrantRecord, event: GrantEvent): boolean {
+	return NEXT[record.state][event] !== undefined;
 }
 
 export interface GrantRequestInput {
@@ -66,8 +113,7 @@ export interface GrantRequestInput {
 	deadlineAt: number;
 	/**
 	 * Set when the dispatching process runs the time a person has to answer, so a
-	 * key can hold it. `deadlineAt` is then the latest a hold can reach, and the
-	 * window ends the request earlier through `expire`.
+	 * key can hold it. That window alone then ends the request.
 	 */
 	windowMs?: number;
 	/**
@@ -123,6 +169,10 @@ interface GrantBrokerDeps {
 	 */
 	deliver(record: GrantRecord, decision: GrantDecision, reason: string, cause?: "timeout"): boolean;
 	now?: () => number;
+	/** The clock deadlines run on, which counts the time the machine slept. Absent, `now`. */
+	clock?: () => number;
+	/** Time left in the window of a request that has one, 0 when there is no such window. */
+	windowLeftMs?: (requestId: string) => number;
 	randomId?: () => string;
 	/** Called after every state change with a snapshot of the record. */
 	onChange?: (record: GrantRecord, previous: GrantState | null) => void;
@@ -185,6 +235,7 @@ function snapshot(record: GrantRecord): GrantRecord {
 
 export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 	const now = deps.now ?? Date.now;
+	const clock = deps.clock ?? now;
 	const randomId = deps.randomId ?? (() => `grant-${randomBytes(16).toString("hex")}`);
 	const maxPending = DEFAULT_GRANT_MAX_PENDING;
 	const maxPerRun = DEFAULT_GRANT_MAX_REQUESTS_PER_RUN;
@@ -192,19 +243,12 @@ export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 	const records = new Map<string, GrantRecord>();
 	const byWorker = new Map<string, string>();
 	const perRun = new Map<string, number>();
-	const timers = new Map<string, ReturnType<typeof setTimeout>>();
+	/** When each request without a window ends, on `clock`. */
+	const deadlines = new Map<string, { at: number; disarm: () => void }>();
 	const waiters = new Map<string, Set<(record: GrantRecord) => void>>();
 	const terminalOrder: string[] = [];
 
 	const workerKey = (runId: string, workerRequestId: string): string => `${runId}\u0000${workerRequestId}`;
-
-	const clearTimer = (requestId: string): void => {
-		const timer = timers.get(requestId);
-		if (timer !== undefined) {
-			clearTimeout(timer);
-			timers.delete(requestId);
-		}
-	};
 
 	const retire = (requestId: string): void => {
 		terminalOrder.push(requestId);
@@ -218,22 +262,26 @@ export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 		}
 	};
 
-	const transition = (
+	/** Apply one event. Null when the record's state refuses it. */
+	const move = (
 		record: GrantRecord,
-		state: GrantState,
-		patch: Partial<Pick<GrantRecord, "execution" | "issuer" | "reason" | "decidedAt">> = {},
-	): GrantRecord => {
+		event: GrantEvent,
+		patch: Partial<Pick<GrantRecord, "execution" | "issuer" | "reason" | "decidedAt" | "forwardedByMain">>,
+	): GrantRecord | null => {
 		const previous = record.state;
+		const state = NEXT[previous][event];
+		if (state === undefined) return null;
 		record.state = state;
 		Object.assign(record, patch);
-		if (previous === "pending" && state !== "pending") {
+		if (state !== previous) {
 			const settled = snapshot(record);
 			for (const resolve of waiters.get(record.requestId) ?? []) resolve(settled);
 			waiters.delete(record.requestId);
 		}
-		if (isTerminalGrantState(state)) {
-			clearTimer(record.requestId);
-			if (!isTerminalGrantState(previous)) retire(record.requestId);
+		if (Object.keys(NEXT[state]).length === 0) {
+			deadlines.get(record.requestId)?.disarm();
+			deadlines.delete(record.requestId);
+			retire(record.requestId);
 		}
 		const view = snapshot(record);
 		try {
@@ -245,18 +293,14 @@ export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 	};
 
 	const expire = (requestId: string): void => {
-		timers.delete(requestId);
 		const record = records.get(requestId);
-		if (record === undefined || record.state !== "pending") return;
 		const reason = "the request expired before a decision";
-		transition(record, "expired", { execution: "not_executed", reason, decidedAt: now() });
-		deps.deliver(record, "deny", reason, "timeout");
+		if (record && move(record, "expire", { execution: "not_executed", reason, decidedAt: now() }) !== null)
+			deps.deliver(record, "deny", reason, "timeout");
 	};
-
-	const pendingCount = (): number => {
-		let count = 0;
-		for (const record of records.values()) if (record.state === "pending") count += 1;
-		return count;
+	const overdue = ({ requestId }: GrantRecord): boolean => {
+		const deadline = deadlines.get(requestId);
+		return deadline !== undefined ? clock() >= deadline.at : (deps.windowLeftMs?.(requestId) ?? 0) <= 0;
 	};
 
 	return {
@@ -277,15 +321,14 @@ export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 			// same attempt means the worker already resolved it on its own (its
 			// timeout or an abort) before that report arrived on the bulk lane.
 			for (const record of records.values()) {
-				if (record.runId === input.runId && record.state === "pending") {
-					transition(record, "expired", {
-						execution: "not_executed",
-						reason: "the worker resolved this request before a decision arrived",
-						decidedAt: now(),
-					});
-				}
+				if (record.runId !== input.runId) continue;
+				move(record, "expire", {
+					execution: "not_executed",
+					reason: "the worker resolved this request before a decision arrived",
+					decidedAt: now(),
+				});
 			}
-			if (pendingCount() >= maxPending) {
+			if ([...records.values()].filter((record) => takes(record, "approve")).length >= maxPending) {
 				return { ok: false, reason: `${maxPending} worker requests are already pending; this ask is denied` };
 			}
 			perRun.set(input.runId, opened + 1);
@@ -301,10 +344,10 @@ export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 			};
 			records.set(record.requestId, record);
 			byWorker.set(key, record.requestId);
-			const delay = Math.max(0, input.deadlineAt - createdAt);
-			const timer = setTimeout(() => expire(record.requestId), delay);
-			timer.unref?.();
-			timers.set(record.requestId, timer);
+			if (record.windowMs === undefined) {
+				const at = clock() + record.deadlineAt - createdAt;
+				deadlines.set(record.requestId, { at, disarm: onceClockReaches(clock, at, () => expire(record.requestId)) });
+			}
 			const view = snapshot(record);
 			try {
 				deps.onChange?.(view, null);
@@ -357,63 +400,52 @@ export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 					record: snapshot(record),
 				};
 			}
-			if (record.state !== "pending") {
+			if (!takes(record, input.decision)) {
 				const view = snapshot(record);
-				const approvedBefore = record.state === "authorized" || record.state === "executing";
-				if (input.decision === "approve" && approvedBefore) return { ok: true, record: view, duplicate: true };
-				if (input.decision === "deny" && record.state === "denied") return { ok: true, record: view, duplicate: true };
+				// A call that started was approved, so approving it again repeats that answer.
+				const decided = takes(record, "end") ? "authorized" : record.state;
+				if (decided === NEXT.pending[input.decision]) return { ok: true, record: view, duplicate: true };
 				return {
 					ok: false,
 					reason: `permission request '${requestId}' is already ${record.state}${record.state === "completed" ? ` (execution ${record.execution})` : ""}; it cannot be ${input.decision === "approve" ? "approved" : "denied"} now`,
 					record: view,
 				};
 			}
-			const decidedAt = now();
-			if (decidedAt >= record.deadlineAt) {
+			if (overdue(record)) {
 				expire(requestId);
-				const expired = records.get(requestId);
 				return {
 					ok: false,
 					reason: `permission request '${requestId}' expired before the decision`,
-					...(expired !== undefined ? { record: snapshot(expired) } : {}),
+					record: snapshot(record),
 				};
 			}
+			const decidedAt = now();
 			if (input.decision === "deny") {
 				const reason = input.reason ?? `denied by the ${input.issuer === "main" ? "main agent" : "operator"}`;
-				const view = transition(record, "denied", { issuer: input.issuer, reason, decidedAt });
+				move(record, "deny", { issuer: input.issuer, reason, decidedAt });
 				deps.deliver(record, "deny", reason);
-				return { ok: true, record: view, duplicate: false };
+				return { ok: true, record: snapshot(record), duplicate: false };
 			}
 			const reason = input.reason ?? `approved by the ${input.issuer === "main" ? "main agent" : "operator"}`;
 			// Authorize before delivery, so a reentrant duplicate sees the new state.
-			transition(record, "authorized", { issuer: input.issuer, reason, decidedAt });
+			move(record, "approve", { issuer: input.issuer, reason, decidedAt });
 			if (!deps.deliver(record, "approve", reason)) {
-				const view = transition(record, "canceled", {
-					execution: "not_executed",
-					reason: "the worker's channel closed before the approval reached it",
-				});
-				return { ok: false, reason: view.reason ?? "the worker's channel closed", record: view };
+				const reason = "the worker's channel closed before the approval reached it";
+				move(record, "undeliverable", { execution: "not_executed", reason });
+				return { ok: false, reason, record: snapshot(record) };
 			}
 			return { ok: true, record: snapshot(record), duplicate: false };
 		},
 		expire,
 		markForwarded(requestId, reason) {
 			const record = records.get(requestId);
-			if (record === undefined || record.state !== "pending") return null;
-			record.forwardedByMain = true;
-			if (reason !== undefined) record.reason = reason;
-			const view = snapshot(record);
-			try {
-				deps.onChange?.(view, record.state);
-			} catch {
-				// An observer failure never changes a decision; the record is authoritative.
-			}
-			return view;
+			if (record === undefined) return null;
+			return move(record, "forward", { forwardedByMain: true, ...(reason !== undefined ? { reason } : {}) });
 		},
 		waitForDecision(requestId, signal) {
 			const record = records.get(requestId);
 			if (record === undefined) return Promise.resolve(null);
-			if (record.state !== "pending") return Promise.resolve(snapshot(record));
+			if (!takes(record, "approve")) return Promise.resolve(snapshot(record));
 			return new Promise((resolve) => {
 				const set = waiters.get(requestId) ?? new Set();
 				const onAbort = (): void => {
@@ -434,46 +466,30 @@ export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 			const id = byWorker.get(workerKey(runId, workerRequestId));
 			const record = id === undefined ? undefined : records.get(id);
 			if (record === undefined) return null;
-			if (phase === "start") {
-				if (record.state !== "authorized") return snapshot(record);
-				return transition(record, "executing", { execution: "executing" });
-			}
-			if (phase === "end") {
-				if (record.state !== "executing") return snapshot(record);
-				return transition(record, "completed", {
-					execution: "executed",
-					...(detail !== undefined ? { reason: detail } : {}),
-				});
-			}
-			if (record.state !== "authorized" && record.state !== "executing") return snapshot(record);
-			return transition(record, "completed", {
-				execution: "not_executed",
-				reason: detail ?? "the worker did not execute the granted call",
-			});
+			const patch: Parameters<typeof move>[2] =
+				phase === "start"
+					? { execution: "executing" }
+					: phase === "end"
+						? { execution: "executed", ...(detail !== undefined ? { reason: detail } : {}) }
+						: { execution: "not_executed", reason: detail ?? "the worker did not execute the granted call" };
+			return move(record, phase, patch) ?? snapshot(record);
 		},
 		workerResolved(runId, workerRequestId, decision, reason) {
 			const id = byWorker.get(workerKey(runId, workerRequestId));
 			const record = id === undefined ? undefined : records.get(id);
-			if (record === undefined || isTerminalGrantState(record.state)) return;
-			if (record.state === "pending") {
-				// The worker settled it first: its own deadline, an abort, or no responder.
-				transition(record, decision === "approved" ? "canceled" : "expired", {
-					execution: "not_executed",
-					reason,
-					decidedAt: now(),
-				});
-				return;
-			}
-			if (decision === "denied" && record.state === "authorized") {
-				// The approval reached a worker that no longer held the call, or its binding did not match.
-				transition(record, "completed", { execution: "not_executed", reason });
-			}
+			if (record === undefined) return;
+			// While pending, the worker settled it first: its own deadline, an abort, or no responder. After an approval, the
+			// worker no longer held the call, or its binding did not match.
+			move(record, decision === "approved" ? "worker_approved" : "worker_denied", {
+				execution: "not_executed",
+				reason,
+				...(takes(record, "approve") ? { decidedAt: now() } : {}),
+			});
 		},
 		revokeRun(runId, reason, options = {}) {
 			for (const record of records.values()) {
-				if (record.runId !== runId || isTerminalGrantState(record.state)) continue;
-				if (record.state === "pending") {
-					transition(record, "canceled", { execution: "not_executed", reason, decidedAt: now() });
+				if (record.runId !== runId) continue;
+				if (move(record, "revoke", { execution: "not_executed", reason, decidedAt: now() }) !== null) {
 					deps.deliver(record, "deny", reason);
 					continue;
 				}
@@ -481,29 +497,29 @@ export function createGrantBroker(deps: GrantBrokerDeps): GrantBroker {
 				// The approval reached the worker, or the call started, and no
 				// completion report followed. The side effect may have happened, so
 				// the outcome is unknown and nothing replays it automatically.
-				transition(record, "completed", {
+				move(record, "worker_exit", {
 					execution: "unknown",
-					reason: `${reason}; the ${record.state === "executing" ? "granted call started" : "approval was delivered"} and no completion report followed`,
+					reason: `${reason}; the ${takes(record, "end") ? "granted call started" : "approval was delivered"} and no completion report followed`,
 				});
 			}
 			if (options.final === true) perRun.delete(runId);
 		},
 		revokeSession(sessionId, reason) {
 			for (const record of records.values()) {
-				if (record.ownerSessionId !== sessionId || record.state !== "pending") continue;
-				transition(record, "canceled", { execution: "not_executed", reason, decidedAt: now() });
-				deps.deliver(record, "deny", reason);
+				if (record.ownerSessionId !== sessionId) continue;
+				if (move(record, "revoke", { execution: "not_executed", reason, decidedAt: now() }) !== null)
+					deps.deliver(record, "deny", reason);
 			}
 		},
 		adopt(requestId, sessionId) {
 			const record = records.get(requestId);
-			if (record === undefined || record.state !== "pending") return null;
+			if (record === undefined || !takes(record, "adopt")) return null;
 			record.ownerSessionId = sessionId;
 			return snapshot(record);
 		},
 		dispose() {
-			for (const timer of timers.values()) clearTimeout(timer);
-			timers.clear();
+			for (const { disarm } of deadlines.values()) disarm();
+			deadlines.clear();
 		},
 	};
 }

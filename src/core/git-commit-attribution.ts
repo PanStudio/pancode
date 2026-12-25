@@ -27,7 +27,7 @@ import {
 import type { GitCommitAuthorSetting } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "./internal-git.js";
-import { gitExecFileSync } from "./internal-git-run.js";
+import { gitExecFileAsync, gitExecFileSync } from "./internal-git-run.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { installWindowsLauncher, windowsLaunchFile } from "./windows-launcher.js";
@@ -987,16 +987,24 @@ function gitEnvironmentFingerprint(env: NodeJS.ProcessEnv): string {
 	return parts.sort().join("\0");
 }
 
-function probeRepositoryUncached(cwd: string, env: NodeJS.ProcessEnv): RepositoryProbe {
-	if (gitOutput(cwd, env, ["rev-parse", "--is-inside-work-tree"]) !== "true") return { kind: "outside" };
-	const customHooksPath = gitOutput(cwd, env, ["config", "--path", "--get", "core.hooksPath"]);
+/** What the probe asks git, a question at a time, so a command that waits and a renewal that does not read one sequence. */
+function* repositoryProbeQuestions(cwd: string): Generator<string[], RepositoryProbe, string | null> {
+	if ((yield ["rev-parse", "--is-inside-work-tree"]) !== "true") return { kind: "outside" };
+	const customHooksPath = yield ["config", "--path", "--get", "core.hooksPath"];
 	if (customHooksPath === null) return { kind: "default", declaredDefaultHooksPath: null };
-	const commonDirectory = gitOutput(cwd, env, ["rev-parse", "--git-common-dir"]);
+	const commonDirectory = yield ["rev-parse", "--git-common-dir"];
 	const defaultHooksPath = commonDirectory === null ? null : resolve(cwd, commonDirectory, "hooks");
 	if (customHooksPath.length === 0 || resolve(cwd, customHooksPath) !== defaultHooksPath) {
 		return { kind: "custom", hooksPath: customHooksPath };
 	}
 	return { kind: "default", declaredDefaultHooksPath: defaultHooksPath };
+}
+
+function probeRepositoryUncached(cwd: string, env: NodeJS.ProcessEnv): RepositoryProbe {
+	const questions = repositoryProbeQuestions(cwd);
+	let step = questions.next();
+	while (!step.done) step = questions.next(gitOutput(cwd, env, step.value));
+	return step.value;
 }
 
 function cachedGitLookup<T>(
@@ -1006,21 +1014,55 @@ function cachedGitLookup<T>(
 	compute: (cwd: string, env: NodeJS.ProcessEnv) => T,
 ): T {
 	const now = Date.now();
-	const key = `${cwd}\0${gitEnvironmentFingerprint(env)}`;
+	const key = gitLookupKey(cwd, env);
 	const cached = cache.get(key);
 	if (cached !== undefined && now - cached.at < PROBE_CACHE_TTL_MS && now >= cached.at) return cached.value;
-	const value = compute(cwd, env);
-	if (cached === undefined && cache.size >= PROBE_CACHE_MAX_ENTRIES) {
+	return keepGitLookup(cache, key, now, compute(cwd, env));
+}
+
+const gitLookupKey = (cwd: string, env: NodeJS.ProcessEnv): string => `${cwd}\0${gitEnvironmentFingerprint(env)}`;
+
+function keepGitLookup<T>(cache: Map<string, { at: number; value: T }>, key: string, at: number, value: T): T {
+	if (!cache.has(key) && cache.size >= PROBE_CACHE_MAX_ENTRIES) {
 		const oldest = cache.keys().next().value;
 		if (oldest !== undefined) cache.delete(oldest);
 	}
 	cache.delete(key);
-	cache.set(key, { at: now, value });
+	cache.set(key, { at, value });
 	return value;
 }
 
+let lastProbed: { cwd: string; env: NodeJS.ProcessEnv } | null = null;
+let probeRenewal: Promise<void> | null = null;
+
 function probeRepository(cwd: string, env: NodeJS.ProcessEnv): RepositoryProbe {
+	// A copy: the caller goes on to add the managed hooks to this environment, and those would answer another question.
+	lastProbed = { cwd, env: { ...env } };
 	return cachedGitLookup(probeCache, cwd, env, probeRepositoryUncached);
+}
+
+/**
+ * Ask the last command's probe again while the model still writes its next command. The answer is dated when the
+ * asking began, so a command never takes one older than it would have; a command that arrives first asks for itself.
+ */
+export function renewRepositoryProbe(): void {
+	if (lastProbed === null || probeRenewal !== null) return;
+	const { cwd, env } = lastProbed;
+	const key = gitLookupKey(cwd, env);
+	const at = Date.now();
+	if (at - (probeCache.get(key)?.at ?? 0) < PROBE_CACHE_TTL_MS / 2) return;
+	const ask = async (): Promise<void> => {
+		const questions = repositoryProbeQuestions(cwd);
+		let step = questions.next();
+		while (!step.done) {
+			const answer = gitExecFileAsync(step.value, { cwd, env, encoding: "utf8", timeout: 5_000 });
+			step = questions.next(await answer.then(({ stdout }) => stdout.trim()).catch(() => null));
+		}
+		if ((probeCache.get(key)?.at ?? 0) <= at) keepGitLookup(probeCache, key, at, step.value);
+	};
+	probeRenewal = ask().finally(() => {
+		probeRenewal = null;
+	});
 }
 
 function committerIdentUncached(cwd: string, env: NodeJS.ProcessEnv): string | null {

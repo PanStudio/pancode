@@ -10,12 +10,13 @@
  * sent only to a process on this host whose birth token still matches, because
  * a pid means nothing on another host. `--force` releases a session whose
  * owner cannot answer: a stale heartbeat, or a pid provably gone on this host.
+ * With no live record to read, that owner is the one the session's meta.json names.
  * The release fences the old owner first, so a stopped process that wakes
  * later shuts down without writing the ledger, and then frees only records
  * whose owner is exactly the dead {host, pid, birth}.
  */
 
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { formatWaitClock } from "../core/format-time.js";
@@ -33,12 +34,14 @@ import {
 	listWorkspaceSessions,
 	type WorkspaceSessionEntry,
 } from "../domains/session/history.js";
-import { cwdHash, type PancodeSessionMeta } from "../engine/session.js";
+import { readSessionMetaLenient } from "../domains/session/tree/manager.js";
+import { findSessionDir, type PancodeSessionMeta } from "../engine/session.js";
 import {
 	currentRequester,
 	HEARTBEAT_INTERVAL_MS,
 	HEARTBEAT_SKEW_MS,
 	HEARTBEAT_STALE_MS,
+	type LiveSessionRecord,
 	type LiveSessionView,
 	listLiveSessions,
 	liveRecordNames,
@@ -49,6 +52,7 @@ import {
 	printable,
 	type ReleasedFence,
 	releasedFencePath,
+	sameOwner,
 	stateDirClockOffsetMs,
 	terminateRequestPath,
 } from "../lib/heartbeat/heartbeat.js";
@@ -660,7 +664,8 @@ interface TerminateReport {
 	pid: number;
 	action: "requested" | "signaled" | "released" | "refused";
 	message: string;
-	ageMs: number;
+	/** Null when the owner left no beat to date. */
+	ageMs: number | null;
 	exited?: boolean;
 	released?: ReleaseResult;
 }
@@ -689,7 +694,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 	} catch (error) {
 		return terminateFailure(json, "not_found", error instanceof Error ? error.message : String(error), 1);
 	}
-	const view = liveSessionView(id);
+	const view: ReleasableSession | null = liveSessionView(id) ?? (force ? unrecordedSession(id) : null);
 	if (view === null && existsSync(liveRecordPath(id))) {
 		return terminateFailure(
 			json,
@@ -709,8 +714,8 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 	const { record } = view;
 	const owner = ownerOnThisHost(view);
 	const ownerId = { host: record.host, pid: record.pid, birth: record.birth };
-	const base = { id, host: record.host, pid: record.pid, ageMs: Math.round(view.ageMs) };
-	const age = formatWaitClock(view.ageMs);
+	const base = { id, host: record.host, pid: record.pid, ageMs: view.ageMs && Math.round(view.ageMs) };
+	const age = formatWaitClock(view.ageMs ?? 0);
 
 	if (force) {
 		if (owner === "alive") {
@@ -718,7 +723,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 				{
 					...base,
 					action: "refused",
-					message: `pid ${record.pid} is alive on this host; run without --force to ask it to end`,
+					message: `pid ${record.pid} is alive on this host; ${view.unrecorded ? "end it there first" : "run without --force to ask it to end"}`,
 				},
 				json,
 				2,
@@ -729,13 +734,13 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 				{
 					...base,
 					action: "refused",
-					message: `heartbeat from ${record.host} is ${age} old; --force needs it stale for over ${formatWaitClock(HEARTBEAT_STALE_MS)}. Without --force the owner ends itself within ${formatWaitClock(HEARTBEAT_INTERVAL_MS)}`,
+					message: `heartbeat from ${record.host} is ${age} old; --force needs it stale for over ${formatWaitClock(HEARTBEAT_STALE_MS)}. ${view.unrecorded ? "Its live record cannot be read; a running owner rewrites it on its next beat" : `Without --force the owner ends itself within ${formatWaitClock(HEARTBEAT_INTERVAL_MS)}`}`,
 				},
 				json,
 				2,
 			);
 		}
-		if (owner === "foreign") {
+		if (owner === "foreign" && view.ageMs !== null) {
 			const offsetMs = stateDirClockOffsetMs();
 			if (offsetMs === null || Math.abs(offsetMs) > HEARTBEAT_SKEW_MS) {
 				return emit(
@@ -752,7 +757,7 @@ async function runTerminate(args: ReadonlyArray<string>): Promise<number> {
 				);
 			}
 		}
-		const why = owner === "gone" ? "pid gone" : `stale heartbeat ${age}`;
+		const why = owner === "gone" ? "pid gone" : view.ageMs === null ? "no live record" : `stale heartbeat ${age}`;
 		const released = await releaseSession(view, why);
 		const freed = `freed ${released.capacityLeases} capacity lease(s), ${released.reservations} reservation(s), ${released.stateLocks.length} state lock(s), ${released.checkoutLeases.length} checkout lease(s)`;
 		if (released.refused !== undefined) {
@@ -812,6 +817,42 @@ interface ReleaseResult {
 	refused?: string;
 }
 
+/** A session to release and how long its owner has been silent; `unrecorded` when only its meta.json names that owner. */
+interface ReleasableSession {
+	record: Pick<LiveSessionRecord, "id" | "cwd" | "host" | "pid" | "birth">;
+	/** Null when the owner left no beat to date. */
+	ageMs: number | null;
+	stale: boolean;
+	unrecorded?: true;
+}
+
+/**
+ * The session as its meta.json names it, for `--force` with no live record to read; null when it is not saved or has
+ * ended. Its owner was last heard when a damaged record was written, or on any other session it still beats for.
+ */
+function unrecordedSession(id: string): ReleasableSession | null {
+	const meta = savedMeta(id);
+	const owner = meta?.owner;
+	if (meta?.endedAt !== null || typeof meta.cwd !== "string" || !owner || !Number.isSafeInteger(owner.pid)) return null;
+	const beats = listLiveSessions().sessions.filter(({ record }) => sameOwner(record, owner));
+	const ages = beats.map((view) => view.ageMs);
+	const damaged = statSync(liveRecordPath(id), { throwIfNoEntry: false });
+	if (damaged) ages.push(Math.max(0, Date.now() - damaged.mtimeMs));
+	const ageMs = ages.length > 0 ? Math.min(...ages) : null;
+	const stale = ageMs === null || ageMs > HEARTBEAT_STALE_MS;
+	return { record: { id, cwd: meta.cwd, ...owner }, ageMs, stale, unrecorded: true };
+}
+
+/** Read leniently: an older or partial meta.json still names its owner. Null when the session saved none. */
+function savedMeta(id: string): Partial<PancodeSessionMeta> | null {
+	try {
+		return readSessionMetaLenient(join(findSessionDir(id), "meta.json"));
+	} catch {
+		// No session directory holds this id.
+		return null;
+	}
+}
+
 /**
  * Fence first: an owner that wakes mid-release finds the fence on its next
  * ledger write or beat and shuts down fenced, whatever step this process has
@@ -819,7 +860,7 @@ interface ReleaseResult {
  * The live record and the request go last, and only when every step
  * succeeded, so an interrupted or failed release can simply be rerun.
  */
-async function releaseSession(view: LiveSessionView, reason: string): Promise<ReleaseResult> {
+async function releaseSession(view: ReleasableSession, reason: string): Promise<ReleaseResult> {
 	const { record } = view;
 	const owner: StateLockOwner = { host: record.host, pid: record.pid, birth: record.birth };
 	const result: ReleaseResult = {
@@ -830,26 +871,19 @@ async function releaseSession(view: LiveSessionView, reason: string): Promise<Re
 		endedAtStamped: false,
 		failed: [],
 	};
+	/** Whether nobody took the session over: its live record or, with none to read, its meta.json names this owner. */
+	const stillOwned = (): boolean =>
+		view.unrecorded
+			? liveSessionView(record.id) === null && sameOwner(savedMeta(record.id)?.owner, owner)
+			: liveRecordNames(record.id, owner);
 	// The view may be stale by now: a host that resumed the session owns a fresh record.
-	if (!liveRecordNames(record.id, owner)) {
+	if (!stillOwned()) {
 		result.refused = `live record for ${record.id} no longer names pid ${record.pid} on ${record.host}; it was resumed or released meanwhile, so nothing was released`;
 		return result;
 	}
-	// Read leniently: an older or partial meta.json still names its owner.
-	let meta: Partial<PancodeSessionMeta> | null = null;
-	try {
-		meta = JSON.parse(
-			readFileSync(join(pancodeStateDir(), "sessions", cwdHash(record.cwd), record.id, "meta.json"), "utf8"),
-		) as Partial<PancodeSessionMeta>;
-	} catch {
-		// No ledger here: locks and the record can still be released.
-	}
+	const meta = savedMeta(record.id);
 	const metaOwner = meta?.owner;
-	if (
-		meta !== null &&
-		meta.endedAt === null &&
-		(metaOwner?.host !== owner.host || metaOwner.pid !== owner.pid || metaOwner.birth !== owner.birth)
-	) {
+	if (meta?.endedAt === null && !sameOwner(metaOwner, owner)) {
 		result.refused = `session ${record.id} is open under another owner (${metaOwner ? `pid ${metaOwner.pid} on ${metaOwner.host}` : "unknown"}) than its live record names; nothing was released`;
 		return result;
 	}
@@ -866,7 +900,7 @@ async function releaseSession(view: LiveSessionView, reason: string): Promise<Re
 	// A resumer that opened between the check above and the fence write owns a
 	// fresh record now; the fence is not meant for it.
 	const resumedMeanwhile = `session ${record.id} was resumed by another process during the release`;
-	if (!liveRecordNames(record.id, owner)) {
+	if (!stillOwned()) {
 		rmSync(releasedFencePath(record.id), { force: true });
 		result.refused = `${resumedMeanwhile}; nothing was released`;
 		return result;
@@ -892,7 +926,7 @@ async function releaseSession(view: LiveSessionView, reason: string): Promise<Re
 	});
 	// Re-read before each step that touches the session itself: only the dead
 	// owner's locks are safe to free once someone else has the session open.
-	if (!liveRecordNames(record.id, owner)) {
+	if (!stillOwned()) {
 		result.refused = `${resumedMeanwhile}; the dead owner's locks were freed, endedAt and the new owner's record were left alone`;
 		return result;
 	}
@@ -900,7 +934,7 @@ async function releaseSession(view: LiveSessionView, reason: string): Promise<Re
 		result.endedAtStamped = endAbandonedSession(record.cwd, record.id, owner);
 	});
 	if (result.failed.length > 0) return result;
-	if (!liveRecordNames(record.id, owner)) {
+	if (!stillOwned()) {
 		result.refused = `${resumedMeanwhile} after endedAt was stamped; its own open rewrote meta.json, and its record was left alone`;
 		return result;
 	}

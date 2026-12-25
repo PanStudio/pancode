@@ -178,7 +178,7 @@ export interface SettingsCoercion extends SettingsScalarRepair {
 	to: "on" | "off";
 }
 
-function levenshtein(a: string, b: string): number {
+export function levenshtein(a: string, b: string): number {
 	const m = a.length;
 	const n = b.length;
 	if (m === 0) return n;

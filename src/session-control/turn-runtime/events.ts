@@ -10,6 +10,7 @@ import { performance } from "node:perf_hooks";
 import { replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
+import { renewRepositoryProbe } from "../../core/git-commit-attribution.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
 import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
@@ -443,11 +444,12 @@ export function createAgentEventHandler(
 				assessStreamGrowth(scope, repetitionCheck, assistantEvent.partial, extractedDelta, isThinkingDelta);
 			if (assistantEvent.type === "toolcall_start") {
 				const content = assistantEvent.partial?.content;
-				const block = Array.isArray(content) ? content[assistantEvent.contentIndex ?? 0] : undefined;
+				const call = Array.isArray(content) ? content[assistantEvent.contentIndex ?? 0] : undefined;
+				if (call?.type === "toolCall" && call.name === ToolNames.Bash) renewRepositoryProbe();
 				if (
-					block?.type === "toolCall" &&
-					block.name === ToolNames.Dispatch &&
-					turnAllowsTool(state.currentTurnConstraints, block.name)
+					call?.type === "toolCall" &&
+					call.name === ToolNames.Dispatch &&
+					turnAllowsTool(state.currentTurnConstraints, call.name)
 				)
 					deps.warmWorker?.();
 			}

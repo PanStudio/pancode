@@ -12,6 +12,20 @@ export function clampTimerDelayMs(value: number): number {
 	return value >= MAX_TIMER_DELAY_MS ? MAX_TIMER_DELAY_MS : Math.floor(value);
 }
 
+/**
+ * Call `run` once `clock` reaches `at`; the returned function cancels it. A timer stands still while the machine
+ * sleeps, so this looks at the clock every second. It never keeps a finished process alive.
+ */
+export function onceClockReaches(clock: () => number, at: number, run: () => void): () => void {
+	let timer: ReturnType<typeof setTimeout>;
+	const arm = (): void => {
+		timer = setTimeout(() => (clock() >= at ? run() : arm()), Math.min(Math.max(0, at - clock()), 1_000));
+		timer.unref?.();
+	};
+	arm();
+	return () => clearTimeout(timer);
+}
+
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
@@ -38,6 +52,20 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
  */
 export function yieldToEventLoop(): Promise<void> {
 	return new Promise((resolve) => setImmediate(resolve));
+}
+
+/**
+ * Resolve after the loop has polled for input. An immediate queued from an I/O callback runs in that same iteration,
+ * before any key is read; the second one is queued from the check phase and so follows a poll wherever the caller
+ * began. `background` lets the process exit while it waits.
+ */
+export async function yieldToInput(background = false): Promise<void> {
+	for (let immediates = 0; immediates < 2; immediates++) {
+		await new Promise<void>((resolve) => {
+			const immediate = setImmediate(resolve);
+			if (background) immediate.unref();
+		});
+	}
 }
 
 /**

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { yieldToInput } from "../core/timers.js";
+
 /**
  * Stage 1 module preload. Node links and evaluates a statically imported module graph in one task, so the single
  * `import()` of the composition root held the event loop for 250 to 450 ms while the Stage 0 shell was already on
@@ -36,16 +38,6 @@ const SLICES: ReadonlyArray<() => Promise<unknown>> = [
  */
 const MERGED = { files: "pancode:stage1-files" };
 
-/**
- * Give the loop a full iteration, input poll included. One setImmediate queued from the poll phase runs in that same
- * iteration's check phase, so the next slice would follow before any keystroke was read; the second one is queued
- * from the check phase and so waits for the next iteration's poll.
- */
-async function nextTurn(): Promise<void> {
-	await new Promise<void>((resolve) => setImmediate(resolve));
-	await new Promise<void>((resolve) => setImmediate(resolve));
-}
-
 /** Yield between preloaded files once a slice has accumulated this much elapsed time. */
 const PRELOAD_YIELD_BUDGET_MS = 4;
 
@@ -56,12 +48,12 @@ const PRELOAD_YIELD_BUDGET_MS = 4;
  */
 export async function preloadStage1(signal: AbortSignal): Promise<void> {
 	// Separate the Stage 0 commit's own work from the first preload import.
-	await nextTurn();
+	await yieldToInput();
 	signal.throwIfAborted();
 	let sliceStart = performance.now();
 	const maybeYield = async (): Promise<void> => {
 		if (performance.now() - sliceStart >= PRELOAD_YIELD_BUDGET_MS) {
-			await nextTurn();
+			await yieldToInput();
 			sliceStart = performance.now();
 		}
 		signal.throwIfAborted();
@@ -82,6 +74,6 @@ export async function preloadStage1(signal: AbortSignal): Promise<void> {
 		await maybeYield();
 		await slice();
 	}
-	await nextTurn();
+	await yieldToInput();
 	signal.throwIfAborted();
 }
