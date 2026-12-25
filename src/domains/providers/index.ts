@@ -34,7 +34,7 @@ export {
 	walkSideRouteChain,
 } from "./cold-route.js";
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";
-export { recordConnectionCheck } from "./connection-check-record.js";
+export { recordConnectionCheck, recordedRouteFacts } from "./connection-check-record.js";
 export {
 	hasConfirmedLiveListing,
 	readConnectionModelSnapshot,
@@ -82,6 +82,7 @@ export {
 	canonicalizeWireModelId,
 	chatModelCandidatesForStatus,
 	hasLiveModelCatalog,
+	listRulesOutModel,
 	modelCandidatesForStatus,
 	modelIdsForStatus,
 	modelListNoteForStatus,

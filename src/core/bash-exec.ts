@@ -114,6 +114,12 @@ interface RunBashCommandOptions {
 	/** Called with the shell once it is spawned; off Windows its pid is also its process group id. */
 	onSpawn?: (shell: ChildProcess) => void;
 	/**
+	 * Called once when the shell has exited and its process group runs on (`sleep 100 &`), with the result so far. The
+	 * timeout is lifted and the group is the caller's to stop with `signal`; the returned promise settles once it is gone.
+	 * Never called on Windows, which has no group a stop could still reach.
+	 */
+	onShellLeft?: (soFar: BashCommandResult) => void;
+	/**
 	 * Stop the command as timed out (`timeoutLimit.by` "idle") once it has gone this long with no output and, where
 	 * `/proc` shows it, under 1% of one core in the shell's process tree. Absent or 0 is off (FX-32).
 	 */
@@ -139,6 +145,8 @@ interface BashOutputProgressController {
 	start(): void;
 	/** Accept one stream chunk. Returns true only when this chunk reaches the hard cap. */
 	append(target: "stdout" | "stderr", chunk: Buffer): boolean;
+	/** The output accepted so far. */
+	snapshot(): BashCommandProgress;
 	/** Seal output, cancel progress work, emit the final snapshot, and return the result fields. */
 	settle(): Pick<BashCommandResult, "stdout" | "stderr" | "outputBytes" | "outputCapped">;
 }
@@ -216,6 +224,7 @@ export function createBashOutputProgressController(
 
 	return {
 		byteCounts: () => ({ ...counts }),
+		snapshot,
 		start(): void {
 			if (phase !== "active" || onUpdate === undefined) return;
 			updateDirty = true;
@@ -917,6 +926,8 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		const spawnedAt = performance.now();
 		let shellExited: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
 		let detachedPipeTimer: ReturnType<typeof setTimeout> | null = null;
+		/** Watches a group that runs on with its output redirected, so no closing pipe says when it is gone. */
+		let closedPoll: ReturnType<typeof setInterval> | null = null;
 		child.once("exit", (code, signalName) => {
 			shellExited = {
 				exitCode: code,
@@ -926,11 +937,25 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			// Output pipes can hold settlement open after the shell exits, so record the survivors (`sleep 60 &`) now:
 			// the exit-time kill accepts only recorded members. An empty group costs one signal-0 probe and no scan.
 			if (groupId !== undefined) refreshLiveCommandGroup(groupId);
-			if (groupId !== undefined && process.platform === "linux" && !settled && !killSent) {
+			const { onShellLeft } = options;
+			if (groupId !== undefined && (process.platform === "linux" || onShellLeft) && !settled && !killSent) {
 				detachedPipeTimer = setTimeout(() => {
 					detachedPipeTimer = null;
 					if (settled || killSent || shellExited === undefined) return;
-					if (onlyDetachedSetsidHolders(groupId)) {
+					if (!onlyDetachedSetsidHolders(groupId)) {
+						// A process that left the group (`setsid`) is out of a stop's reach, so the line waits for it as before.
+						if (onShellLeft === undefined || !hasOwnedProcesses()) return;
+						if (timeoutId) clearTimeout(timeoutId);
+						onShellLeft({
+							error: exitError(shellExited.exitCode, shellExited.signal),
+							...output.snapshot(),
+							outputCapped: false,
+							exitCode: shellExited.exitCode,
+							signal: shellExited.signal,
+							aborted: false,
+							timedOut: false,
+						});
+					} else {
 						// Drain and discard instead of destroying the read ends so a later writer
 						// in the detached subshell (e.g. `(setsid x >log 2>&1; echo done; post) &`)
 						// does not die of SIGPIPE; unref the pipe handles so they never pin Node exit.
@@ -1145,6 +1170,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			if (timeoutId) clearTimeout(timeoutId);
 			if (idleTimer !== null) clearInterval(idleTimer);
 			if (detachedPipeTimer !== null) clearTimeout(detachedPipeTimer);
+			if (closedPoll !== null) clearInterval(closedPoll);
 			if (drainTimer) clearTimeout(drainTimer);
 		};
 
@@ -1222,6 +1248,14 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				"ran",
 			);
 		};
-		child.on("close", (code, signalName) => settleExit(code, signalName));
+		child.on("close", (code, signalName) => {
+			if (options.onShellLeft === undefined || groupId === undefined || !hasOwnedProcesses()) {
+				settleExit(code, signalName);
+				return;
+			}
+			closedPoll = setInterval(() => {
+				if (!hasOwnedProcesses()) settleExit(code, signalName);
+			}, DETACHED_SETSID_PIPE_GRACE_MS);
+		});
 	});
 }

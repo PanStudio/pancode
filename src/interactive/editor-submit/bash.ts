@@ -6,18 +6,24 @@
  * owns the process until it settles. The ownership fields live on the editor-submit scope.
  */
 
-import { combineLiveBashOutput } from "../../core/bash-exec.js";
+import { type BashCommandResult, combineLiveBashOutput } from "../../core/bash-exec.js";
 import { combineSafeOutput } from "../../core/safe-exec.js";
 import { SUDO_PASSWORD_FAILURE } from "../../core/sudo-password.js";
 import type { SessionEntry } from "../../domains/session/index.js";
-import { runOperatorShellLine } from "../../domains/session/operator-shell.js";
+import { runOperatorShellLine, withNotes } from "../../domains/session/operator-shell.js";
+import type { ToolResult } from "../../tools/tool-spec.js";
 import { parseEditorBashCommand } from "../editor-bash.js";
+import { actionKeyLabel } from "../keybinding-manager.js";
 import type { BashTranscriptExecution } from "../renderers/tool-execution.js";
 import { renderBashTranscriptExecution } from "../renderers/tool-execution.js";
 import type { EditorSubmitScope } from "./scope.js";
 
 const SUDO_PASSWORD_NOTICE =
 	"[bash] this command needs your password (sudo or polkit), which a ! command cannot read. Press Ctrl+Z to suspend PanCode, run it as `sudo <command>` in your shell, then type fg to come back.\n";
+
+/** Said once, on the line's own card and in its record. */
+const leftRunningNote = (id: string): string =>
+	`left running as ${id}; ${actionKeyLabel("pancode.status.toggle") ?? "Alt+U"} then x stops it; it ends with this session`;
 
 export function createEditorBash(scope: EditorSubmitScope) {
 	const { deps } = scope;
@@ -52,6 +58,7 @@ export function createEditorBash(scope: EditorSubmitScope) {
 			return true;
 		}
 		deps.returnToLiveEdge?.();
+		const work = deps.backgroundWork;
 		const startedAt = performance.now();
 		const execution: BashTranscriptExecution = {
 			command: parsed.command,
@@ -61,6 +68,8 @@ export function createEditorBash(scope: EditorSubmitScope) {
 			excludeFromContext: parsed.excludeFromContext,
 		};
 		let stopRequestedAt: number | null = null;
+		/** What the line left running, by its id, until that ends; its card goes on showing what it prints. */
+		let leftRunning: string | null = null;
 		scope.markEditorBashStop = () => {
 			stopRequestedAt ??= performance.now();
 		};
@@ -78,9 +87,28 @@ export function createEditorBash(scope: EditorSubmitScope) {
 					undefined,
 					{ detail, ...(unbounded ? { unbounded } : {}) },
 				),
-			() => execution.running,
+			() => execution.running || leftRunning !== null,
 		);
 		deps.ui.requestRender();
+
+		const settleLeftRunning = (id: string, rest: Promise<{ result: BashCommandResult; output: string }>): void => {
+			const settle = (result: ToolResult): void => {
+				leftRunning = null;
+				work?.settleShell(id, result);
+				// The operator is told it ended and reads it on its card, so nothing is left to collect.
+				work?.collect(id);
+				deps.ui.requestRender();
+			};
+			rest.then(
+				({ result, output }) => {
+					execution.output = withNotes(output, [leftRunningNote(id)]);
+					execution.truncated = result.outputCapped;
+					// The shell that could have read the command's exit code is gone.
+					settle({ kind: "ok", output, details: { exitCode: null, aborted: result.aborted } });
+				},
+				(err) => settle({ kind: "error", message: err instanceof Error ? err.message : String(err) }),
+			);
+		};
 
 		deps.onLocalBashRunning?.(true, parsed.command);
 		let settlement!: Promise<void>;
@@ -90,6 +118,7 @@ export function createEditorBash(scope: EditorSubmitScope) {
 					result,
 					entry: input,
 					unlabeled,
+					rest,
 				} = await runOperatorShellLine({
 					command: parsed.command,
 					cwd: deps.getCwd?.() ?? process.cwd(),
@@ -97,13 +126,29 @@ export function createEditorBash(scope: EditorSubmitScope) {
 					parentTurnId,
 					signal: abort.signal,
 					onUpdate: (progress) => {
-						execution.output = combineLiveBashOutput(progress);
+						const output = combineLiveBashOutput(progress);
+						execution.output = leftRunning === null ? output : withNotes(output, [leftRunningNote(leftRunning)]);
 						execution.totalBytes = progress.outputBytes;
 						deps.ui.requestRender();
 					},
 					...(deps.labelOperatorCommand ? { label: deps.labelOperatorCommand } : {}),
 					...(deps.runBash ? { runBash: deps.runBash } : {}),
+					...(work
+						? {
+								onLeftRunning: (excluded: boolean) => {
+									leftRunning = work.startShell({
+										sessionId: deps.session?.current()?.id ?? null,
+										command: parsed.command,
+										operator: excluded ? "private" : "shared",
+										readLiveOutput: () => ({ output: execution.output, outputBytes: execution.totalBytes ?? 0 }),
+										abort: () => abort.abort(),
+									}).id;
+									return leftRunningNote(leftRunning);
+								},
+							}
+						: {}),
 				});
+				if (rest !== undefined && leftRunning !== null) settleLeftRunning(leftRunning, rest);
 				if (unlabeled !== null) deps.io.stderr(`[bash] output kept out of context: ${unlabeled}\n`);
 				if (deps.session?.current()) deps.beforeShellEntryRecorded?.();
 				const entry = deps.session?.current()

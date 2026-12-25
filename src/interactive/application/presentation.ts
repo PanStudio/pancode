@@ -15,7 +15,7 @@ import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
-import { backgroundShellOutcome } from "../../tools/background-work.js";
+import { backgroundShellFailed, backgroundShellOutcome } from "../../tools/background-work.js";
 import { rowNeedsInput } from "../activity-marks.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
@@ -530,13 +530,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		if (!jobNoticesOpen || change !== "finished") return;
 		const currentSessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
 		if (shell.sessionId !== null && currentSessionId !== null && shell.sessionId !== currentSessionId) return;
-		const details = shell.result?.details;
-		const ok =
-			shell.result?.kind === "ok" &&
-			details?.timedOut !== true &&
-			details?.aborted !== true &&
-			(details?.exitCode === undefined || details.exitCode === 0);
-		appendNotice(ok ? "info" : "warn", backgroundShellOutcome(shell), busNoticeSink);
+		appendNotice(backgroundShellFailed(shell) ? "warn" : "info", backgroundShellOutcome(shell), busNoticeSink);
 	});
 	// `/attach`: the shared chat loop owns attach lifecycle and snapshots; the terminal injects its thin screen ports.
 	const attachScreenPorts = {

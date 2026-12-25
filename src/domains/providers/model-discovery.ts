@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isOllamaCloudModel } from "../../core/data-class.js";
 import { listedModelOffers, modelRouteGuarded } from "../../core/response-model-id.js";
 import { getCatalogModelForRuntime, listCatalogModelsForRuntime } from "./catalog.js";
 import type { ConnectionStatus } from "./contract.js";
 import { listTierModels, subscriptionVendorForRuntime } from "./model-role-map.js";
+import { ollamaModelIds } from "./runtimes/common/ollama-model-ids.js";
 import { listKnownModelsForRuntime } from "./support.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -345,6 +347,22 @@ export function chatModelCandidatesForStatus(status: ConnectionStatus): Provider
 
 export function modelIdsForStatus(status: ConnectionStatus): string[] {
 	return modelCandidatesForStatus(status).map((candidate) => candidate.id);
+}
+
+/**
+ * Whether a connection's list shows it lacks the model, for the setup status. Only a server that lists everything it
+ * serves and refuses the rest can say so. A gateway, llama.cpp or an unknown OpenAI-compatible endpoint can serve a
+ * model it does not list, so its list proves nothing.
+ */
+export function listRulesOutModel(
+	connection: Pick<ConnectionDescriptor, "runtime" | "modelRouter">,
+	listed: ReadonlyArray<string>,
+	modelId: string,
+): boolean {
+	if (listed.length === 0 || connection.modelRouter === true) return false;
+	if (connection.runtime === "ollama")
+		return !isOllamaCloudModel(modelId) && !ollamaModelIds(modelId).some((id) => listed.includes(id));
+	return connection.runtime === "vllm" && !listed.includes(modelId);
 }
 
 /** What a connection's model list says about one requested id (row 384). */
