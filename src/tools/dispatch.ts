@@ -18,7 +18,6 @@ import { playbookHookLanding } from "./dispatch-playbook.js";
 import { createDispatchRunEventRegistry } from "./dispatch-run-events.js";
 import { buildDispatchParameters, FULL_DISPATCH_SCHEMA_COMPOSITION } from "./dispatch-schema.js";
 import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
-import type { ToolResult } from "./tool-spec.js";
 
 /**
  * Stable, lightweight dispatch surface. Admission remains synchronous so the
@@ -201,26 +200,10 @@ export function createDispatchTool(inputDeps: DispatchToolDeps): BuiltinToolSurf
 			const snapshot = admission.state.trustedExecutionSnapshots.get(args);
 			const result = await runner.runDispatchTool(deps, admission.state, args, options);
 			const notices = snapshot?.kind === "dispatch" ? (snapshot.notices ?? []) : [];
-			const noted: ToolResult =
-				notices.length === 0
-					? result
-					: result.kind === "ok"
-						? { ...result, output: `${notices.join("\n")}\n\n${result.output}` }
-						: { ...result, message: `${notices.join("\n")}\n\n${result.message}` };
-			const rejected = snapshot?.kind === "dispatch" ? snapshot.rejectedTasks : undefined;
-			if (rejected === undefined || rejected.length === 0) return noted;
-			const failures = rejected.map((task) => `task ${task.position} rejected: ${task.message}`).join("\n");
-			return {
-				kind: "error",
-				message: `${failures}\n\n${noted.kind === "ok" ? noted.output : noted.message}`,
-				details: {
-					...noted.details,
-					rejectedTasks: [
-						...structuredClone(rejected),
-						...(Array.isArray(result.details?.rejectedTasks) ? result.details.rejectedTasks : []),
-					],
-				},
-			};
+			if (notices.length === 0) return result;
+			return result.kind === "ok"
+				? { ...result, output: `${notices.join("\n")}\n\n${result.output}` }
+				: { ...result, message: `${notices.join("\n")}\n\n${result.message}` };
 		},
 	};
 }
