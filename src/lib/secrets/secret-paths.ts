@@ -99,7 +99,7 @@ function nonEmptyMap(value: unknown): boolean {
 function configFileHoldsSecret(
 	file: string,
 	field: (text: string) => boolean,
-	holds: (document: unknown) => boolean,
+	holds: (text: string) => boolean,
 ): boolean {
 	let text: string;
 	try {
@@ -108,7 +108,7 @@ function configFileHoldsSecret(
 		return false;
 	}
 	try {
-		return holds(parseYaml(text));
+		return holds(text);
 	} catch {
 		return field(text);
 	}
@@ -165,8 +165,10 @@ export function conditionalSecretPaths(): string[] {
 	if (configSecretCache?.signature === signature) return configSecretCache.paths;
 	const paths: string[] = [];
 	if (settings !== null && mcp !== null) {
-		const headers = (document: unknown) =>
-			yamlEntries(document, "connections").some((connection) =>
+		// Only a double-quoted escape can spell a key the text does not show, so most settings answer without a YAML parse.
+		const headers = (text: string) =>
+			/headers|\\/u.test(text) &&
+			yamlEntries(parseYaml(text), "connections").some((connection) =>
 				nonEmptyMap((connection as { auth?: { headers?: unknown } } | null)?.auth?.headers),
 			);
 		const namesHeaders = (text: string) => /\bheaders\s*:/u.test(text);
@@ -175,8 +177,8 @@ export function conditionalSecretPaths(): string[] {
 		} else {
 			paths.push(...copies.filter((copy) => configFileHoldsSecret(copy, namesHeaders, headers)));
 		}
-		const serverSecret = (document: unknown) =>
-			yamlEntries(document, "servers").some((server) => {
+		const serverSecret = (text: string) =>
+			yamlEntries(parseYaml(text), "servers").some((server) => {
 				const entry = server as { env?: unknown; args?: unknown; headers?: unknown; url?: unknown } | null;
 				return (
 					nonEmptyMap(entry?.env) ||

@@ -296,8 +296,10 @@ function recordWalkedDirectory(
  * itself on shallow levels. A directory is read again only when its stat key
  * moved since the walk that cached it.
  */
-function createRepositoryWalker(root: string): () => { tops: string[]; capped: boolean } {
-	let walked = new Map<string, ListedDirectory>();
+function createRepositoryWalker(
+	root: string,
+	memory: Pick<GitHooksMemory, "walked"> = { walked: new Map() },
+): () => { tops: string[]; capped: boolean } {
 	return () => {
 		const next = new Map<string, ListedDirectory>();
 		const tops: string[] = [];
@@ -316,7 +318,7 @@ function createRepositoryWalker(root: string): () => { tops: string[]; capped: b
 				continue;
 			}
 			const key = statKey(stat);
-			let listed = walked.get(dir);
+			let listed = memory.walked.get(dir);
 			if (listed === undefined || listed.key !== key) {
 				try {
 					listed = buildListedDirectory(dir, key, readdirSync(dir, { withFileTypes: true }));
@@ -326,7 +328,7 @@ function createRepositoryWalker(root: string): () => { tops: string[]; capped: b
 			}
 			if (recordWalkedDirectory(next, tops, queue, dir, depth, listed)) capped = true;
 		}
-		walked = next;
+		memory.walked = next;
 		return { tops, capped };
 	};
 }
@@ -635,6 +637,22 @@ export async function withWorkerGitHookPathsAsync(
 	return hookDirsFor(spec, base, tops);
 }
 
+/**
+ * What a fingerprinter remembers between walks, each entry under the stat identity it holds for. Plain data, so a
+ * worker thread can gather it and hand it over.
+ */
+export interface GitHooksMemory {
+	walked: Map<string, ListedDirectory>;
+	listings: Map<string, ListedHooks>;
+	hashed: Map<string, HashedFile>;
+	configs: Map<string, ConfigListing>;
+	scopes: Map<string, RepositoryScope>;
+}
+
+export function emptyGitHooksMemory(): GitHooksMemory {
+	return { walked: new Map(), listings: new Map(), hashed: new Map(), configs: new Map(), scopes: new Map() };
+}
+
 interface GitHooksFingerprinter {
 	/** The hooks git could run now. Reuses listings and hashes whose stat identity held. */
 	fingerprint(): GitHooksFingerprint;
@@ -652,15 +670,14 @@ const CONFIG_SCOPES_KEPT = 64;
 
 /**
  * Impure: a fingerprinter for the workspace at `workspace`, with its own
- * caches. One per session keeps a repeat check to a stat walk.
+ * caches in `memory`. One per session keeps a repeat check to a stat walk.
  */
-export function createGitHooksFingerprinter(workspace: string): GitHooksFingerprinter {
+export function createGitHooksFingerprinter(
+	workspace: string,
+	memory: GitHooksMemory = emptyGitHooksMemory(),
+): GitHooksFingerprinter {
 	const root = path.resolve(workspace);
-	const walk = createRepositoryWalker(root);
-	let listings = new Map<string, ListedHooks>();
-	let hashed = new Map<string, HashedFile>();
-	let configs = new Map<string, ConfigListing>();
-	let scopesByTop = new Map<string, RepositoryScope>();
+	const walk = createRepositoryWalker(root, memory);
 
 	const hookFile = (file: string, nextHashed: Map<string, HashedFile>): GitHookFile | null => {
 		let link: Stats;
@@ -687,7 +704,7 @@ export function createGitHooksFingerprinter(workspace: string): GitHooksFingerpr
 			if (target !== null && !target.isFile()) target = null;
 		}
 		const identity = `${fileIdentity(link)}|${linkText}|${target === null ? "-" : fileIdentity(target)}`;
-		const cached = hashed.get(file);
+		const cached = memory.hashed.get(file);
 		if (cached !== undefined && cached.identity === identity) {
 			nextHashed.set(file, cached);
 			return cached.file;
@@ -724,7 +741,7 @@ export function createGitHooksFingerprinter(workspace: string): GitHooksFingerpr
 				}
 				if (!stat.isDirectory()) continue;
 				const key = statKey(stat);
-				let listed = listings.get(dir);
+				let listed = memory.listings.get(dir);
 				if (listed === undefined || listed.key !== key) {
 					let names: string[];
 					try {
@@ -743,30 +760,30 @@ export function createGitHooksFingerprinter(workspace: string): GitHooksFingerpr
 			}
 			const nextConfigs = new Map<string, ConfigListing>();
 			for (const scope of scopes) {
-				const listing = executableConfigOf(scope, configs.get(scope.dir));
+				const listing = executableConfigOf(scope, memory.configs.get(scope.dir));
 				nextConfigs.set(scope.dir, listing);
 				// The global and system entries every repository lists share one id.
 				for (const [id, entry] of listing.entries) files.set(id, entry);
 			}
-			listings = nextListings;
-			hashed = nextHashed;
-			configs = nextConfigs;
-			scopesByTop = new Map(scopes.map((scope) => [scope.dir, scope]));
+			memory.listings = nextListings;
+			memory.hashed = nextHashed;
+			memory.configs = nextConfigs;
+			memory.scopes = new Map(scopes.map((scope) => [scope.dir, scope]));
 			return { directories, files, capped };
 		},
 		config(dir) {
 			const top = workTreeTop(path.resolve(dir));
-			let scope = scopesByTop.get(top);
+			let scope = memory.scopes.get(top);
 			if (scope === undefined) {
 				scope = repositoryScopes(top, [])[0] as RepositoryScope;
-				if (scopesByTop.size >= CONFIG_SCOPES_KEPT) {
-					const oldest = scopesByTop.keys().next().value;
-					if (oldest !== undefined) scopesByTop.delete(oldest);
+				if (memory.scopes.size >= CONFIG_SCOPES_KEPT) {
+					const oldest = memory.scopes.keys().next().value;
+					if (oldest !== undefined) memory.scopes.delete(oldest);
 				}
-				scopesByTop.set(top, scope);
+				memory.scopes.set(top, scope);
 			}
-			const listing = executableConfigOf(scope, configs.get(top));
-			configs.set(top, listing);
+			const listing = executableConfigOf(scope, memory.configs.get(top));
+			memory.configs.set(top, listing);
 			return listing.entries;
 		},
 	};
