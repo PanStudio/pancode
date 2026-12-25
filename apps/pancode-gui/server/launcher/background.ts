@@ -146,13 +146,15 @@ export async function sameInstallation(left: string, right: string) {
 	const root = nativeInstallRoot(installed);
 	return root !== null && root === nativeInstallRoot(current);
 }
+const lockTarget = (directory: string, kind: "publish" | "restart") =>
+	join(dirname(directory), `.${basename(directory)}.${kind}`);
 /**
  * Holds an exclusive sibling state-file lock beside the background directory:
- * `publish` keeps concurrent token rotations from interleaving renames;
+ * `publish` keeps a token rotation from reading or renaming half of another's files;
  * `restart` serializes watcher and upgrade restarts so neither probes mid-boot.
  */
 async function withBackgroundLock<T>(directory: string, kind: "publish" | "restart", fn: () => Promise<T>): Promise<T> {
-	const target = join(dirname(directory), `.${basename(directory)}.${kind}`);
+	const target = lockTarget(directory, kind);
 	const timeoutMs = kind === "publish" ? 10_000 : 60_000;
 	const note = kind === "publish" ? "publishing the background setup" : "restarting the background app";
 	try {
@@ -167,7 +169,8 @@ async function withBackgroundLock<T>(directory: string, kind: "publish" | "resta
 		throw error;
 	}
 }
-async function publishOwned(
+/** Writes the setup's files; the caller holds the publish lock. */
+async function publishHeld(
 	directory: string,
 	config: BackgroundConfig,
 	files: Files,
@@ -175,46 +178,59 @@ async function publishOwned(
 	rewriteUnit = true,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	return withBackgroundLock(directory, "publish", async () => {
-		const configText = `${JSON.stringify(config, null, 2)}\n`;
-		const unit = backgroundUnit(config, directory, platform);
-		const unitName = basename(files.unitFile);
-		const staging = await mkdtemp(join(dirname(directory), ".pancode-background-"));
-		try {
-			await writeFile(join(staging, "server.json"), configText, { flag: "wx", mode: 0o600 });
-			await readBackgroundConfig(join(staging, "server.json"));
-			if (rewriteUnit) await writeFile(join(staging, unitName), unit, { flag: "wx", mode: 0o600 });
-			await writeFile(
-				join(staging, "owner.json"),
-				`${JSON.stringify({ v: OWNER_VERSION, owner: "pancode-gui-background", config: sha256Hex(configText), unit: sha256Hex(unit) })}\n`,
-				{ flag: "wx", mode: 0o600 },
-			);
-			if (replace) {
-				// The manifest moves last: ownership never blesses a mixture of the old and new launch files.
-				await rename(join(staging, "server.json"), files.config);
-				if (rewriteUnit) await rename(join(staging, unitName), files.unitFile);
-				await rename(join(staging, "owner.json"), files.manifest);
-			} else {
-				// Windows rename refuses an existing directory even when empty; rmdir still refuses a non-empty one.
-				if (process.platform === "win32") await rmdir(directory);
-				// Rename publishes all three files together and refuses a nonempty competing directory.
-				await rename(staging, directory);
-			}
-		} finally {
-			await rm(staging, { recursive: true, force: true });
+	const configText = `${JSON.stringify(config, null, 2)}\n`;
+	const unit = backgroundUnit(config, directory, platform);
+	const unitName = basename(files.unitFile);
+	const staging = await mkdtemp(join(dirname(directory), ".pancode-background-"));
+	try {
+		await writeFile(join(staging, "server.json"), configText, { flag: "wx", mode: 0o600 });
+		await readBackgroundConfig(join(staging, "server.json"));
+		if (rewriteUnit) await writeFile(join(staging, unitName), unit, { flag: "wx", mode: 0o600 });
+		await writeFile(
+			join(staging, "owner.json"),
+			`${JSON.stringify({ v: OWNER_VERSION, owner: "pancode-gui-background", config: sha256Hex(configText), unit: sha256Hex(unit) })}\n`,
+			{ flag: "wx", mode: 0o600 },
+		);
+		if (replace) {
+			// The manifest moves last: ownership never blesses a mixture of the old and new launch files.
+			await rename(join(staging, "server.json"), files.config);
+			if (rewriteUnit) await rename(join(staging, unitName), files.unitFile);
+			await rename(join(staging, "owner.json"), files.manifest);
+		} else {
+			// Windows rename refuses an existing directory even when empty; rmdir still refuses a non-empty one.
+			if (process.platform === "win32") await rmdir(directory);
+			// Rename publishes all three files together and refuses a nonempty competing directory.
+			await rename(staging, directory);
 		}
-	});
+	} finally {
+		await rm(staging, { recursive: true, force: true });
+	}
 }
+const publishOwned = (...args: Parameters<typeof publishHeld>) =>
+	withBackgroundLock(args[0], "publish", () => publishHeld(...args));
 
 const OWNER_VERSION = 2;
-async function owned(directory: string, retry = true, platform: NodeJS.Platform = process.platform): Promise<Owned> {
-	try {
-		return await ownedOnce(directory, platform);
-	} catch (error) {
-		// A starting app renames its new launch token in just before the manifest that blesses it.
-		if (!retry) throw error;
-		await setTimeout(50);
-		return owned(directory, false, platform);
+/**
+ * For readers, which never wait for the publish lock. A publish renames the new config in before the manifest that
+ * blesses it, so a mismatch is believed only when the files stood still through a whole look with nobody publishing.
+ */
+async function owned(directory: string, platform: NodeJS.Platform = process.platform): Promise<Owned> {
+	const { config, manifest } = backgroundPaths(directory, platform);
+	const mark = (file: string) =>
+		lstat(file).then(
+			(info) => `${info.ino}:${info.ctimeMs}`,
+			() => "",
+		);
+	const deadline = performance.now() + 1000;
+	for (let before = ""; ; await setTimeout(10)) {
+		try {
+			return await ownedOnce(directory, platform);
+		} catch (error) {
+			const lock = await mark(`${lockTarget(directory, "publish")}.lock`);
+			const now = `${await mark(config)} ${await mark(manifest)}`;
+			if ((!lock && now === before) || performance.now() > deadline) throw error;
+			before = now;
+		}
 	}
 }
 type Owned = Awaited<ReturnType<typeof ownedOnce>>;
@@ -253,16 +269,19 @@ export async function rotateBackgroundToken(
 	configFile: string,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<BackgroundConfig> {
-	const directory = dirname(resolve(configFile));
-	const state = await owned(directory, true, platform);
-	if (state.status !== "installed" || state.files.config !== resolve(configFile))
-		throw new Error(
-			`Persistent mode starts only from a verified background setup (${resolve(configFile)}). No files were changed.`,
-		);
-	const config = { ...state.config, token: randomBytes(32).toString("base64url") };
-	// The token is not in the unit; leaving its file alone keeps the service manager from seeing a change.
-	await publishOwned(directory, config, state.files, true, false, platform);
-	return config;
+	const file = resolve(configFile),
+		directory = dirname(file);
+	const refusal = `Persistent mode starts only from a verified background setup (${file}). No files were changed.`;
+	// Taking the lock would create the folders above a setup that is not there.
+	if (!(await lstat(directory).catch(() => null))) throw new Error(refusal);
+	return withBackgroundLock(directory, "publish", async () => {
+		const state = await ownedOnce(directory, platform);
+		if (state.status !== "installed" || state.files.config !== file) throw new Error(refusal);
+		const config = { ...state.config, token: randomBytes(32).toString("base64url") };
+		// The token is not in the unit; leaving its file alone keeps the service manager from seeing a change.
+		await publishHeld(directory, config, state.files, true, false, platform);
+		return config;
+	});
 }
 /** The launch token the app published last: one it starts rotates it, so a launcher waits on the file's. */
 const currentToken = (files: Files, expected: BackgroundConfig) => async () => {
@@ -356,7 +375,7 @@ export async function installBackground(
 		(process.getuid && info.uid !== process.getuid())
 	)
 		throw new Error("Background directory must be a private, canonical directory owned by this user.");
-	const state = await owned(directory, true, platform),
+	const state = await owned(directory, platform),
 		files = state.files;
 	const service = await serviceState(files, control);
 	let config = proposed;
@@ -502,7 +521,7 @@ export async function backgroundStatus(
 	platform: NodeJS.Platform = process.platform,
 	wsl?: boolean,
 ) {
-	const state = await owned(directory, true, platform);
+	const state = await owned(directory, platform);
 	if (state.status === "absent") return { status: "absent", directory };
 	const service = await serviceState(state.files, control);
 	const found = await ready(state.config.port, state.config.token);
@@ -572,7 +591,7 @@ export async function inspectBackground(
 	platform: NodeJS.Platform = process.platform,
 	options: InspectBackgroundOptions = {},
 ) {
-	const state = await owned(directory, true, platform);
+	const state = await owned(directory, platform);
 	if (state.status === "absent") return [];
 	const control = options.control ?? controlService;
 	const ready = options.ready ?? findLocalServer;
@@ -888,10 +907,10 @@ export async function restartBackground(
 	launch?: LaunchPaths,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	if ((await owned(directory, true, platform)).status !== "installed")
+	if ((await owned(directory, platform)).status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
 	return withBackgroundLock(directory, "restart", async () => {
-		let state = await owned(directory, true, platform);
+		let state = await owned(directory, platform);
 		if (state.status !== "installed")
 			throw new Error("Background service is not installed. Run pancode gui background install first.");
 		let warning: string | undefined;
@@ -926,7 +945,7 @@ export async function preferBackground(
 	if (!backgroundCapability(platform).available) return { kind: "absent" };
 	let state: Awaited<ReturnType<typeof owned>>;
 	try {
-		state = await owned(directory, true, platform);
+		state = await owned(directory, platform);
 	} catch {
 		return {
 			kind: "unavailable",
@@ -974,11 +993,11 @@ export async function restartBackgroundIfIdle(
 	wslOptions?: { mountRoot?: string; wsl?: boolean },
 	onlyIfStale = false,
 ) {
-	if ((await owned(directory, true, platform)).status === "absent") return { status: "absent" as const };
+	if ((await owned(directory, platform)).status === "absent") return { status: "absent" as const };
 	const pin = (current: Installed, target: LaunchPaths) =>
 		pinCurrentLaunch(current, directory, target, control, platform, runPs, windowsFolders, env, wslOptions);
 	return withBackgroundLock(directory, "restart", async () => {
-		let state = await owned(directory, true, platform);
+		let state = await owned(directory, platform);
 		if (state.status === "absent") return { status: "absent" as const };
 		const report = serverReport(await probe(state.config.port, state.config.token));
 		if (report.running === null) {
@@ -1034,7 +1053,7 @@ function sameRoots(left: BackgroundConfig["roots"], right: BackgroundConfig["roo
 }
 
 async function ownedForReuse(directory: string, platform: NodeJS.Platform, packageRoot = resolvePackageRoot()) {
-	const state = await owned(directory, true, platform);
+	const state = await owned(directory, platform);
 	if (state.status === "installed") {
 		const reason = await reuseRefusal(state.config, packageRoot);
 		if (reason) throw new Error(reason);
@@ -1064,7 +1083,7 @@ export async function stopBackground(
 	control: Control = controlService,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	const state = await owned(directory, true, platform);
+	const state = await owned(directory, platform);
 	if (state.status === "absent") return;
 	await serviceState(state.files, control);
 	await control("stop", state.files.unit, state.files.unitFile);
@@ -1075,7 +1094,7 @@ export async function uninstallBackground(
 	platform: NodeJS.Platform = process.platform,
 	runPs?: RunWindowsPowerShell,
 ) {
-	const state = await owned(directory, true, platform);
+	const state = await owned(directory, platform);
 	if (state.status === "absent") return { status: "absent", directory };
 	await serviceState(state.files, control);
 	const desktop = await desktopOwned(state.config, directory, platform);
@@ -1107,7 +1126,7 @@ export async function backgroundRemoval(
 	platform: NodeJS.Platform = process.platform,
 	runPs?: RunWindowsPowerShell,
 ) {
-	const state = await owned(directory, true, platform);
+	const state = await owned(directory, platform);
 	if (state.status === "absent") return null;
 	// Reset and uninstall both call this before they delete anything, so the refusal names neither.
 	if (!(await sameInstallation(state.config.packageRoot, packageRoot)))
@@ -1134,7 +1153,7 @@ export async function startCurrentBackground(
 	ready: Ready = waitForLocalServer,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<Awaited<ReturnType<typeof startOwned>> & { restartedFrom?: string; warning?: string }> {
-	const state = await owned(directory, true, platform);
+	const state = await owned(directory, platform);
 	if (state.status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
 	return startCurrentOwned(state, directory, launch, control, ready, platform);
@@ -1291,7 +1310,7 @@ export async function installBackgroundFromOptions(
 	options: { port?: number | string; listen?: string; tailnet?: boolean; prefix?: string; handover?: boolean } = {},
 	platform: NodeJS.Platform = process.platform,
 ) {
-	const installed = await owned(directory, true, platform);
+	const installed = await owned(directory, platform);
 	const requested = options.port;
 	let port: number;
 	if (requested !== undefined) {

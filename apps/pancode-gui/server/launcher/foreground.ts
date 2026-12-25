@@ -20,7 +20,7 @@ import {
 	withStateFileLock,
 } from "../pancode/http-shims.js";
 import { sameInstallation } from "./background.js";
-import { missing, readBoundedFile } from "./fs-util.js";
+import { missing, readReplacedFile } from "./fs-util.js";
 
 const path = Type.String({ minLength: 1, maxLength: 4096 });
 const text = Type.String({ minLength: 1, maxLength: 256 });
@@ -72,8 +72,9 @@ async function records(file: string): Promise<AppRecord[]> {
 		throw error;
 	}
 	const accept = (s: Stats) => s.isFile() && s.nlink === 1 && owned(s, 0o077);
-	if (!accept(info) || (await realpath(file)) !== file) throw invalid();
-	const bytes = await readBoundedFile(file, 128 * 1024, accept, invalid);
+	// No link left: another app replaced the file during the lstat, and the read below judges the new one.
+	if ((info.nlink !== 0 && !accept(info)) || (await realpath(file)) !== file) throw invalid();
+	const bytes = await readReplacedFile(file, 128 * 1024, accept, invalid);
 	let data: unknown;
 	try {
 		data = JSON.parse(bytes.toString("utf8"));
