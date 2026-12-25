@@ -16,7 +16,6 @@ import {
 	noticeRuns,
 	type Run,
 	Sheet,
-	type StoneAsk,
 	type StoneColours,
 	type StoneFacts,
 	TONES,
@@ -27,8 +26,8 @@ import {
 const LARGE = { cols: 112, rows: 16 };
 /** The rows of the small form, below which it does not open. */
 export const LEAST_OPEN_ROWS = 12;
-/** What a worker does, cut shorter than this, says nothing. */
-const LEAST_DOES = 8;
+/** What a worker does or a branch's name, cut shorter than this, says nothing. */
+const LEAST_SAID = 8;
 
 /** One running thing. */
 export interface StoneThing {
@@ -74,23 +73,6 @@ const FIGURES: Readonly<Record<string, string>> = {
 	h: "#  |#  |###|# #|# #",
 	":": " |#| |#| ",
 };
-
-/** A question broken over the point's narrowing rows; null when it does not fit. */
-function brokenInto(text: string, roomAt: (line: number) => number): string[] | null {
-	const lines: string[] = [];
-	for (const word of text.split(" ")) {
-		const longer = `${lines.at(-1)} ${word}`;
-		if (lines.length > 0 && visibleWidth(longer) <= roomAt(lines.length - 1)) lines[lines.length - 1] = longer;
-		else lines.push(word);
-	}
-	return lines.every((line, index) => visibleWidth(line) <= roomAt(index)) ? lines : null;
-}
-
-function askLines(ask: StoneAsk, roomAt: (line: number) => number): string[] {
-	if (ask.wants === "") return ask.who.split(" ");
-	const question = ask.brief.endsWith("?") ? brokenInto(ask.brief, roomAt) : null;
-	return question ?? [cut(ask.who, roomAt(0)), "needs", "you"];
-}
 
 /** `rows` is what the screen can give; the stone takes what its form needs. */
 export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number, colours: StoneColours): string[] {
@@ -168,14 +150,17 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	}
 	const shown = things.slice(0, Math.floor((height - 4) / 2) - (tasks ? 1 : 0));
 	for (const { name, does, time, share, kind, waits } of shown) {
-		const free = room(y) - visibleWidth(time) - 2;
+		// A long time gives way before the name does.
+		const least = Math.min(LEAST_SAID, visibleWidth(name));
+		const took = [time, time.replace(/ \d+ s$/u, "")].find((text) => room(y) - visibleWidth(text) - 2 >= least) ?? "";
+		const free = room(y) - visibleWidth(took) - 2;
 		const called = cut(name, free);
 		const doing = small ? "" : cut(does, free - visibleWidth(called) - 2);
-		const says = doing === does || visibleWidth(doing) >= LEAST_DOES ? doing : "";
+		const says = doing === does || visibleWidth(doing) >= LEAST_SAID ? doing : "";
 		onLeft(y, [
 			[called, k.ink, true],
 			[says && `  ${says}`, k.ink],
-			[`  ${time}`, k.mid],
+			[`  ${took}`, k.mid],
 		]);
 		slab("left", y + 1, share, thick, waits ? k.youTop : kind === "worker" ? k.work : k.contextTop);
 		y += pitch;
@@ -196,9 +181,11 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	if (notice) onLeft(last, noticeRuns(notice, wideRoom, k));
 	else if (foot) {
 		const [name, state] = foot;
+		const beside = wideRoom - visibleWidth(state) - 1;
+		const both = beside >= Math.min(LEAST_SAID, visibleWidth(name));
 		onLeft(last, [
-			[cut(name, wideRoom - visibleWidth(state) - 1), k.ink, true],
-			[` ${state}`, k.ink],
+			[cut(name, both ? beside : wideRoom), k.ink, true],
+			[both ? ` ${state}` : "", k.ink],
 		]);
 	}
 
@@ -262,8 +249,10 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	const at = !busy ? 1 : small ? 2 : 4;
 	const level: Run[] = yolo ? [["YOLO", k.ink, true]] : [[facts.autonomy, k.ink]];
 	centred(at, yolo?.limit ? fitting([[...level, [`, ${yolo.limit}`, k.ink]], level], 2 * (height - at - 2)) : level);
-	const roomAt = (line: number): number => Math.floor(2 * (height - top - line - 3.8));
-	const lines = ask !== null ? askLines(ask, roomAt) : busy ? [] : ["your", "turn"];
-	for (const [line, text] of lines.entries()) centred(top + 1 + line, [[text, k.dark, true]]);
+	const wideAt = (line: number): number => 2 * (height - top - line) - 9;
+	const words = ask ? ask.who.split(" ") : busy ? [] : ["your", "turn"];
+	const whole = !ask?.wants && words.every((word, line) => visibleWidth(word) <= wideAt(line));
+	for (const [line, word] of (whole ? words : [words[0] ?? "", "needs", "you"]).entries())
+		centred(top + 1 + line, [[cut(word, wideAt(line)), k.dark, true]]);
 	return sheet.lines();
 }
