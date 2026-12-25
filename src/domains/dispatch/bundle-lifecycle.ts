@@ -243,7 +243,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const replacementDiagnostic = declaredScopeReplacementDiagnostic(pathScope);
 		const contextGenerator = agentHasTrait(agents.getSpec(req.agentId), "context-generator");
 		if (replacementDiagnostic !== null && internalOrigin && !contextGenerator) {
-			reportDispatchDiagnostic("typed scope replacement", new Error(replacementDiagnostic));
+			reportDispatchDiagnostic("task scope", new Error(replacementDiagnostic));
 		}
 		// A reinterpreted "../" token is the one inferred-mode scope fact that earns
 		// a notice, so it cannot warn on an ordinary intent-less dispatch. It travels on the bus
