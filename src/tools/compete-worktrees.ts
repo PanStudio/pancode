@@ -28,7 +28,6 @@ import {
 	readFileSync,
 	realpathSync,
 	rmdirSync,
-	rmSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -51,6 +50,7 @@ import {
 	processSnapshot,
 	validProcessLease,
 } from "./process-lease.js";
+import { removeWorktreeFolder } from "./task-worktree-claims.js";
 import type { WorktreeCommit } from "./worktree-commit.js";
 import { commitWorktreePath } from "./worktree-commit.js";
 import { git, isCanonicalWorktreePathInside } from "./worktree-git.js";
@@ -644,15 +644,6 @@ function exactGroupBranches(root: string, group: string): string[] {
 		.filter((branch) => parseCompeteBranch(branch)?.group === group);
 }
 
-function removeRegisteredWorktree(root: string, path: string): void {
-	try {
-		git(root, ["worktree", "remove", "--force", path]);
-	} catch {
-		if (existsSync(path)) rmSync(path, { recursive: true, force: true });
-		git(root, ["worktree", "prune"]);
-	}
-}
-
 /** Archive dirty work before removing the candidate. */
 async function preserveCandidateWorktree(
 	ownership: CompeteGroupOwnership,
@@ -680,11 +671,12 @@ async function preserveCandidateWorktree(
 	}
 }
 
+/** Answers why the candidate's folder had to stay, or null; the worktree and its branch are gone either way. */
 export async function removeCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	worktree: CandidateWorktree,
 	deleteBranch: boolean,
-): Promise<void> {
+): Promise<string | null> {
 	assertOwnership(ownership);
 	const expectedPath = join(ownership.directory, candidateDirName(worktree.index, worktree.member));
 	const tag = competeCandidateTag(worktree.index, worktree.member);
@@ -696,7 +688,7 @@ export async function removeCandidateWorktree(
 		throw new Error(`candidate ${tag} does not belong to compete group ${ownership.group}`);
 	}
 	await preserveCandidateWorktree(ownership, worktree.path, worktree.index, worktree.member);
-	removeRegisteredWorktree(ownership.root, worktree.path);
+	const left = removeWorktreeFolder(ownership.root, worktree.path, "once the winner is applied or discarded");
 	if (deleteBranch && exactGroupBranches(ownership.root, ownership.group).includes(worktree.branch)) {
 		git(ownership.root, ["branch", "-D", worktree.branch]);
 	}
@@ -704,9 +696,10 @@ export async function removeCandidateWorktree(
 		(path) => resolve(path) === resolve(worktree.path),
 	);
 	const branchRemains = deleteBranch && exactGroupBranches(ownership.root, ownership.group).includes(worktree.branch);
-	if (stillRegistered || existsSync(worktree.path) || branchRemains) {
+	if (stillRegistered || branchRemains) {
 		throw new Error(`failed to remove candidate ${tag} from compete group ${ownership.group}`);
 	}
+	return left;
 }
 
 /**
@@ -728,9 +721,10 @@ export function mergeWinnerBranch(
  * by canonical segment containment and branches by parsed path segments;
  * neither operation uses a textual prefix or wildcard containing the group.
  * The owner manifest is removed last so an interrupted cleanup remains
- * recoverable.
+ * recoverable. A folder Windows still holds stays with it, for the next
+ * recovery to delete, and the answer says why; null when nothing is left.
  */
-export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Promise<void> {
+export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Promise<string | null> {
 	assertOwnership(ownership);
 	for (const path of registeredWorktreePaths(ownership.root)) {
 		if (!isCanonicalWorktreePathInside(ownership.directory, path)) continue;
@@ -739,7 +733,7 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 			? parseCompeteCandidateSuffix(leaf.slice("candidate-".length), "-")
 			: null;
 		if (parsed !== null) await preserveCandidateWorktree(ownership, path, parsed.index, parsed.member);
-		removeRegisteredWorktree(ownership.root, path);
+		removeWorktreeFolder(ownership.root, path);
 	}
 	git(ownership.root, ["worktree", "prune"]);
 
@@ -787,10 +781,12 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 	// Remove every other owned entry first, then unlink the manifest last. A
 	// crash during recursive content removal therefore leaves recovery proof.
 	assertOwnership(ownership);
+	let left: string | null = null;
 	for (const entry of readdirSync(ownership.directory)) {
 		if (entry === COMPETE_MANIFEST_FILE) continue;
-		rmSync(join(ownership.directory, entry), { recursive: true, force: true });
+		left = removeWorktreeFolder(ownership.root, join(ownership.directory, entry)) ?? left;
 	}
+	if (left !== null) return left;
 	assertOwnership(ownership);
 	const unexpected = readdirSync(ownership.directory).filter((entry) => entry !== COMPETE_MANIFEST_FILE);
 	if (unexpected.length > 0) {
@@ -805,6 +801,7 @@ export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Pro
 	} catch {
 		// Non-empty (another group) or already absent.
 	}
+	return null;
 }
 
 function parseCompeteGroupRef(ref: string): string | null {
@@ -1048,7 +1045,8 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 			}
 		}
 		try {
-			await cleanupCompeteGroup(ownership);
+			const left = await cleanupCompeteGroup(ownership);
+			if (left !== null) failed.push({ group: entry.name, message: left });
 		} catch (err) {
 			failed.push({ group: entry.name, message: errorText(err) });
 		}
