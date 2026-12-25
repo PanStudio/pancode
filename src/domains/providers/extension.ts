@@ -12,7 +12,14 @@ import { ensurePiAiRegistered } from "../../engine/ai.js";
 import { registerPancodeApiProviders, setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { releaseModelsLoadedDuring, releaseScopeFor } from "../../engine/apis/residency.js";
 
-import { authNotRequiredStatus, connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
+import { InMemoryAuthStorageBackend } from "./auth/backend-memory.js";
+import {
+	AuthStorage,
+	authNotRequiredStatus,
+	connectionRequiresAuth,
+	openAuthStorage,
+	resolveAuthConnection,
+} from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
 import { releaseResidentColdRoutes } from "./cold-route.js";
@@ -442,6 +449,8 @@ export interface ProvidersBundleOptions {
 	 * returning undefined before the session exists, the shared snapshot answers.
 	 */
 	getSettings?: () => Readonly<PancodeSettings> | undefined;
+	/** Take every connection's key as present and open no credential store: `pancode run --dry-run` reads no key. */
+	assumeKeys?: boolean;
 }
 
 type AuthStore = ReturnType<typeof openAuthStorage>;
@@ -786,7 +795,7 @@ export function createProvidersBundle(
 	options: ProvidersBundleOptions = {},
 ): DomainBundle<ProvidersContract> {
 	const registry = getRuntimeRegistry();
-	const authStore = openAuthStorage();
+	const authStore = options.assumeKeys ? new AuthStorage(new InMemoryAuthStorageBackend()) : openAuthStorage();
 	const profileKb = createProfileKnowledgeBase({
 		onError: (message) => writeDiagnostic(`[providers:profiles] ${message}`),
 	});
@@ -820,6 +829,7 @@ export function createProvidersBundle(
 			statuses: Array.from(statuses.values()),
 			runtimeFor: (id) => registry.get(id),
 			knowledgeBase: kb,
+			...(options.assumeKeys ? { assumeKeys: true } : {}),
 		});
 		sessionRoutePlan = plan;
 		plannedConnectionKey = connectionSetKey(settings);
@@ -1171,6 +1181,7 @@ export function createProvidersBundle(
 			registerPancodeApiProviders();
 			registerBuiltinRuntimes(registry);
 			const settings = readConfig();
+			if (options.assumeKeys) for (const { id } of settings.connections) authStore.setRuntimeOverride(id, "assumed");
 			setGlobalDefaultMaxOutputTokens(settings.chat.maxOutputTokens);
 			await loadPluginRuntimes(registry, settings);
 			await probeAll();

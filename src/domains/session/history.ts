@@ -4,7 +4,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type 
 import { join, resolve } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
-import { pancodeStateDir } from "../../core/xdg.js";
+import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import {
 	cwdHash,
 	formatUnreadableSessionMessage,
@@ -721,7 +721,7 @@ export function latestPriorSession(
 	now = Date.now(),
 	minOperatorMessages = 2,
 ): PriorSessionSummary | null {
-	const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd));
+	const dir = join(pancodeStatePath(), "sessions", cwdHash(cwd));
 	if (!existsSync(dir)) return null;
 	const deadline = Date.now() + 200;
 	const parents = new Map<string, string>();

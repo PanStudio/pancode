@@ -47,6 +47,7 @@ import {
 	compile,
 	compileWorker,
 	isCompactPrompt,
+	type PromptPiece,
 	type RenderedPromptFragment,
 	renderSessionPostureUpdate,
 	type SessionPromptInputs,
@@ -79,6 +80,8 @@ export interface PromptsBundleOptions {
 	noSkills?: boolean;
 	/** `--no-mcp`: the session index names no MCP server. */
 	noMcp?: boolean;
+	/** `pancode run --dry-run`: the home map is read and never saved. */
+	readOnly?: boolean;
 }
 
 const PANCODE_REPO_AWARENESS_ID = "context.pancode-repo-awareness";
@@ -108,8 +111,13 @@ interface SessionPromptSourceSnapshot {
 	mailLaunchedChild: boolean;
 }
 
-function inlineFragment(id: string, relPath: string, body: string): RenderedPromptFragment {
-	return { id, relPath, body, contentHash: sha256Hex(body), dynamic: true };
+function inlineFragment(
+	id: string,
+	relPath: string,
+	body: string,
+	pieces?: ReadonlyArray<PromptPiece>,
+): RenderedPromptFragment {
+	return { id, relPath, body, contentHash: sha256Hex(body), dynamic: true, ...(pieces ? { pieces } : {}) };
 }
 
 export function createPromptsBundle(
@@ -274,7 +282,7 @@ export function createPromptsBundle(
 		const homeMapSettings = config()?.get().context.homeMap;
 		let homeMap: RenderedPromptFragment[] = [];
 		if (homeMapSettings?.enabled === true) {
-			const persistedMap = await ensureHomeMapFresh(homeMapSettings);
+			const persistedMap = await ensureHomeMapFresh(homeMapSettings, options.readOnly !== true);
 			const renderedMap = renderHomeMapPromptSection(persistedMap);
 			if (renderedMap.text.length > 0) {
 				homeMap = [inlineFragment("context.home-map", "inline/home-map", renderedMap.text)];
@@ -447,6 +455,7 @@ export function createPromptsBundle(
 					// bt-10: only unconditional rules, so the prefix is the same before and after a file is referenced.
 					...renderCustomizationFragments(sources.customization, cwd, []).fragments,
 				],
+				...(input.withParts ? { withParts: true } : {}),
 			});
 			const activeScoped = activeScopedRules(sources.customization, cwd, input.workingContextPaths ?? []);
 			for (const rule of activeScoped) sources.renderedScopedRuleIds.add(rule.id);
@@ -586,7 +595,8 @@ function renderCustomizationFragments(
 		const active = selectActiveRules(sources.rules, normalizeWorkingContextPaths(cwd, workingContextPaths));
 		if (active.length > 0) {
 			const body = ["# Project rules", ...active.map((rule) => rule.body)].join("\n\n");
-			fragments.push(inlineFragment("context.project-rules", "inline/project-rules", body));
+			const pieces = active.map((rule) => ({ id: `rule ${rule.id}`, source: rule.sourcePath, text: rule.body.trim() }));
+			fragments.push(inlineFragment("context.project-rules", "inline/project-rules", body, pieces));
 			activeRuleIds = active.map((rule) => rule.id);
 		}
 	} catch {
@@ -885,30 +895,37 @@ function catalogFragments(
 	if (inputs.providerSupportsTools === false) return [];
 	const names = new Set(inputs.toolNames ?? []);
 	const namesOnly = isCompactPrompt(inputs);
-	const sections: string[] = [];
+	const pieces: PromptPiece[] = [];
+	const list = (id: string, ...lines: string[]): void => {
+		pieces.push({ id: `${id} listing`, source: "inline/catalogs", text: lines.join("\n") });
+	};
 	if (catalogs.skills.length > 0 && inputs.skillDiscoveryEnabled !== false && sessionHasContext(inputs)) {
 		const manySkills = catalogs.skills.length > COMPACT_SKILLS_THRESHOLD;
 		const skillsNamesOnly = namesOnly || (manySkills && mailLaunchedChild);
 		const skillPurposeMaxChars = manySkills ? COMPACT_SKILL_PURPOSE_MAX_CHARS : CATALOG_PURPOSE_MAX_CHARS;
-		sections.push(
+		list(
+			"skills",
 			"Skills (workflows; load one only at the step that needs it):",
 			...catalogLines(catalogs.skills, skillsNamesOnly, skillPurposeMaxChars),
 		);
 	}
 	if (catalogs.agents.length > 0 && names.has("dispatch")) {
-		sections.push(
+		list(
+			"agents",
 			`Agents (dispatch one with agent="<name>"; dispatch({list:true}) shows tools and budgets; shadow ones run only through dispatch, and operator /run or \`run --agent\` commands for read-only shadow work use ${SHADOW_AGENT_OPERATOR_STAND_IN} --read-only):`,
 			...catalogLines(catalogs.agents, namesOnly),
 		);
 	}
 	if (catalogs.playbooks.length > 0) {
-		sections.push(
+		list(
+			"playbooks",
 			playbookCatalogHeader(names.has("dispatch"), inputs.headless === true, autonomy === "yolo"),
 			...catalogLines(catalogs.playbooks, namesOnly),
 		);
 	}
 	if (catalogs.mcpServers.length > 0 && names.has("gateway")) {
-		sections.push(
+		list(
+			"MCP servers",
 			`MCP servers (list their tools with gateway(op="find", server="<id>")): ${[...catalogs.mcpServers].sort().join(", ")}.`,
 		);
 	}
@@ -921,18 +938,19 @@ function catalogFragments(
 		inputs.turnConstraints?.mode !== "answer" &&
 		inputs.turnConstraints?.mode !== "proposal"
 	) {
-		sections.push(
+		list(
+			"bundled packs",
 			"Bundled packs (not installed; propose installing one only when the task clearly benefits, never install on your own; ask the operator to approve and install through /hub or `pancode hub install <ref> --user`):",
 			...catalogLines(catalogs.bundledPacks, namesOnly),
 		);
 	}
-	if (sections.length === 0) return [];
+	if (pieces.length === 0) return [];
 	const body = [
 		"# Catalogs",
 		"Installed for this session, by name. A name here grants nothing; readiness, admission and approval still apply when you use one.",
-		...sections,
+		...pieces.map((piece) => piece.text),
 	].join("\n");
-	return [inlineFragment("context.catalogs", "inline/catalogs", body)];
+	return [inlineFragment("context.catalogs", "inline/catalogs", body, pieces)];
 }
 
 function explicitSkillsTailCatalog(entries: ReadonlyArray<CatalogEntry>, inputs: SessionPromptInputs): string {

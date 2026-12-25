@@ -4,5 +4,5 @@ export type { SystemOneInstance } from "./factory.js";
 export { createSystemOne } from "./factory.js";
 export { pointQuestion, yesNo } from "./questions.js";
 export { noteSystemOneCall } from "./runner.js";
-export { parseRouteList, resolveDecideRoutes } from "./selection.js";
+export { resolveDecideRoutes, withDecideRoute } from "./selection.js";
 export type { EngineDestination, SystemOne, SystemOneBreakerView } from "./types.js";
