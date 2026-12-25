@@ -40,16 +40,21 @@ const LEVELS = new Map([
 
 interface UnreadLink {
 	path: string;
-	text: string;
+	/** Null once a judgement found that it leads nowhere else; the next question judges it again. */
+	text: string | null;
 	computer: string;
 	/** The folders a project was entered at with this link on its way, by the name used or by the real path. */
 	entered: Set<string>;
 	key: string;
 	/** Where it leads, or null when nobody can say. */
 	awayKey: string | null;
+	/** The computers that may hear of the project it was found in. */
+	free: () => ReadonlySet<string>;
 }
 
 const unread: UnreadLink[] = [];
+/** Node's own, which no unread link answers for. */
+const textAt = readlinkSync;
 /** The links the call at hand was allowed to follow. */
 const followed = new AsyncLocalStorage<ReadonlySet<UnreadLink>>();
 
@@ -62,25 +67,42 @@ function keyOf(target: string): string {
 		.toLowerCase();
 }
 
-/** Take the link for unread when its text leads to another computer; `entered` is null when a call lists it. */
+/** Take the link for unread when its text leads to another computer; `entered` is null when a call lists or asks about it. */
 function leaveUnread(at: string, entered: string | null, free: () => ReadonlySet<string>): boolean {
 	const key = keyOf(at);
 	const known = unread.find((link) => link.key === key);
-	if (known !== undefined) {
-		if (entered === null) return true;
-		known.entered.add(entered);
-		// Met again at its place in the folder's own order, which is the one the notice names them in.
-		unread.push(...unread.splice(unread.indexOf(known), 1));
-		return true;
-	}
 	const way = wayToAnother(at, path.dirname(at), free());
-	if (way === undefined) return false;
-	const text = readlinkSync(at);
+	if (way === undefined) {
+		if (known !== undefined) known.text = null;
+		return false;
+	}
+	const text = textAt(at);
 	const computer = way.computer ?? /\\Mup\\([^\\]+)/iu.exec(text)?.[1] ?? "unknown";
-	if (unread.length === 0) replaceFileCalls();
 	const awayKey = way.at === null ? null : keyOf(way.at);
-	unread.push({ path: at, text, computer, entered: new Set(entered === null ? [] : [entered]), key, awayKey });
+	if (unread.length === 0) replaceFileCalls();
+	const link = Object.assign(known ?? { path: at, key, entered: new Set<string>() }, { text, computer, awayKey, free });
+	if (entered !== null) link.entered.add(entered);
+	// Met again at its place in the folder's own order, which is the one the notice names them in.
+	if (known !== undefined && entered !== null) unread.splice(unread.indexOf(known), 1);
+	if (known === undefined || entered !== null) unread.push(link);
 	return true;
+}
+
+/**
+ * Whether a listed link leads to another computer now. A real file or another link can be in its place, and only the link
+ * is looked at, which lies in the project. One that is gone stays listed: the next `git switch` may bring it back.
+ */
+function leadsAway(link: UnreadLink): boolean {
+	// Unless a folder above it is such a link by now: a look below that one would reach the computer.
+	if (unread.filter(({ key }) => link.key.startsWith(`${key}\\`)).some(leadsAway)) return true;
+	let text: string;
+	try {
+		text = textAt(link.path);
+	} catch {
+		// Gone, or no link any more.
+		return false;
+	}
+	return text === link.text || leaveUnread(link.path, null, link.free);
 }
 
 function entriesOf(folder: string): Dirent[] {
@@ -148,7 +170,7 @@ export function guardWorkingFolder(): void {
 
 /** The one line that names what a session entered at this folder left unread, or null. */
 export function unreadLinksNotice(entered: string): string | null {
-	const links = unread.filter((link) => link.entered.has(entered));
+	const links = unread.filter((link) => link.entered.has(entered) && leadsAway(link));
 	if (links.length === 0) return null;
 	const few = (names: string[]): string =>
 		names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
@@ -185,7 +207,7 @@ function unreadLinkOn(target: unknown, itself: boolean): UnreadLink | undefined 
 	if (unread.length === 0) return undefined;
 	const links = linksOn(target, itself);
 	const allowed = followed.getStore();
-	return links.some((link) => allowed?.has(link)) ? undefined : links[0];
+	return links.some((link) => allowed?.has(link)) ? undefined : links.find(leadsAway);
 }
 
 /** Do the work of a call or a mention that names these places: with the user's yes it goes through the links on the way. */
