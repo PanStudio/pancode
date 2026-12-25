@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { userInfo } from "node:os";
+import { sep } from "node:path";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/text-wrap.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { GLYPH } from "./glyphs.js";
@@ -29,6 +30,18 @@ export function fitIdentityLabel(value: string, width: number): string {
 	return `${head}${GLYPH.ellipsis}${tail}`;
 }
 
+/** A path's root (`~/`, `/`, `C:\`), its folder names and the separator it is written with. */
+export function pathParts(path: string): { root: string; segments: string[]; slash: string } {
+	const slash = sep === "\\" && path.includes(sep) ? sep : "/";
+	const parts = path.split(slash);
+	const rooted = parts[0] === "~" || parts[0] === "" || (slash === "\\" && /^[a-z]:$/iu.test(parts[0] ?? ""));
+	return {
+		root: rooted ? `${parts[0]}${slash}` : "",
+		segments: parts.slice(rooted ? 1 : 0).filter((part) => part.length > 0),
+		slash,
+	};
+}
+
 /**
  * A path in at most `width` cells, cut at directory boundaries: `~/…/tui-truth-069/project`, then `…/project`. A path
  * cut inside a name (`~/cli…roject`) named no directory at all (F2). Only a last segment wider than the room alone is
@@ -38,12 +51,10 @@ export function fitPathLabel(value: string, width: number): string {
 	const clean = sanitizeCallTargetText(value);
 	const room = Math.max(0, Math.floor(width));
 	if (visibleWidth(clean) <= room) return clean;
-	const parts = clean.split("/");
-	const root = parts[0] === "~" ? "~/" : parts[0] === "" ? "/" : "";
-	const segments = parts.slice(root === "" ? 0 : 1).filter((part) => part.length > 0);
+	const { root, segments, slash } = pathParts(clean);
 	for (let kept = segments.length - 1; kept >= 1; kept -= 1) {
-		const tail = segments.slice(segments.length - kept).join("/");
-		for (const lead of [`${root}${GLYPH.ellipsis}/`, `${GLYPH.ellipsis}/`]) {
+		const tail = segments.slice(segments.length - kept).join(slash);
+		for (const lead of [`${root}${GLYPH.ellipsis}${slash}`, `${GLYPH.ellipsis}${slash}`]) {
 			const candidate = `${lead}${tail}`;
 			if (visibleWidth(candidate) <= room) return candidate;
 		}
@@ -224,7 +235,7 @@ export function collapseHomePath(path: string): string {
 	for (const home of [process.env.HOME, accountHome()]) {
 		if (!home || home.length <= 1) continue;
 		if (path === home) return "~";
-		if (path.startsWith(`${home}/`)) return `~/${path.slice(home.length + 1)}`;
+		if (path.startsWith(`${home}${sep}`)) return `~${path.slice(home.length)}`;
 	}
 	return path;
 }
