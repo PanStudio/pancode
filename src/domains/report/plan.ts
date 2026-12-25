@@ -439,15 +439,15 @@ interface ReportFlowDeps extends SendDeps {
 	) => Promise<DuplicateChoice>;
 }
 
-export type ReportFlowOutcome =
-	| {
-			kind: "sent";
-			result: SendResult;
-			draft: ReportDraft;
-			rendered: RenderedReport;
-			verdict: RelatedVerdict;
-	  }
-	| { kind: "stopped"; draft: ReportDraft; verdict: RelatedVerdict };
+interface SentReportOutcome {
+	kind: "sent";
+	result: SendResult;
+	draft: ReportDraft;
+	rendered: RenderedReport;
+	verdict: RelatedVerdict;
+}
+
+export type ReportFlowOutcome = SentReportOutcome | { kind: "stopped"; draft: ReportDraft; verdict: RelatedVerdict };
 
 /**
  * The send step every surface runs after the reporter pressed send: search, ask about a match, then file, add to the
@@ -553,8 +553,19 @@ export async function runReportSend(
 	};
 }
 
-/** One line for the outcome of a send, shared by the CLI and the TUI's last step. */
-export function sentLine(result: SendResult): string {
+/** The advice to upgrade that comes with a new report, when a newer version is out. A batch gives it once, at its end. */
+export function upgradeHint({ result, verdict }: Pick<SentReportOutcome, "result" | "verdict">): string | null {
+	return result.status !== "failed" && verdict.kind === "create" ? verdict.upgradeHint : null;
+}
+
+/** What one send came to, for every surface that sends a single report: its line, then the advice to upgrade. */
+export function sentLine(outcome: Pick<SentReportOutcome, "result" | "verdict">): string {
+	const hint = upgradeHint(outcome);
+	return hint === null ? resultLine(outcome.result) : `${resultLine(outcome.result)}\n${hint}`;
+}
+
+/** What one send came to, in one line. */
+export function resultLine(result: SendResult): string {
 	switch (result.status) {
 		case "sent":
 			return `Sent: ${result.url}`;
