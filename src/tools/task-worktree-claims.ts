@@ -214,20 +214,22 @@ function claimIsStale(canonical: string, claim: Pick<TaskClaim, "branch" | "path
  * file of it open or stands in it, and git has dropped the worktree and some of its files before it finds out.
  */
 export function removeWorktreeFolder(root: string, path: string): string | null {
+	let dropped = true;
+	let left: string | null = null;
 	try {
 		git(root, ["worktree", "remove", "--force", path]);
-		return null;
 	} catch {
-		let left: string | null = null;
-		try {
-			rmSync(path, { recursive: true, force: true });
-		} catch (error) {
-			const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
-			left = `the folder ${path} is no longer needed but could not be deleted (${code}), most likely because a program still uses it; PanCode deletes it at its next start or worktree dispatch here once it can`;
-		}
-		git(root, ["worktree", "prune"]);
-		return left;
+		dropped = false;
 	}
+	try {
+		// Also after a success: Git for Windows exits 0 and leaves a junction, such as a linked node_modules, in the folder.
+		rmSync(path, { recursive: true, force: true });
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code ?? "unknown error";
+		left = `the folder ${path} is no longer needed but could not be deleted (${code}), most likely because a program still uses it; PanCode deletes it at its next start or worktree dispatch here once it can`;
+	}
+	if (!dropped) git(root, ["worktree", "prune"]);
+	return left;
 }
 
 /** Ends the claim of a removed worktree. With its folder `left`, the claim stays for {@link finishRemovedWorktrees}. */
