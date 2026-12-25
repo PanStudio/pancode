@@ -12,6 +12,8 @@ import {
 	ACP_MEMORY_CAPTURE_META_KEY,
 	ACP_NOTICE_META_KEY,
 	ACP_REPLAY_META_KEY,
+	ACP_SELF_SENT_META_KEY,
+	ACP_SELF_TURN_META_KEY,
 	ACP_SESSION_META_KEY,
 	ACP_TURN_META_KEY,
 	ACP_USAGE_META_KEY,
@@ -23,6 +25,7 @@ import { record } from "../client.js";
 import { projectConfigOptions } from "../session-config.js";
 import { projectTelemetryValue, sessionInfoTitle, sessionUpdateTelemetry } from "../telemetry.js";
 import { findToolCall, projectToolCall } from "../tool-content.js";
+import { selfTurnChanged } from "./job-projection.js";
 import { moveTo, resetTimeline, type TimelineHost } from "./timeline.js";
 import { nextTurn } from "./turn-life.js";
 import { begin, finishReplay } from "./turn-slots.js";
@@ -85,6 +88,8 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 				telemetry: { commandsRevision: (host.snapshot(entry.id).telemetry?.commandsRevision ?? 0) + 1 },
 			},
 		});
+	const selfTurn = record(record(update._meta)[ACP_SELF_TURN_META_KEY]);
+	if (typeof selfTurn.open === "boolean") selfTurnChanged(host, entry, "mail", selfTurn.open);
 	const telemetry = sessionUpdateTelemetry(update);
 	if (telemetry)
 		host.publish({
@@ -199,9 +204,14 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 			}
 			return;
 		}
+		const heading = kind === "user_message_chunk" ? meta[ACP_SELF_SENT_META_KEY] : undefined;
 		host.publish({
 			type: kind === "agent_message_chunk" ? "turn.text" : kind === "agent_thought_chunk" ? "turn.thought" : "turn.user",
-			payload: { ...common, text: boundedText(content.text, 16384) },
+			payload: {
+				...common,
+				text: boundedText(content.text, 16384),
+				...(typeof heading === "string" ? { heading: boundedText(heading, 256) } : {}),
+			},
 		});
 		return;
 	}
