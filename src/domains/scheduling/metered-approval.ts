@@ -101,8 +101,6 @@ export interface MeteredApprovalGuard {
 	reverifyAfterWait(target: MeteredTarget, receipt: MeteredApprovalReceipt): void;
 	/** Invalidate all grants and abort outstanding cards (session switch/park/end, policy change). */
 	invalidateAll(reason?: MeteredDenialReason): void;
-	/** Invalidate one connection's grant and abort its pending cohort when its identity changed. */
-	invalidateConnection(connectionId: string, reason?: MeteredDenialReason): void;
 	/** React to a settings change (policy change or connection runtime/endpoint/billing replacement). */
 	onSettingsChanged(previous: Readonly<PancodeSettings> | undefined, next: Readonly<PancodeSettings>): void;
 	/** Stop the guard and abort every pending card/waiter. */
@@ -509,14 +507,11 @@ function invalidateAllGrants(state: GuardRuntimeState, reason: MeteredDenialReas
 	}
 }
 
-function invalidateOneConnection(
-	state: GuardRuntimeState,
-	connectionId: string,
-	reason: MeteredDenialReason = "approval unavailable",
-): void {
+/** Drop one connection's grant and abort its pending cohort when its identity changed. */
+function invalidateOneConnection(state: GuardRuntimeState, connectionId: string): void {
 	state.grants.delete(connectionId);
 	const cohort = state.cohorts.get(connectionId);
-	if (cohort) rejectCohortWaiters(cohort, reason);
+	if (cohort) rejectCohortWaiters(cohort, "approval unavailable");
 }
 
 function syncSessionOwner(state: GuardRuntimeState): string | null {
@@ -558,18 +553,18 @@ function applyGuardSettingsChange(
 	for (const connectionId of tracked) {
 		const nextConn = next.connections.find((entry) => entry.id === connectionId);
 		if (!nextConn) {
-			invalidateOneConnection(state, connectionId, "approval unavailable");
+			invalidateOneConnection(state, connectionId);
 			continue;
 		}
 		const nextIdentity = connectionBillingIdentity(next, nextConn);
 		const grant = state.grants.get(connectionId);
 		if (grant && grant.connectionIdentity !== nextIdentity) {
-			invalidateOneConnection(state, connectionId, "approval unavailable");
+			invalidateOneConnection(state, connectionId);
 			continue;
 		}
 		const cohort = state.cohorts.get(connectionId);
 		if (cohort?.waiters.some((waiter) => waiter.facts.connectionIdentity !== nextIdentity)) {
-			invalidateOneConnection(state, connectionId, "approval unavailable");
+			invalidateOneConnection(state, connectionId);
 		}
 	}
 }
@@ -1012,7 +1007,6 @@ export function createMeteredApprovalGuard(options: MeteredApprovalGuardOptions)
 		admit,
 		reverifyAfterWait,
 		invalidateAll: (reason) => invalidateAllGrants(state, reason),
-		invalidateConnection: (connectionId, reason) => invalidateOneConnection(state, connectionId, reason),
 		onSettingsChanged: (previous, next) => applyGuardSettingsChange(state, previous, next),
 		stop: () => {
 			state.stopped = true;
