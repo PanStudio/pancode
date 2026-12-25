@@ -43,6 +43,7 @@ import {
 	encodeTagSegment,
 	isRecordsTag,
 	parseStorePlacement,
+	recordsTag,
 	resolvePlacement,
 	type StorePlacementMap,
 	type StorePlacementRules,
@@ -263,6 +264,13 @@ async function cloneInto(source: string, target: string): Promise<boolean> {
 	}
 }
 
+/** `<tag>:<blob>` of a path below a project's directory, or the tag of its directory; a record stands for its blob. */
+function refOfStored(relative: string): string {
+	const [, tag = "", , ...blob] = relative.split(path.sep);
+	const name = decodeTagSegment(tag).replace(/\/\.records$/u, "");
+	return blob.length === 0 ? name : `${name}:${blob.join("/").replace(/#\d{8}$/u, "")}`;
+}
+
 interface PlacedTag {
 	root: StoreRootSpec;
 	/** `<root>/projects/<key>`: where the tag's own directory lives. */
@@ -356,11 +364,20 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 		return placedOn(root);
 	}
 
-	async function assertUnder(place: PlacedTag, target: string): Promise<void> {
+	/** `write` also refuses a second spelling of a name on a file system that ignores case: it would change the first. */
+	async function assertUnder(place: PlacedTag, target: string, write = false): Promise<void> {
 		const root = await resolveDeepest(place.projectDir);
 		const resolved = await resolveDeepest(target);
 		if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
 			throw new StoreRefusal("is-link", `Refusing a store path that resolves outside this project's store: ${target}`);
+		}
+		const asked = path.relative(place.projectDir, target);
+		const there = path.relative(root, resolved);
+		if (write && asked !== there) {
+			throw new StoreRefusal(
+				"exists",
+				`Refusing to change ${refOfStored(asked)}: on this file system that is the same as ${refOfStored(there)}, the spelling already in the store.`,
+			);
 		}
 	}
 
@@ -368,7 +385,7 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 		checkTag(tag);
 		const place = await placeOf(tag, write);
 		const dir = storeTagDir(place.projectDir, tag);
-		await assertUnder(place, dir);
+		await assertUnder(place, dir, write);
 		const info = await lstatOrNull(path.join(dir, "tag.json"));
 		if (!info?.isFile()) throw new StoreRefusal("not-found", `The store has no tag named ${tag}.`);
 		return { dir, place };
@@ -391,7 +408,7 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 				throw new StoreRefusal("is-link", `Refusing blob ${blob} in tag ${tag}: ${current} is a symbolic link.`);
 			}
 		}
-		await assertUnder(place, target);
+		await assertUnder(place, target, write);
 		return { target, place };
 	}
 
@@ -489,7 +506,8 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 		// Records tags live on the primary and never have an entry, so they skip the placement lock.
 		if (isRecordsTag(tag)) return materializeTag(onPrimary, tag);
 		// Refuse an unreachable root before the lock, which itself writes under the primary.
-		await chooseRoot(await readPlacement(), tag, tagClass);
+		const chosen = await chooseRoot(await readPlacement(), tag, tagClass);
+		await assertUnder(chosen, storeTagDir(chosen.projectDir, tag), true);
 		return withStoreLock(projectDir, "placement.json", async () => {
 			const mapping = await readPlacement();
 			if (Object.hasOwn(mapping.tags, tag)) {
@@ -753,7 +771,7 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 				checkTag(tag);
 				const place = await placeOf(tag, true);
 				const dir = storeTagDir(place.projectDir, tag);
-				await assertUnder(place, dir);
+				await assertUnder(place, dir, true);
 				await rm(dir, { recursive: true, force: true });
 				if (isRecordsTag(tag) || !Object.hasOwn((await readPlacement()).tags, tag)) return;
 				// A deleted tag gives up its placement: a tag created later under the same name is a new tag.
@@ -802,6 +820,8 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 				if (!sourceInfo.isFile()) throw new StoreRefusal("not-a-file", `${source} is not a regular file.`);
 				if (signal?.aborted) throw new StoreRefusal("io", `The put of ${blob} into ${tag} was aborted.`);
 				await refuseNameConflict(place, tag, blob);
+				// The records of a removed blob stay, and would take those of another spelling.
+				await blobTarget(recordsTag(tag), `${blob}#00000001`, true);
 				await makeDirectory(path.dirname(target), 0o700);
 				// A link may have been planted between the check and mkdir; judge the path again.
 				await blobTarget(tag, blob, true);
