@@ -16,7 +16,10 @@
 
 **Changed, look here first**
 
-- The terminal's rows changed. The key hints, the tips, the voice row, the row of past decisions and the loop countdown are gone from the footer. `YOLO` always stands in the footer, and the input box no longer changes color with it. The header takes no clicks.
+- The terminal's rows changed. The key hints, the tips, the voice row, the row of past decisions and the loop countdown are gone from the footer. `YOLO` always stands in the footer, and the input box no longer changes color with it.
+- The old `Alt+U` drawer and its pages are gone. `/context`, `/decisions` and `/usage` open those pages. `Alt+U` needs a terminal of at least 60 columns and 23 rows.
+- The header, the footer and the input box take no clicks, so a click no longer moves the cursor. In full screen, a right click pastes into the input box. The header's actions for the goal, the folder and the links are one card, `Thread header` in the actions menu.
+- In terminals with 256 or fewer colors, with `NO_COLOR` and with `PANCODE_ASCII`, the welcome and the header are plain lines.
 - The tour no longer opens by itself. The welcome names `/tour`. `PANCODE_NERD_FONT` has no effect any more.
 - On a question card, `+` opens your note. Typing words opens the typed answer.
 - `pancode run` now exits 1 with the cause `no_answer` in every output format when the answer ends on tool calls the model only wrote out as text. The text format used to print a warning and exit 0.
