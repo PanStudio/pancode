@@ -130,7 +130,9 @@ function launch(rt: LaunchRuntime, id: string, kind: LiveExecution["kind"]): voi
 	})();
 }
 
-export function tick(rt: LaunchRuntime & Pick<JobRuntime, "closed" | "pumping" | "pauseForNavigation">): void {
+export function tick(
+	rt: LaunchRuntime & Pick<JobRuntime, "amend" | "closed" | "pumping" | "pauseForNavigation">,
+): void {
 	const {
 		records,
 		owned,
@@ -140,6 +142,7 @@ export function tick(rt: LaunchRuntime & Pick<JobRuntime, "closed" | "pumping" |
 		terminal,
 		abortLive,
 		spanNow,
+		amend,
 		commit,
 		options,
 		pauseForNavigation,
@@ -188,8 +191,11 @@ export function tick(rt: LaunchRuntime & Pick<JobRuntime, "closed" | "pumping" |
 						continue;
 					}
 				}
+				const waits = execution !== undefined || spanNow() < (retryAt.get(id) ?? 0);
 				if (job.state === "active" && job.nextDueAt !== null && job.nextDueAt <= now()) {
-					job = commit(job, (draft) => {
+					// The commit of the start, or of what keeps it from starting, carries the slot of a job that launches below.
+					const reserve = waits || job.pending !== null || job.pendingReason !== null ? commit : amend;
+					job = reserve(job, (draft) => {
 						const due = draft.nextDueAt as number;
 						const newest = due + Math.floor((now() - due) / draft.spec.intervalMs) * draft.spec.intervalMs;
 						// An event job runs only when an arrival wakes it.
@@ -209,7 +215,7 @@ export function tick(rt: LaunchRuntime & Pick<JobRuntime, "closed" | "pumping" |
 						}
 					});
 				}
-				if (execution || job.state === "paused" || spanNow() < (retryAt.get(id) ?? 0)) continue;
+				if (waits || job.state === "paused") continue;
 				if (job.delivery?.state === "pending") launch(rt, id, "delivery");
 				else if (job.state === "active" && job.pending) launch(rt, id, "run");
 			} catch (error) {
