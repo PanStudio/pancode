@@ -114,11 +114,8 @@ export async function runEvidenceCommand(args: ReadonlyArray<string>): Promise<n
 				return 1;
 			}
 			const root = inspectFleetRootSeal(parsed.runId);
-			if (
-				root === null &&
-				!existsSync(telemetryRunDirectory(stateDir, parsed.runId)) &&
-				openRunRegistry().get(parsed.runId) === null
-			) {
+			const row = openRunRegistry().get(parsed.runId);
+			if (root === null && row === null && !existsSync(telemetryRunDirectory(stateDir, parsed.runId))) {
 				writeCliFailure({
 					path: ["evidence", "inspect"],
 					slug: "not_found",
@@ -127,12 +124,13 @@ export async function runEvidenceCommand(args: ReadonlyArray<string>): Promise<n
 				});
 				return 1;
 			}
-			if (parsed.json) return runEvidenceDetail(parsed.runId, { exitCode: parsed.exitCode });
+			const open = row?.endedAt === null;
+			if (parsed.json) return runEvidenceDetail(parsed.runId, open, { exitCode: parsed.exitCode });
 			if (root !== null) {
 				renderFleetRoot(root);
 				return root.state === "verified" ? 0 : 1;
 			}
-			const evidence = await inspectRunEvidence(stateDir, parsed.runId);
+			const evidence = await inspectRunEvidence(stateDir, parsed.runId, open);
 			if (evidence.settled === null && evidence.integrity.state !== "failed") {
 				printError(
 					`run ${parsed.runId} has no settled record: ${evidence.integrity.state === "verified" ? "not settled" : evidence.integrity.reason}`,
