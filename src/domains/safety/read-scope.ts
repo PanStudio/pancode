@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { INTEROP_AGENT_KINDS, interopUserRoot } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
@@ -16,6 +15,7 @@ import { telemetryRunsDirectory } from "../../core/telemetry/paths.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { pancodeConfigDir, pancodeStateDir } from "../../core/xdg.js";
 import { expandPath, readPathVariants } from "../../tools/path-utils.js";
+import { existsSync } from "./judged-files.js";
 
 /**
  * The read-class tools that take a path from the model. Each opens whatever

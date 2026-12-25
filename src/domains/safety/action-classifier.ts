@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { globSync, lstatSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
@@ -31,6 +30,7 @@ import { extractCommandPathWalks } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
 import { outwardShellReason } from "./containment.js";
 import { classifyBashGit, gitDestructiveHit } from "./git-policy.js";
+import { globSync, lstatSync, statSync } from "./judged-files.js";
 import { matchesOnlyCommandText } from "./literal-exemption.js";
 import {
 	BASH_BUILTINS,

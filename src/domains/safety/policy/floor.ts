@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, readdirSync, statSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { braceExpand, Minimatch } from "minimatch";
@@ -21,6 +21,7 @@ import { SHELL_MOVES } from "../command-readings.js";
 import { type ReadWord, recursiveReadTargets } from "../credential-recursive-read.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import { decodedLocaleQuoting } from "../heredoc-scan.js";
+import { readdirSync, statSync } from "../judged-files.js";
 import {
 	PANCODE_OWNED_VARIABLE,
 	pancodeFloorBases,

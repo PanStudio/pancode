@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import {
@@ -13,6 +12,7 @@ import { isSameOrDescendantResolved } from "../../core/path-containment.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
 import { readGitArgv } from "./git-policy.js";
+import { lstatSync } from "./judged-files.js";
 import type { YoloFloorHit } from "./yolo-floor.js";
 import { YOLO_FLOOR_RULE_IDS } from "./yolo-floor.js";
 

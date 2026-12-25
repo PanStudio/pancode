@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
 import { expandHome } from "../../core/expand-home.js";
@@ -17,6 +16,7 @@ import type { CommandStepReading } from "./command-reading.js";
 import { readCommand } from "./command-reading.js";
 import { outwardShellReason } from "./containment.js";
 import type { SafetyDecision } from "./contract.js";
+import { readFileSync, statSync } from "./judged-files.js";
 import { pathPolicyTargets } from "./policy-bash-paths.js";
 import { commandArg } from "./policy-call-args.js";
 import { bashOperandRoles } from "./policy-operand-roles.js";

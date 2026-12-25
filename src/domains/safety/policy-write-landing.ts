@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
@@ -22,6 +21,7 @@ import { expandPath } from "../../tools/path-utils.js";
 import type { Classification, ClassifierCall } from "./action-classifier.js";
 import { STORE_UNGRANTED_ARG, toolBaseActionClass } from "./action-classifier.js";
 import { GIT_CONTROL_FILE_RULE_ID, STARTUP_PATH_RULE_ID, startupPathReason } from "./containment.js";
+import { statSync } from "./judged-files.js";
 import { commandArg, isUnderOrSame, pathArg } from "./policy-call-args.js";
 import type { SafetyPolicyDecision } from "./policy-engine.js";
 import type { mutationCandidates } from "./skill-authority.js";

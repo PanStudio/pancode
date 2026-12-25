@@ -6,6 +6,7 @@ import {
 	canonicalizeExistingPath,
 	canonicalizeRawPath,
 	createPathWalkMemo,
+	knowHostsOf,
 	type PathWalkMemo,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
@@ -145,6 +146,7 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 		diagnostics,
 	};
 	policyIndex(compiled);
+	knowHostsOf([resolvedRoot, ...entries.map((entry) => entry.path)]);
 	return compiled;
 }
 

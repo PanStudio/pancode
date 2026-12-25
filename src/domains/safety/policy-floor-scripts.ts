@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, readSync } from "node:fs";
 import path from "node:path";
 import { bashSearchPath } from "../../core/bash-exec.js";
-import { resolveOperand } from "../../core/path-canonical.js";
+import { isOutOfSight, resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { expandPath } from "../../tools/path-utils.js";
 import type { RunScriptInterpreter } from "../../tools/run-script.js";
@@ -11,6 +11,7 @@ import { extractCommandWriteTargets } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
 import { downloadedFiles, unpackedTargets } from "./command-readings.js";
 import type { DamageControlMatch } from "./damage-control.js";
+import { openSync, readFileSync, statSync } from "./judged-files.js";
 import type { SafetyPolicyDecision, SafetyPolicySource } from "./policy-engine.js";
 import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID } from "./routing-settings.js";
 import type { ScriptLine, ScriptNames, ScriptReader, ScriptShell } from "./script-shell.js";
@@ -504,6 +505,7 @@ function regularFile(candidate: string): boolean {
 
 /** What a path is now: a regular file, something else, absent, or behind a directory the stat cannot enter. */
 function pathKind(candidate: string): "file" | "other" | "missing" | "unreachable" {
+	if (isOutOfSight(candidate)) return "unreachable";
 	try {
 		const info = statSync(candidate, { throwIfNoEntry: false });
 		return info === undefined ? "missing" : info.isFile() ? "file" : "other";

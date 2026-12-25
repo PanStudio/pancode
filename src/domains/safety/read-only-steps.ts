@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import { readGitArgv } from "./git-command-normalization.js";
+import { readdirSync, statSync } from "./judged-files.js";
 
 /** Read-only inspection commands, each with the arguments that would make it write or run something else. */
 export const READ_ONLY_INSPECTION_REFUSALS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([

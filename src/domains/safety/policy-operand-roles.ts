@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SpawnSyncReturns } from "node:child_process";
 import type { Dirent } from "node:fs";
-import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
@@ -14,6 +13,7 @@ import { readCommand } from "./command-reading.js";
 import { readGitArgv } from "./git-policy.js";
 import { heredocDataText } from "./heredoc-data.js";
 import { withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { readdirSync, statSync } from "./judged-files.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { abbreviatesLongOption, noteListing, recursesDirectories } from "./policy-read-only-inspectors.js";

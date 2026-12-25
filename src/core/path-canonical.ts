@@ -122,6 +122,46 @@ export function canonicalizeRawPath(rawPath: string, base: string, memo?: PathWa
 	return physical;
 }
 
+/** Computers the workspace, its roots or a rule lies on. Asking those is part of the work. */
+const ownHosts = new Set<string>();
+let judging = false;
+
+/** The computer a path like `//server/share/x` names, or undefined for a path on a drive. */
+function hostOf(target: string): string | undefined {
+	if (process.platform !== "win32") return undefined;
+	return /^[\\/]{2}(?:[?.][\\/]UNC[\\/])?([^\\/?.][^\\/]*)[\\/]/iu.exec(target)?.[1]?.toLowerCase();
+}
+
+/** Take the computer that holds one of these folders as part of the work: `judgeByText` goes on looking there. */
+export function knowHostsOf(folders: ReadonlyArray<string>): void {
+	for (const folder of folders) {
+		const host = hostOf(folder);
+		if (host !== undefined) ownHosts.add(host);
+	}
+}
+
+/**
+ * Run a judgement in which a path on another computer is taken by its text. Windows would contact that computer for any
+ * question about the path, with the user's name, before the user was asked; one that never answers holds PanCode still
+ * for 21 seconds.
+ */
+export function judgeByText<T>(judge: () => T): T {
+	const outer = judging;
+	judging = true;
+	try {
+		return judge();
+	} finally {
+		judging = outer;
+	}
+}
+
+/** Whether a question to the disk about this path would leave this computer in the middle of a judgement. */
+export function isOutOfSight(target: string): boolean {
+	if (!judging) return false;
+	const host = hostOf(target);
+	return host !== undefined && !ownHosts.has(host);
+}
+
 /** The stream a file or a folder already is: `key.txt::$DATA` opens key.txt. */
 const DEFAULT_STREAM = /:(?::\$DATA|(?:\$I30)?:\$INDEX_ALLOCATION)$/iu;
 
@@ -177,6 +217,7 @@ function plainWindowsPath(raw: string, from: string): string | null {
 		} else if (/^\\\\wsl(?:\$|\.localhost)\\[^\\]+\\+mnt\\+[a-z](?:\\|$)/iu.test(text)) return null;
 	}
 	const { root } = path.parse(text);
+	const outOfSight = isOutOfSight(root);
 	const parts = text
 		.slice(root.length)
 		.split("\\")
@@ -192,7 +233,8 @@ function plainWindowsPath(raw: string, from: string): string | null {
 		const dropped = name.replace(index === parts.length - 1 ? /[. ]+$/u : /(?<!\.)\.$/u, "");
 		if (dropped === name || dropped === "") continue;
 		const folder = root + parts.slice(0, index).join("\\");
-		if (!existsSync(`${folder}\\${name}`)) {
+		if (outOfSight) parts[index] = verbatim ? name : dropped;
+		else if (!existsSync(`${folder}\\${name}`)) {
 			// No other program could open a new file of that name, and without the prefix it would be another file.
 			if (verbatim) return null;
 			parts[index] = dropped;
@@ -253,6 +295,7 @@ function readlinkOf(target: string, memo: PathWalkMemo | undefined): { target: s
 
 /** Resolve prefix, which holds no `..`, then walk the rest one component at a time. */
 function walkFrom(prefix: string, rest: ReadonlyArray<string>, memo: PathWalkMemo | undefined): string | null {
+	if (isOutOfSight(prefix)) return path.resolve(prefix, ...rest);
 	// Fast path on POSIX when the parent directory is already canonical in `memo` and there are no trailing `..`
 	// segments: one `readlink` proves plain file/dir (`EINVAL`) or missing entry (`ENOENT`) without a redundant
 	// `realpath` syscall. Any symlink falls through to the full walk below.

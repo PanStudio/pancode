@@ -15,7 +15,6 @@
  * with none. Environment values are kept as digests: run_script promises its values are never recorded.
  */
 
-import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { canonicalizePath } from "../../core/path-canonical.js";
@@ -26,6 +25,7 @@ import type { ClassifierCall } from "./action-classifier.js";
 import { stepScriptOperand } from "./call-consequence.js";
 import { readCommand } from "./command-reading.js";
 import type { SafetyDecision } from "./contract.js";
+import { readFileSync, statSync } from "./judged-files.js";
 import { asksToLeaveSandbox, SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "./sandbox-escape.js";
 
 /** Ledger entry type of one session escape scope grant. */

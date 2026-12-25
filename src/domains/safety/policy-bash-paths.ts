@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, statSync } from "node:fs";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
 import { expandHome } from "../../core/expand-home.js";
@@ -17,6 +16,7 @@ import { readCommand } from "./command-reading.js";
 import { heredocDataText } from "./heredoc-data.js";
 import { scanCredentialHeredocTokens, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { FlowSourceCall } from "./information-flow.js";
+import { lstatSync, statSync } from "./judged-files.js";
 import type { CompiledPathPolicy, PathPolicyDecision, PathPolicyOperation } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { commandArg, cwdArg, pathArg } from "./policy-call-args.js";
