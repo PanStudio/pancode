@@ -899,9 +899,11 @@ async function runBootRuntime(
 	}
 
 	if (resumeState.resumedSessionAtBoot) await bootPhaseBoundary?.();
-	const preparedReplay = resumeState.resumedSessionAtBoot
-		? prepareBootReplay(sessionStart.session, turnHooks.readCurrentSessionEntries, seams.replayCurrentSession)
-		: null;
+	const buildResumedMessages = prepareBootReplay(
+		resumeState.resumedSessionAtBoot ? sessionStart.session : undefined,
+		turnHooks.readCurrentSessionEntries,
+		seams.replayCurrentSession,
+	);
 	// The last boundary before the application. Once the chat loop starts, its producers' notices reach only the
 	// built application, so the loop and the application are built in the same turn.
 	await bootPhaseBoundary?.();
@@ -949,7 +951,7 @@ async function runBootRuntime(
 		readCurrentSessionEntries: turnHooks.readCurrentSessionEntries,
 		readOrchTurnToolCallBudget: seams.readOrchTurnToolCallBudget,
 		releasePancodeLoadedModelsOnExit: seams.releasePancodeLoadedModelsOnExit,
-		preparedReplay,
+		buildResumedMessages,
 		replayCurrentSession: seams.replayCurrentSession,
 		resolveEffectiveAutonomy: autonomy.resolveEffectiveAutonomy,
 		resumedSessionAtBoot: resumeState.resumedSessionAtBoot,
