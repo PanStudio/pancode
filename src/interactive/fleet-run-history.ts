@@ -3,11 +3,12 @@
 
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { yieldToInput } from "../core/timers.js";
+import { runEndStatus, runRecordLifecycle } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
-import type { RunEnvelope, RunStatus } from "../domains/dispatch/types.js";
+import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus } from "../domains/evidence/trust-projection.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -21,13 +22,6 @@ import { commitPlacementOf, presentSettledWorkerAnswer } from "./renderers/worke
 
 /** Worker runs a restarted board shows. The ledger holds every run the machine kept. */
 const DURABLE_RUN_LIMIT = 12;
-
-const SETTLED_STATUS: Partial<Record<RunStatus, DispatchBoardStatus>> = {
-	completed: "completed",
-	failed: "failed",
-	interrupted: "aborted",
-	dead: "dead",
-};
 
 /** The run's usage as its own journal folds it, the same quantities a live row reads from the session view. */
 export function recordedRunUsage(runId: string): DispatchRunUsage {
@@ -141,9 +135,9 @@ function* durableWorkerRunRows(
 ): Generator<void, void> {
 	const ownership = dispatchOwnership({ sessionId: null, cwd, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}) });
 	const readResult = workerRunResultReader(pancodeStateDir());
-	const settled = [
-		...openRunRegistry().list({ where: (run) => run.endedAt !== null && SETTLED_STATUS[run.status] !== undefined }),
-	].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+	const settled = [...openRunRegistry().list({ where: (run) => run.endedAt !== null })].sort(
+		(a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt),
+	);
 	for (const run of settled) {
 		if (rows.length >= DURABLE_RUN_LIMIT) break;
 		// A retry is scheduled internally but continues the original request. Filter on who asked for the work,
@@ -152,8 +146,7 @@ function* durableWorkerRunRows(
 		if (run.council === undefined && (origin === "internal" || run.agentAudience === "internal")) continue;
 		if (run.gate?.blind === true) continue;
 		if (!ownership.inProject(run.cwd)) continue;
-		const status = SETTLED_STATUS[run.status];
-		if (status === undefined) continue;
+		const status = runEndStatus(runRecordLifecycle(run).outcome ?? "failed");
 		yield;
 		try {
 			rows.push(historyRow(run, status, readResult(run.id)));

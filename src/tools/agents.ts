@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
+import { runRecordEnded } from "../core/views/run-lifecycle.js";
 import {
 	type ActiveToolSnapshot,
 	type AgentListing,
@@ -42,7 +43,6 @@ import type { ToolResult } from "./tool-spec.js";
 const ACTIONS = AGENTS_ACTIONS;
 const REPORT_STATES = AGENTS_REPORT_STATES;
 const RECEIPT_STATES = AGENTS_RECEIPT_STATES;
-const OPEN_RUN = new Set(["queued", "running"]);
 
 interface AgentsToolDeps {
 	dispatch?: DispatchContract;
@@ -286,7 +286,7 @@ function taskLine(
 function ownedWorkers(dispatch: DispatchContract | undefined, sessionId: string): RunEnvelope[] {
 	if (dispatch === undefined) return [];
 	const ownership = dispatchOwnership(dispatchOwnerOf(dispatch, sessionId));
-	return dispatch.listRuns(undefined, (run) => OPEN_RUN.has(run.status) && ownership.ownsRun(run)).slice(0, 64);
+	return dispatch.listRuns(undefined, (run) => !runRecordEnded(run) && ownership.ownsRun(run)).slice(0, 64);
 }
 
 /** A worker address to the run it names: the run itself, or the seat `/<m>` of that run's collective. */
@@ -298,7 +298,7 @@ function workerRun(dispatch: DispatchContract | undefined, sessionId: string, to
 	if (named === null || !ownership.ownsRun(named))
 		return `run ${runId} is not a running worker this session dispatched; only its dispatcher can message it`;
 	if (seat === undefined) {
-		if (!OPEN_RUN.has(named.status))
+		if (runRecordEnded(named))
 			return `run ${runId} is not a running worker this session dispatched; only its dispatcher can message it`;
 		return named;
 	}
@@ -306,7 +306,7 @@ function workerRun(dispatch: DispatchContract | undefined, sessionId: string, to
 	if (collective === undefined || collective === null)
 		return `run ${runId} is not part of a collective with seat ${seat}`;
 	const member = dispatch
-		.listRuns(undefined, (run) => OPEN_RUN.has(run.status) && ownership.ownsRun(run))
+		.listRuns(undefined, (run) => !runRecordEnded(run) && ownership.ownsRun(run))
 		.find(
 			(run) =>
 				run.ledgerLocator?.ledger === collective.ledger &&
@@ -399,7 +399,7 @@ function listLocal(host: MailHost, deps: AgentsToolDeps, sessionId: string): Too
 		reachable: run.status === "running",
 		createdBy: `session:${sessionId}`,
 		name: run.agentId,
-		state: run.status === "running" ? "working" : "idle",
+		state: run.status === "queued" ? "idle" : "working",
 		surface: "worker",
 		...(run.host?.kind === "ssh" && run.host.host !== undefined ? { cwd: `ssh ${run.host.host}` } : {}),
 	}));

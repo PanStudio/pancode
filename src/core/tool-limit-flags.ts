@@ -1,19 +1,52 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isMcpToolName } from "./tool-names.js";
+import { levenshtein } from "./settings-issues.js";
+import { ALL_TOOL_NAMES, isHarnessExtensionToolName, isMcpToolName } from "./tool-names.js";
 import type { ToolSurfaceSource } from "./turn-constraints.js";
 
 /**
  * One `--allow-tools`/`--delegate-tools` value: comma-separated capability
  * names, or `none` for no tools. Every entry surface (`run`, the interactive
  * session, `acp`) reads the flag through this, so the three agree. Keep the
- * startup parser independent of the runtime registry.
+ * startup parser independent of the runtime registry: a name no tool can have
+ * is refused here, and an MCP or extension tool is taken by its shape.
  */
 export function parseToolLimitList(flag: string, value: string): readonly string[] | { error: string } {
 	const names = value === "none" ? [] : value.split(",").map((name) => name.trim());
 	if (names.some((name) => !isToolLimitEntry(name)))
 		return { error: `${flag} needs comma-separated capability names or * globs, or none` };
+	const unknown = names.find((name) => !canNameTool(name));
+	if (unknown !== undefined) {
+		const nearest = nearestToolNames(unknown.toLowerCase());
+		return {
+			error: `${flag}: no tool is named ${unknown}${nearest.length > 0 ? `; did you mean ${nearest.join(" or ")}?` : ""} (an MCP tool is mcp_<server>__<tool>, an extension tool extension_<id>__<tool>)`,
+		};
+	}
 	return [...new Set(names)];
+}
+
+/**
+ * The tools a mistyped name may mean: every tool of the MCP server or extension it names, else the closest built-in
+ * tools that keep at least half its letters. Empty when nothing is close.
+ */
+function nearestToolNames(name: string): string[] {
+	const owner = /^((?:mcp|extension)_[a-z0-9][a-z0-9_-]*?)(?:__.*|_*)$/u.exec(name)?.[1];
+	if (owner !== undefined) return [`${owner}__*`];
+	const close = ALL_TOOL_NAMES.map((tool) => ({ tool, distance: levenshtein(name, tool) })).filter(
+		({ tool, distance }) => distance * 2 <= Math.min(name.length, tool.length),
+	);
+	const least = Math.min(...close.map(({ distance }) => distance));
+	return close.filter(({ distance }) => distance === least).map(({ tool }) => tool);
+}
+
+function canNameTool(entry: string): boolean {
+	const prefix = entry.split("*", 1)[0] ?? "";
+	return (
+		ALL_TOOL_NAMES.some((tool) => toolLimitMatches(entry, tool)) ||
+		(entry.includes("*")
+			? ["mcp_", "extension_"].some((space) => space.startsWith(prefix) || prefix.startsWith(space))
+			: isMcpToolName(entry) || isHarnessExtensionToolName(entry))
+	);
 }
 
 /** One tool name, as a template's turnPolicy.stepTool must give. */

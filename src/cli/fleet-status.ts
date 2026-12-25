@@ -18,6 +18,7 @@ import type { RunToolBudgetEnvelope } from "../core/run-budget-envelope.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
 import { renderCountSum, renderCountSumKnown, renderDurationSum, renderUsdSum } from "../core/telemetry/render.js";
+import { runRecordEnded, runRecordWord } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import type { CapacityDrain } from "../domains/dispatch/capacity-lease.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -48,7 +49,7 @@ interface RunningRow {
 	agentId: string;
 	budget: RunToolBudgetEnvelope | null;
 	runtimeKind: RunEnvelope["runtimeKind"];
-	outcomePhase: RunEnvelope["status"];
+	outcomePhase: string;
 	heartbeat: "alive" | "stale" | "dead";
 	lineage: NonNullable<RunEnvelope["lineage"]>;
 	startedAt: string;
@@ -231,8 +232,8 @@ function rowHeartbeat(row: RunEnvelope): RunningRow["heartbeat"] {
  */
 function workerGone(row: RunEnvelope): boolean {
 	return (
-		row.endedAt === null &&
-		(row.status === "running" || row.status === "stale") &&
+		row.status !== "queued" &&
+		!runRecordEnded(row) &&
 		(row.identity === undefined || row.identity.host === hostname()) &&
 		row.pid !== null &&
 		!processAlive(row.pid)
@@ -277,15 +278,13 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 		generatedAt: now.toISOString(),
 		admission: admissionStatus(capacityDrain(nowMs)),
 		running: records
-			.filter(
-				({ row, orphaned }) => row.endedAt === null && (row.status === "running" || row.status === "stale") && !orphaned,
-			)
+			.filter(({ row, orphaned }) => row.status !== "queued" && !runRecordEnded(row) && !orphaned)
 			.map(({ row, telemetry }) => ({
 				runId: row.id,
 				agentId: row.agentId,
 				budget: row.budget ?? null,
 				runtimeKind: row.runtimeKind,
-				outcomePhase: row.status,
+				outcomePhase: runRecordWord(row),
 				heartbeat: rowHeartbeat(row),
 				lineage: row.lineage ?? { parentRunId: null, rootRunId: row.id, attempt: 0, depth: 0 },
 				startedAt: row.startedAt,
@@ -299,7 +298,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 		runs: records.map(({ row, orphaned, telemetry }) => ({
 			runId: row.id,
 			agentId: row.agentId,
-			state: (row.endedAt !== null ? row.outcome : null) ?? (orphaned ? "orphaned" : row.status),
+			state: orphaned ? "orphaned" : runRecordWord(row),
 			startedAt: row.startedAt,
 			endedAt: row.endedAt,
 			elapsed: telemetry.activity.elapsed,

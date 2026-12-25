@@ -3,6 +3,7 @@
 
 import { holdCutOffText } from "../../lib/secrets/redaction.js";
 import { outOfTurnRouteLabel } from "../../session-control/side-question.js";
+import { isTerminalStatus } from "../dispatch-row-model.js";
 import { openDraftOverlay, type TakenDraft } from "../overlays/draft.js";
 import { openPromptPreviewOverlay } from "../overlays/prompt-preview.js";
 import { openPromptTemplateOverlay } from "../overlays/prompt-template.js";
@@ -45,8 +46,7 @@ export function createOutOfTurnOpeners(
 			onClose: () => controller.abort(),
 			// Live as the rail reads it: a streaming turn, or a worker the board has not settled.
 			isRunLive: () =>
-				Boolean(deps.isTurnInFlight?.()) ||
-				deps.telemetry.snapshot().runs.some((run) => !["completed", "failed", "aborted", "dead"].includes(run.status)),
+				Boolean(deps.isTurnInFlight?.()) || deps.telemetry.snapshot().runs.some((run) => !isTerminalStatus(run.status)),
 		});
 		deps.transitions.handle = session;
 		deps.requestRender();

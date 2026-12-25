@@ -7,9 +7,12 @@ import { RunResultFacts } from "./run-result-facts.js";
 // Every fold of these frames takes whether a run is live or over from the one run lifecycle the terminal folds too.
 export {
 	type RunLifecycle,
+	type RunLifecycleView,
 	reduceRunLifecycle,
 	runLifecycleEvent,
 	runLifecycleLive,
+	runRecordLifecycle,
+	runRecordWord,
 } from "../../../src/core/views/run-lifecycle.js";
 
 const closed = { additionalProperties: false };

@@ -6,6 +6,7 @@ import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import { renderCalls, renderPricing } from "../../core/telemetry/render.js";
 import type { RunResultObject } from "../../core/telemetry/run-schemas.js";
+import { runRecordWord } from "../../core/views/run-lifecycle.js";
 import { plainOutcomeLabel } from "../../domains/dispatch/failure-headline.js";
 import { hostCheckNotRunNote } from "../../domains/dispatch/host-verification-note.js";
 import type { RunEnvelope } from "../../domains/dispatch/types.js";
@@ -354,7 +355,7 @@ export class EvidenceArtifactProvider implements ArtifactProvider {
 				artifact(
 					env.id,
 					env.sessionId,
-					safeTitle(`${plainOutcomeLabel(env.outcome ?? env.status)} · ${env.task}`, "Run evidence"),
+					safeTitle(`${plainOutcomeLabel(runRecordWord(env))} · ${env.task}`, "Run evidence"),
 					parseTime(env.endedAt),
 					[
 						env.id,
@@ -391,8 +392,8 @@ export class EvidenceArtifactProvider implements ArtifactProvider {
 }
 
 export function runTitle(env: RunEnvelope): string {
-	// The list leads with the outcome in the words the board and card use: `cancelled`, not the ledger's `canceled`.
-	return safeTitle(`${plainOutcomeLabel(env.outcome ?? env.status)} · ${env.agentId} · ${env.task}`, env.id);
+	// The list leads with the outcome in the words the board and card use.
+	return safeTitle(`${plainOutcomeLabel(runRecordWord(env))} · ${env.agentId} · ${env.task}`, env.id);
 }
 
 /** Finished runs by their sealed run record: the `run` category, whose id `/views verify` names (#434). */
