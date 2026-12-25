@@ -274,7 +274,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 
 	const { routeAsk, judgeJobHostEffects } = createRegistryAsk(reg);
 
-	const { resumeParkedCalls } = createRegistryResume(reg);
+	const { resumeParkedCalls, declineSeparateGitDir } = createRegistryResume(reg);
 
 	return {
 		register(spec) {
@@ -339,6 +339,8 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		},
 		admitJobCommands,
 		cancelParkedCall(requestId, reason, cancelOptions) {
+			const refused = cancelOptions?.denied === true && cancelOptions.unattended !== true;
+			if (refused && declineSeparateGitDir(requestId)) return true;
 			return cancelParkedCallById(requestId, reason, cancelOptions);
 		},
 		cancelParkedCalls(reason, cancelOptions) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { vouchForGitDir } from "../../core/sandbox/worktree-git.js";
+import { answerSeparateGitDir } from "../../core/sandbox/worktree-git.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { DISPATCH_READ_ROOTS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import { evaluateAdmission } from "../../domains/safety/admission.js";
@@ -10,6 +10,13 @@ import { disposeAdmissionArgs } from "./call-prep.js";
 import type { OneShotGrant, ToolInvokeOptions, ToolRegistry } from "./contract.js";
 import { withRegistryScope } from "./nested-calls.js";
 import type { ParkedCall, RegistryScope } from "./scope.js";
+
+/** The workspace whose separate git dir `entry` waits for the operator's answer on. */
+function separateGitDirAsked(entry: ParkedCall | undefined): string | undefined {
+	const decision = entry?.decision;
+	const asked = decision?.kind === "ask" && decision.confirmationRuleId === SEPARATE_GIT_DIR_RULE_ID;
+	return asked ? decision.policy?.shellSandbox?.workspace : undefined;
+}
 
 /**
  * Resuming parked calls once the operator answers: the grant's call or the whole queue re-admitted, run, refused or
@@ -128,10 +135,9 @@ export function createRegistryResume(reg: RegistryScope) {
 				if (grant !== undefined && (grant.issuer ?? "operator") === "operator" && entry.hookDrift !== undefined) {
 					deps.hookDrift?.accept(entry.hookDrift);
 				}
-				const vouched = entry.decision.kind === "ask" && entry.decision.confirmationRuleId === SEPARATE_GIT_DIR_RULE_ID;
-				const sandbox = entry.decision.policy?.shellSandbox;
-				if (vouched && sandbox !== undefined && grant !== undefined && (grant.issuer ?? "operator") === "operator") {
-					vouchForGitDir(sandbox.workspace);
+				const asked = separateGitDirAsked(entry);
+				if (asked !== undefined && grant !== undefined && (grant.issuer ?? "operator") === "operator") {
+					answerSeparateGitDir(asked, true);
 				}
 				const outcome = reg.admit(entry.call, grant, entry.options);
 				if (outcome.kind === "park") {
@@ -212,5 +218,14 @@ export function createRegistryResume(reg: RegistryScope) {
 		const next = parked[0];
 		if (next) reg.notifyPermissionRequired(next.call, next.decision, next.meta);
 	};
-	return { resumeParkedCalls };
+	/** A no to the separate git dir is about that folder, so its call runs with it read-only. False for any other ask. */
+	const declineSeparateGitDir = (requestId: string): boolean => {
+		const entry = parked.find((candidate) => candidate.meta.requestId === requestId);
+		const asked = entry?.settledHookEffects === undefined ? separateGitDirAsked(entry) : undefined;
+		if (asked === undefined) return false;
+		answerSeparateGitDir(asked, false);
+		void resumeParkedCalls();
+		return true;
+	};
+	return { resumeParkedCalls, declineSeparateGitDir };
 }

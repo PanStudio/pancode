@@ -992,7 +992,7 @@ export interface GitHooksChangedPayload {
 	message: string;
 	changes: ReadonlyArray<{
 		path: string;
-		kind: "added" | "changed" | "removed";
+		kind: "added" | "changed" | "removed" | "found";
 		/** The config key, for an executable git config value. */
 		key?: string;
 		size: number;
@@ -1016,5 +1016,5 @@ export interface InternalGitDriftPayload {
 	hardened: boolean;
 	/** `hooks-off` and `yolo` for a mutation; `overridden` or `skipped` for PanCode's read-only git. */
 	outcome: "hooks-off" | "overridden" | "skipped" | "yolo";
-	changes: ReadonlyArray<{ path: string; kind: "added" | "changed" | "removed"; key?: string }>;
+	changes: ReadonlyArray<{ path: string; kind: "added" | "changed" | "removed" | "found"; key?: string }>;
 }

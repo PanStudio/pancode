@@ -232,7 +232,7 @@ function noticeFor(record: Omit<InternalGitDriftRecord, "message" | "announce">,
 		record.changes.length > NOTICE_MAX_CHANGES ? `; and ${record.changes.length - NOTICE_MAX_CHANGES} more` : "";
 	const changed = `${named.join("; ")}${more}`;
 	if (record.outcome === "yolo")
-		return `[safety] PanCode ran ${record.operation} under yolo with changed git hooks or config: ${changed}.`;
+		return `[safety] PanCode ran ${record.operation} under yolo with git hooks or config you have not accepted: ${changed}.`;
 	if (record.changes.length === 0 && record.unneutralized.includes(UNLISTED_GIT_CONFIG_KEY)) {
 		const ran =
 			record.outcome === "skipped"
@@ -250,7 +250,7 @@ function noticeFor(record: Omit<InternalGitDriftRecord, "message" | "announce">,
 		record.unneutralized.length > 0
 			? ` These keys could not be overridden and still apply: ${record.unneutralized.join(", ")}.`
 			: "";
-	return `[safety] PanCode ran ${record.operation} with hooks off and changed git config overridden, because these changed during this session: ${changed}.${kept} Review them; the agent's next git command outside the sandbox asks you first.`;
+	return `[safety] PanCode ran ${record.operation} with hooks off and git config you have not accepted overridden: ${changed}.${kept} Review them; the agent's next git command that could run them outside the sandbox asks you first.`;
 }
 
 /** Impure: the policy, holding the session guard and the guards it makes for outside repositories. */
@@ -292,7 +292,7 @@ export function createInternalGitPolicy(deps: InternalGitPolicyDeps): InternalGi
 			const config = (dir: string) => fingerprinter.config(dir);
 			guard = createGitHookDriftGuard({
 				workspace: real,
-				fingerprint: () => ({ directories: [], files: config(real), nestedBare: new Set() }),
+				fingerprint: () => ({ directories: [], files: config(real), nestedBare: new Set(), repositories: new Set() }),
 				config,
 			});
 			if (outsideConfig.size >= OUTSIDE_GUARDS_KEPT) {
@@ -354,8 +354,11 @@ export function createInternalGitPolicy(deps: InternalGitPolicyDeps): InternalGi
 			try {
 				yolo = deps.autonomy() === "yolo";
 				// Yolo asks nothing, so its check neither notifies nor marks the drift reported.
-				const own = deps.guard.check({ silent: yolo });
-				const theirs = outsideGuard(operation.repository)?.check({ silent: true }) ?? null;
+				const runsIn = operation.repository;
+				const outsideOwn = outsideGuard(runsIn);
+				// Nothing a walk of the workspace left out runs in a repository outside it.
+				const own = deps.guard.check({ silent: yolo, runsIn: outsideOwn === null ? runsIn : workspace });
+				const theirs = outsideOwn?.check({ silent: true, runsIn }) ?? null;
 				reports = [own, theirs].filter((entry): entry is GitHookDriftReport => entry !== null);
 			} catch {
 				// A drift check that fails cannot clear the operation: at default it runs without hooks.

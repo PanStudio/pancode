@@ -23,7 +23,7 @@ import { isStrictDescendant } from "../path-containment.js";
 import { taskWorktreeClaimParent } from "../task-worktree-claim.js";
 import { bareGitDirLayout, gitConfigScopeFiles, mainSandboxGitLayout, unreadGitPointer } from "./main-session.js";
 import type { WorkerSandboxSpec } from "./types.js";
-import { endsGitSearch, searchable } from "./worktree-git.js";
+import { endsGitSearch, pathExists, searchable } from "./worktree-git.js";
 
 /**
  * What git would run outside PanCode's sandbox. A hook runs with the full
@@ -64,7 +64,7 @@ export interface GitHookFile {
 	/** Absolute path as listed in its hooks directory; for config, the file that sets it, or git's origin label. */
 	path: string;
 	kind: "file" | "symlink" | "config" | "unread";
-	/** The config key as git lists it (`core.fsmonitor`, `filter.lfs.clean`), or a walk limit; absent for a hook file. */
+	/** The config key as git lists it (`core.fsmonitor`, `filter.lfs.clean`), or for `unread` the walk limit that was hit. */
 	key?: string;
 	/** For config, the scope git read it in: `system`, `global`, `local`, `worktree` or `command`. */
 	scope?: string;
@@ -88,14 +88,17 @@ export interface GitHooksFingerprint {
 	 * clone holds runs, except from a folder laid out as a bare repository.
 	 */
 	nestedBare: ReadonlySet<string>;
+	/** The repositories a `.git` leads to that `files` covers whole: neither a limit nor `nestedBare` says anything of one. */
+	repositories: ReadonlySet<string>;
 }
 
-type GitHookChangeKind = "added" | "changed" | "removed";
+/** `found`: in {@link GitHooksFingerprint.nestedBare} since the session started, and not accepted yet. */
+type GitHookChangeKind = "added" | "changed" | "removed" | "found";
 
 export interface GitHookChange {
 	path: string;
 	kind: GitHookChangeKind;
-	/** The config key, for an executable config value. */
+	/** As in {@link GitHookFile}. */
 	key?: string;
 	/** The file now, or as last seen for a removed one. */
 	size: number;
@@ -107,7 +110,7 @@ export interface GitHookChange {
 
 /** Directory levels below the workspace the nested-repository walk descends. */
 const DISCOVERY_MAX_DEPTH = 12;
-/** Directories one walk visits before it stops. */
+/** Directories one walk visits before it stops, task worktrees included, and how many more its links may add. */
 const DISCOVERY_MAX_DIRECTORIES = 4_000;
 /** Never walked: git's own metadata, and dependency trees nobody runs git inside. */
 const DISCOVERY_SKIPPED: ReadonlySet<string> = new Set([".git", "node_modules"]);
@@ -234,6 +237,10 @@ function statKey(stat: Stats): string {
 	return `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }
 
+function folderId(stat: Stats): string {
+	return `${stat.dev}:${stat.ino}`;
+}
+
 function fileIdentity(stat: Stats): string {
 	return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.mode}`;
 }
@@ -287,7 +294,7 @@ interface Walked {
 	unread: Map<string, GitHookFile>;
 }
 
-/** `limit` names the walk limit that hid something below `file`, each one an entry of its own. */
+/** `limit` names the walk limit that hid something below `file`. */
 function noteUnread(unread: Map<string, GitHookFile>, file: string, why: string, limit?: string): void {
 	const entry: GitHookFile = {
 		path: file,
@@ -301,6 +308,11 @@ function noteUnread(unread: Map<string, GitHookFile>, file: string, why: string,
 	unread.set(gitHookEntryId(entry), entry);
 }
 
+/** A name that some file system may open as `.git` or `HEAD`: they can ignore case, and some characters outside ASCII. */
+function namesGit({ name }: Dirent): boolean {
+	return /^(?:\.git|head)$/iu.test(name.replace(/[^ -~]/gu, ""));
+}
+
 /**
  * A folder's listing, without entries for one that cannot be listed. A stat of the names git opens tells what it is, so
  * a file system that ignores case answers here as it answers git.
@@ -312,20 +324,10 @@ function buildListedDirectory(dir: string, key: string, entries: ReadonlyArray<D
 			.map((entry) => path.join(dir, entry.name));
 	return {
 		key: entries === null ? "" : key,
-		repository: present(path.join(dir, ".git")) || mayBeGitDir(dir),
+		repository: entries?.some(namesGit) !== false && (pathExists(path.join(dir, ".git")) || mayBeGitDir(dir)),
 		subdirs: inside((entry) => entry.isDirectory()),
 		links: inside((entry) => entry.isSymbolicLink()),
 	};
-}
-
-/** The folder a link leads to now, by device and inode, or null when it leads to none. */
-function linkedFolder(link: string): string | null {
-	try {
-		const stat = statSync(link);
-		return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : null;
-	} catch {
-		return null;
-	}
 }
 
 function realFolder(link: string): string {
@@ -340,9 +342,8 @@ function realFolder(link: string): string {
  * Repository tops under `root`, breadth first so the bound spends itself on
  * shallow levels. The caller reads each folder the generator yields and sends
  * back its stat, null when it has none, and then, only when that stat key moved
- * since the walk that cached the folder, its entries. Each task worktree
- * PanCode made in the workspace is bounded on its own, so making one more
- * does not hide the rest; contained commands cannot add to that folder.
+ * since the walk that cached the folder, its entries. A task worktree
+ * PanCode made in the workspace has the depth of a workspace of its own.
  * A link to a folder is not walked, since it can lead anywhere: git started
  * there finds the repository holding the folder, so that one counts.
  */
@@ -354,21 +355,24 @@ function* walkRepositories(
 	const tops: string[] = [];
 	const unread = new Map<string, GitHookFile>();
 	const taskWorktrees = taskWorktreeClaimParent(root);
+	const links: string[] = [];
+	const visited = new Set<string>();
 	const linked = new Map<string, string>();
-	const full = (tree: { visited: number }): boolean => {
-		if (tree.visited++ < DISCOVERY_MAX_DIRECTORIES) return false;
+	const full = (count: number): boolean => {
+		if (count < DISCOVERY_MAX_DIRECTORIES) return false;
 		const why = `more than ${DISCOVERY_MAX_DIRECTORIES} folders, the rest not searched for repositories`;
 		noteUnread(unread, root, why, "(folder count limit)");
 		return true;
 	};
-	const queue = [{ dir: root, depth: 0, tree: { visited: 0 } }];
-	for (const { dir, depth, tree } of queue) {
-		if (full(tree)) continue;
+	const queue = [{ dir: root, depth: 0 }];
+	for (const [count, { dir, depth }] of queue.entries()) {
+		if (full(count)) break;
 		const stat = (yield { dir, read: "stat" }) as Stats | null;
 		if (stat === null) {
 			if (undecoded(dir)) noteUnread(unread, dir, UNREAD_NAME);
 			continue;
 		}
+		visited.add(folderId(stat));
 		const key = statKey(stat);
 		let listed = memory.walked.get(dir);
 		if (listed?.key !== key) {
@@ -377,23 +381,25 @@ function* walkRepositories(
 		}
 		next.set(dir, listed);
 		if (listed.repository) tops.push(dir);
-		for (const link of listed.links) {
-			const id = linkedFolder(link);
-			if (id !== null && !linked.has(id)) {
-				if (full(tree)) break;
-				linked.set(id, realFolder(link));
-			}
-			if (undecoded(linked.get(id ?? "") ?? link)) noteUnread(unread, link, UNREAD_NAME);
-		}
-		if (dir === taskWorktrees) for (const sub of listed.subdirs) queue.push({ dir: sub, depth: 0, tree: { visited: 0 } });
-		else if (depth < DISCOVERY_MAX_DEPTH) {
-			for (const sub of listed.subdirs) queue.push({ dir: sub, depth: depth + 1, tree });
+		links.push(...listed.links);
+		if (depth < DISCOVERY_MAX_DEPTH) {
+			for (const sub of listed.subdirs) queue.push({ dir: sub, depth: dir === taskWorktrees ? 0 : depth + 1 });
 		} else if (listed.subdirs.length > 0) {
 			const why = `folders below level ${DISCOVERY_MAX_DEPTH} not searched for repositories`;
 			noteUnread(unread, root, why, "(folder depth limit)");
 		}
 	}
 	memory.walked = next;
+	for (const link of links) {
+		const stat = (yield { dir: link, read: "stat" }) as Stats | null;
+		const id = stat?.isDirectory() === true ? folderId(stat) : null;
+		if (id !== null && visited.has(id)) continue;
+		if (id !== null && !linked.has(id)) {
+			if (full(linked.size)) break;
+			linked.set(id, realFolder(link));
+		}
+		if (undecoded(linked.get(id ?? "") ?? link)) noteUnread(unread, link, UNREAD_NAME);
+	}
 	for (const target of linked.values()) tops.push(...repositoryTops(target));
 	return { tops, folders: [...next.keys(), ...linked.values()], unread };
 }
@@ -421,8 +427,8 @@ interface RepositoryScope {
 	 * where its config is listed: git prints a relative origin from there.
 	 */
 	dir: string;
-	/** Whether it lies below the workspace and git finds it with no `.git`. */
-	nestedBare: boolean;
+	/** Whether git finds it with no `.git`. */
+	bare: boolean;
 	hooksDirs: ReadonlyArray<string>;
 	configFiles: ReadonlyArray<string>;
 	/** Folders git wants before it takes a git dir, watched for being there and not for their mtime. */
@@ -440,22 +446,13 @@ function undecoded(name: string): boolean {
 	return name.includes("\uFFFD");
 }
 
-function present(file: string): boolean {
-	try {
-		lstatSync(file);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 /**
  * Whether git may take a directory as a git dir, a bare repository or a linked worktree's admin
  * dir. Git also wants `refs` and a `HEAD` that reads as a ref or an object id, and the operator may have turned such
  * discovery off (safe.bareRepository). This asks for less, so a folder one write short of a git dir is covered.
  */
 function mayBeGitDir(dir: string): boolean {
-	const has = (name: string): boolean => present(path.join(dir, name));
+	const has = (name: string): boolean => pathExists(path.join(dir, name));
 	return has("HEAD") && (has("objects") || has("commondir"));
 }
 
@@ -467,10 +464,15 @@ function repositoryTops(dir: string): string[] {
 	const tops: string[] = [];
 	for (let at = dir; ; at = path.dirname(at)) {
 		const dotGit = path.join(at, ".git");
-		const named = present(dotGit);
+		const named = pathExists(dotGit);
 		if (named || mayBeGitDir(at)) tops.push(at);
 		if ((named && endsGitSearch(dotGit)) || path.dirname(at) === at) return tops;
 	}
+}
+
+/** Impure: whether git started in `dir` takes only repositories that `listed` covers whole. */
+export function takesListedRepository(dir: string, listed: GitHooksFingerprint): boolean {
+	return repositoryTops(realFolder(dir)).every((top) => listed.repositories.has(top));
 }
 
 /** The scope of the repository holding `root`, or of `root` itself outside one, and of each top the walk found. */
@@ -480,13 +482,13 @@ function repositoryScopes(root: string, { tops, folders }: Pick<Walked, "tops" |
 		const dotGit = path.join(dir, ".git");
 		// A folder can be both: git passes over a `.git` it does not accept and takes the bare layout around it. Each is
 		// read on its own, so nothing planted in one hides the other.
-		const named = present(dotGit) ? layoutOr(dotGit, () => mainSandboxGitLayout(dir, [], true)) : undefined;
+		const named = pathExists(dotGit) ? layoutOr(dotGit, () => mainSandboxGitLayout(dir, [], true)) : undefined;
 		const below = (): string[] => folders.filter((folder) => folder.startsWith(dir + path.sep));
 		const bare = mayBeGitDir(dir) ? layoutOr(dir, () => bareGitDirLayout(dir, below)) : undefined;
 		const layouts = [named, bare].filter((layout) => layout !== undefined);
 		return {
 			dir,
-			nestedBare: bare !== undefined && isStrictDescendant(dir, root) && !(named !== undefined && endsGitSearch(dotGit)),
+			bare: bare !== undefined && !(named !== undefined && endsGitSearch(dotGit)),
 			hooksDirs: layouts.flatMap((layout) => layout.hooksDirs ?? []),
 			configFiles: [...gitConfigScopeFiles(null, null), ...layouts.flatMap((layout) => layout.configFiles ?? [])],
 			requiredDirs: layouts.flatMap((layout) => layout.requiredDirs ?? []),
@@ -499,7 +501,7 @@ function repositoryScopes(root: string, { tops, folders }: Pick<Walked, "tops" |
 }
 
 /** `read`'s layout. One that throws still leaves the default places in `gitDir`, and the git dir itself as unread. */
-function layoutOr<T>(gitDir: string, read: () => T): T | Omit<RepositoryScope, "dir" | "nestedBare"> {
+function layoutOr<T>(gitDir: string, read: () => T): T | Omit<RepositoryScope, "dir" | "bare"> {
 	try {
 		return read();
 	} catch {
@@ -900,14 +902,16 @@ export function createGitHooksFingerprinter(
 				),
 				...scope.unread,
 			];
-			const nestedBare = new Set(scopes.filter((scope) => scope.nestedBare).flatMap(idsOf));
-			if (nestedBare.size > 0) {
-				for (const id of scopes.filter((scope) => !scope.nestedBare).flatMap(idsOf)) nestedBare.delete(id);
+			const nested = scopes.filter(({ bare, dir }) => bare && isStrictDescendant(dir, root));
+			const nestedBare = new Set(nested.flatMap(idsOf));
+			if (nested.length > 0) {
+				for (const id of scopes.filter((scope) => !nested.includes(scope)).flatMap(idsOf)) nestedBare.delete(id);
 			}
+			const repositories = new Set(scopes.filter((scope) => !scope.bare).map((scope) => scope.dir));
 			memory.listings = nextListings;
 			memory.hashed = nextHashed;
 			memory.configs = nextConfigs;
-			return { directories, files, nestedBare };
+			return { directories, files, nestedBare, repositories };
 		},
 		config(dir) {
 			// The scope is derived again each time: a command may have made or reshaped the repository since the last call.

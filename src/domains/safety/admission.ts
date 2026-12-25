@@ -652,7 +652,11 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		const index = input.effects.findIndex((effect, at) =>
 			runsGitHooksOutsideSandbox(effect, effectDecisions[at]?.policy?.shellSandbox !== undefined),
 		);
-		const drift = index < 0 ? null : input.hookDrift.check();
+		const effect = input.effects[index];
+		// Only the typed git tool names the folder its git starts in; a shell command can go anywhere.
+		const typed = effect?.projection === "typed-git" && input.effects.length === 1;
+		const cwd = resolve(input.cwd ?? process.cwd(), String(effect?.args?.cwd ?? ""));
+		const drift = effect === undefined ? null : input.hookDrift.check(typed ? { runsIn: cwd } : {});
 		if (drift !== null) return gitHooksChangedAsk(call.tool, drift, effectDecisions[index] ?? decision, level);
 	}
 	if (operatorDefault !== undefined && input.operatorAnswers === true) {
@@ -661,9 +665,11 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			const sandbox = effectDecision?.policy?.shellSandbox;
 			const command = effect.args?.command;
 			if (effectDecision === undefined || sandbox === undefined || sandbox.readOnly === true) continue;
-			if (typeof command !== "string" || !commandInvokesGit(command)) continue;
+			// The typed git tool runs outside the sandbox, so what that one may write is no question there.
+			if (effect.projection === "typed-git" || typeof command !== "string" || !commandInvokesGit(command)) continue;
 			const separate = separateGitDir(sandbox.workspace);
-			if (separate !== null) return separateGitDirAsk(call.tool, separateGitDirText(separate), effectDecision, level);
+			if (separate !== null && separate.declined !== true)
+				return separateGitDirAsk(call.tool, separateGitDirText(separate), effectDecision, level);
 		}
 	}
 
@@ -954,7 +960,7 @@ function gitHooksChangedAsk(
 			GIT_HOOKS_CHANGED_RULE_ID,
 			drift.summary,
 			{
-				short: `${tool} needs operator approval: git hooks or executable git config changed during this session`,
+				short: `${tool} needs operator approval: it could run git hooks or executable git config you have not accepted`,
 				detail: `${drift.summary}. A hook runs with the operator's privileges; only the operator can approve it.`,
 				hints: [
 					"Approving runs this call and accepts the hook files and config values named here until they change again.",
@@ -971,7 +977,7 @@ function gitHooksChangedAsk(
 
 /**
  * The operator-only ask before a contained git command gets a git dir that
- * does not name the workspace back. The operator's allow holds for the session.
+ * does not name the workspace back. The answer holds for the session, and after a no the call still runs.
  */
 function separateGitDirAsk(
 	tool: string,
@@ -991,7 +997,7 @@ function separateGitDirAsk(
 				detail: `${reason} Allow only if you set it up that way.`,
 				hints: [
 					"Approving runs this call and lets commands in the sandbox write that git dir for the rest of this session.",
-					"A denial leaves it read-only, so the next git command asks again.",
+					"A no keeps that git dir read-only for the rest of this session without asking again. This command still runs, and the git tool still commits there.",
 				],
 			},
 			true,

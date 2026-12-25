@@ -2332,7 +2332,7 @@ export function mainSandboxWriteHint(output: string, policy: MainSandboxPolicy):
 		refused.length === 0
 			? ""
 			: separate !== null && refused.every((dir) => separate.gitDirs.includes(dir))
-				? ` ${separateGitDirText(separate)} PanCode keeps that git dir read-only until the operator allows it, which an interactive session asks at the first git command.`
+				? ` ${separateGitDirText(separate)} PanCode keeps that git dir read-only in the sandbox unless the operator allows it, which an interactive session asks once. The git tool runs outside the sandbox and still adds and commits there.`
 				: ` Git here now leads to ${refused.join(" and ")}, outside the workspace, and did not when this session started. A contained command can write such a pointer, so PanCode keeps that folder read-only. If the operator made this repository, a PanCode started in this folder checks it again; if not, the workspace's .git or its commondir file needs their look.`;
 	const temp = writableTempDir(policy.writableRoots);
 	const cache =

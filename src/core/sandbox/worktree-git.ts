@@ -4,6 +4,7 @@ import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync 
 import path from "node:path";
 import { expandHome } from "../expand-home.js";
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
+import { shellQuote } from "../shell-quote.js";
 
 export function isDirectory(entry: string): boolean {
 	try {
@@ -202,16 +203,28 @@ export function coreWorktrees(gitDir: string): string[] {
  * this end of it.
  */
 function pointsBack(gitDir: string, top: string): boolean {
-	const dotGit = (readFollowedFile(path.join(gitDir, "gitdir")) ?? "").replace(/[\r\n]+$/u, "");
-	const linked = path.basename(dotGit) === ".git" ? [path.resolve(gitDir, path.dirname(dotGit))] : [];
+	const linked = linkedWorkTree(gitDir);
 	const real = realDir(top);
-	return real !== null && [...linked, ...coreWorktrees(gitDir)].some((workTree) => realDir(workTree) === real);
+	const named = [...(linked === null ? [] : [linked]), ...coreWorktrees(gitDir)];
+	return real !== null && named.some((workTree) => realDir(workTree) === real);
 }
 
-/** A work tree whose `.git` names a git dir that does not name it back, as `git init --separate-git-dir` leaves it. */
+/** The work tree a linked worktree's admin dir names in its `gitdir` file. */
+function linkedWorkTree(gitDir: string): string | null {
+	const dotGit = (readFollowedFile(path.join(gitDir, "gitdir")) ?? "").replace(/[\r\n]+$/u, "");
+	return path.basename(dotGit) === ".git" ? path.resolve(gitDir, path.dirname(dotGit)) : null;
+}
+
+/**
+ * A work tree whose `.git` names a git dir that does not name it back, as `git init --separate-git-dir` leaves it, or
+ * `mv` a linked worktree: then the git dir still names the folder it `movedFrom`.
+ */
 interface SeparateGitDir {
 	workTree: string;
 	gitDirs: ReadonlyArray<string>;
+	movedFrom: string | null;
+	/** The operator said no, so the sandbox keeps it read-only and nobody is asked again. */
+	declined?: true;
 }
 
 /** What a workspace's sandbox may mount, and what it may once the operator vouches for it. */
@@ -245,7 +258,7 @@ function gitDirsNow(root: string): HeldGitDirs {
 	const held = isSameOrDescendant(gitDir, commonDir) && (folder || pointsBack(gitDir, top));
 	if (held || gitDirs.every((dir) => isSameOrDescendant(dir, root))) return { own: [root, ...gitDirs], separate: null };
 	if (!folder && realDir(dotGit) !== null) return { own: [root], separate: null };
-	return { own: [root], separate: { workTree: top, gitDirs: [...new Set(gitDirs)] } };
+	return { own: [root], separate: { workTree: top, gitDirs: [...new Set(gitDirs)], movedFrom: linkedWorkTree(gitDir) } };
 }
 
 /**
@@ -258,23 +271,31 @@ export function rememberGitDirs(workspace: string): void {
 	if (!firstGitDirs.has(root) && enclosingWorkspaces(root).length === 0) firstGitDirs.set(root, gitDirsNow(root));
 }
 
-/** Impure: the separate git dir of `workspace` the operator has not vouched for, or null. */
+/** Impure: the separate git dir of `workspace` the operator has not allowed, or null. */
 export function separateGitDir(workspace: string): SeparateGitDir | null {
 	return firstGitDirs.get(realDir(workspace) ?? path.resolve(workspace))?.separate ?? null;
 }
 
-/** The operator allowed the git dir {@link separateGitDir} names: the workspace's sandbox may mount it from now on. */
-export function vouchForGitDir(workspace: string): void {
+/** The operator's answer for the git dir {@link separateGitDir} names: whether the workspace's sandbox may mount it. */
+export function answerSeparateGitDir(workspace: string, allowed: boolean): void {
 	const root = realDir(workspace) ?? path.resolve(workspace);
-	const held = firstGitDirs.get(root);
-	if (held === undefined) return;
-	firstGitDirs.set(root, { own: [...held.own, ...(held.separate?.gitDirs ?? [])], separate: null });
+	const { own, separate } = firstGitDirs.get(root) ?? { own: [], separate: null };
+	if (separate === null) return;
+	const answered = { own: [...own, ...separate.gitDirs], separate: null };
+	firstGitDirs.set(root, allowed ? answered : { own, separate: { ...separate, declined: true } });
 }
 
-/** Pure: what an operator needs to know to vouch, both folders named. */
-export function separateGitDirText({ workTree, gitDirs }: SeparateGitDir): string {
+/** Pure: what an operator needs to know to answer, both folders named, and what ends the question. */
+export function separateGitDirText({ workTree, gitDirs, movedFrom }: SeparateGitDir): string {
 	const elsewhere = gitDirs.filter((dir) => !isSameOrDescendant(dir, workTree)).join(" and ");
-	return `The .git of ${workTree} says that this folder's repository is kept in ${elsewhere}, and nothing there names this folder back. That is how git init --separate-git-dir leaves it, and also what a command in an earlier session could have written to reach another repository.`;
+	const [how, fix] =
+		movedFrom === null
+			? [
+					"and nothing there names this folder back. That is how git init --separate-git-dir leaves it",
+					`git config core.worktree ${shellQuote(workTree)}`,
+				]
+			: [`where this worktree is still in ${movedFrom}. That is how mv leaves a git worktree`, "git worktree repair"];
+	return `The .git of ${workTree} says that this folder's repository is kept in ${elsewhere}, ${how}, and what a command in an earlier session could have written to reach another repository. If it was you, ${fix}, run in this folder, ends the question for good.`;
 }
 
 /**
