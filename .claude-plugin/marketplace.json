@@ -50,7 +50,7 @@
 			"name": "code-review",
 			"source": "./hub/packs/skills/git/code-review",
 			"description": "Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council.",
-			"version": "0.1.1",
+			"version": "0.1.2",
 			"category": "developer-tools",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -171,7 +171,7 @@
 			"name": "literature",
 			"source": "./hub/packs/plugins/literature",
 			"description": "Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup.",
-			"version": "0.3.7",
+			"version": "0.3.8",
 			"category": "papers-and-writing",
 			"license": "LicenseRef-PanCode-1.0",
 			"author": {
@@ -182,7 +182,7 @@
 			"name": "map-codebase",
 			"source": "./hub/packs/skills/planning/map-codebase",
 			"description": "Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence.",
-			"version": "0.2.4",
+			"version": "0.2.5",
 			"category": "planning-and-teamwork",
 			"license": "LicenseRef-PanCode-1.0"
 		},
