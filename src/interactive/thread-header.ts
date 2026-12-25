@@ -3,7 +3,8 @@
 /**
  * The thread header (product spec §4): two rows above the transcript, the only place the current thread's goal
  * appears. Row 1 is the state, the goal and the `⚙` config chip; row 2 is the thread's folders (home first),
- * `+ attach`, and its sessions. The thread is read off the render path on bus events; the frame only lays it out.
+ * `+ attach`, what its linked plan, branch and PR or issue say (`+ link` before there is one), and its sessions.
+ * The thread is read off the render path on bus events; the frame only lays it out.
  * Mouse clicks act where the fullscreen screen routes them; every action goes through the operator's card. The
  * keyboard reaches the same items through the actions menu: Left and Right move between them, Enter does what a
  * click does and Esc returns to the composer.
@@ -18,7 +19,7 @@ import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { TurnSurfaceState } from "../core/views/surface-state.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import { editMemberGoal, sessionActivityAt } from "../domains/session/index.js";
-import type { ThreadEdit } from "../domains/session/thread-contract.js";
+import type { ThreadEdit, ThreadLinks } from "../domains/session/thread-contract.js";
 import {
 	type Component,
 	MouseRegion,
@@ -33,7 +34,7 @@ import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import { goalMark } from "./activity-marks.js";
-import { askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
+import { askGoalLink, askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
 import { headerBand } from "./header-band.js";
 import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
 import { type PancodeToken, pancodeTheme, RAIL_MARKS } from "./theme/index.js";
@@ -43,7 +44,8 @@ import { skinEpoch } from "./theme/tokens.js";
 const SESSION_CHIPS = 3;
 const ATTACH_LABEL = "+ attach";
 const COMPACT_ATTACH_LABEL = "+";
-/** Below W1 (44 cols), the thread header collapses to 1 row while keeping all interactive stops reachable. */
+const LINK_LABEL = "+ link";
+/** Below W1 (44 cols), the thread header collapses to 1 row while keeping every stop but the links reachable. */
 const THREAD_HEADER_W1_COLS = 44;
 
 interface ThreadHeaderDeps {
@@ -73,6 +75,7 @@ type HeaderAction =
 	| { kind: "web" }
 	| { kind: "folder"; path: string }
 	| { kind: "attach" }
+	| { kind: "links" }
 	| { kind: "session"; sessionId: string };
 
 /**
@@ -103,6 +106,8 @@ interface ThreadHeader extends RailFocusOwner {
 	readonly component: Component;
 	/** The current thread's title as last read, the terminal title PanTerm's thread tabs are found by. */
 	title(): string | null;
+	/** Read the thread again off the render path: its evidence changed without a bus event. */
+	refresh(): void;
 	dispose(): void;
 }
 
@@ -261,6 +266,8 @@ function enterWord(action: HeaderAction | undefined, currentId: string | undefin
 			return "open";
 		case "attach":
 			return "attach";
+		case "links":
+			return "links";
 		case "session":
 			return action.sessionId === currentId ? null : "resume";
 	}
@@ -550,7 +557,16 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 	}
 	const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
 	const folderRoom = Math.max(0, width - sessionsWidth - 2);
-	const labelRooms = folderLabelRooms(folders, folderRoom, compact);
+	// The repository is in the link's own card; the row keeps the number and what came of it, the PR or issue first.
+	const linkText = thread.thread.links
+		? thread.evidence.reasons
+				.map((reason) => reason.replace(/^(PR|issue) \S+#/u, "$1 #"))
+				.reverse()
+				.join(` ${GLYPH.sep} `) || "checking links"
+		: LINK_LABEL;
+	// Long folder paths give the links up to a third of the row; below that the row belongs to folders and `+ attach`.
+	const linkReserve = folderRoom < 48 ? 0 : 2 + Math.min(visibleWidth(linkText), Math.floor(folderRoom / 3));
+	const labelRooms = folderLabelRooms(folders, folderRoom - linkReserve, compact);
 	const folderSegments: Segment[] = [];
 	for (const [index, folder] of folders.entries()) {
 		const rawLabel = compact ? shortFolderName(folder.path) : collapseHomePath(folder.path);
@@ -570,6 +586,15 @@ function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
 		text: banded("attach", theme.fg("commandHint", compact ? COMPACT_ATTACH_LABEL : ATTACH_LABEL)),
 		stop: { key: "attach", action: { kind: "attach" } },
 	});
+	const linkRoom = folderRoom - 2 - folderSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
+	if (linkRoom >= LINK_LABEL.length) {
+		const text = truncateToWidth(linkText, linkRoom, GLYPH.ellipsis, false);
+		folderSegments.push({ text: "  " });
+		folderSegments.push({
+			text: banded("links", theme.fg(thread.thread.links ? "fieldValue" : "commandHint", text)),
+			stop: { key: "links", action: { kind: "links" } },
+		});
+	}
 	const left2 = lay(folderSegments, folderRoom, 1, stops);
 	const sessionStart = Math.max(left2.used + 1, width - sessionsWidth);
 	const right2 = lay(sessionSegments, Math.max(0, width - sessionStart), 1, stops, sessionStart);
@@ -822,6 +847,14 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 				}
 				case "session":
 					return await openSession(thread, action.sessionId);
+				case "links": {
+					const change = await askGoalLink(thread, deps.current()?.cwd ?? process.cwd(), deps.ask);
+					// Even a dismissed card reads again: it asks anew about links whose last answer is old.
+					schedule(false);
+					if (typeof change === "string") deps.notify(change);
+					else if (change) edit({ kind: "links", links: { ...entry?.thread.links, ...change } as ThreadLinks });
+					return;
+				}
 			}
 		} finally {
 			busy = false;
@@ -1028,6 +1061,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			handleMouse,
 		),
 		title: () => entry?.row.title ?? null,
+		refresh: () => schedule(false),
 		isFocused: () => focused,
 		canFocus,
 		focus(): boolean {

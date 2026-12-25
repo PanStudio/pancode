@@ -350,7 +350,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				current: () => deps.session?.current() ?? null,
 				waitingSessionId: () => waitingSessionId,
 				rows: () => appPresentation.dispatchBoardStore.liveRows(),
-				refresh: () => tui.requestRender(),
+				refresh: () => appPresentation.threadHeader?.refresh(),
 			})
 		: null;
 	const boardWindowTabs = wireDispatchBoardWindowTabs(deps.terminalHost, {
