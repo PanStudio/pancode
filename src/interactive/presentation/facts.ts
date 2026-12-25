@@ -274,6 +274,8 @@ export function createPresentationFacts(scope: PresentationScope) {
 			if (payload.tool === "tasks") harnessFacts.bump();
 		}),
 	];
+	const failureReview = createFleetFailureReview(harnessFacts);
+	scope.failureReview = failureReview;
 	const unsubscribeStatusFacts = (): void => {
 		unsubscribeStatus?.();
 		unsubscribeTitle();
@@ -287,7 +289,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		backgroundCalls,
 		currentAgentStatus,
 		dismissContextBootstrapNotices,
-		failureReview: createFleetFailureReview(harnessFacts),
+		failureReview,
 		harnessFacts,
 		notifications,
 		notify,

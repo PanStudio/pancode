@@ -11,6 +11,7 @@ import type { JobRecord } from "../../core/job-types.js";
 import type { TelemetryContract } from "../../domains/telemetry/index.js";
 import type { ScrollView } from "../../engine/tui.js";
 import type { FooterDashboardPanel } from "../footer/dashboard.js";
+import type { FleetFailureReview } from "../footer/fleet-band.js";
 import type { NotificationCenter } from "../footer/notifications.js";
 import type { ShellSettlement, ToolTallySnapshot } from "../footer/widgets.js";
 import type { InteractivePresentationDeps, InteractivePresentationFactories } from "../interactive-presentation.js";
@@ -33,6 +34,8 @@ export interface PresentationScope {
 
 	bumpFacts: (() => void) | undefined;
 	loopSnapshot: readonly JobRecord[];
+	/** Bound with the facts; the chat panel asks once while it is built, before any run exists. */
+	failureReview: FleetFailureReview | undefined;
 	tickersStopped: boolean;
 	footerToolErrors: number;
 	footerToolTruncatedResults: number;

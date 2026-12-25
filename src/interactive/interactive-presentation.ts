@@ -268,6 +268,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		sessionId,
 		bumpFacts: undefined,
 		loopSnapshot: [],
+		failureReview: undefined,
 		tickersStopped: false,
 		footerToolErrors: 0,
 		footerToolTruncatedResults: 0,
