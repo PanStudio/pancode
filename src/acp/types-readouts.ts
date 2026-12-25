@@ -85,6 +85,8 @@ export const AcpReadouts = Type.Object(
 		throughput: Type.Union([Type.Null(), AcpThroughputReadout]),
 		skills: Type.Union([Type.Null(), AcpSkillsReadout]),
 		retry: Type.Union([Type.Null(), AcpRetryReadout]),
+		/** Something the session's commands started still runs, and ends with this process. */
+		commandsRunning: Type.Optional(Type.Literal(true)),
 	},
 	closed,
 );

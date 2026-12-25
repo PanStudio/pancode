@@ -35,7 +35,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
 import { watchWin32Command } from "./win32-command-watch.js";
-import { killWin32Leftovers, killWin32ProcessTree, WIN32_COMMAND_ID } from "./win32-taskkill.js";
+import { killWin32Leftovers, killWin32ProcessTree, WIN32_COMMAND_ID, win32CommandPids } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -852,6 +852,32 @@ let win32CommandOwner: string | null = null;
  */
 export async function endWin32CommandLeftovers(): Promise<void> {
 	if (process.platform === "win32" && win32CommandOwner !== null) await killWin32Leftovers(win32CommandOwner);
+}
+
+/** The programs of commands that the last search on Windows found. */
+let win32Running: number[] = [];
+
+/**
+ * Whether something this process's commands started still runs: a command in the background, or a server that a
+ * finished one left with `&`. Windows is searched, about 0.2 s, only once nothing of the last search is left. A
+ * search that failed counts as yes, because on a no the client may end this process and the server with it.
+ */
+export async function commandsStillRun(): Promise<boolean> {
+	if (process.platform !== "win32")
+		return [...liveCommandGroups].some(
+			([pgid, record]) => processGroupExists(pgid) && liveCommandGroupStillOwned(pgid, record),
+		);
+	win32Running = win32Running.filter((pid) => {
+		try {
+			return process.kill(pid, 0);
+		} catch {
+			return false;
+		}
+	});
+	if (win32Running.length > 0 || win32CommandOwner === null) return win32Running.length > 0;
+	const found = await win32CommandPids(win32CommandOwner);
+	win32Running = found ?? [];
+	return found === null || found.length > 0;
 }
 
 /**
