@@ -1070,6 +1070,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		unsubscribeConfigNextTurn,
 		unsubscribeConfigReload,
 		unsubscribePluginsReload,
+		unsubscribeCompactionPhase,
 		unsubscribeSynthesisLock,
 		unsubscribeToolBudgetLock,
 	} = bus;
@@ -1200,6 +1201,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			unsubscribeConfigReload?.();
 			unsubscribeConfigNextTurn?.();
 			unsubscribePluginsReload?.();
+			for (const unsubscribe of unsubscribeCompactionPhase) unsubscribe?.();
 			unsubscribeSynthesisLock?.();
 			unsubscribeToolBudgetLock?.();
 			detachOutcomeLedger?.();
