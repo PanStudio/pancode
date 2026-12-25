@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { open, readdir, stat } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { expandHome } from "../core/expand-home.js";
 import { gitExecFile } from "../core/internal-git-run.js";
 import { lettersInOrder } from "../core/views/slash-words.js";
@@ -363,7 +363,7 @@ function workspaceCandidates(
 }
 
 function explicitPathQuery(query: string): boolean {
-	return query.startsWith("../") || query.startsWith("~/") || query.startsWith("/");
+	return query.startsWith("../") || query.startsWith("~/") || isAbsolute(query);
 }
 
 function resolveDisplayBase(basePath: string, displayBase: string): string {
@@ -554,11 +554,12 @@ export function createFileReferenceCompletionSource(
 		try {
 			const workspace = await snapshot();
 			if (request.signal.aborted) return [];
-			const candidates = explicitPathQuery(request.query)
-				? await explicitCandidates(basePath, request.query, workspace?.trackedFiles ?? new Set())
+			const query = posixPath(request.query);
+			const candidates = explicitPathQuery(query)
+				? await explicitCandidates(basePath, query, workspace?.trackedFiles ?? new Set())
 				: workspace
-					? workspaceCandidates(workspace, request.query, request.mentioned ?? [])
-					: await explicitCandidates(basePath, request.query, new Set(), true);
+					? workspaceCandidates(workspace, query, request.mentioned ?? [])
+					: await explicitCandidates(basePath, query, new Set(), true);
 			if (request.signal.aborted) return [];
 			const descriptions = await Promise.all(candidates.map(describe));
 			if (request.signal.aborted) return [];

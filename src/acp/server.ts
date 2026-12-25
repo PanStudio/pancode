@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { realpathSync } from "node:fs";
+import { realFolder } from "../core/path-canonical.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../core/settings-schema.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { AcpLiveTelemetry } from "./live-telemetry.js";
@@ -106,7 +106,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	// context, and the session ledger were all resolved against it during boot.
 	// It is canonicalized once here so a client that passes a symlinked path, a
 	// trailing slash, or a `/.` suffix is recognised rather than refused.
-	const canonicalCwd = realpathSync(options.cwd ?? process.cwd());
+	const canonicalCwd = realFolder(options.cwd ?? process.cwd());
 	const permissionTimeoutMs = options.permissionTimeoutMs ?? DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS;
 	const scope: AcpServerScope = {
 		options,

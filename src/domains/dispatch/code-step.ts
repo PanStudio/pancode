@@ -15,7 +15,6 @@
  * permission prompt, no shell.
  */
 
-import { spawn } from "node:child_process";
 import { chmodSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
@@ -31,6 +30,7 @@ import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import {
+	applyWin32PythonUtf8,
 	createProcessGroupCleanup,
 	type ProcessGroupCleanupStatus,
 	SAFE_EXEC_DEFAULT_KILL_GRACE_MS,
@@ -40,6 +40,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { scrubSandboxEnv } from "../../core/sandbox/env-scrub.js";
 import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox/main-session.js";
 import { signalSandboxPayload } from "../../core/sandbox/signal.js";
+import { spawnProjectCommand } from "../../core/win32-console.js";
 import { killWin32ProcessTree, win32TreeAlive } from "../../core/win32-taskkill.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
@@ -237,7 +238,7 @@ function codeStepEnv(command: PlaybookCommand, source: NodeJS.ProcessEnv): NodeJ
 		if (value !== undefined) env[name] = value;
 	}
 	env.AI_AGENT = AI_AGENT_NAME;
-	return env;
+	return applyWin32PythonUtf8(env);
 }
 
 const ARGV_PLACEHOLDER = /^\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}$/u;
@@ -505,17 +506,16 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 	if (executable === undefined) throw new Error(`code step: command '${command.id}' has no executable`);
 	const contained =
 		input.shellSandbox === undefined ? undefined : planMainSandboxSpawn(input.shellSandbox, { argv: [...argv] }, cwd);
-	if (contained?.kind === "refused") {
-		return {
-			end: { kind: "failed", code: CODE_STEP_SPAWN_FAILURE_EXIT_CODE },
-			signal: null,
-			captured: Buffer.from(`${contained.message}\n`, "utf8"),
-			stdout: Buffer.alloc(0),
-			outputBytes: 0,
-			spawnError: contained.message,
-			launched: false,
-		};
-	}
+	const notStarted = (message: string): SpawnOutcome => ({
+		end: { kind: "failed", code: CODE_STEP_SPAWN_FAILURE_EXIT_CODE },
+		signal: null,
+		captured: Buffer.from(`${message}\n`, "utf8"),
+		stdout: Buffer.alloc(0),
+		outputBytes: 0,
+		spawnError: message,
+		launched: false,
+	});
+	if (contained?.kind === "refused") return notStarted(contained.message);
 	const source = input.env ?? process.env;
 	const allowed = codeStepEnv(command, source);
 	return await new Promise<SpawnOutcome>((resolvePromise) => {
@@ -545,7 +545,7 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 		let pipeDrainIncomplete = false;
 		let drainTimer: ReturnType<typeof setTimeout> | undefined;
 		let cleanupStatus: ProcessGroupCleanupStatus | null = null;
-		const child = spawn(contained?.file ?? executable, contained?.args ?? args, {
+		const child = spawnProjectCommand(contained?.file ?? executable, contained?.args ?? args, {
 			cwd,
 			env: attribution.env,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -615,9 +615,9 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			if (closed || drainTimer !== undefined) return;
 			drainTimer = setTimeout(() => {
 				drainFinished = true;
-				pipeDrainIncomplete = !child.stdout.readableEnded || !child.stderr.readableEnded;
-				child.stdout.destroy();
-				child.stderr.destroy();
+				pipeDrainIncomplete = !child.stdout?.readableEnded || !child.stderr?.readableEnded;
+				child.stdout?.destroy();
+				child.stderr?.destroy();
 				finish();
 			}, SAFE_EXEC_PIPE_DRAIN_BOUND_MS);
 		}
@@ -673,7 +673,7 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			finish();
 		});
 		if (input.signal?.aborted) onAbort();
-	});
+	}).catch((error: unknown) => notStarted(error instanceof Error ? error.message : String(error)));
 }
 
 /**
