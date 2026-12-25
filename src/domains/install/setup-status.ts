@@ -196,7 +196,7 @@ export function describeMissing(
 	missing: Missing,
 	/**
 	 * Inside the TUI: a missing sign-in also names /config, where Enter on the connection signs in, and an endpoint
-	 * that did not answer is re-addressed there; a shell caller gets the `pancode configure` command instead.
+	 * that did not answer is re-addressed there; a shell caller gets the `pancode` command instead.
 	 */
 	options: { inSession?: boolean } = {},
 ): { sentence: string; command?: string } {
@@ -237,10 +237,13 @@ export function describeMissing(
 			return { sentence: `${unanswered}. Run: ${command}`, command };
 		}
 		case "model": {
-			if (missing.model !== undefined)
-				return { sentence: `${missing.model} is not available on ${missing.connection}. Pick another with /model.` };
 			const command = `pancode connections use ${missing.connection} --model <model>`;
-			return { sentence: `Connection '${missing.connection}' has no chat model. Run: ${command}`, command };
+			if (missing.model === undefined)
+				return { sentence: `Connection '${missing.connection}' has no chat model. Run: ${command}`, command };
+			const cause = `${missing.model} is not available on ${missing.connection}. Pick another`;
+			return options.inSession
+				? { sentence: `${cause} with /model.` }
+				: { sentence: `${cause}. Run: ${command}`, command };
 		}
 		case "runtime":
 			return {
@@ -303,8 +306,8 @@ export function missingFromConnectionStatus(status: {
 }
 
 /**
- * A request that never reached the endpoint, or reached it with no credential, from the route record a failed call
- * carries. A connection that dropped after the reply began is not an unreachable endpoint and gives null.
+ * A request that never reached the endpoint, reached it with no credential, or named a model the endpoint refused by
+ * name, from the route record a failed call carries. A connection that dropped after the reply began is not an unreachable endpoint and gives null.
  */
 export function missingFromFailedCall(route: {
 	connectionId: string;
@@ -315,7 +318,10 @@ export function missingFromFailedCall(route: {
 	noCredential?: boolean;
 	projectFile?: string;
 	keyless?: boolean;
+	unknownModel?: string;
 }): Missing | null {
+	if (route.unknownModel !== undefined)
+		return { kind: "model", connection: route.connectionId, model: route.unknownModel };
 	if (route.stage === "auth" && route.noCredential === true && /^http_\d{3}$/u.test(route.errorClass))
 		return {
 			kind: "credential",
