@@ -146,14 +146,17 @@ function hasAssistantContent(payload: unknown): boolean {
 	if (rawMessageText(payload) !== null) return true;
 	if (!payload || typeof payload !== "object") return false;
 	const content = (payload as { content?: unknown }).content;
-	return Array.isArray(content) && content.some((block) => block?.type === "toolCall");
+	// Thinking alone is what a turn stopped before its answer leaves.
+	return Array.isArray(content) && content.some((block) => block?.type === "toolCall" || block?.type === "thinking");
 }
 
+/** A worker's run counts: a session that only asked `/oracle` or `/council` holds an answer to come back to. */
 export function entriesHaveModelTurn(entries: readonly SessionEntry[]): boolean {
 	return entries.some(
 		(entry) =>
-			entry.kind === "message" &&
-			(entry.role === "tool_call" || (entry.role === "assistant" && hasAssistantContent(entry.payload))),
+			entry.kind === "workerRun" ||
+			(entry.kind === "message" &&
+				(entry.role === "tool_call" || (entry.role === "assistant" && hasAssistantContent(entry.payload)))),
 	);
 }
 
