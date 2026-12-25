@@ -261,7 +261,7 @@ export function dockAdaptiveRows(tui: object, wanted: number, fill = false): num
 }
 
 /** Height of the footer below the editor. */
-function dockFooterRows(tui: object): number {
+export function dockFooterRows(tui: object): number {
 	return footerHeights.get(tui) ?? 2;
 }
 
