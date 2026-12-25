@@ -53,7 +53,12 @@ import { makeDirectory, makeDirectorySync } from "../core/make-directory.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { processBirthToken } from "../core/process-identity.js";
 import { assertSafeId, isSafeId } from "../core/safe-id.js";
-import { fsyncDirectory, safeResourceWrite, safeResourceWriteAsync } from "../core/safe-resource-write.js";
+import {
+	fsyncDirectory,
+	retryRefusedSync,
+	safeResourceWrite,
+	safeResourceWriteAsync,
+} from "../core/safe-resource-write.js";
 import { pancodeStateDir, stateRootRemoved } from "../core/xdg.js";
 
 const closeFdAsync = promisify(fsClose);
@@ -328,7 +333,7 @@ function writeJsonlFileAtomic(
 		throw error;
 	}
 	options.beforeRename?.(tmp, targetPath);
-	renameSync(tmp, targetPath);
+	retryRefusedSync(() => renameSync(tmp, targetPath));
 	fsyncDirectory(dir);
 }
 

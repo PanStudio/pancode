@@ -468,17 +468,6 @@ export function settleCompeteGroupRun(ownership: CompeteGroupOwnership, runId: s
 	replaceManifest(ownership, next);
 }
 
-export function markCompeteGroupCleanupReady(ownership: CompeteGroupOwnership): CompeteGroupOwnership {
-	const { winnerIndex: _winnerIndex, winnerMember: _winnerMember, ...rest } = assertOwnership(ownership);
-	const next: CompeteGroupManifest = {
-		...rest,
-		state: "cleanup-ready",
-		updatedAt: new Date().toISOString(),
-	};
-	replaceManifest(ownership, next);
-	return ownershipFromManifest(next);
-}
-
 export function markCompeteGroupWinnerPreserved(
 	ownership: CompeteGroupOwnership,
 	winnerIndex: number,
@@ -720,12 +709,14 @@ export function mergeWinnerBranch(
  * Remove exactly one proven compete group. Registered worktrees are selected
  * by canonical segment containment and branches by parsed path segments;
  * neither operation uses a textual prefix or wildcard containing the group.
- * The owner manifest is removed last so an interrupted cleanup remains
- * recoverable. A folder Windows still holds stays with it, for the next
- * recovery to delete, and the answer says why; null when nothing is left.
+ * The group is marked first and its owner manifest removed last, so the next
+ * recovery finishes an interrupted cleanup. A folder Windows still holds stays
+ * with it, for the next recovery to delete, and the answer says why; null when
+ * nothing is left.
  */
 export async function cleanupCompeteGroup(ownership: CompeteGroupOwnership): Promise<string | null> {
-	assertOwnership(ownership);
+	const { winnerIndex: _winnerIndex, winnerMember: _winnerMember, ...rest } = assertOwnership(ownership);
+	replaceManifest(ownership, { ...rest, state: "cleanup-ready", updatedAt: new Date().toISOString() });
 	for (const path of registeredWorktreePaths(ownership.root)) {
 		if (!isCanonicalWorktreePathInside(ownership.directory, path)) continue;
 		const leaf = path.split(/[\\/]/).at(-1) ?? "";
@@ -936,7 +927,6 @@ export async function settleRecoveredCompeteDecision(
 	}
 
 	if (winnerIndex === null) {
-		ownership = markCompeteGroupCleanupReady(ownership);
 		await cleanupCompeteGroup(ownership);
 		return null;
 	}
@@ -1037,12 +1027,6 @@ async function recoverCompeteGroups(root: string, options: CompeteRecoveryOption
 				continue;
 			}
 			if (options.preserveAllActive === true || options.preserveActiveGroups?.has(entry.name) === true) continue;
-			try {
-				ownership = markCompeteGroupCleanupReady(ownership);
-			} catch (err) {
-				failed.push({ group: entry.name, message: errorText(err) });
-				continue;
-			}
 		}
 		try {
 			const left = await cleanupCompeteGroup(ownership);
