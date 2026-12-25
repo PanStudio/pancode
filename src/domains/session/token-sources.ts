@@ -12,7 +12,7 @@ import { loadSessionTelemetrySource } from "../telemetry/index.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
 import { estimateTokens } from "./compaction/tokens.js";
 import type { MessageEntry, SessionEntry } from "./entries.js";
-import { stripInjectedPreamble } from "./history.js";
+import { stripInjectedPreamble } from "./listing-scan.js";
 import {
 	contentBlocks,
 	messageText,

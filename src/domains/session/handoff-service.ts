@@ -33,7 +33,7 @@ import {
 	validateHandoffFiles,
 	validateHandoffGoal,
 } from "./handoff.js";
-import { FLOW_RESTRICTION_ENTRY_TYPE } from "./history.js";
+import { FLOW_RESTRICTION_ENTRY_TYPE } from "./listing-scan.js";
 import { attachToMemberGoal } from "./thread-store.js";
 
 /** How one out-of-turn extraction round ended; the chat loop's side-question outcome, structurally. */

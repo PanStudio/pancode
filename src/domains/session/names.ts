@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionListing, SessionMeta } from "./contract.js";
 import type { SessionEntry } from "./entries.js";
-import { listSessionMetasForCwd, operatorTextOfUserPayload, sessionListingFor } from "./history.js";
+import { listSessionMetasForCwd, sessionListingFor } from "./history.js";
+import { operatorTextOfUserPayload } from "./listing-scan.js";
 
 const AMBIGUOUS_IDS_SHOWN = 8;
 

@@ -11,10 +11,10 @@ import { pancodeStateDir } from "../../../../../src/core/xdg.js";
 import type { WorkspaceSessionEntry } from "../../../../../src/domains/session/history.js";
 import {
 	endAbandonedSession,
-	entriesHaveModelTurn,
 	listSessionWorkspaces,
 	listWorkspaceSessions,
 } from "../../../../../src/domains/session/history.js";
+import { entriesHaveModelTurn } from "../../../../../src/domains/session/listing-scan.js";
 import {
 	readTreeBundle,
 	renderTranscriptMarkdown,
