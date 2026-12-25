@@ -35,8 +35,8 @@ import type { WorkerSandboxSpec } from "./types.js";
  * separate git dir, and every core.hooksPath value. A folder laid out as a
  * bare repository is one too: git takes it with no `.git` to name it. Once
  * the caches are warm a fingerprint costs a stat per workspace directory and
- * per hook file: a directory is read again only when its mtime moved, and a
- * hook file is hashed again only when its stat identity changed.
+ * per hook file: a directory is read again only when its mtime or ctime moved,
+ * and a hook file is hashed again only when its stat identity changed.
  *
  * Git configuration can name programs too (core.fsmonitor, core.sshCommand,
  * diff.external, filter drivers, credential helpers, `!` aliases and the
@@ -215,8 +215,9 @@ interface HashedFile {
 	file: GitHookFile;
 }
 
+/** The ctime counts because `touch` puts an mtime back, which would hide what was added to the directory. */
 function statKey(stat: Stats): string {
-	return `${stat.dev}:${stat.ino}:${stat.mtimeMs}`;
+	return `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }
 
 function fileIdentity(stat: Stats): string {
