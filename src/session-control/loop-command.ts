@@ -235,11 +235,12 @@ function taskText(words: ReadonlyArray<string>): string {
 	return joined;
 }
 
-/** Where the flags written after a task begin: only known ones, with nothing but flags up to the end of the line. */
+/** Where the flags written after a task begin: only known ones, with nothing but flags up to the line's end. A bare `--` leaves none. */
 function flagsAfterTask(tokens: ReadonlyArray<string>, task: number, quoted: ReadonlySet<number>): number {
 	let from: number | null = null;
 	for (let index = task; index < tokens.length; index++) {
 		const token = quoted.has(index) ? "" : (tokens[index] as string);
+		if (token === "--") return tokens.length;
 		if (token === "--command") return from ?? index;
 		if ((VALUE_FLAGS as ReadonlyArray<string>).includes(token)) {
 			from ??= index;
