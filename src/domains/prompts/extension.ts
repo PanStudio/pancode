@@ -290,7 +290,7 @@ export function createPromptsBundle(
 			workspaceRoot: workspaceRootFragment(cwd),
 			homeMap,
 			sessionContext: renderSessionContext(
-				sessionStartFacts(cwd, sessionId, orientationCutoff, workspace),
+				sessionStartFacts(cwd, sessionId, orientationCutoff, workspace, suppressContextFiles),
 				projectContext?.orientationObservedAt,
 			),
 			pancodeRepoAwareness: pancodeRepoAwarenessFragments(cwd),
@@ -676,9 +676,19 @@ function renderSessionContext(startFacts: ReadonlyArray<string>, orientationObse
 	return facts.length === 0 ? "" : ["<session-context>", ...facts, "</session-context>"].join("\n");
 }
 
+/**
+ * Project text as one JSON string of at most `maxChars` characters between its quotes. `<` is escaped too, so the text
+ * cannot close the block it stands in, and the cut falls between whole characters and whole escapes.
+ */
 function quotedFact(text: string, maxChars: number): string {
-	const collapsed = text.replace(/\s+/g, " ").trim();
-	return JSON.stringify(collapsed.length > maxChars ? `${collapsed.slice(0, maxChars - 1)}…` : collapsed);
+	let quoted = "";
+	let cut = "";
+	for (const char of text.replace(/\s+/g, " ").trim()) {
+		quoted += JSON.stringify(char).slice(1, -1).replace("<", "\\u003c");
+		if (quoted.length > maxChars) return `"${cut}…"`;
+		if (quoted.length < maxChars) cut = quoted;
+	}
+	return `"${quoted}"`;
 }
 
 /**
@@ -698,7 +708,9 @@ function validationContractFact(cwd: string): string | null {
 	];
 	const asks = [
 		...(task === undefined ? [] : [`task ${quotedFact(task, 200)}`]),
-		...(resources.length === 0 ? [] : [`runtime ${quotedFact([kind, ...resources].join(", "), 200)}`]),
+		...(kind === undefined || (kind === "local" && resources.length === 0)
+			? []
+			: [`runtime ${quotedFact([kind, ...resources].join(", "), 200)}`]),
 		...(notes === undefined ? [] : [`notes ${quotedFact(notes, 200)}`]),
 	];
 	return asks.length === 0 ? null : `- Validation contract ${loaded.path}: ${asks.join("; ")}.`;
@@ -720,6 +732,7 @@ export function sessionStartFacts(
 	sessionId: string,
 	orientationCutoff: number,
 	workspace: WorkspaceSnapshot | null,
+	suppressContextFiles = false,
 ): string[] {
 	const facts: string[] = ["Session context:", "- Derive conversation history from this session's record."];
 	let commitFact: string | null = null;
@@ -743,7 +756,7 @@ export function sessionStartFacts(
 		const rigor = rigorResolution({ cwd, override: parseRigorOverride(process.env.PANCODE_RIGOR) });
 		if (rigor.rigor === "high") {
 			rigorFact = `- Rigor: high (${rigor.source === "override" ? "override" : "project policy"}); validate claims.`;
-			contractFact = validationContractFact(cwd);
+			if (!suppressContextFiles) contractFact = validationContractFact(cwd);
 		}
 	} catch {
 		// Rigor still gates finishing through the finish contract; the fact is orientation only.
