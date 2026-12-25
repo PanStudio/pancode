@@ -172,11 +172,11 @@ export function createSchedulingBundle(
 				config.onChange("nextTurn", noteConfigChange),
 				config.onChange("restartRequired", noteConfigChange),
 				context.bus.subscribe("config.session_changed", noteConfigChange),
-				context.bus.subscribe("session.started", () => meteredGuard.invalidateAll("approval unavailable")),
-				context.bus.subscribe("session.created", () => meteredGuard.invalidateAll("approval unavailable")),
-				context.bus.subscribe("session.parked", () => meteredGuard.invalidateAll("approval unavailable")),
-				context.bus.subscribe("session.reattached", () => meteredGuard.invalidateAll("approval unavailable")),
-				context.bus.subscribe("session.ended", () => meteredGuard.invalidateAll("approval unavailable")),
+				context.bus.subscribe("session.started", () => meteredGuard.invalidateAll()),
+				context.bus.subscribe("session.created", () => meteredGuard.invalidateAll()),
+				context.bus.subscribe("session.parked", () => meteredGuard.invalidateAll()),
+				context.bus.subscribe("session.reattached", () => meteredGuard.invalidateAll()),
+				context.bus.subscribe("session.ended", () => meteredGuard.invalidateAll()),
 			);
 			unsubscribes.push(
 				context.bus.subscribe("run.enqueued", (payload) => {
