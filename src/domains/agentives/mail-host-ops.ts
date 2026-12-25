@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Comms operations (`list`, `send`, `assign`, `reply`, `withdraw`, `report`, `tasks`, `operatorSend`,
+ * Comms operations (`list`, `send`, `assign`, `reply`, `withdraw`, `report`, `tasks`,
  * `listRemote`, `watchRemote`, `registeredHosts`) and durable send/routing pipeline for one session's mail host.
  */
 import { randomUUID } from "node:crypto";
@@ -180,20 +180,12 @@ function resolveBareAddress(core: MailOpsCore, to: string): SessionAddress | str
 }
 
 /** Resolve a target from an explicit or bare address; local and remote bindings never fall back to each other. */
-function resolveSendTarget(core: MailOpsCore, rawTo: string, isOperator: boolean): ResolvedTarget {
+function resolveSendTarget(core: MailOpsCore, rawTo: string): ResolvedTarget {
 	const { me, sessionId, mailRoot, state } = core;
 	const parsed = parseQualifiedTarget(rawTo, me);
 	if (parsed.kind === "error") return { kind: "refused", to: rawTo, reason: parsed.reason };
 
 	if (parsed.kind === "qualified") {
-		if (isOperator) {
-			return {
-				kind: "refused",
-				to: rawTo,
-				hostId: parsed.hostId,
-				reason: "a relay carries agent mail only, never operator mail",
-			};
-		}
 		const reg = registeredEndpoint(parsed.hostId);
 		if (!reg.ok) return { kind: "refused", to: rawTo, hostId: parsed.hostId, reason: reg.reason };
 
@@ -256,26 +248,10 @@ function resolveSendTarget(core: MailOpsCore, rawTo: string, isOperator: boolean
 
 	const childPin = state.childVia.get(bare);
 	if (childPin !== undefined) {
-		if (isOperator) {
-			return {
-				kind: "refused",
-				to: bare,
-				hostId: childPin.hostId,
-				reason: "a relay carries agent mail only, never operator mail",
-			};
-		}
 		return resolveProvenanceTarget(bare, childPin);
 	}
 
 	if (state.creator === bare && state.creatorVia !== null) {
-		if (isOperator) {
-			return {
-				kind: "refused",
-				to: bare,
-				...(state.creatorVia.hostId !== RETURN_ROUTE_HOST_ID ? { hostId: state.creatorVia.hostId } : {}),
-				reason: "a relay carries agent mail only, never operator mail",
-			};
-		}
 		return resolveProvenanceTarget(bare, state.creatorVia);
 	}
 
@@ -288,14 +264,6 @@ function resolveSendTarget(core: MailOpsCore, rawTo: string, isOperator: boolean
 				kind: "refused",
 				to: bare,
 				reason: `session ${bare} collides between a local session and a remote route`,
-			};
-		}
-		if (isOperator) {
-			return {
-				kind: "refused",
-				to: bare,
-				...(existingRoute.side === "lead" ? { hostId: existingRoute.hostId } : {}),
-				reason: "a relay carries agent mail only, never operator mail",
 			};
 		}
 		return resolveProvenanceTarget(bare, {
@@ -444,10 +412,8 @@ async function postMail(
 			}
 
 			if (target.kind === "local") {
-				if (!(draft.kind === "message" && draft.operator === true)) {
-					const unreachable = core.sendRefusal(core.treeOf(), to, reachOp(draft.kind, draft.body, me));
-					if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
-				}
+				const unreachable = core.sendRefusal(core.treeOf(), to, reachOp(draft.kind, draft.body, me));
+				if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
 				const envelope = {
 					...draft,
 					v: 1,
@@ -467,16 +433,7 @@ async function postMail(
 				return { envelope: parsed.value, problem: why, routed: false };
 			}
 
-			// Remote routed send (lead or return): never operator mail, never falls back to local mailbox.
-			if (draft.operator === true) {
-				return {
-					status: "refused",
-					id: null,
-					to,
-					...(hostId !== undefined ? { hostId } : {}),
-					reason: "a relay carries agent mail only, never operator mail",
-				};
-			}
+			// Remote routed send (lead or return): never falls back to local mailbox.
 			if (target.kind === "remote-lead") {
 				const reg = registeredEndpoint(target.hostId);
 				if (!reg.ok) return { status: "refused", id: null, to, hostId: target.hostId, reason: reg.reason };
@@ -857,7 +814,6 @@ function createTeamRouteOps(core: MailOpsCore, post: MailOpsPost) {
 
 export interface MailOpsResult extends ReturnType<typeof createTeamRouteOps> {
 	publicOps: AgentCommsOps;
-	operatorSend: MailHost["operatorSend"];
 	listRemote: MailHost["listRemote"];
 	watchRemote: MailHost["watchRemote"];
 	registeredHosts: MailHost["registeredHosts"];
@@ -867,27 +823,6 @@ export interface MailOpsResult extends ReturnType<typeof createTeamRouteOps> {
 export function createMailOps(core: MailOpsCore): MailOpsResult {
 	const { me, sessionId, mailRoot, state } = core;
 	const post: MailOpsPost = (target, draftOrBuild, postOptions) => postMail(core, target, draftOrBuild, postOptions);
-
-	const operatorSend: MailHost["operatorSend"] = async (input) => {
-		await core.serial(core.resolveLaunches);
-		const target = resolveSendTarget(core, input.to, true);
-		if (target.kind === "refused") {
-			return {
-				status: "refused",
-				id: null,
-				to: target.to,
-				...(target.hostId !== undefined ? { hostId: target.hostId } : {}),
-				reason: target.reason,
-			};
-		}
-		return post(target, {
-			to: target.address,
-			kind: "message",
-			body: { text: input.text },
-			operator: true,
-			...(input.urgent === true ? { urgent: true } : {}),
-		});
-	};
 
 	const listRemote: MailHost["listRemote"] = async (hostId, signal): Promise<RemoteListResult> => {
 		if (core.isClosed()) return { ok: false, hostId, reason: "mail host is closed" };
@@ -980,7 +915,7 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 		list: () => buildListings(core),
 		async send(input) {
 			await core.serial(core.resolveLaunches);
-			const target = resolveSendTarget(core, input.to, false);
+			const target = resolveSendTarget(core, input.to);
 			if (target.kind === "refused") {
 				return {
 					status: "refused",
@@ -999,7 +934,7 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 		},
 		async assign(input: AssignInput) {
 			await core.serial(core.resolveLaunches);
-			const target = resolveSendTarget(core, input.to, false);
+			const target = resolveSendTarget(core, input.to);
 			if (target.kind === "refused") {
 				return {
 					status: "refused",
@@ -1139,15 +1074,6 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 			const { to } = sent;
 			const target = resolveProvenanceTarget(to, sent.via);
 			const hostId = target.kind === "remote-lead" ? target.hostId : target.kind === "refused" ? target.hostId : undefined;
-			if (sent.operator) {
-				return {
-					status: "refused",
-					mailId,
-					to,
-					...(hostId !== undefined ? { hostId } : {}),
-					reason: `mail ${mailId} is the operator's message; an agent does not withdraw it`,
-				};
-			}
 			const result = await post(target, { to, kind: "withdraw", body: { mailId } });
 			if (result.status === "refused") {
 				return {
@@ -1287,7 +1213,6 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 	return {
 		...createTeamRouteOps(core, post),
 		publicOps,
-		operatorSend,
 		listRemote,
 		watchRemote,
 		registeredHosts: () => listRegisteredHostIds(),

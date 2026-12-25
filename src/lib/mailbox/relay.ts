@@ -361,9 +361,6 @@ export async function deliverRelayed(
 	root: string,
 ): Promise<MailReceipt | null> {
 	const to = addressedSession(envelope.to);
-	if (envelope.operator === true) {
-		return refusedReceipt(envelope.id, "a relay carries agent mail only, never operator mail");
-	}
 	if (addressedSession(envelope.from) !== expectedPeerId) {
 		return refusedReceipt(envelope.id, `sender ${envelope.from} does not match authenticated relay peer`);
 	}
@@ -449,16 +446,14 @@ export function createRelayPump(options: {
 					entry.env.from !== `session:${pair.localId}` ||
 					entry.env.to !== `session:${pair.peerId}`
 						? "the envelope does not match this route pair"
-						: entry.env.operator === true
-							? "a relay carries agent mail only, never operator mail"
-							: entry.hostId !== pair.hostId || entry.endpointHash !== pair.endpointHash
-								? "the envelope's route pin does not match the active relay"
-								: route === null ||
-										route.side !== side ||
-										route.hostId !== pair.hostId ||
-										route.endpointHash !== pair.endpointHash
-									? `no valid mail route between ${entry.env.from} and ${entry.env.to}`
-									: null;
+						: entry.hostId !== pair.hostId || entry.endpointHash !== pair.endpointHash
+							? "the envelope's route pin does not match the active relay"
+							: route === null ||
+									route.side !== side ||
+									route.hostId !== pair.hostId ||
+									route.endpointHash !== pair.endpointHash
+								? `no valid mail route between ${entry.env.from} and ${entry.env.to}`
+								: null;
 				if (refusal !== null) {
 					const finalReason = entry.attempted ? UNCONFIRMED_DELIVERY_REASON : refusal;
 					settleRouted(pair.peerId, pair.localId, refusedReceipt(item.id, finalReason), root, side);
@@ -979,7 +974,7 @@ export function runMailRelayHost(
 					const active = activePairs.get(toId);
 					if (active === undefined) {
 						// Receipt-only replay for a previously bound pair whose target exited after admitting; NEVER posts new mail.
-						if (frame.env.operator !== true && frame.env.from === addr && mailRoute(lead, toId, root, "return") !== null) {
+						if (frame.env.from === addr && mailRoute(lead, toId, root, "return") !== null) {
 							const prior = readReceipt(toId, frame.env.id, root);
 							if (prior !== null) {
 								send({ t: "receipt", receipt: prior });
