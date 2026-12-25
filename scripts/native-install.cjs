@@ -234,9 +234,10 @@ function writeLauncher(root, node, launcher) {
 		const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 		// V8 grows the young generation to 128 MB within ten turns and keeps it resident; 16 here limits it to 32 MB.
 		// src/core/agent-environment.ts explains the glibc setting and keeps it from tool commands.
-		const tunables = `GLIBC_TUNABLES="\${GLIBC_TUNABLES:-glibc.malloc.mmap_threshold=131072}"`;
+		const tunables =
+			process.platform === "linux" ? `GLIBC_TUNABLES="\${GLIBC_TUNABLES:-glibc.malloc.mmap_threshold=131072}" ` : "";
 		const command = `exec ${quote(node)} --max-semi-space-size=16 ${quote(bootstrap)} launch ${quote(root)} "$@"`;
-		atomic(launcher, `#!/bin/sh\n${MARK}\n${tunables} ${command}\n`, 0o755);
+		atomic(launcher, `#!/bin/sh\n${MARK}\n${tunables}${command}\n`, 0o755);
 		return launcher;
 	}
 	if (/[%\r\n"]/u.test(node + bootstrap + root + launcher))
