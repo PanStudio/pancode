@@ -6,8 +6,8 @@ import type { Turn } from "../../../contracts/sessions.js";
 type RecordedTurn = Pick<Turn, "details"> &
 	Partial<Pick<Turn, "usage" | "finishedAt">> & { readonly stopReason: string };
 
-/** Set when a stop went unconfirmed; a second stop of the same turn forces it. */
-type Stoppable = { readonly turnId: string; readonly stopUnconfirmed?: true };
+/** `stop` is what the person asked and the agent has not refused; a second stop of an unconfirmed one forces it. */
+type Stoppable = { readonly turnId: string; readonly stop?: "asked" | "unconfirmed" };
 
 /** In the task and waiting for a slot. `admit` sends it to the agent; `done` runs once, when its turn has ended. */
 export type QueuedTurn = { readonly kind: "queued"; readonly turnId: string; admit(): void; done(): void };
@@ -43,7 +43,8 @@ type TurnEvent =
 	| { readonly kind: "admit" }
 	/** The agent refused the crossed message, so it waits for a slot again. */
 	| { readonly kind: "put-back" }
-	| { readonly kind: "stop-unconfirmed" }
+	/** `asked` comes before the request goes out: a job's turn can close in the same read as the reply. */
+	| { readonly kind: "stop"; readonly stop: "asked" | "unconfirmed" | "refused" }
 	| { readonly kind: "end"; readonly turnId: string | null };
 
 export const IDLE: TurnLife = { kind: "idle", turnId: null };
@@ -59,13 +60,13 @@ export function heldTurn(turn: TurnLife, turnId: string | null): OpenTurn | unde
  * Moves a session's turn. An ended turn must never leave anything behind that refuses the next one, and an open turn
  * must never be replaced by another: it ends first, or stands behind a job's. A refused event returns `turn` itself.
  *
- *              begin                record     admit    put-back  stop-unconfirmed  end
- *   idle       the turn             refused    refused  refused   refused           refused
- *   replaying  refused              replaying  refused  refused   replaying         idle
- *   queued     a job's, this behind refused    running  refused   refused           idle
- *   running    a job's, this behind refused    refused  refused   running           idle
- *   crossed    a job's, this behind refused    refused  queued    crossed           idle
- *   scheduled  refused              refused    refused  scheduled scheduled         the one behind it, else idle
+ *              begin                record     admit    put-back  stop       end
+ *   idle       the turn             refused    refused  refused   refused    refused
+ *   replaying  refused              replaying  refused  refused   replaying  idle
+ *   queued     a job's, this behind refused    running  refused   refused    idle
+ *   running    a job's, this behind refused    refused  refused   running    idle
+ *   crossed    a job's, this behind refused    refused  queued    crossed    idle
+ *   scheduled  refused              refused    refused  scheduled scheduled  the one behind it, else idle
  *
  * `put-back` and `end` reach the turn behind a job's as well, and leave the job's turn as it is.
  */
@@ -83,8 +84,11 @@ export function nextTurn(turn: TurnLife, event: TurnEvent): TurnLife {
 			if (turn.kind === "crossed") return turn.message ?? turn;
 			if (turn.kind !== "scheduled" || turn.behind?.kind !== "crossed" || !turn.behind.message) return turn;
 			return { ...turn, behind: turn.behind.message };
-		case "stop-unconfirmed":
-			return turn.kind === "idle" || turn.kind === "queued" ? turn : { ...turn, stopUnconfirmed: true };
+		case "stop": {
+			if (turn.kind === "idle" || turn.kind === "queued") return turn;
+			const { stop: _stop, ...unasked } = turn;
+			return event.stop === "refused" ? unasked : { ...unasked, stop: event.stop };
+		}
 		case "end": {
 			if (turn.kind !== "scheduled") return turn.turnId === event.turnId ? IDLE : turn;
 			const { behind, ...job } = turn;

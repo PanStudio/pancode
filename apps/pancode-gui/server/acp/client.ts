@@ -196,9 +196,10 @@ export function acpProblem(error: unknown) {
 		if (code === "prompt_active" || code === "shell_active")
 			return new AppProblem(
 				"conflict",
+				// The agent sends either code for a /context or /compact command as well.
 				code === "shell_active"
-					? "A shell line is running in this session. Wait for it or stop it."
-					: "A turn is already running in this session. Wait for it or stop it before changing the conversation.",
+					? "A shell line or a context command is running in this session. Wait for it or stop it."
+					: "A turn or a context command is running in this session. Wait for it or stop it before changing the conversation.",
 			);
 		if (code === "shell_failed")
 			return new AppProblem("upstream_acp", "PanCode could not run or record that shell line. (shell_failed)");

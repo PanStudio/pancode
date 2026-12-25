@@ -34,7 +34,12 @@ export function jobChanged(host: JobProjectionHost, entry: Entry, job: AcpJob) {
 	} else if (entry.turn.kind === "scheduled" && entry.turn.jobId === job.jobId) {
 		if ((entry.droppedFrames ?? 0) > DROPPED_FRAMES_PER_TURN)
 			failTurn(host, entry, entry.turn.turnId, new AppProblem("upstream_acp", TURN_UNREADABLE));
-		else finish(host, entry, entry.turn.turnId, "end_turn", null, null, new Date().toISOString());
+		else {
+			// The bracket closes before the run settles, so `last` still names the run before this one.
+			const stopped = entry.turn.stop !== undefined || job.cancelRequested;
+			const stopReason = stopped ? "cancelled" : "end_turn";
+			finish(host, entry, entry.turn.turnId, stopReason, null, null, new Date().toISOString());
+		}
 	}
 	const held = host.snapshots.get(entry.id)?.jobs?.find((row) => row.jobId === job.jobId);
 	const now = performance.now();

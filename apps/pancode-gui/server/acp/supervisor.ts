@@ -653,7 +653,7 @@ export class Supervisor {
 		// The agent never took a queued turn, and one behind a job's it does not run: a cancel there would stop the job's.
 		if (turn.kind === "queued" || turn !== entry.turn)
 			finish(this, entry, turnId, "cancelled", null, null, new Date().toISOString());
-		else if (turn.stopUnconfirmed) {
+		else if (turn.stop === "unconfirmed") {
 			// The operator asked twice and the agent confirmed neither. The child goes, the saved session stays.
 			entry.parking = true;
 			failTurn(this, entry, turnId, new AppProblem("upstream_acp", STOP_FORCED));
@@ -664,6 +664,11 @@ export class Supervisor {
 	/** A stop the agent has not confirmed keeps the session: a busy agent answering late is normal. */
 	async cancelEntry(entry: Entry, control?: BoundHostGrant) {
 		const { turnId } = entry.turn;
+		// A turn that ended meanwhile may have let the message behind it go out; that one was never asked to stop.
+		const mark = (stop: "asked" | "unconfirmed" | "refused") => {
+			if (entry.turn.turnId === turnId) entry.turn = nextTurn(entry.turn, { kind: "stop", stop });
+		};
+		mark("asked");
 		try {
 			await entry.client.request(
 				ACP_SESSION_CANCEL_METHOD,
@@ -677,9 +682,9 @@ export class Supervisor {
 			entry.interviews?.cancel();
 			entry.elicitations?.cancel();
 		} catch (error) {
-			if (error instanceof AppProblem && error.problem.code === "conflict") throw error;
-			// A turn that ended meanwhile may have let the message behind it go out; that one was never asked to stop.
-			if (entry.turn.turnId === turnId) entry.turn = nextTurn(entry.turn, { kind: "stop-unconfirmed" });
+			const refused = error instanceof AppProblem && error.problem.code === "conflict";
+			mark(refused ? "refused" : "unconfirmed");
+			if (refused) throw error;
 			throw new AppProblem("upstream_acp", STOP_UNCONFIRMED);
 		}
 	}
