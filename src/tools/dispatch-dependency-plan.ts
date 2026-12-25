@@ -11,7 +11,13 @@ import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../
 import type { DispatchPlanTaskResolution, DispatchPreviewWave, DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, type ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../domains/dispatch/writer-set.js";
-import { type DispatchRejectedTask, taskForbidsWritesRefusal, timeoutMsArg } from "./dispatch-arguments.js";
+import {
+	type DispatchRejectedTask,
+	RefusedTasksError,
+	resolveEachTask,
+	taskForbidsWritesRefusal,
+	timeoutMsArg,
+} from "./dispatch-arguments.js";
 import { normalizeDispatchAdmission } from "./dispatch-normalize.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchSnapshotGateInput, DispatchToolDeps } from "./dispatch-types.js";
@@ -137,7 +143,6 @@ function dependencyCycle(refs: ReadonlyArray<DependencyTaskRef>): string[] | nul
 function dependencyPlanShapeRefusal(
 	args: Record<string, unknown>,
 	requests: ReadonlyArray<DispatchRequest>,
-	rejectedTasks: ReadonlyArray<DispatchRejectedTask>,
 ): string | null {
 	if (args.mode !== undefined && args.mode !== "parallel") {
 		return `dispatch: id and depends_on order the tasks themselves; drop mode=${String(args.mode)}, or drop id and depends_on to run the batch as ${String(args.mode)}`;
@@ -147,11 +152,6 @@ function dependencyPlanShapeRefusal(
 	}
 	if (args.detach === true)
 		return "dispatch: a dependency plan runs attached, its steps start from this turn; drop detach";
-	if (rejectedTasks.length > 0) {
-		return `dispatch: a dependency plan runs every task or none; ${rejectedTasks
-			.map((task) => `task ${task.position}: ${task.message}`)
-			.join("; ")}`;
-	}
 	if (requests.some((request) => request.worktree === true)) {
 		return "dispatch: dependency plan steps share one checkout so each sees its predecessors' changes; drop worktree";
 	}
@@ -172,7 +172,7 @@ function normalizeAndEnforceWriteRules(
 	parsed: { requests: DispatchRequest[]; positions: number[] },
 	specs: ReadonlyArray<ReturnType<DispatchToolDeps["getAgentSpecs"]>[number]>,
 	options?: { skipParallelReadOnlyNarrowing?: boolean },
-): { ok: true; notices: string[] } | { ok: false; message: string } {
+): string[] {
 	const notices = normalizeDispatchAdmission({
 		args,
 		requests: parsed.requests,
@@ -181,32 +181,26 @@ function normalizeAndEnforceWriteRules(
 		specs,
 		...(options?.skipParallelReadOnlyNarrowing === true ? { skipParallelReadOnlyNarrowing: true } : {}),
 	});
-	const writesArtifact = (agentId: string): boolean =>
-		specs.find((spec) => spec.id === agentId)?.capabilityClass === "artifact-write";
-	for (const [index, request] of parsed.requests.entries()) {
+	const writesArtifact = (id: string) => specs.find((spec) => spec.id === id)?.capabilityClass === "artifact-write";
+	resolveEachTask(args, parsed, (request) => {
 		const refusal = taskForbidsWritesRefusal(request, writesArtifact);
-		if (refusal !== null) {
-			const pos = parsed.positions[index] ?? index + 1;
-			return {
-				ok: false,
-				message: parsed.requests.length > 1 ? `dispatch: task ${pos}: ${refusal}` : `dispatch: ${refusal}`,
-			};
-		}
-	}
-	return { ok: true, notices };
+		if (refusal !== null) throw new Error(`dispatch: ${refusal}`);
+	});
+	return notices;
 }
 
 function resolvePlanTasks(
 	admission: DependencyPlanAdmission,
+	args: Record<string, unknown>,
 	parsed: { requests: DispatchRequest[]; positions: number[] },
 	refs: ReadonlyArray<DependencyTaskRef>,
 	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>,
 	labels: { incompleteIds: string; stepNoun: string },
 ) {
-	return parsed.requests.map((request, index) => {
-		const ref = refs[(parsed.positions[index] ?? index + 1) - 1];
+	return resolveEachTask(args, parsed, (request, position) => {
+		const ref = refs[position - 1];
 		if (ref === undefined) throw new Error(`dispatch: ${labels.incompleteIds} task ids are incomplete`);
-		const task = admission.resolveTask(request, "task", index + 1);
+		const task = admission.resolveTask(request, "task", position);
 		const resolution = admission.state.taskResolutions.get(task);
 		const spec = specs.find((candidate) => candidate.id === task.agent);
 		if (resolution === undefined) throw new Error(`dispatch: task '${ref.id}' has no resolved route`);
@@ -221,7 +215,7 @@ function resolvePlanTasks(
 				`dispatch: task '${ref.id}' runs '${task.agent}'; ${labels.stepNoun} runs a read-only, verification, artifact-write or workspace-edit recipe`,
 			);
 		}
-		return { ref, request, task, resolution, authority, contract: spec.resultContract.kind };
+		return { ref, request, position, task, resolution, authority, contract: spec.resultContract.kind };
 	});
 }
 
@@ -237,21 +231,19 @@ export function admitDependencyPlan(
 	refs: ReadonlyArray<DependencyTaskRef>,
 ): Record<string, unknown> {
 	try {
-		const refusal = dependencyPlanShapeRefusal(args, parsed.requests, parsed.rejectedTasks);
+		const refusal = dependencyPlanShapeRefusal(args, parsed.requests);
 		if (refusal !== null) return admission.fail(args, refusal);
 		const specs = admission.deps.getAgentSpecs();
-		const normalized = normalizeAndEnforceWriteRules(args, parsed, specs);
-		if (!normalized.ok) return admission.fail(args, normalized.message);
-		const notices = normalized.notices;
+		const notices = normalizeAndEnforceWriteRules(args, parsed, specs);
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
-		const resolved = resolvePlanTasks(admission, parsed, refs, specs, {
+		const resolved = resolvePlanTasks(admission, args, parsed, refs, specs, {
 			incompleteIds: "dependency plan",
 			stepNoun: "a dependency plan step",
 		});
 		const executionPlan = compileExecutionPlan({
 			topology: "fleet",
-			rootTask: `dependency plan: ${refs.map((ref) => ref.id).join(", ")}`,
-			maxWorkers: Math.max(1, Math.min(admission.deps.dispatch.maxWorkers?.() ?? DEFAULT_MAX_WORKERS, refs.length)),
+			rootTask: `dependency plan: ${resolved.map(({ ref }) => ref.id).join(", ")}`,
+			maxWorkers: Math.max(1, Math.min(admission.deps.dispatch.maxWorkers?.() ?? DEFAULT_MAX_WORKERS, resolved.length)),
 			...(args.writers === 1 ? { writers: 1 as const } : {}),
 			onFailure: "stop",
 			steps: resolved.map(({ ref, request, authority, contract, task }) => ({
@@ -297,7 +289,7 @@ export function admitDependencyPlan(
 				for (const idx of waveIndices) {
 					const entry = resolved[idx];
 					if (entry === undefined) continue;
-					const nextTask = admission.resolveTask(entry.request, "task", idx + 1, wave);
+					const nextTask = admission.resolveTask(entry.request, "task", entry.position, wave);
 					const nextResolution = admission.state.taskResolutions.get(nextTask);
 					if (nextResolution === undefined) {
 						throw new Error(`dispatch: task '${entry.ref.id}' has no resolved route`);
@@ -314,7 +306,7 @@ export function admitDependencyPlan(
 				source: { kind: "dependency-plan", executionPlanHash: executionPlan.hash },
 				maxWorkers: executionPlan.maxWorkers,
 				onFailure: executionPlan.onFailure,
-				tasks: resolved.map(({ ref, task, authority, contract }, index) => ({
+				tasks: resolved.map(({ ref, position, task, authority, contract }) => ({
 					...task,
 					stepId: ref.id,
 					dependencies: [...ref.dependsOn],
@@ -322,7 +314,7 @@ export function admitDependencyPlan(
 					authorityGrant: { requested: authority, basis },
 					wave: executionPlan.waves.findIndex((wave) => wave.includes(ref.id)),
 					role: "task" as const,
-					position: index + 1,
+					position,
 				})),
 				costCeilingUsd: admission.costCeilingUsd(),
 				deadlineMs: timeoutMsArg(args) ?? null,
@@ -333,9 +325,11 @@ export function admitDependencyPlan(
 		};
 		return sealDependencyPlan(admission, args, prepared, {
 			positions: parsed.positions,
+			...(parsed.rejectedTasks.length > 0 ? { rejectedTasks: parsed.rejectedTasks } : {}),
 			...(notices.length > 0 ? { notices } : {}),
 		});
 	} catch (error) {
+		if (error instanceof RefusedTasksError) throw error;
 		return admission.fail(args, error);
 	}
 }
@@ -345,7 +339,7 @@ export function sealDependencyPlan(
 	admission: DependencyPlanAdmission,
 	args: Record<string, unknown>,
 	prepared: PreparedDependencyPlan,
-	fields: Pick<DispatchSnapshotFields, "positions" | "notices"> = {},
+	fields: Pick<DispatchSnapshotFields, "positions" | "rejectedTasks" | "notices"> = {},
 ): Record<string, unknown> {
 	for (const [index, task] of prepared.artifact.tasks.entries()) {
 		const resolution = prepared.resolutions[index];
@@ -407,21 +401,19 @@ function collectiveAdditionTaskRefs(
 export function admitCollectiveAddition(
 	admission: DependencyPlanAdmission,
 	args: Record<string, unknown>,
-	parsed: { requests: DispatchRequest[]; positions: number[]; rejectedTasks: DispatchRejectedTask[] },
+	parsed: { requests: DispatchRequest[]; positions: number[] },
 	collective: string,
 	admitProposal?: string,
 ): Record<string, unknown> {
 	try {
-		const refusal = dependencyPlanShapeRefusal(args, parsed.requests, parsed.rejectedTasks);
+		const refusal = dependencyPlanShapeRefusal(args, parsed.requests);
 		if (refusal !== null) return admission.fail(args, refusal);
 		const refsResult = collectiveAdditionTaskRefs(args, parsed.requests.length);
 		if (!refsResult.ok) return admission.fail(args, refsResult.message);
 		const specs = admission.deps.getAgentSpecs();
-		const normalized = normalizeAndEnforceWriteRules(args, parsed, specs, { skipParallelReadOnlyNarrowing: true });
-		if (!normalized.ok) return admission.fail(args, normalized.message);
-		const notices = normalized.notices;
+		const notices = normalizeAndEnforceWriteRules(args, parsed, specs, { skipParallelReadOnlyNarrowing: true });
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
-		const resolved = resolvePlanTasks(admission, parsed, refsResult.refs, specs, {
+		const resolved = resolvePlanTasks(admission, args, parsed, refsResult.refs, specs, {
 			incompleteIds: "collective addition",
 			stepNoun: "a collective step",
 		});

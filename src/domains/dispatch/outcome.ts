@@ -45,6 +45,8 @@ export interface RunTerminationEvidence {
 	abortCause?: AbortReason["cause"] | null;
 	/** Control operation whose write could not reach the worker (#425). */
 	channelFailure?: string | null;
+	/** The remote host answered, and what it said is that its worker had died. */
+	foundDead?: boolean;
 }
 
 interface ResolvedOutcome {
@@ -81,6 +83,9 @@ export function resolveRunOutcome(evidence: RunTerminationEvidence): ResolvedOut
 	}
 	if (evidence.exitCode === 0) {
 		return { outcome: "succeeded", detail: null };
+	}
+	if (evidence.foundDead === true) {
+		return { outcome: "failed", detail: "its host found the worker dead before it finished" };
 	}
 	if (evidence.channelFailure === "ssh_connect") {
 		return { outcome: "failed", detail: "SSH connection to remote host failed before worker started" };

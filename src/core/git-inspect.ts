@@ -226,7 +226,7 @@ export function gitInspectArgv(op: GitInspectOp, args: Record<string, unknown>):
 	const rev = typeof args.rev === "string" ? args.rev : null;
 	if (op === "status") return ["status", "--short", "--branch", ...(path !== null ? ["--", path] : [])];
 	const tail = [...(rev !== null ? ["--end-of-options", rev] : []), "--", ...(path !== null ? [path] : [])];
-	const vector = [op, "--no-ext-diff", "--no-textconv"];
+	const vector: string[] = [op];
 	if (op === "diff") {
 		if (args.cached === true) vector.push("--cached");
 		if (args.stat === true) vector.push("--stat");

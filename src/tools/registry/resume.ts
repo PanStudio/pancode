@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { answerSeparateGitDir } from "../../core/sandbox/worktree-git.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { DISPATCH_READ_ROOTS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import { evaluateAdmission } from "../../domains/safety/admission.js";
+import { SEPARATE_GIT_DIR_RULE_ID } from "../../domains/safety/hook-drift.js";
 import { disposeAdmissionArgs } from "./call-prep.js";
-import type { OneShotGrant, ToolInvokeOptions, ToolRegistry } from "./contract.js";
+import type { OneShotGrant, ToolInvokeOptions } from "./contract.js";
 import { withRegistryScope } from "./nested-calls.js";
 import type { ParkedCall, RegistryScope } from "./scope.js";
+
+/** The workspace whose separate git dir `entry` waits for the operator's answer on. */
+function separateGitDirAsked(entry: ParkedCall | undefined): string | undefined {
+	const decision = entry?.decision;
+	const asked = decision?.kind === "ask" && decision.confirmationRuleId === SEPARATE_GIT_DIR_RULE_ID;
+	return asked ? decision.policy?.shellSandbox?.workspace : undefined;
+}
 
 /**
  * Resuming parked calls once the operator answers: the grant's call or the whole queue re-admitted, run, refused or
@@ -15,17 +24,17 @@ import type { ParkedCall, RegistryScope } from "./scope.js";
  */
 export function createRegistryResume(reg: RegistryScope) {
 	const { deps, tools, hookSettled, parked } = reg;
-	const resumeParkedCalls: ToolRegistry["resumeParkedCalls"] = async (grant?: OneShotGrant) => {
+	const resumeParkedCalls = async (grant?: OneShotGrant, requestId = grant?.requestId): Promise<void> => {
 		// A grant, session consent included, changes what admission answers.
 		if (grant !== undefined) reg.deniedCalls.clear();
 		if (parked.length === 0) return;
 		const pending: Array<{ entry: ParkedCall; reparkIndex?: number }> = [];
-		if (grant === undefined) {
+		if (grant === undefined && requestId === undefined) {
 			pending.push(...parked.splice(0, parked.length).map((entry) => ({ entry })));
-		} else if (grant.requestId !== undefined) {
-			const index = parked.findIndex((entry) => entry.meta.requestId === grant.requestId);
+		} else if (requestId !== undefined) {
+			const index = parked.findIndex((entry) => entry.meta.requestId === requestId);
 			if (index === -1) {
-				grant.onExecution?.({ phase: "not_executed", reason: "the parked call is no longer waiting" });
+				grant?.onExecution?.({ phase: "not_executed", reason: "the parked call is no longer waiting" });
 				const next = parked[0];
 				if (next) reg.notifyPermissionRequired(next.call, next.decision, next.meta);
 				return;
@@ -126,10 +135,33 @@ export function createRegistryResume(reg: RegistryScope) {
 				if (grant !== undefined && (grant.issuer ?? "operator") === "operator" && entry.hookDrift !== undefined) {
 					deps.hookDrift?.accept(entry.hookDrift);
 				}
-				const outcome = reg.admit(entry.call, grant, entry.options);
+				const asked = separateGitDirAsked(entry);
+				if (asked !== undefined && grant !== undefined && (grant.issuer ?? "operator") === "operator") {
+					answerSeparateGitDir(asked, true);
+				}
+				// Directory consent grants no other confirmation, even for the same action class.
+				const commandGrant = asked === undefined ? grant : undefined;
+				const outcome = reg.admit(entry.call, commandGrant, entry.options);
 				if (outcome.kind === "park") {
 					if (observed) {
 						grant?.onExecution?.({ phase: "not_executed", reason: "admission still requires another approval" });
+					}
+					if (asked !== undefined) {
+						// An answer still in flight for the directory must not release the next question.
+						entry.decision = outcome.decision;
+						const { gateReason, gateBuild, escapeScope, dispatchPlan, ...meta } = entry.meta;
+						entry.meta = {
+							...meta,
+							requestId: reg.nextApprovalRequestId(),
+							axis: outcome.axis,
+							approvalAuthority: outcome.approvalAuthority,
+							...(outcome.dispatchPlan !== undefined ? { dispatchPlan: outcome.dispatchPlan } : {}),
+						};
+						if (outcome.hookDrift !== undefined) entry.hookDrift = outcome.hookDrift;
+						else delete entry.hookDrift;
+						reg.recordRegistryDisposition(entry.call, entry.decision, "permission_requested", {
+							requestId: entry.meta.requestId,
+						});
 					}
 					reg.reparkEntry(entry, reparkIndex);
 					return;
@@ -147,15 +179,15 @@ export function createRegistryResume(reg: RegistryScope) {
 					return;
 				}
 				const approvedOptions: ToolInvokeOptions | undefined =
-					grant === undefined
+					commandGrant === undefined
 						? entry.options
 						: {
 								...(entry.options ?? {}),
 								approval: {
 									requestId: entry.meta.requestId,
-									requestedBy: grant.requestedBy,
-									actionClass: grant.actionClass,
-									...(grant.issuer !== undefined ? { issuer: grant.issuer } : {}),
+									requestedBy: commandGrant.requestedBy,
+									actionClass: commandGrant.actionClass,
+									...(commandGrant.issuer !== undefined ? { issuer: commandGrant.issuer } : {}),
 								},
 							};
 				// The approved call runs on what its hook stage decided, without running the hooks again.
@@ -166,17 +198,18 @@ export function createRegistryResume(reg: RegistryScope) {
 				entry.closePark();
 				// An operator's approval turns the safety judge's review back on after it
 				// handed calls to the operator.
-				if (grant !== undefined && (grant.issuer ?? "operator") === "operator") deps.safetyJudge?.operatorApproved();
+				if (commandGrant !== undefined && (commandGrant.issuer ?? "operator") === "operator")
+					deps.safetyJudge?.operatorApproved();
 				if (observed) grant?.onExecution?.({ phase: "start" });
 				// A grant is invisible in the result otherwise, and the model reported
 				// a confirmed call as one that never asked. Pass the approval note into
 				// `runSpec` so scoped results fit it inside their byte bound and keep their
 				// WeakMap sizing identity for single-call gateway delegation (#66).
 				const approvalNoteInput =
-					grant !== undefined
+					commandGrant !== undefined
 						? {
-								actionClass: grant.actionClass,
-								requestedBy: grant.requestedBy,
+								actionClass: commandGrant.actionClass,
+								requestedBy: commandGrant.requestedBy,
 								ruleId: reg.approvalRailOf(entry.decision),
 								gateReason: entry.meta.gateReason,
 								escapeScopeGranted,
@@ -190,7 +223,7 @@ export function createRegistryResume(reg: RegistryScope) {
 					entry.admittedLanding,
 					approvalNoteInput,
 				);
-				if (grant !== undefined && (grant.issuer ?? "operator") === "operator") {
+				if (commandGrant !== undefined && (commandGrant.issuer ?? "operator") === "operator") {
 					reg.refreshHooksAfterGitControlWrite(entry.call, entry.decision, verdict);
 				}
 				if (observed) {
@@ -205,5 +238,14 @@ export function createRegistryResume(reg: RegistryScope) {
 		const next = parked[0];
 		if (next) reg.notifyPermissionRequired(next.call, next.decision, next.meta);
 	};
-	return { resumeParkedCalls };
+	/** A no to the separate git dir is about that folder, so its call runs with it read-only. False for any other ask. */
+	const declineSeparateGitDir = (requestId: string): boolean => {
+		const entry = parked.find((candidate) => candidate.meta.requestId === requestId);
+		const asked = entry?.settledHookEffects === undefined ? separateGitDirAsked(entry) : undefined;
+		if (asked === undefined) return false;
+		answerSeparateGitDir(asked, false);
+		void resumeParkedCalls(undefined, requestId);
+		return true;
+	};
+	return { resumeParkedCalls, declineSeparateGitDir };
 }

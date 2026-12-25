@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
+import { councilWord } from "../core/views/approval-words.js";
 import {
 	type ContestIsolation,
 	type CouncilBoard,
@@ -205,7 +206,7 @@ export async function runCouncil(
 	isolation: ContestIsolation;
 	board: string | null;
 }> {
-	const group = newGateGroupId("council");
+	const group = newGateGroupId(councilWord(base.task));
 	const configuredIsolation: ContestIsolation = deps.getSandboxIsolation?.() ?? "unenforced";
 	const board = await openCouncilBoard({
 		ledgerId: sessionId ?? base.ownerSessionId ?? group,

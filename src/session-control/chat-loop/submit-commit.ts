@@ -198,6 +198,7 @@ function appendSubmittedTurn(
 			text: batch.renderedText,
 			kind: interrupted || options.steering === "interrupt" ? "interrupt" : batch.kind,
 			members: [...batch.members],
+			display: { text: batch.displayText },
 			clientOwnedPrompt: false,
 		});
 	} else {

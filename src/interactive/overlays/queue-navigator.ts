@@ -39,6 +39,9 @@ import {
 import { skinEpoch } from "../theme/tokens.js";
 import { confirmOnceRail, listJump } from "./confirm-once.js";
 
+/** A held message waits for the turn the operator starts next and goes in at that turn's first step. */
+export const HELD_WORDS = "held, sent after your next message";
+
 export interface QueueNavigatorDeps {
 	entries(): ReadonlyArray<QueuedChatMessage>;
 	/** No run is going to take the queue, so no slot is coming for it (#447). */
@@ -244,7 +247,7 @@ class QueueNavigatorBody implements Component, RowBudgetedBody, RailAwareBody {
 			// The row's own word leads, so `later` in the list and the slot it means read as one thing.
 			const slotSentence =
 				this.deps.isHeld?.() === true
-					? "held"
+					? HELD_WORDS
 					: slot === "steer"
 						? "steer, PanCode reads it at its next step"
 						: "later, PanCode reads it when the turn ends";
@@ -415,7 +418,7 @@ export function openQueueNavigatorOverlay(tui: TUI, deps: QueueNavigatorDeps): O
 		size: "half",
 		title: () => {
 			const count = deps.entries().length;
-			return `Steering Queue (${count})${count > 0 && deps.isHeld?.() === true ? ` ${GLYPH.sep} held, nothing sent` : ""}`;
+			return `Steering Queue (${count})${count > 0 && deps.isHeld?.() === true ? ` ${GLYPH.sep} held` : ""}`;
 		},
 		footerHint: (innerWidth) => body.footerHint(innerWidth),
 	});

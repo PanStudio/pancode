@@ -1317,10 +1317,14 @@ export function handleChatEvent(
 		return;
 	}
 	// Mail PanCode delivered (an in-run injection, or a server-assembled opening prompt) is sent once, live, as replay
-	// sends it; a prompt the client submitted itself (clientOwnedPrompt) is already held by the client.
+	// sends it: the words a person reads, never the frame or instructions the model got in their place. A prompt the
+	// client submitted itself (clientOwnedPrompt) is already held by the client.
 	if (event.type === "queued_user_turn") {
-		if (event.clientOwnedPrompt === false && typeof event.text === "string")
-			sendSafeChunks(transport, sessionId, active, "user_message_chunk", event.text);
+		if (event.clientOwnedPrompt === false && typeof event.text === "string") {
+			const display = isRecord(event.display) ? event.display.text : undefined;
+			const shown = typeof display === "string" ? display : event.text;
+			sendSafeChunks(transport, sessionId, active, "user_message_chunk", shown);
+		}
 		return;
 	}
 	if (event.type === "message_start") {

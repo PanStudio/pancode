@@ -45,7 +45,7 @@ import type {
 	WorkerSandboxSpec,
 } from "./types.js";
 import { sandboxLaunchFilters, unixSocketHostState, unixSocketStateLine } from "./unix-sockets.js";
-import { readTaskWorktreeGitLayout } from "./worktree-git.js";
+import { outsideRefusedGitDirs, readTaskWorktreeGitLayout } from "./worktree-git.js";
 
 /**
  * Process-wide sandbox policy for a dispatched worker. The worker entry sets
@@ -96,6 +96,7 @@ export function workerReadOnlyTargetViolation(
 		)
 			artifactPolicyRoot = path.join(workspace, PANCODE_PROJECT_DIR);
 	}
+	if (!outsideRefusedGitDirs(candidate, active.refusedGitDirs)) return `sandbox: ${target} is read-only`;
 	const writableRoots = active.writableRoots.map(physicalSandboxPath);
 	for (const entry of active.readOnlyPaths) {
 		const root = physicalSandboxPath(entry);
@@ -459,9 +460,13 @@ export function composeWorkerSandboxInvocation(
 	outer?: { extraPorts: ReadonlyArray<number> },
 ): SandboxInvocation | null {
 	if (!availability.available || availability.backend === null || availability.executable === null) return null;
-	const writableRoots = policy.writableRoots.map((entry) =>
-		availability.backend === "bwrap" ? writableRoot(entry, policy.readableRoots[0] ?? cwd) : physicalSandboxPath(entry),
-	);
+	const writableRoots = policy.writableRoots.map((entry) => {
+		if (policy.refusedGitDirs && !outsideRefusedGitDirs(canonicalizePath(entry) ?? entry, policy.refusedGitDirs))
+			throw new Error(`sandbox: Git directory is read-only: ${entry}`);
+		return availability.backend === "bwrap"
+			? writableRoot(entry, policy.readableRoots[0] ?? cwd)
+			: physicalSandboxPath(entry);
+	});
 	// Every launch loads the baseline seccomp program and refuses new Unix-domain
 	// sockets unless the operator allowed them: a socket the command can see may
 	// run code outside the sandbox.
@@ -474,7 +479,14 @@ export function composeWorkerSandboxInvocation(
 	);
 	const physCwd = physicalSandboxPath(cwd);
 	const readableRoots = policy.readableRoots.map(physicalSandboxPath);
-	const gitWritablePaths = policy.gitWritablePaths.map(physicalSandboxPath);
+	// These grants already name physical directories. Following a new link here would grant a different directory.
+	const gitWritablePaths = policy.gitWritablePaths.map((entry) => {
+		const target = canonicalizePath(entry);
+		if (!outsideRefusedGitDirs(entry, policy.refusedGitDirs))
+			throw new Error(`sandbox: Git directory is read-only: ${entry}`);
+		if (target !== entry) throw new Error(`sandbox: Git write path moved outside its grant: ${entry}`);
+		return target;
+	});
 	const masks = [...maskedPaths, ...sockets.masks];
 	const aliased =
 		availability.backend === "bwrap"

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import path from "node:path";
 import type { WorkerPermissionMode } from "../../core/defaults.js";
 import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
@@ -221,7 +222,8 @@ export async function evaluateJudgedGrant(input: JudgedGrantInput): Promise<Judg
 	// inside the worker's sandbox when it has one and outside it when it has
 	// none, so the judge does not decide it.
 	if (input.hookDrift !== undefined && effectRunsGit(effect)) {
-		const drift = input.hookDrift.check();
+		const cwd = path.resolve(input.record.cwd, String(effect.args.cwd ?? ""));
+		const drift = input.hookDrift.check(effect.tool === ToolNames.Git ? { runsIn: cwd } : {});
 		if (drift !== null) {
 			return {
 				kind: "ask-operator",
