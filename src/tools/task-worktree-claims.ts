@@ -271,15 +271,22 @@ export function recoverTaskWorktrees(
 }
 
 /**
- * A fleet resume or another cleanup may have taken the claim while it was screened.
+ * A fleet resume or another cleanup may have taken the claim while it was screened, and HEAD or the branch may have
+ * moved: a claim no longer settled or no longer merged is kept without a word. The head is read before the tree,
+ * since a worker that left its branch keeps its worktree at every launch.
  */
 function mergedAndClean(canonical: string, claim: TaskClaim, tip: string | null): boolean {
 	if ((JSON.parse(readFileSync(claim.ownerPath, "utf8")) as { state?: unknown }).state !== "settled") return false;
-	if (tip !== null) git(canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]);
+	try {
+		if (tip !== null) git(canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]);
+	} catch (error) {
+		// Exit 1 is git's "not an ancestor"; any other failure leaves the question open.
+		if ((error as { status?: unknown }).status === 1) return false;
+		throw error;
+	}
 	if (!existsSync(claim.path)) return true;
-	if (git(claim.path, WORKING_TREE_STATUS).length !== 0) return false;
 	checkRemovalHead(claimedWorktree(canonical, claim), tip);
-	return true;
+	return git(claim.path, WORKING_TREE_STATUS).length === 0;
 }
 
 /**
@@ -328,8 +335,6 @@ export async function pruneMergedTaskWorktrees(
 			);
 			if (branch === "unknown") continue;
 			const tip = branch === "missing" ? null : branch;
-			// A worker that left its branch keeps its worktree at every launch, so that is settled before the removal checks.
-			if (existsSync(claim.path)) checkRemovalHead(claimedWorktree(canonical, claim), tip);
 			// The removal forces, so what permits it is read again beside it, with nothing able to run in between.
 			if (!mergedAndClean(canonical, claim, tip)) continue;
 			if (tip !== null && git(canonical, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]) !== tip)

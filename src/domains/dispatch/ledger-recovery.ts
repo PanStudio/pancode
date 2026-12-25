@@ -67,7 +67,7 @@ export async function endRecoveredAttempts(
 			.list({ where: (row) => row.sessionId !== null && row.owner !== undefined && stateOf(row.owner) !== "gone" })
 			.map(({ sessionId }) => sessionId),
 	);
-	const collectivesByLedger = new Map<string, Set<string>>();
+	const seatsByLedger = new Map<string, { sessions: Set<string>; collectives: Set<string> }>();
 	for (const runId of runIds) {
 		const row = runs.get(runId) ?? undefined;
 		const locator = row?.ledgerLocator;
@@ -81,16 +81,17 @@ export async function endRecoveredAttempts(
 			sessionHasRegisteredOwner(row.sessionId)
 		)
 			continue;
-		let set = collectivesByLedger.get(locator.ledger);
-		if (set === undefined) {
-			set = new Set();
-			collectivesByLedger.set(locator.ledger, set);
+		let seats = seatsByLedger.get(locator.ledger);
+		if (seats === undefined) {
+			seats = { sessions: new Set(), collectives: new Set() };
+			seatsByLedger.set(locator.ledger, seats);
 		}
-		set.add(locator.collective);
+		seats.sessions.add(row.sessionId);
+		seats.collectives.add(locator.collective);
 	}
 	const needsWriter = (view: CollectiveView | undefined): boolean =>
 		view !== undefined && view.close === undefined && view.attempts.some((attempt) => attempt.end === undefined);
-	for (const [ledgerId, collectiveIds] of collectivesByLedger) {
+	for (const [ledgerId, { sessions, collectives: collectiveIds }] of seatsByLedger) {
 		// Every settled session's ledger is read again at boot, up to 20 ms each: keys and frames go between them.
 		await yieldToEventLoop();
 		if (!existsSync(ledgerDir(ledgerId))) continue;
@@ -113,6 +114,8 @@ export async function endRecoveredAttempts(
 		}
 		for (const collective of openCollectives) {
 			try {
+				// Another process may have resumed the session since the first answer, and a second writer would fence it.
+				if ([...sessions].some((sessionId) => registeredLiveOwner(sessionId) !== null)) break;
 				const ledger = await hostLedger(ledgerId);
 				const view = ledger.collective(collective);
 				const closable = view !== undefined && view.close === undefined && ledger.state === "open";
