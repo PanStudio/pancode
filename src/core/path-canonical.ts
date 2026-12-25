@@ -186,14 +186,17 @@ function plainWindowsPath(raw: string, from: string): string | null {
 	for (const [index, part] of parts.entries()) {
 		const name = part.replace(DEFAULT_STREAM, "");
 		parts[index] = name;
-		if (name === ".." || verbatim) continue;
+		if (name === "..") continue;
 		// Windows programs drop one dot from the end of a folder's name and every dot and space from the end of the
 		// path. Node and Git Bash open the name as written, so it is that name only where it exists and the other does not.
 		const dropped = name.replace(index === parts.length - 1 ? /[. ]+$/u : /(?<!\.)\.$/u, "");
 		if (dropped === name || dropped === "") continue;
 		const folder = root + parts.slice(0, index).join("\\");
-		if (!existsSync(`${folder}\\${name}`)) parts[index] = dropped;
-		else if (existsSync(`${folder}\\${dropped}`)) return null;
+		if (!existsSync(`${folder}\\${name}`)) {
+			// No other program could open a new file of that name, and without the prefix it would be another file.
+			if (verbatim) return null;
+			parts[index] = dropped;
+		} else if (!verbatim && existsSync(`${folder}\\${dropped}`)) return null;
 	}
 	return (letterOf(root) === undefined ? root : root.toUpperCase()) + parts.join("\\");
 }
