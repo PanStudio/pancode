@@ -203,6 +203,8 @@ export function compactHelperResultLines(run: FinishedRun, integrity: RunIntegri
 				]
 			: []),
 		`  ${helperResultExcerpt(result.data, run.runId, maxBytes)}`,
+		// A structured report has no field for work its wall clock cut short, so the host's note says it.
+		...(run.facts.outcome === "succeeded" && run.facts.outcomeDetail ? [`  note=${run.facts.outcomeDetail}`] : []),
 		// The run's own work counters: without them a helper result hides `mutations:no` on an edit task (FX-4).
 		...activityLabels(run, finishedRunTrustStatus(run, integrity)).map((label) => `  ${label}`),
 		...taskWorktreeLines(run),

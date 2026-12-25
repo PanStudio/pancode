@@ -22,6 +22,8 @@ export interface StagedWorkspace {
 	skipped: SnapshotSkip[];
 	/** The untracked paths Git listed, from which `skipped` was chosen. */
 	untracked: ReadonlyArray<string>;
+	/** `performance.now()` before the first file was read. */
+	at: number;
 }
 
 export interface StagingContext {
@@ -276,6 +278,7 @@ export async function stageWorkspace(
 	rmSync(`${ctx.indexFile}.lock`, { force: true });
 	const seed = existsSync(ctx.indexFile) ? "existing" : await seedIndex(ctx, repo, deadline);
 	const config = await plumbingConfig(repo, deadline);
+	const at = performance.now();
 	const untracked = await listUntracked(repo, deadline);
 	const skipped = skipsAmong(ctx, repo, untracked);
 	try {
@@ -314,5 +317,5 @@ export async function stageWorkspace(
 		return stageWorkspace(ctx, repo, deadline);
 	}
 	if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new SnapshotUnavailableError("git write-tree returned no tree");
-	return { tree, skipped, untracked };
+	return { tree, skipped, untracked, at };
 }

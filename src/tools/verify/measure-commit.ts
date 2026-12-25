@@ -124,7 +124,7 @@ async function toolingOverlayForCommit(
 	}
 }
 
-function pathsPresentInCommit(
+export function pathsPresentInCommit(
 	root: string,
 	ref: string,
 	candidates: ReadonlyArray<string>,

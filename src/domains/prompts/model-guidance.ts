@@ -16,6 +16,12 @@
 const CLAUDE_GENERATION = /claude-(?:opus|sonnet|haiku)-(\d+)(?:[-.](\d{1,2}))?(?!\d)/u;
 const QWEN4_MODEL = /(?:^|\/)qwen4(?:[-._]|$)/u;
 
+/** The Claude models whose vendor page publishes notes of their own, in any transport spelling. */
+const OWN_NOTES = [
+	[/claude-opus-5[-.]6(?!\d)/u, "model.claude-opus-5-6"],
+	[/claude-fable-5[-.]2(?!\d)/u, "model.claude-fable-5-2"],
+] as const;
+
 const ANTHROPIC_5_5_FRAGMENT_ID = "model.anthropic-5-5";
 const QWEN4_FRAGMENT_ID = "model.qwen4";
 
@@ -23,6 +29,8 @@ const QWEN4_FRAGMENT_ID = "model.qwen4";
 export function modelGuidanceFragmentId(modelId: string | null | undefined): string | null {
 	if (!modelId) return null;
 	const lower = modelId.toLowerCase();
+	const own = OWN_NOTES.find(([model]) => model.test(lower));
+	if (own) return own[1];
 	const claude = CLAUDE_GENERATION.exec(lower);
 	if (claude) {
 		return Number(claude[1]) === 5 && Number(claude[2] ?? 0) === 5 ? ANTHROPIC_5_5_FRAGMENT_ID : null;

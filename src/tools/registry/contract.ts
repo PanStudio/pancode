@@ -227,8 +227,8 @@ export interface RegistryDeps {
 	workspaceSnapshot?: (
 		request: WorkspaceSnapshotRequest & { sessionId?: string },
 	) => Promise<WorkspaceSnapshotOutcome | null>;
-	/** Makes the snapshot `workspaceSnapshot` will be asked for with the same request ready ahead of its call. */
-	prepareWorkspaceSnapshot?: (request: WorkspaceSnapshotRequest & { sessionId?: string }) => void;
+	/** Reads the workspace ahead of a snapshot: now for a write the model has begun, after the next request for a `likely` one. */
+	prepareWorkspaceSnapshot?: (sessionId: string | undefined, likely?: boolean) => void;
 	/**
 	 * Synchronously validates a proposed `.pancode/mcp.yaml` file before opening
 	 * `project-settings-confirm`, returning non-warning schema error messages.

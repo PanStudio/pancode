@@ -538,6 +538,8 @@ export interface ContestView {
 	spentUsd: number;
 	/** Each seat's runs as they joined, which the collective of a blind round leaves out; absent before any was read. */
 	runs?: { collective: string; member: string; run: string }[];
+	/** The operator's last hint to a climb's coders. */
+	hint?: string;
 	/** Absent while the contest runs, and after its owner died. */
 	stop?: ContestStop;
 }
@@ -557,8 +559,9 @@ export function readContest(id: string): ContestView | null {
 			view ??= { id, settings, rounds: [], collectives, runs, spentUsd: 0 };
 		} else if (view === null) return null;
 		else if (body.act === "resume") {
-			const { kind: _kind, act: _act, ...changed } = body;
+			const { kind: _kind, act: _act, hint, ...changed } = body;
 			view.settings = { ...view.settings, ...changed };
+			if (hint !== undefined) view.hint = hint;
 			delete view.stop;
 		} else if (body.act === "round") {
 			const { kind: _kind, act: _act, ...round } = body;

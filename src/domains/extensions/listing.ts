@@ -14,6 +14,7 @@ import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocation
 import { readPublisher } from "../../core/package-publisher.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
+import { verifiedCandidate } from "../../core/verified-tree.js";
 import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { pancodeConfigPath } from "../../core/xdg.js";
 import { evaluatePancodeCompatibility } from "./compatibility.js";
@@ -163,7 +164,7 @@ function installedFromRoot(
 	cwd: string,
 	fallbackId: string,
 ): InstalledExtensionRecord {
-	const candidate = loadManifestFromRoot(root);
+	const candidate = verifiedCandidate("extension", root, loadManifestFromRoot);
 	const manifest = candidate.manifest;
 	const diagnostics = [...candidate.diagnostics];
 	const id = manifest?.id ?? fallbackId;

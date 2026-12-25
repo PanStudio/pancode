@@ -98,6 +98,7 @@
 .newtask__recovery,
 .newtask__composer,
 .newtask__starters,
+.newtask__asks,
 .newtask__error,
 .newtask__discard {
 	grid-column: 1 / -1;
@@ -231,6 +232,38 @@
 .newtask__starters button:is(:hover, :focus-visible) {
 	background: var(--wb-faint);
 	border-color: var(--accent);
+}
+
+/* First prompts of installed skills and plugins: one quiet line each, the pack's name at its end. */
+.newtask__asks {
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.newtask__asks button {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-4);
+	width: 100%;
+	padding: var(--space-2);
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--ink);
+	font-size: var(--text-meta);
+	line-height: 1.4;
+	text-align: left;
+	overflow-wrap: anywhere;
+}
+.newtask__asks button > span {
+	flex: 0 1 auto;
+	color: var(--ink-muted);
+	font-size: var(--text-instrument);
+}
+.newtask__asks button:is(:hover, :focus-visible) {
+	background: var(--wb-faint);
 }
 
 /* Workspace disclosure: native Enter/Space to open, Tab through its ordinary buttons.
@@ -371,6 +404,7 @@
 @media (max-width: 760px), (pointer: coarse) {
 	.ws-menu .wb-chip,
 	.ws-menu__panel button,
+	.newtask__asks button,
 	.newtask__context > summary {
 		min-height: 44px;
 	}
@@ -389,6 +423,11 @@
 	.newtask__starters button > .icon {
 		grid-row: span 2;
 		margin: 0;
+	}
+	/* The pack's name goes under its prompt; beside it, the name broke inside a word. */
+	.newtask__asks button {
+		display: grid;
+		gap: 0;
 	}
 }
 

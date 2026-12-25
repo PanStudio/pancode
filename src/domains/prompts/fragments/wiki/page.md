@@ -41,8 +41,8 @@ Evidence and single-shot writing:
 - Trace each central workflow: caller -> arguments -> enforcing branch -> observable outcome, plus
   focused test inputs and assertions when tests exist. If no test exists, state source-only
   evidence in the body; test absence is never a `coverage_gaps` entry (delete any inherited one).
-- Documentation-only runs never execute tests or shell commands. NEVER report inability to run
-  tests or commands as a limitation or `coverage_gaps` entry.
+- Documentation-only runs never execute tests or shell commands. Do not report that as a
+  limitation or `coverage_gaps` entry: every such run works this way, so it is no gap in the page.
 - A broad scope is an overview: trace the core workflows, summarize the rest at the level read,
   and link sibling pages. Only an uninspected central workflow belongs in `coverage_gaps` (which
   blocks completion and requires `partly_done`; never drop a real gap just to pass validation).

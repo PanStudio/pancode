@@ -5,6 +5,7 @@ import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
+import { hubQuery } from "../api/queries.js";
 import { Facts } from "../design/facts.js";
 import { PanelEmpty, PanelHeading } from "../design/panel.js";
 import { emptyState, PANELS } from "../design/panel-model.js";
@@ -203,12 +204,7 @@ export function HubPage({
 	};
 	const resolved = !!workspaceId || (!selection.workspaces.isPending && !selection.missing);
 	const context = hubContextCopy(!!id);
-	const inventory = useQuery({
-		queryKey: ["hub", id],
-		enabled: resolved,
-		queryFn: () =>
-			id ? client.call(routes.hub, { ...emptyInput, params: { id } }) : client.call(routes.installationHub, emptyInput),
-	});
+	const inventory = useQuery({ ...hubQuery(client, id), enabled: resolved });
 	const agents = useQuery({
 		queryKey: ["hub-agents", id],
 		enabled: resolved && activeView === "Installed",

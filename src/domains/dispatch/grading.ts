@@ -460,8 +460,8 @@ const RULES: ReadonlyArray<GradeRule> = [
 			if (code === null) return PASS;
 			// An operator's cancel is the outcome; the loop's missing answer is its consequence, not its cause.
 			if (state.outcome === "canceled" && code === "worker_final_output_missing") return PASS;
-			// DESIGN 4.5 (fleet M8): a run its wall clock moved to handback seals timed_out, and the host's account of
-			// the handback, not the worker's line, says whether a report came back.
+			// DESIGN 4.5 (fleet M8): a run its wall clock moved to handback that did not end on a report in time seals
+			// timed_out, and the host's account of the handback, not the worker's line, says what came back.
 			if (
 				code === "worker_run_timeout" &&
 				(state.outcome === "succeeded" || state.outcome === "failed" || state.outcome === "timed_out")

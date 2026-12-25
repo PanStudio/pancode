@@ -5,7 +5,7 @@
  * its vote those facts leave out who built what, so nothing here has to hide it.
  */
 import type { ContestFacts, RoundFacts, standingsOf } from "../cli/contest.js";
-import { roundLine, stateLine } from "../cli/contest.js";
+import { heldOutLine, roundLine, stateLine } from "../cli/contest.js";
 import { formatCountdown, formatElapsed, formatWaitClock } from "../core/format-time.js";
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { formatGain } from "../tools/verify/paired-grade.js";
@@ -226,10 +226,21 @@ function climbLines(theme: PancodeTheme, facts: ContestFacts, width: number): st
 			HELD_SPACE,
 		);
 	});
+	const { holdout } = facts;
+	const heldOut = holdout === undefined ? null : heldOutLine(holdout);
 	const rows: Fact[] = [
 		{ label: "kept", value: ["start", ...steps].join(` ${GLYPH.next} `) },
 		...(facts.gain !== undefined
 			? [{ label: "total", value: `${formatGain(facts.gain)} against the start`, tone: "success" as const }]
+			: []),
+		...(heldOut !== null
+			? [
+					{
+						label: "held out",
+						value: `${holdout?.check}: ${heldOut}`,
+						tone: holdout?.carried ? ("success" as const) : ("warning" as const),
+					},
+				]
 			: []),
 		{ label: "branch", value: facts.branch },
 	];

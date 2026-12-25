@@ -65,9 +65,8 @@ function withheldNotice(run: CompletedRun): string | null {
 }
 
 /**
- * Surfaces a succeeded run's outcomeDetail to the calling model. Today that
- * detail is only set for runs that finished without a successful tool call;
- * the dispatch summary must not flatter such a run as plainly "completed".
+ * Surfaces a succeeded run's outcomeDetail to the calling model: it is set when the run finished without a successful
+ * tool call or its wall clock moved it to its report, and the summary must not flatter such a run as plainly "completed".
  */
 function successNote(receipt: RunResult): string | null {
 	if (receipt.outcome !== undefined && receipt.outcome !== "succeeded") return null;

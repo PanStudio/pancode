@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { neutralizeFraming } from "../../core/reminder-framing.js";
 import { toolLimitMatches } from "../../core/tool-limit-flags.js";
 import type { ToolName } from "../../core/tool-names.js";
 import { gatewayCapabilityKind, surfaceSpecPlacement } from "../../core/tool-surface.js";
@@ -88,16 +87,4 @@ export function scopedCapabilityShapes(
 	}
 	const omitted = candidates.length - (lines.length - 1);
 	return lines.length === 1 ? "" : [...lines, overflowLine(omitted)].join("\n");
-}
-
-/**
- * The shapes block a request sends: empty while the context still carries this
- * exact block as one host-framed message, so an unchanged scope costs its bytes
- * once, and the block again once a compaction or a step checkpoint dropped it.
- * `framed` is the context's host-framed text, as `hostFramedTexts` reads it back.
- */
-export function scopeShapesDelta(shapes: string, framed: ReadonlyArray<string>): string {
-	if (shapes.length === 0) return "";
-	const sent = neutralizeFraming(shapes);
-	return framed.some((body) => body.split("\n\n").includes(sent)) ? "" : shapes;
 }
