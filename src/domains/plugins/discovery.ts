@@ -8,6 +8,7 @@ import { isPluginId } from "../../core/plugin-id.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { evaluatePancodeCompatibility, isSemanticVersion } from "../extensions/compatibility.js";
 import { type HubRequirementRef, isHubComponentKind, isHubKind, isPackRequirementRef } from "./hub-types.js";
 import { pluginContentDigestWithCapture } from "./integrity.js";
@@ -137,12 +138,44 @@ function packEgressPresets(value: unknown): EgressPresetName[] {
 	return presets;
 }
 
+/** Starters one pack may declare, and the characters each may hold, so it reads whole on an 80-column home screen. */
+const STARTER_LIMITS = { entries: 3, text: 60 } as const;
+
+/**
+ * The first prompts a pack offers, each cleaned to one plain line (#117). They end up in the message box, where a
+ * leading `/` or `!` runs something instead of asking for it, so a pack may not offer one.
+ */
+function packStarters(value: unknown): string[] {
+	const at = `extensions["${PLUGIN_EXTENSION_KEY}"].starters`;
+	if (!Array.isArray(value) || value.length > STARTER_LIMITS.entries)
+		throw new Error(`${at} must be a list of at most ${STARTER_LIMITS.entries} prompts`);
+	const starters: string[] = [];
+	value.forEach((entry: unknown, index) => {
+		const text = typeof entry === "string" ? sanitizeCallTargetText(entry) : "";
+		if (text.length === 0 || text.length > STARTER_LIMITS.text)
+			throw new Error(`${at}[${index}] must be 1 to ${STARTER_LIMITS.text} characters of text`);
+		if (/^[/!]/u.test(text)) throw new Error(`${at}[${index}]: ${text} is a command, not a prompt`);
+		if (starters.includes(text)) throw new Error(`${at}[${index}]: ${text} is listed twice`);
+		starters.push(text);
+	});
+	return starters;
+}
+
 function pancodeConfiguration(value: unknown, root: string, name: string): PancodePluginConfiguration {
 	if (value !== undefined && !isRecord(value)) throw new Error(`${PLUGIN_EXTENSION_KEY} must be an object`);
 	const raw: Record<string, unknown> = value ?? {};
 	requireKeys(
 		raw,
-		new Set(["manifestVersion", "kind", "requires", "egressPresets", "compatibility", "resources", "components"]),
+		new Set([
+			"manifestVersion",
+			"kind",
+			"requires",
+			"egressPresets",
+			"starters",
+			"compatibility",
+			"resources",
+			"components",
+		]),
 		PLUGIN_EXTENSION_KEY,
 	);
 	if (value !== undefined && raw.manifestVersion !== 1) throw new Error("PanCode plugin manifestVersion must be 1");
@@ -150,6 +183,7 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 	if (!isHubKind(kind) || kind === "extension") throw new Error("package kind must be plugin or skill");
 	if (raw.requires !== undefined) packRequirements(raw.requires, name);
 	const egressPresets = raw.egressPresets !== undefined ? packEgressPresets(raw.egressPresets) : undefined;
+	const starters = raw.starters !== undefined ? packStarters(raw.starters) : undefined;
 	let compatibility: PancodePluginConfiguration["compatibility"];
 	if (raw.compatibility !== undefined) {
 		if (!isRecord(raw.compatibility)) throw new Error("compatibility must be an object");
@@ -235,6 +269,7 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 		components: inventory,
 		...(raw.requires ? { requires: raw.requires as HubRequirementRef[] } : {}),
 		...(egressPresets?.length ? { egressPresets } : {}),
+		...(starters?.length ? { starters } : {}),
 		...(compatibility ? { compatibility } : {}),
 	};
 }

@@ -62,6 +62,8 @@ export interface PancodePluginConfiguration {
 	requires?: HubRequirementRef[];
 	/** Built-in egress preset names this pack requests for `safety.egress.main.presets`. */
 	egressPresets?: EgressPresetName[];
+	/** Up to three short first prompts, one plain line each, that the home screens offer. */
+	starters?: string[];
 	compatibility?: { pancode?: string };
 	resources: PluginResources;
 	components: PluginComponent[];

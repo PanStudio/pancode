@@ -190,6 +190,7 @@ function preparePortablePackage(root: string): PreparedAdoption {
 			manifestVersion: 1,
 			...(kind !== "plugin" ? { kind } : {}),
 			...(manifest.pancode.requires ? { requires: manifest.pancode.requires } : {}),
+			...(manifest.pancode.starters ? { starters: manifest.pancode.starters } : {}),
 			resources,
 			components,
 			...(manifest.pancode.compatibility ? { compatibility: manifest.pancode.compatibility } : {}),
