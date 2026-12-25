@@ -12,6 +12,7 @@
 
 import { realpathSync } from "node:fs";
 import { basename, isAbsolute, normalize, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
@@ -849,11 +850,16 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 					return await openSession(thread, action.sessionId);
 				case "links": {
 					const change = await askGoalLink(thread, deps.current()?.cwd ?? process.cwd(), deps.ask);
-					// Even a dismissed card reads again: it asks anew about links whose last answer is old.
-					schedule(false);
-					if (typeof change === "string") deps.notify(change);
-					else if (change) edit({ kind: "links", links: { ...entry?.thread.links, ...change } as ThreadLinks });
-					return;
+					// Another session may have edited this thread meanwhile, or replaced it here. Even a dismissed card reads
+					// again: it asks anew about links whose last answer is old.
+					reload(true);
+					if (typeof change === "string") return deps.notify(change);
+					if (!change) return;
+					const now = entry?.thread;
+					const [kind] = Object.keys(change) as [keyof ThreadLinks];
+					if (now?.id !== thread.thread.id || !isDeepStrictEqual(now.links?.[kind], thread.thread.links?.[kind]))
+						return deps.notify("Link not changed: the thread changed while the card was open.");
+					return edit({ kind: "links", links: { ...now.links, ...change } as ThreadLinks });
 				}
 			}
 		} finally {
