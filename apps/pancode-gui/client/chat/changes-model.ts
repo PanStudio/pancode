@@ -2,12 +2,18 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // What a task changed on disk, as far as the transcript can honestly say. Every number here comes
 // from the edit and write calls the agent made and the diffs those calls carried. The browser never
-// reads the file system, so a file edited by another process, or by a call whose diff was capped, is
-// not counted, and a proposed edit that was never applied is shown as pending rather than counted.
+// reads the file system, so a file edited by another process is not listed, a call whose diff was cut
+// or skipped leaves its file without a number, and a proposed edit is shown as pending, never counted.
 
 import type { TimelineItem } from "../../contracts/sessions.js";
 import type { DiffPanel } from "./diff-model.js";
 import { basename, presentTool } from "./tool-presentation.js";
+
+/** Lines added and removed. Where it is null the number is not known, which is not the same as zero. */
+export interface LineCount {
+	readonly adds: number;
+	readonly dels: number;
+}
 
 export interface ChangeCall {
 	readonly id: string;
@@ -23,8 +29,8 @@ export interface FileChange {
 	readonly name: string;
 	/** Directory part of `label`, empty for a file at the project root. */
 	readonly dir: string;
-	readonly adds: number;
-	readonly dels: number;
+	/** What the edits that landed changed, or null when one of them does not say or none landed. */
+	readonly count: LineCount | null;
 	/** At least one edit to this file is proposed and not yet applied. */
 	readonly pending: boolean;
 	/** At least one edit to this file landed. A file with only proposals has not changed. */
@@ -34,15 +40,14 @@ export interface FileChange {
 
 export interface ChangeSummary {
 	readonly files: readonly FileChange[];
-	readonly adds: number;
-	readonly dels: number;
+	readonly count: LineCount | null;
 	/** Files an edit actually changed. */
 	readonly applied: number;
 	/** Files that only have a proposed edit so far. */
 	readonly pending: number;
 }
 
-export const NO_CHANGES: ChangeSummary = { files: [], adds: 0, dels: 0, applied: 0, pending: 0 };
+export const NO_CHANGES: ChangeSummary = { files: [], count: null, applied: 0, pending: 0 };
 
 function relativeTo(path: string, root: string | undefined): string {
 	if (root !== undefined && root.length > 0) {
@@ -60,10 +65,32 @@ function dirname(label: string): string {
 /** One call's contribution to a file's change, or null when the call changed nothing the transcript can vouch for. */
 interface ChangeEntry {
 	readonly path: string;
-	readonly provenance: "applied" | "proposed";
-	readonly adds: number;
-	readonly dels: number;
+	readonly applied: boolean;
+	readonly count: LineCount | null;
 	readonly call: ChangeCall;
+}
+
+/** The count the diff card states, or null for a cut, skipped, binary or unreadable diff. */
+function lineCount({ doc, diff }: DiffPanel): LineCount | null {
+	if (doc)
+		return doc.truncated || doc.summary.binary === true
+			? null
+			: { adds: doc.summary.addedLines, dels: doc.summary.removedLines };
+	if (diff === null || diff.truncated || diff.rowsDropped > 0 || diff.format === "unparsed") return null;
+	return { adds: diff.adds, dels: diff.dels };
+}
+
+/** One unknown part leaves the sum unknown, and no parts are nothing to count. */
+function totalCount(counts: readonly (LineCount | null)[]): LineCount | null {
+	if (counts.length === 0) return null;
+	let adds = 0;
+	let dels = 0;
+	for (const count of counts) {
+		if (count === null) return null;
+		adds += count.adds;
+		dels += count.dels;
+	}
+	return { adds, dels };
 }
 
 // A timeline item keeps its identity until it changes, so what it contributes is read once per item
@@ -79,18 +106,13 @@ function changeEntry(item: TimelineItem, workspaceRoot: string | undefined): Cha
 	if (card.body === "diff" && card.diff !== null) {
 		const { provenance } = card.diff;
 		const path = card.diff.path ?? item.locations?.[0]?.path;
-		// A refused or unfinished edit changed nothing the transcript can vouch for.
-		if (
-			(provenance === "applied" || provenance === "proposed") &&
-			path !== undefined &&
-			path !== null &&
-			path.trim() !== ""
-		)
+		// A skipped diff is of an edit that landed. A refused or unfinished edit changed nothing the transcript can vouch for.
+		const applied = provenance === "applied" || provenance === "skipped";
+		if ((applied || provenance === "proposed") && path !== undefined && path !== null && path.trim() !== "")
 			entry = {
 				path,
-				provenance,
-				adds: provenance === "applied" ? (card.diff.diff?.adds ?? 0) : 0,
-				dels: provenance === "applied" ? (card.diff.diff?.dels ?? 0) : 0,
+				applied,
+				count: applied ? lineCount(card.diff) : null,
 				call: { id: item.id, panel: card.diff, status: item.status },
 			};
 	}
@@ -107,41 +129,43 @@ export function summarizeChanges(tools: readonly TimelineItem[], workspaceRoot?:
 	const key = workspaceRoot ?? "";
 	const hit = memo.get(key);
 	if (hit !== undefined) return hit;
-	const byPath = new Map<
-		string,
-		{ adds: number; dels: number; pending: boolean; applied: boolean; calls: ChangeCall[] }
-	>();
+	const byPath = new Map<string, ChangeEntry[]>();
 	for (const item of tools) {
 		const entry = changeEntry(item, workspaceRoot);
 		if (entry === null) continue;
-		const file = byPath.get(entry.path) ?? { adds: 0, dels: 0, pending: false, applied: false, calls: [] };
-		if (entry.provenance === "applied") {
-			file.applied = true;
-			file.adds += entry.adds;
-			file.dels += entry.dels;
-		} else file.pending = true;
-		file.calls.push(entry.call);
-		byPath.set(entry.path, file);
+		const made = byPath.get(entry.path);
+		if (made === undefined) byPath.set(entry.path, [entry]);
+		else made.push(entry);
 	}
-	const files: FileChange[] = [...byPath.entries()].map(([path, file]) => {
+	const files: FileChange[] = [...byPath].map(([path, made]) => {
 		const label = relativeTo(path, workspaceRoot);
-		return { path, label, name: basename(label), dir: dirname(label), ...file };
+		const landed = made.filter((entry) => entry.applied);
+		return {
+			path,
+			label,
+			name: basename(label),
+			dir: dirname(label),
+			count: totalCount(landed.map((entry) => entry.count)),
+			pending: landed.length < made.length,
+			applied: landed.length > 0,
+			calls: made.map((entry) => entry.call),
+		};
 	});
+	const applied = files.filter((file) => file.applied);
 	const summary: ChangeSummary = {
 		files,
-		adds: files.reduce((sum, file) => sum + file.adds, 0),
-		dels: files.reduce((sum, file) => sum + file.dels, 0),
-		applied: files.filter((file) => file.applied).length,
-		pending: files.filter((file) => !file.applied && file.pending).length,
+		count: totalCount(applied.map((file) => file.count)),
+		applied: applied.length,
+		pending: files.length - applied.length,
 	};
 	memo.set(key, summary);
 	summaries.set(tools, memo);
 	return summary;
 }
 
-/** `+12 −3` with the real minus sign, or an empty string when nothing was counted. */
-export function changeCounts(summary: Pick<ChangeSummary, "adds" | "dels">): string {
-	return summary.adds === 0 && summary.dels === 0 ? "" : `+${summary.adds} −${summary.dels}`;
+/** `+12 −3` with the real minus sign, or an empty string when the count is not known. */
+export function changeCounts(count: LineCount | null): string {
+	return count === null ? "" : `+${count.adds} −${count.dels}`;
 }
 
 /** "2 files changed" and "1 waiting for approval"; the second leads with a dot when both show. */
