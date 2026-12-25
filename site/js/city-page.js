@@ -85,6 +85,7 @@ function paint(city, el, name, dpr) {
 	);
 }
 
+const CLOCK = 12; // where the scene's time starts, which is the moment in its picture
 let going = null,
 	from = null,
 	visit = 0,
@@ -161,7 +162,7 @@ function frame(city, b, time, away = 0, ptr = [0, 0], bare = false) {
 }
 
 // The screens in the first view.
-const opening = () => ["ask", "steer"].map((name) => (tall ? `${name}-t` : name));
+const opening = () => ["verify", ...["ask", "steer"].map((name) => (tall ? `${name}-t` : name))];
 
 async function start() {
 	layout();
@@ -195,7 +196,7 @@ async function start() {
 			const t = tall ? "-t" : "",
 				rest = await city.show(screensFor(tall), opening());
 			// The tower's screens are in the first view; the rest wait until someone scrolls.
-			(window.requestIdleCallback ?? setTimeout)(() => rest([`switch${t}`, `routes${t}`, `arena${t}`]));
+			(window.requestIdleCallback ?? setTimeout)(() => rest([`switch${t}`, `routes${t}`]));
 			const all = () =>
 				rest().then(() => {
 					window.__all = true;
@@ -217,6 +218,7 @@ async function start() {
 	for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", () => go(b.dataset.go));
 	let after = null,
 		last = 0,
+		born = 0,
 		slow = 0,
 		visible = true,
 		manual = false;
@@ -258,9 +260,11 @@ async function start() {
 		city.gl.finish();
 	};
 	window.__at = AT;
+	window.__clock = CLOCK;
 	window.__last = LAST;
 	const tick = (now) => {
 		requestAnimationFrame(tick);
+		born ||= now;
 		if (manual || !visible) {
 			last = now;
 			return;
@@ -287,7 +291,7 @@ async function start() {
 		}
 		dark += Math.sign(aimDark() - dark) * Math.min(Math.abs(aimDark() - dark), dt / 1.5);
 		films(state.b, visit);
-		frame(city, state.b, now / 1000, visit, [state.px, state.py]);
+		frame(city, state.b, CLOCK + (now - born) / 1000, visit, [state.px, state.py]);
 		// Give up resolution before giving up smoothness.
 		slow = took > 24 && took < 200 ? slow + 1 : Math.max(0, slow - 0.5);
 		if (slow > 24 && scale > 0.8) {

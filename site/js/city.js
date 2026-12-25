@@ -91,7 +91,7 @@ function planes() {
 	line(32, 51.87, 19.93, 27.5, 32, 35);
 	return new Float32Array(out);
 }
-const OUTLINES = [0, 1, 2, 3].map(outline);
+export const OUTLINES = [0, 1, 2, 3].map(outline);
 // `from[b]` is the first vertex of block b. Every triangle turns the same way seen from outside.
 function blocksMesh() {
 	const v = [],
@@ -159,7 +159,8 @@ const wall = (x0, y0, x1, y1, from, h, w, ratio, tex, out, own) => {
 };
 const R = 1000 / 1680,
 	F = 1160 / 1680,
-	T = 1060 / 940;
+	T = 1060 / 940,
+	V = 588 / 1408;
 const FRONT = [18, 60, 30.45, 60],
 	FRONT2 = [33.55, 60, 46, 60],
 	TOWER_W = [19.93, 27.5, 32, 51.87],
@@ -203,6 +204,7 @@ export const WALL_OF = Object.fromEntries(
 export const screensFor = (tall) =>
 	tall
 		? [
+				on(TOWER_E, "hero", 1.1, 13.55, 25, V, "verify"),
 				on(FRONT, "ask", 3.45, 2.3, 5.9, T, "ask-t"),
 				on(FRONT2, "steer", 3.2, 2.3, 5.9, T, "steer-t"),
 				on(TOWER_W, "switch", 17.35, 15.2, 5.9, T, "switch-t"),
@@ -216,6 +218,7 @@ export const screensFor = (tall) =>
 				wall(6.04, 10.72, 30.45, 60, 34, 2.4, 5.6, T, "limits-t", [1, -0.4], 0),
 			]
 		: [
+				on(TOWER_E, "hero", 1.1, 13.55, 25, V, "verify"),
 				on(FRONT, "ask", 0.75, 3.1, 11, R, "ask"),
 				on(FRONT2, "steer", 0.8, 3.1, 11, R, "steer"),
 				on(TOWER_W, "switch", 15, 15.65, 10.6, R, "switch"),
@@ -789,7 +792,9 @@ export async function createCity(canvas, base, first) {
 		// Nearest first, and each screen before its wall, so what they hide costs nothing.
 		const away = OUTLINES.map((o) => Math.min(...o.map(([x, z]) => Math.hypot(x - eye[0], z - eye[2])))),
 			order = [0, 1, 2, 3].sort((a, b) => away[a] - away[b]);
-		const faces = screens.filter((s) => s.n[0] * (eye[0] - s.o[0]) + s.n[2] * (eye[2] - s.o[2]) > 0);
+		// The tower's east wall is seen twice: in the opening it shows a finished fix, and an arena on every later pass.
+		const other = cam.az > -90 ? "arena" : "hero";
+		const faces = screens.filter((s) => s.stop !== other && s.n[0] * (eye[0] - s.o[0]) + s.n[2] * (eye[2] - s.o[2]) > 0);
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, light);
 		gl.activeTexture(gl.TEXTURE1);
@@ -850,7 +855,14 @@ export async function createCity(canvas, base, first) {
 			let first = true;
 			for (const [name, ink] of Object.entries(letters)) {
 				const P = paints.get(name);
-				if (!P || ink[3] <= 0 || (P.n && P.n[0] * (eye[0] - P.c[0]) + P.n[2] * (eye[2] - P.c[2]) < 0)) continue;
+				// The heading in the sky would be mirrored right behind the paragraph under it.
+				if (
+					!P ||
+					ink[3] <= 0 ||
+					(mirror < 0 && !P.n) ||
+					(P.n && P.n[0] * (eye[0] - P.c[0]) + P.n[2] * (eye[2] - P.c[2]) < 0)
+				)
+					continue;
 				if (first) {
 					first = false;
 					gl.useProgram(p);
@@ -879,7 +891,7 @@ export async function createCity(canvas, base, first) {
 		}
 		gl.enable(gl.DEPTH_TEST);
 		gl.disable(gl.BLEND);
-		gl.polygonOffset(-2, -4);
+		gl.polygonOffset(0, -4); // no slope: a wall seen edge on would come out through the block before it
 		if (env.flat < 1) {
 			gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
 			gl.viewport(0, 0, rw, rh);

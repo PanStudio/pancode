@@ -52,7 +52,7 @@ Both themes are complete and use only `palette` and `themes` from `design-system
 
 ## Motion
 
-Timings and easing are the `--motion-*` tokens; the build rejects literal ones in CSS. Things arrive once, follow the hand and never block reading. A content page has at most one moving idea, taken from the mark. With `prefers-reduced-motion`, everything is simply there.
+Timings and easing are the `--motion-*` tokens; the build rejects literal ones in CSS. Things arrive once, follow the hand and never block reading. A content page has at most one moving idea, taken from the mark. A scene never appears out of an empty ground: its first frame is on the page as a picture before it can be drawn. With `prefers-reduced-motion`, everything is simply there.
 
 ## Terminal
 
@@ -79,7 +79,7 @@ PanCode is a product of **Panmorphic**. The public site footer reads **PanCode b
 
 ## Pictures
 
-A product picture is a real recording or screenshot of the release it names, never a drawing of a terminal. `content/captures.json` records each one, with alt text that says what the screen shows. A recording shows its last frame first and plays when asked. `python3 site/image-variants.py` makes the sizes; images carry their dimensions, and those below the first screen load lazily.
+A product picture is a real recording or screenshot of the release it names, never a drawing of a terminal. The tower in the opening shows the rows of the `tui-verify` capture from the failed test to the passing check, cut out and not redrawn. `content/captures.json` records each one, with alt text that says what the screen shows. A recording shows its last frame first and plays when asked. `python3 site/image-variants.py` makes the sizes; images carry their dimensions, and those below the first screen load lazily.
 
 ## Accessibility and loading
 

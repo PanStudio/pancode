@@ -8,11 +8,13 @@
   <div class="stage">
     <canvas id="view" aria-hidden="true"></canvas>
     <section class="stop hero" id="content" data-stop="hero">
-      <h1 data-paint>Tell Panos what you need <span>and keep the team when the</span> <span>models&nbsp;change</span></h1>
+      <h1 data-paint>PanCode runs a team of <span>coding agents on the</span> <span>models you choose</span></h1>
       <div class="say">
-        <p>PanCode is a harness for coding agents, in your terminal or in its own window. Panos, its lead agent, plans the work and gives each part to a coder, a tester or a reviewer, on the models you choose. You can change the model in the middle of a task and keep the session, the checks and the memory.</p>
+        <p>PanCode is a source-available coding agent for your terminal, with a window of its own. Tell Panos, its lead agent, what you need. Panos plans the work and gives parts of it to a coder, a tester or a reviewer. Your tests are the check: if files changed and none ran, PanCode says so.</p>
         <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
+        <p class="small">A pre-1.0 public beta, written by one person.</p>
       </div>
+      <div class="pic" role="img" aria-label="A PanCode session: the test run has 1 failure, Panos changes kelvin &lt;= 0 to kelvin &lt; 0 in temperature.mjs, and the test check ends with 7 passed and 0 failed."></div>
     </section>
     <section class="stop" data-stop="ask">
       <h2 data-paint>Ask for it the way you would ask a colleague</h2>
