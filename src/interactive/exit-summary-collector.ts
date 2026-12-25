@@ -559,8 +559,11 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 		}
 	};
 	const lastFailed = new Map<string, boolean>();
-	const noteFailure = (tool: string): void => {
-		failures.set(tool, (failures.get(tool) ?? 0) + 1);
+	/** `unresolved` is a check that could not run or that a stop cut short, so it neither failed nor passed. */
+	const noteOutcome = (tool: string, failed: boolean, unresolved: boolean): void => {
+		if (unresolved) return;
+		if (failed) failures.set(tool, (failures.get(tool) ?? 0) + 1);
+		lastFailed.set(tool, failed);
 	};
 	const calls = new Map<string, { entry: unknown; cwd: string; tool: string }>();
 	const workers = new Map<string, ExitSummarySnapshot["workers"][number]>();
@@ -773,6 +776,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 					tool?: string;
 					toolCallId?: string;
 					outcome?: string;
+					unresolved?: boolean;
 					decision?: string;
 					reason?: string;
 					ruleId?: string;
@@ -797,8 +801,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 					runId,
 					[...stats].map(([tool, count]) => ({ tool, count })),
 				);
-				if (frame.payload.outcome === "error") noteFailure(tool);
-				lastFailed.set(tool, frame.payload.outcome === "error");
+				noteOutcome(tool, frame.payload.outcome === "error", frame.payload.unresolved === true);
 				if (frame.payload.outcome === "blocked" || frame.payload.decision === "blocked") {
 					const blocked = workerBlockWords(tool, frame.payload);
 					// A guard holding back a repeated call is no approval or refusal, so it stays out of that tally.
@@ -871,8 +874,8 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 					(event as { notRun?: unknown }).notRun === undefined &&
 					(event as { protocolRetry?: unknown }).protocolRetry !== true
 				) {
-					if (event.isError) noteFailure(call?.tool ?? event.toolName);
-					lastFailed.set(call?.tool ?? event.toolName, event.isError === true);
+					const { unresolved } = event as { unresolved?: unknown };
+					noteOutcome(call?.tool ?? event.toolName, event.isError === true, unresolved === true);
 				}
 				const answeredAlone = event.isError ? 0 : autoResolvedQuestions(event.toolName, event.result);
 				if (answeredAlone > 0) {

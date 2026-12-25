@@ -63,7 +63,7 @@ export const verifyTool: BuiltinToolSurface = {
 				snapshotError = error instanceof Error ? error.message : String(error);
 			}
 		}
-		const result = notRunWhenUnavailable(
+		const result = notRunWithoutVerdict(
 			await runResolvedVerify(
 				resolution,
 				args,
@@ -101,14 +101,14 @@ export const verifyTool: BuiltinToolSurface = {
 };
 
 /**
- * A check whose runner was unavailable judged nothing, so it carries the same not-run marker as a name that resolved
- * to no check; receipts otherwise sealed it as a failed check and said "validation failed" for a suite that passes
- * once its runner exists (FL-2).
+ * A check whose runner was unavailable, or that a stop cut short, judged nothing, so it carries the same not-run marker
+ * as a name that resolved to no check; receipts otherwise sealed it as a failed check and said "validation failed" for a
+ * suite that passes once its runner exists (FL-2), or for one the person stopped.
  */
-function notRunWhenUnavailable(result: ToolResult): ToolResult {
+function notRunWithoutVerdict(result: ToolResult): ToolResult {
 	if (result.kind !== "error" || result.details?.unresolved === true) return result;
 	const judged = result.details?.judgement as { execution?: unknown } | undefined;
-	if (judged?.execution !== "unavailable") return result;
+	if (judged?.execution !== "unavailable" && result.details?.aborted !== true) return result;
 	return { ...result, details: { ...result.details, unresolved: true } };
 }
 

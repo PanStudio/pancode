@@ -22,6 +22,7 @@ import { mainSandboxWriteHint } from "../core/sandbox/main-session.js";
 import { SUDO_PASSWORD_FAILURE } from "../core/sudo-password.js";
 import { runDeadlineAt } from "../core/termination-phase.js";
 import { ToolNames } from "../core/tool-names.js";
+import { callVerdict } from "../domains/safety/check-classifier.js";
 import { echoedCheckStatus } from "../domains/safety/check-command-shape.js";
 import { readCommand } from "../domains/safety/command-reading.js";
 import { isCheckStep } from "../domains/safety/shell-command-verdict.js";
@@ -729,13 +730,16 @@ async function startBash(
 		const deadlineStop =
 			deadlineAt !== null &&
 			((timedOut && limit.by === "run-deadline") || (aborted && abortCause === null && performance.now() >= deadlineAt));
+		// A check cut short reached no verdict, so it carries the not-run marker `verify` gives its own, not a failure's.
+		const cutShort =
+			aborted && callVerdict(ToolNames.Bash, { command }, false, cwd) === "check" ? { unresolved: true } : undefined;
 		const mailWon = aborted && !timedOut && !outputCapped && !deadlineStop && isMailStopped?.() === true;
 		if (mailWon) {
 			const partial = outputPolicy === "metadata-only" ? "" : output;
 			return noted({
 				kind: "error",
 				message: partial.length > 0 ? `${BASH_URGENT_MAIL_STOP_STATUS}\n\n${partial}` : BASH_URGENT_MAIL_STOP_STATUS,
-				details: { ...bashResultDetails(result, rawOutput, "abort", elapsedMs), abortCause: "urgent-mail" },
+				details: { ...bashResultDetails(result, rawOutput, "abort", elapsedMs), ...cutShort, abortCause: "urgent-mail" },
 			});
 		}
 		// An abort with no cause on a command its own timer already stopped is that timeout, not an unexplained abort.
@@ -744,7 +748,7 @@ async function startBash(
 			return noted({
 				kind: "error",
 				message: output.length > 0 ? `${output}\n\n${status}` : status,
-				details: { ...bashResultDetails(result, rawOutput, "abort", elapsedMs), abortCause },
+				details: { ...bashResultDetails(result, rawOutput, "abort", elapsedMs), ...cutShort, abortCause },
 			});
 		}
 		if (timedOut || deadlineStop) {
