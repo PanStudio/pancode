@@ -7,7 +7,7 @@ import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "../core/defaults.js"
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
 import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { SettingsValidationError } from "../core/settings-issues.js";
+import { SettingsChangeError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import type { ConfigurePrompts } from "./configure-prompts.js";
 import { releaseRawMode } from "./select.js";
@@ -31,7 +31,7 @@ export async function editSettings(prompts: ConfigurePrompts): Promise<boolean> 
 		let validated: ReturnType<typeof validateSettings>;
 		try {
 			validated = validateSettings(parse(draft));
-			if (validated.issues.length) throw new SettingsValidationError(validated.issues);
+			if (validated.issues.length) throw new SettingsChangeError(validated.issues);
 		} catch (error) {
 			prompts.output.write(`${error instanceof Error ? error.message : String(error)}\n`);
 			if (

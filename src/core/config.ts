@@ -24,11 +24,12 @@ import {
 } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
-import { settingPathKeys } from "./session-routing.js";
+import { getAtPath, settingPathKeys } from "./session-routing.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import {
 	formatSettingsFailure,
 	issuesKind,
+	SettingsChangeError,
 	type SettingsIssue,
 	SettingsValidationError,
 	settingsFailureHeadline,
@@ -347,8 +348,9 @@ export function applySettingsDelta(saved: unknown, before: unknown, after: unkno
 		if (settingsValuesEqual(before[key], next)) continue;
 		out[key] = applySettingsDelta(out[key], before[key], next);
 	}
-	// A key the mutation removed from a map (a deleted preset) goes too.
-	for (const key of Object.keys(out)) {
+	// A key the mutation removed from a map (a deleted preset) goes too. One the validator skipped was never in `before`,
+	// so it stays for its owner to repair.
+	for (const key of Object.keys(before)) {
 		if (!(key in after)) delete out[key];
 	}
 	return out;
@@ -398,8 +400,24 @@ export type SettingsMutator = (settings: PancodeSettings) => PancodeSettings | u
 interface SettingsUpdateOptions {
 	/** Total time to wait for the lock before giving up. Default 10s. */
 	timeoutMs?: number;
-	/** Dotted leaf written even when it equals the inherited value (`config set`). */
+	/**
+	 * Dotted leaf that `config set` writes even when it equals the inherited value, and `config unset` drops. These two
+	 * may start from a file whose keys are invalid, because they are how a person repairs one key at a time.
+	 */
 	pin?: string;
+}
+
+/** The saved settings a change starts from: they must load, but a change to one named leaf needs only a settings map. */
+function settingsForChange(leaf: string | undefined): PancodeSettings {
+	const { settings, issues } = validateSettingsFile();
+	if (leaf === undefined || issues.some((issue) => issue.path === "(root)")) return readSettings();
+	// The validator keeps a route it rejects. Out of these settings, it neither blocks the leaf nor leaves the file.
+	for (const issue of issues) {
+		const [, table, key] = /^(routes|routeSets\.[^.]+)\.(.+)$/u.exec(issue.path) ?? [];
+		const routes = table !== undefined ? getAtPath(settings, table) : undefined;
+		if (isRecord(routes) && key !== undefined) delete routes[key];
+	}
+	return settings;
 }
 
 /**
@@ -417,7 +435,7 @@ export function updateSavedSettingsDocument(
 		// deliberately degrades parse/read failures to `{}` for recovery callers;
 		// writing through that degraded value would erase a malformed, null, or
 		// transiently unreadable operator document.
-		readSettings();
+		settingsForChange(options.pin);
 		const saved = readSavedDocument();
 		persistSettings(mutate(structuredClone(saved)));
 	}, options);
@@ -459,12 +477,12 @@ export function withSettingsLock<T>(fn: () => T, options: SettingsUpdateOptions 
 export function updateSettings(mutate: SettingsMutator, options: SettingsUpdateOptions = {}): PancodeSettings {
 	return withSettingsLock(() => {
 		const saved = readSavedDocument();
-		const current = readSettings();
+		const current = settingsForChange(options.pin);
 		// Snapshot before the mutator runs: in-place mutators alias `current`.
 		const before = structuredClone(current);
 		const next = mutate(current) ?? current;
 		const revalidated = validateSettings(JSON.parse(JSON.stringify(next)));
-		if (revalidated.issues.length > 0) throw new SettingsValidationError(revalidated.issues);
+		if (revalidated.issues.length > 0) throw new SettingsChangeError(revalidated.issues);
 		const delta = applySettingsDelta(saved, before, revalidated.settings);
 		persistSettings(options.pin !== undefined ? pinSettingsLeaf(delta, revalidated.settings, options.pin) : delta);
 		return revalidated.settings;

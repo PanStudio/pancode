@@ -28,7 +28,7 @@ import { readSettings, settingsPath, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
 import { mainRoute, routeOf } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
-import { SettingsValidationError } from "../core/settings-issues.js";
+import { SettingsChangeError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import {
@@ -424,7 +424,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		const preview = readSettings();
 		applyAnswers(preview, answers, descriptor, chatEligible);
 		const validated = validateSettings(preview);
-		if (validated.issues.length) throw new SettingsValidationError(validated.issues);
+		if (validated.issues.length) throw new SettingsChangeError(validated.issues);
 		initializePancodeHome();
 
 		if (answers.apiKeyLiteral !== undefined && descriptor.auth?.apiKeyRef) {

@@ -71,7 +71,12 @@ import {
 	parseSettingsText,
 	readSettingsText,
 } from "./settings-document.js";
-import { type SettingsIssue, SettingsValidationError, yamlErrorSummary } from "./settings-issues.js";
+import {
+	SettingsChangeError,
+	type SettingsIssue,
+	SettingsValidationError,
+	yamlErrorSummary,
+} from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
 import { filterKnownAgentRouteTable, knownAgentsCacheKey } from "./settings-validate-sections.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -2011,7 +2016,7 @@ function assertUserDocumentStandsAlone(
 		);
 		projectOnly = !stackIssues.some((issue) => issue.origin === "user" && !isStandingNotice(issue));
 	}
-	throw new SettingsValidationError(
+	throw new SettingsChangeError(
 		projectOnly
 			? issues.map((issue) => ({
 					...issue,
@@ -2050,11 +2055,11 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 		const candidate = structuredClone(before);
 		const next = mutate(candidate) ?? candidate;
 		const candidateValidation = validateSettings(JSON.parse(JSON.stringify(next)));
-		if (candidateValidation.issues.length > 0) throw new SettingsValidationError(candidateValidation.issues);
+		if (candidateValidation.issues.length > 0) throw new SettingsChangeError(candidateValidation.issues);
 
 		const nextSaved = applySettingsDelta(saved, before, candidateValidation.settings);
 		const savedIdIssue = userStoreProjectIdIssue(nextSaved);
-		if (savedIdIssue !== null) throw new SettingsValidationError([savedIdIssue]);
+		if (savedIdIssue !== null) throw new SettingsChangeError([savedIdIssue]);
 		assertUserDocumentStandsAlone(nextSaved, cwd, standingNotices);
 		const finalIssues: SettingsLayerIssue[] = [];
 		const final = validateLayerStack(
@@ -2147,7 +2152,7 @@ export function updateProjectLocalSettings(
 		const candidate = structuredClone(current);
 		const next = mutate(candidate) ?? candidate;
 		const validation = validateSettings(JSON.parse(JSON.stringify(next)));
-		if (validation.issues.length > 0) throw new SettingsValidationError(validation.issues);
+		if (validation.issues.length > 0) throw new SettingsChangeError(validation.issues);
 		const delta = applySettingsDelta(readLocalBlob(), current, validation.settings);
 		const saved = options.pin !== undefined ? pinSettingsLeaf(delta, validation.settings, options.pin) : delta;
 		const userIssues: SettingsLayerIssue[] = [];
@@ -2295,7 +2300,7 @@ export function writeUserRoutes(routes: RouteTableRaw, cwd: string | null, route
 		);
 		const nextSaved = mutateRawRoutesBatch(userBlob, normalized, routeSets);
 		const projectIdIssue = userStoreProjectIdIssue(nextSaved);
-		if (projectIdIssue !== null) throw new SettingsValidationError([projectIdIssue]);
+		if (projectIdIssue !== null) throw new SettingsChangeError([projectIdIssue]);
 		assertUserDocumentStandsAlone(nextSaved, cwd, standingNotices);
 		return nextSaved;
 	});

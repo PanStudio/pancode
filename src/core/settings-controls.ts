@@ -16,7 +16,7 @@ import {
 	settingsPlacementForRow,
 } from "./settings-areas.js";
 import { SETTINGS_COPY } from "./settings-copy.js";
-import { SettingsValidationError } from "./settings-issues.js";
+import { SettingsChangeError } from "./settings-issues.js";
 import {
 	SETTINGS_LEAVES,
 	type SettingsLeafNode,
@@ -363,7 +363,7 @@ export function applyControlValue(
 		else entry.data = value as NonNullable<PancodeSettings["connections"][number]["data"]>;
 	} else setAtPath(candidate, path, value);
 	const result = validateSettings(candidate);
-	if (result.issues.length) throw new SettingsValidationError(result.issues);
+	if (result.issues.length) throw new SettingsChangeError(result.issues);
 	if (
 		path === "chat.modelPicker.favorites" &&
 		JSON.stringify(value) !== JSON.stringify(result.settings.chat.modelPicker.favorites)

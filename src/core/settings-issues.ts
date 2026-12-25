@@ -48,10 +48,10 @@ function settingsRemedy(kind: SettingsIssueKind, path: string): string {
 	return `Fix the named keys in ${path}, then run \`pancode doctor\` to re-check.`;
 }
 
-/** The commands that repair this file, each named only when it does; a file that does not parse has none. */
+/** The commands that repair this file, each named only when it does: a list entry or a route set takes an edit. */
 function repairCommands(issues: ReadonlyArray<SettingsIssue>): string {
 	if (issuesKind(issues) !== "schema") return "";
-	const key = issues.find((issue) => issue.unknownKey !== true && !issue.path.includes("["))?.path;
+	const key = issues.find((issue) => issue.unknownKey !== true && !/^routeSets\.|[[(]/u.test(issue.path))?.path;
 	const commands = [
 		...(issues.some((issue) => issue.unknownKey === true)
 			? ["Run `pancode doctor --fix --yes` to repair the unknown keys."]
@@ -68,28 +68,47 @@ function formatSchemaIssue(issue: SettingsIssue, fallbackFile: string): string {
 	return `${location}${issue.path}: ${issue.message}`;
 }
 
+/**
+ * The headline and the remedy both follow the failure kind. A file that cannot
+ * be read has no key at fault, so telling its reader to fix a key named a
+ * repair that does not exist for the problem they have.
+ */
+function fileFailureText(issues: ReadonlyArray<SettingsIssue>): string {
+	const path = join(resolvePancodeDirs().config, "settings.yaml");
+	const kind = issuesKind(issues);
+	// File-level issues all carry the same `(root)` path, which says nothing;
+	// their message already names what failed.
+	const lines =
+		kind === "schema"
+			? issues.map((issue) => `  ${formatSchemaIssue(issue, path)}`)
+			: issues.map((issue) => `  ${issue.message}`);
+	const headline = kind === "schema" ? "settings.yaml failed validation:" : "settings.yaml cannot be loaded:";
+	return `${headline}\n${lines.join("\n")}\n\n${settingsRemedy(kind, path)}\n${repairCommands(issues)}`.trimEnd();
+}
+
 export class SettingsValidationError extends Error {
 	readonly issues: ReadonlyArray<SettingsIssue>;
 
-	/**
-	 * The headline and the remedy both follow the failure kind. A file that
-	 * cannot be read has no key at fault, so telling its reader to "fix the keys
-	 * above" named a repair that does not exist for the problem they have.
-	 */
-	constructor(issues: ReadonlyArray<SettingsIssue>) {
-		const path = join(resolvePancodeDirs().config, "settings.yaml");
-		const kind = issuesKind(issues);
-		// File-level issues all carry the same `(root)` path, which says nothing;
-		// their message already names what failed.
-		const lines =
-			kind === "schema"
-				? issues.map((issue) => `  ${formatSchemaIssue(issue, path)}`)
-				: issues.map((issue) => `  ${issue.message}`);
-		const headline = kind === "schema" ? "settings.yaml failed validation:" : "settings.yaml cannot be loaded:";
-		super(`${headline}\n${lines.join("\n")}\n\n${settingsRemedy(kind, path)}\n${repairCommands(issues)}`.trimEnd());
+	constructor(issues: ReadonlyArray<SettingsIssue>, message = fileFailureText(issues)) {
+		super(message);
 		this.name = "SettingsValidationError";
 		this.issues = issues;
 	}
+}
+
+/** A change refused before anything was written. The file on disk is as it was, so the text never sends anyone to it. */
+export class SettingsChangeError extends SettingsValidationError {
+	constructor(issues: ReadonlyArray<SettingsIssue>) {
+		super(issues, `nothing was saved: ${issues.map(refusedIssue).join("; ")}`);
+	}
+}
+
+/** One issue of a refused value, with the step after it when the message alone names none. */
+export function refusedIssue(issue: SettingsIssue): string {
+	const next = issue.message.startsWith("unknown connection ")
+		? "; `pancode connections` lists the configured ones"
+		: "";
+	return `${issue.path}: ${issue.message}${next}`;
 }
 
 function foldToOneLine(text: string): string {
@@ -159,7 +178,8 @@ export function formatSettingsIssues(issues: ReadonlyArray<SettingsIssue>): stri
  * a YAML excerpt whose newlines walk straight over the live frame.
  */
 export function formatSettingsFailure(error: unknown): string {
-	if (error instanceof SettingsValidationError && error.issues.length > 0) return formatSettingsIssues(error.issues);
+	if (error instanceof SettingsValidationError && !(error instanceof SettingsChangeError) && error.issues.length > 0)
+		return formatSettingsIssues(error.issues);
 	return foldToOneLine(error instanceof Error ? error.message : String(error));
 }
 
