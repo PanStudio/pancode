@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { isKeyRelease, isKeyRepeat, matchesKey } from "../engine/tui.js";
-import { APPLICATION_DOUBLE_TAP_MS } from "./interrupt-window.js";
+import { APPLICATION_DOUBLE_TAP_MS, EXIT_IDLE, type ExitArm, nextExitArm } from "./interrupt-window.js";
 import type { RailFocusOwner } from "./keyboard-owner.js";
 import type { LeaderKeyController } from "./leader-key.js";
 import { isEscapeKey, type OverlayState, overlayOwnsInput } from "./overlay-lifecycle.js";
@@ -69,22 +69,6 @@ export const GLOBAL_ACTION_ORDER = [
 	"pancode.model.cycleForward",
 	"pancode.exit",
 ] as const satisfies ReadonlyArray<PancodeKeybinding>;
-
-type CtrlCAction = "cancel-stream" | "arm-shutdown" | "shutdown" | "protect-queue";
-
-interface CtrlCActionState {
-	streaming: boolean;
-	lastCtrlCAt: number;
-	now: number;
-	hasQueuedMessages: boolean;
-}
-
-function resolveApplicationCtrlCAction(state: CtrlCActionState): CtrlCAction {
-	if (state.streaming) return "cancel-stream";
-	if (state.hasQueuedMessages) return "protect-queue";
-	if (state.lastCtrlCAt > 0 && state.now - state.lastCtrlCAt <= APPLICATION_DOUBLE_TAP_MS) return "shutdown";
-	return "arm-shutdown";
-}
 
 export interface ApplicationClock {
 	now(): number;
@@ -235,9 +219,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	});
 	const keepAlive = deps.intervals.setInterval(() => {}, 1 << 30);
 	let shuttingDown = false;
-	let lastCtrlCAt = 0;
-
-	let shutdownArmed = false;
+	let exitArm: ExitArm = EXIT_IDLE;
 	let armedIndicator: ApplicationIntervalHandle | null = null;
 
 	const clearArmedIndicatorTimer = (): void => {
@@ -254,15 +236,17 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	 * coordinator is the only scheduler this boundary owns, so the callback
 	 * cancels its own handle and fires once.
 	 */
-	const setShutdownArmed = (armed: boolean): void => {
-		if (!armed && !shutdownArmed) return;
+	const moveExitArm = (event: Parameters<typeof nextExitArm>[1]): void => {
+		const was = exitArm;
+		exitArm = nextExitArm(was, event);
+		if (exitArm === was) return;
 		// Re-arming while an earlier expiry is still pending restarts the window
 		// rather than returning early: the clock and the timer are independent, so
 		// a press that lands after the window by the clock but before the late
 		// timer fires must not leave that timer to clear the hint mid-window.
 		clearArmedIndicatorTimer();
-		shutdownArmed = armed;
-		if (armed) {
+		if (exitArm.kind === "leaving") return;
+		if (exitArm.kind === "armed") {
 			let ticksLeft = Math.ceil(APPLICATION_DOUBLE_TAP_MS / ARMED_TICK_MS);
 			const announce = (): void =>
 				deps.onShutdownArmedChange(true, {
@@ -272,7 +256,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			armedIndicator = deps.intervals.setInterval(() => {
 				ticksLeft -= 1;
 				if (ticksLeft <= 0) {
-					setShutdownArmed(false);
+					disarmExit();
 					return;
 				}
 				announce();
@@ -285,6 +269,8 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		}
 		deps.requestRender();
 	};
+
+	const disarmExit = (): void => moveExitArm({ kind: "clear" });
 
 	/** Teardown steps that threw, held until the terminal is safe to write past. */
 	const failures: Array<{ step: string; error: unknown }> = [];
@@ -336,10 +322,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			// Quitting while the double-tap hint is up leaves a timer scheduled
 			// against a terminal that is about to stop. Released silently: there is
 			// no frame left to repaint it out of.
-			release("armed indicator", () => {
-				shutdownArmed = false;
-				clearArmedIndicatorTimer();
-			});
+			release("armed indicator", clearArmedIndicatorTimer);
 			for (const interval of deps.intervalsToClear) {
 				release("owned interval", () => deps.intervals.clearInterval(interval));
 			}
@@ -375,21 +358,18 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		// An open action menu is what this press closes; a running turn keeps running.
 		if (deps.leaderKeys.isPending()) {
 			deps.leaderKeys.reset();
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
+			disarmExit();
 			return;
 		}
 		if (deps.isSearchFocused()) {
 			deps.closeSearch();
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
+			disarmExit();
 			return;
 		}
 		// At a focused rail Ctrl+C is its Esc: it backs out of a row menu, then returns to the composer.
 		const rail = deps.getOverlayState() === "closed" ? deps.focusedRail() : null;
 		if (rail?.handleFocusKey("\x1b")) {
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
+			disarmExit();
 			return;
 		}
 		if (deps.getOverlayState() !== "closed") {
@@ -397,37 +377,19 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			// its own layered handling, where the router's Esc would deny outright.
 			if (deps.getOverlayState() !== "permission-confirm" && deps.routeOverlayKey("\x1b")) deps.requestRender();
 			else deps.cancelFocusedOwner();
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
+			disarmExit();
 			return;
 		}
 		if (deps.cancelActiveEditorBash()) {
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
+			disarmExit();
 			return;
 		}
 		// Clear a non-empty draft before cancelling a stream or arming quit (#75); the next press sees an empty composer.
 		if (deps.clearDraft()) {
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
+			disarmExit();
 			return;
 		}
-		const action = resolveApplicationCtrlCAction({
-			streaming: deps.isStreaming(),
-			lastCtrlCAt,
-			now: deps.clock.now(),
-			hasQueuedMessages: deps.hasQueuedMessages(),
-		});
-		if (action === "shutdown") {
-			lastCtrlCAt = 0;
-			if (!shuttingDown) exitTrigger = "interrupt";
-			void shutdown();
-			return;
-		}
-		// Preserve the original second clock read. Production uses Date.now for
-		// both, while tests can expose ordering at millisecond boundaries.
-		lastCtrlCAt = deps.clock.now();
-		if (action === "cancel-stream") {
+		if (deps.isStreaming()) {
 			// A press that cancelled a run is not intent to quit, so it must not
 			// arm the shutdown clock. Leaving it armed meant the natural gesture
 			// of pressing again when the first press looked like it did nothing
@@ -435,19 +397,20 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			// `writing` and no word about the session being saved. Quitting still
 			// works: once the run is cancelled, two presses inside the window do
 			// what they have always done.
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
+			disarmExit();
 			deps.cancelActiveRun();
 			return;
 		}
-		if (action === "protect-queue") {
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
+		if (deps.hasQueuedMessages()) {
+			disarmExit();
 			deps.explainProtectedExit();
 			return;
 		}
-		// arm-shutdown on an empty composer; any draft was already cleared above (#75).
-		setShutdownArmed(true);
+		// An empty composer; any draft was already cleared above (#75).
+		moveExitArm({ kind: "press", at: deps.clock.now() });
+		if (exitArm.kind !== "leaving") return;
+		if (!shuttingDown) exitTrigger = "interrupt";
+		void shutdown();
 	};
 
 	const dismissNotifications = (all = false): void => {
@@ -509,10 +472,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		}
 		// Any other key means the operator went on working, so a later Ctrl+C
 		// must not quit on the strength of the earlier one.
-		if (shutdownArmed) {
-			lastCtrlCAt = 0;
-			setShutdownArmed(false);
-		}
+		disarmExit();
 		// A live microphone stops from any surface, including while Ctrl+G leader is armed; starting stays composer-only.
 		if (
 			deps.isDictationActive?.() === true &&
