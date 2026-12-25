@@ -91,7 +91,6 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 		// A queue send-now would resubmit through this lease and strand the successor with no observer.
 		active.acceptsContinuation = false;
 		const scheduled: NonNullable<ActivePrompt["scheduled"]> = {
-			jobId,
 			opened: false,
 			open: () => {
 				if (scheduled.opened) return;

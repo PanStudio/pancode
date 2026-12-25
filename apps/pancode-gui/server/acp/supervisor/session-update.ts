@@ -21,7 +21,8 @@ import {
 import { AppProblem, cleanSchema } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import { FrameFault } from "../child-lifecycle.js";
-import { record } from "../client.js";
+import { acpProblem, record } from "../client.js";
+import { AcpProtocolError } from "../../pancode/http-shims.js";
 import { projectConfigOptions } from "../session-config.js";
 import { projectTelemetryValue, sessionInfoTitle, sessionUpdateTelemetry } from "../telemetry.js";
 import { findToolCall, projectToolCall } from "../tool-content.js";
@@ -89,7 +90,15 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 			},
 		});
 	const selfTurn = record(record(update._meta)[ACP_SELF_TURN_META_KEY]);
-	if (typeof selfTurn.open === "boolean") selfTurnChanged(host, entry, "mail", selfTurn.open);
+	if (typeof selfTurn.open === "boolean")
+		selfTurnChanged(
+			host,
+			entry,
+			"mail",
+			selfTurn.open,
+			selfTurn.cancelled === true,
+			selfTurn.error === undefined ? undefined : acpProblem(new AcpProtocolError("The turn failed.", selfTurn.error)),
+		);
 	const telemetry = sessionUpdateTelemetry(update);
 	if (telemetry)
 		host.publish({
