@@ -22,6 +22,9 @@
  * widens reads only and is refused with exit 2 on rename, fork, remove and compact. `--yes` skips remove's question and never
  * overrides `session_live` or `session_has_children`.
  *
+ * A session open in another process that has saved no turn yet is only in the live registry `session list` reads: show
+ * prints it with no entries, and every other leaf that names it exits 1 with `session_live`.
+ *
  * The listing cache is the disposable per-project file `session-listings/<cwdHash>.json` under the cache root. Every leaf
  * that lists sessions or resolves `<s>` refreshes it, so a later listing parses only the ledgers that changed; `remove`
  * drops the removed session's row from it.
@@ -36,6 +39,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildStampText } from "../core/build-info.js";
+import { cwdHash } from "../core/cwd-hash.js";
 import type { OutputStyle } from "../core/defaults.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { stampLocal } from "../core/format-time.js";
@@ -46,6 +50,7 @@ import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { removeSessionAtRest, renameSessionAtRest, sessionRemovalRefusal } from "../domains/session/at-rest.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
+import type { SessionEntry } from "../domains/session/entries.js";
 import { type HeadlessCompactionOutcome, replayedContextSize } from "../domains/session/headless-compact.js";
 import {
 	listSessionListing,
@@ -65,7 +70,8 @@ import { filterEntriesToActivePath } from "../domains/session/tree/active-path.j
 import { forkSessionAtRest } from "../domains/session/tree/fork.js";
 import { readTreeBundle } from "../domains/session/tree/manager.js";
 import { formatUnreadableSessionMessage, type PancodeSessionOwner } from "../engine/session.js";
-import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
+import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+import { liveSessionRefusal, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { formatColumns } from "./argv.js";
 import { confirmAction } from "./lib/confirm.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
@@ -144,12 +150,36 @@ function allListing(): SessionListing {
 	return { sessions, unreadable };
 }
 
-function resolveSession(target: string, allProjects: boolean): SessionMeta {
+/** The open sessions `saved` does not hold: their process has saved no turn yet, so only the live registry names them. */
+function unsavedSessions(saved: ReadonlyArray<{ id: string }>, allProjects: boolean): LiveSessionRecord[] {
+	const here = cwdHash(process.cwd());
+	return listLiveSessions()
+		.sessions.filter((view) => ownerOnThisHost(view) !== "gone")
+		.map((view) => view.record)
+		.filter((record) => (allProjects || record.cwdHash === here) && !saved.some(({ id }) => id === record.id));
+}
+
+function failUnsaved(open: LiveSessionRecord): never {
+	return fail(
+		"session_live",
+		`session ${open.id} is open in another process (${ownerText(open)}) and has saved nothing yet; use it there, or end it with \`pancode session terminate ${open.id}\``,
+		EXIT_CODES.failed,
+	);
+}
+
+type FoundSession = { readonly saved: SessionMeta } | { readonly open: LiveSessionRecord };
+
+function findSession(target: string, allProjects: boolean): FoundSession {
 	const listing = allProjects ? allListing() : listSessionListing(process.cwd());
-	const match = resolveSessionTarget(listing.sessions, target);
-	if ("id" in match) return listing.sessions.find((meta) => meta.id === match.id) as SessionMeta;
-	const noneReadable = listing.sessions.every((meta) => !meta.id.startsWith(target) && meta.name !== target);
-	if (noneReadable) {
+	const unsaved = unsavedSessions([...listing.sessions, ...listing.unreadable], allProjects);
+	const known = [...listing.sessions, ...unsaved];
+	const match = resolveSessionTarget(known, target);
+	if ("id" in match) {
+		const open = unsaved.find((record) => record.id === match.id);
+		return open ? { open } : { saved: listing.sessions.find((meta) => meta.id === match.id) as SessionMeta };
+	}
+	const none = known.every((session) => !session.id.startsWith(target) && session.name !== target);
+	if (none) {
 		const bad =
 			listing.unreadable.find((entry) => entry.id === target) ??
 			(() => {
@@ -158,20 +188,30 @@ function resolveSession(target: string, allProjects: boolean): SessionMeta {
 			})();
 		if (bad) fail("io", formatUnreadableSessionMessage(bad), EXIT_CODES.failed);
 	}
-	return fail(noneReadable ? "not_found" : "ambiguous", match.miss, EXIT_CODES.failed);
+	return fail(none ? "not_found" : "ambiguous", match.miss, EXIT_CODES.failed);
+}
+
+function resolveSession(target: string, allProjects: boolean): SessionMeta {
+	const found = findSession(target, allProjects);
+	return "open" in found ? failUnsaved(found.open) : found.saved;
 }
 
 /** Resolve a session id for `remove` from metadata and directory names without opening any ledger. */
 function resolveSessionIdForRemove(target: string): string {
-	const targets = listSessionTargetsForCwd(process.cwd());
+	const saved = listSessionTargetsForCwd(process.cwd());
+	const unsaved = unsavedSessions(saved, false);
+	const targets = [...saved, ...unsaved];
 	const match = resolveSessionTarget(targets, target);
-	if ("id" in match) return match.id;
-	const noneMeta = targets.every((entry) => !entry.id.startsWith(target) && entry.name !== target);
-	if (noneMeta) {
+	if ("id" in match) {
+		const open = unsaved.find((record) => record.id === match.id);
+		return open ? failUnsaved(open) : match.id;
+	}
+	const none = targets.every((entry) => !entry.id.startsWith(target) && entry.name !== target);
+	if (none) {
 		const fromLedgers = resolveSessionTarget(listSessionsForCwd(process.cwd()), target);
 		if ("id" in fromLedgers) return fromLedgers.id;
 	}
-	return fail(noneMeta ? "not_found" : "ambiguous", match.miss, EXIT_CODES.failed);
+	return fail(none ? "not_found" : "ambiguous", match.miss, EXIT_CODES.failed);
 }
 
 function fail(slug: ErrorSlug, message: string, exitCode: number): never {
@@ -218,7 +258,7 @@ export async function runSessionHistoryCommand(verb: Verb, args: ReadonlyArray<s
 			case "history":
 				return history(flags, allProjects, out);
 			case "show":
-				return show(resolveSession(positional[0] as string, allProjects), flags, out);
+				return show(findSession(positional[0] as string, allProjects), flags, out);
 			case "export":
 				return exportSession(resolveSession(positional[0] as string, allProjects), flags, out);
 			case "prompts":
@@ -344,14 +384,25 @@ function history(flags: Record<string, string | boolean | undefined>, allProject
 	return out(document, text);
 }
 
-function show(meta: SessionMeta, flags: Record<string, string | boolean | undefined>, out: Out): number {
-	const bundle = readTreeBundle(meta.id);
+/** An unsaved session's facts, as far as its live record states them. */
+function unsavedBundle(open: LiveSessionRecord): {
+	meta: Partial<SessionMeta> & Pick<SessionMeta, "id" | "cwd" | "createdAt" | "endedAt">;
+	entries: SessionEntry[];
+} {
+	const { id, cwd, startedAt, version, host, pid, birth } = open;
+	const owner = { host, pid, birth };
+	return { meta: { id, cwd, createdAt: startedAt, endedAt: null, pancodeVersion: version, owner }, entries: [] };
+}
+
+function show(found: FoundSession, flags: Record<string, string | boolean | undefined>, out: Out): number {
+	const { id, name } = "open" in found ? found.open : found.saved;
+	const bundle = "open" in found ? unsavedBundle(found.open) : readTreeBundle(id);
 	const owner = sessionLiveOwner(bundle.meta);
 	const leaf = bundle.meta.pinnedLeafTurnId ?? null;
 	if (flags.transcript === true && flags.json !== true) {
 		const rendered = renderTranscriptMarkdown(
 			{
-				sessionId: meta.id,
+				sessionId: id,
 				exportedAt: new Date().toISOString(),
 				entries: bundle.entries,
 				leafTurnId: leaf,
@@ -366,7 +417,7 @@ function show(meta: SessionMeta, flags: Record<string, string | boolean | undefi
 	}
 	const messages = bundle.entries.filter((entry) => entry.kind === "message").length;
 	const text = [
-		`session ${bundle.meta.id}${meta.name ? ` (${meta.name})` : ""}`,
+		`session ${bundle.meta.id}${name ? ` (${name})` : ""}`,
 		`cwd: ${bundle.meta.cwd}`,
 		`created: ${bundle.meta.createdAt}${bundle.meta.endedAt ? `, ended: ${bundle.meta.endedAt}` : ""}`,
 		...(bundle.meta.build ? [`build: ${bundle.meta.pancodeVersion} ${buildStampText(bundle.meta.build)}`] : []),
@@ -376,7 +427,7 @@ function show(meta: SessionMeta, flags: Record<string, string | boolean | undefi
 	].join("\n");
 	return out(
 		{
-			meta: { ...bundle.meta, ...(meta.name ? { name: meta.name } : {}) },
+			meta: { ...bundle.meta, ...(name ? { name } : {}) },
 			live: owner !== null,
 			owner: owner === null ? null : { host: owner.host, pid: owner.pid },
 			entries: bundle.entries,
@@ -484,8 +535,7 @@ function artifacts(meta: SessionMeta, rest: ReadonlyArray<string>, out: Out): nu
 function rename(meta: SessionMeta, name: string, out: Out): number {
 	if (name.trim().length === 0) throw usage("rename takes a non-empty name");
 	const owner = renameSessionAtRest(meta.id, name);
-	if (owner)
-		fail("session_live", `session ${meta.id} is open in another process (${ownerText(owner)})`, EXIT_CODES.failed);
+	if (owner) fail("session_live", liveSessionRefusal(meta.id, owner), EXIT_CODES.failed);
 	return out({ sessionId: meta.id, name: name.trim() }, `renamed ${meta.id} to ${name.trim()}`);
 }
 
@@ -523,8 +573,7 @@ function fork(
 
 async function remove(sessionId: string, yes: boolean, out: Out): Promise<number> {
 	const refusal = sessionRemovalRefusal(sessionId);
-	if (refusal?.kind === "live")
-		fail("session_live", `session ${sessionId} is open in another process (${ownerText(refusal.owner)})`, 1);
+	if (refusal?.kind === "live") fail("session_live", liveSessionRefusal(sessionId, refusal.owner), 1);
 	if (refusal?.kind === "unended")
 		fail("session_live", `session ${sessionId} has no recorded end or owner and may still be open`, 1);
 	if (refusal?.kind === "children")
@@ -560,8 +609,7 @@ async function compact(
 	const instructions = typeof flags.instructions === "string" ? flags.instructions : undefined;
 	if (instructions !== undefined && instructions.trim().length === 0) throw usage("--instructions takes non-empty text");
 	const owner = sessionLiveOwner(meta);
-	if (owner)
-		fail("session_live", `session ${meta.id} is open in another process (${ownerText(owner)})`, EXIT_CODES.failed);
+	if (owner) fail("session_live", liveSessionRefusal(meta.id, owner), EXIT_CODES.failed);
 	const before = replayed(meta.id);
 	const [{ runPancodeCommand }, { restoreStdout, takeOverStdout }] = await Promise.all([
 		import("./pancode.js"),
