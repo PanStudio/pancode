@@ -234,8 +234,9 @@ export class Supervisor {
 		}, 200);
 		this.monitor.unref();
 	}
-	/** Nothing runs in the child, nothing waits on it, and its ledger can be loaded again. */
+	/** Nothing runs in the child, its commands included, nothing waits on it, and its ledger can be loaded again. */
 	private resting(entry: Entry) {
+		const snapshot = this.snapshots.get(entry.id);
 		return (
 			entry.bound &&
 			!entry.parking &&
@@ -245,8 +246,9 @@ export class Supervisor {
 			entry.client.pending === 0 &&
 			!liveJobs(this, entry.id) &&
 			!entry.workers?.hasWork &&
+			!snapshot?.telemetry?.readouts?.commandsRunning &&
 			entry.client.capabilities.loadSession &&
-			this.snapshots.get(entry.id)?.state === "open"
+			snapshot?.state === "open"
 		);
 	}
 	/** The live projection, never handed outside this class: callers that only read a field must not pay for a clone. */

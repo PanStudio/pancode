@@ -43,6 +43,7 @@ interface AcpReadoutsEmitterOptions {
 	autonomyPosture?: () => AcpAutonomyPosture;
 	autonomyStatus?: () => AutonomyStatus | null;
 	activeSkillSurface?: () => ReadonlyArray<string>;
+	commandsRunning?: () => boolean;
 }
 
 interface AcpReadoutsEmitter {
@@ -177,6 +178,7 @@ export function createAcpReadoutsEmitter(options: AcpReadoutsEmitterOptions): Ac
 			throughput: closing ? null : throughput(at),
 			skills: skills(),
 			retry: closing ? null : retry,
+			...(options.commandsRunning?.() ? { commandsRunning: true } : {}),
 		};
 		const json = JSON.stringify(readouts);
 		if (json === state.lastJson) return;

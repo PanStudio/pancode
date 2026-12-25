@@ -88,6 +88,14 @@ async function rowsOfCommand(tools: string, commandId: string, rows: ReadonlyArr
 	return rows.filter((_, index) => found[index]);
 }
 
+/** The Windows pids of the Git Bash programs, and the programs they started, whose command id starts with `commandId`. */
+export async function win32CommandPids(commandId: string): Promise<number[]> {
+	const bash = bashShellPath();
+	if (bash === null) return [];
+	const tools = path.dirname(bash);
+	return (await rowsOfCommand(tools, commandId, await gitBashTable(tools))).map((row) => row[3] as number);
+}
+
 /** What a kill needs of the process at the top: a child of this process, or one known by its pid alone. */
 type TreeRoot = Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill">;
 
