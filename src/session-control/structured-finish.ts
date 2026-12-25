@@ -26,8 +26,8 @@ const MAX_ERRORS = 20;
 
 /**
  * Read and check the schema file: JSON, at most 64 KiB, an object root (`type: "object"`), `$ref` only into this
- * document's `#/$defs/`, and a schema the host validator accepts. No provider dialect subset applies here: the host,
- * not the provider, enforces the schema. A task envelope's inline `output.schema` (SPEC 6.3) takes the same checks,
+ * document's `#/$defs/`, and valid under the JSON Schema meta-schema, since the host validator lets every value pass a
+ * keyword it cannot read. No provider dialect subset applies here: the host, not the provider, enforces the schema. A task envelope's inline `output.schema` (SPEC 6.3) takes the same checks,
  * its serialized size standing in for the file's.
  */
 export async function loadOutputSchema(
@@ -87,41 +87,33 @@ async function checkOutputSchema(value: unknown): Promise<OutputSchemaLoad> {
 			slug: "schema_unsupported",
 			reason: `the schema root type must be "object" (got ${root === undefined ? "none" : JSON.stringify(root)})`,
 		};
-	const ref = foreignRef(value);
-	if (ref !== null)
-		return {
-			ok: false,
-			slug: "schema_unsupported",
-			reason: `$ref ${JSON.stringify(ref)} is not a #/$defs/ reference in this file`,
-		};
 	const schema = value as Record<string, unknown>;
+	const [{ Value }, { Errors, Meta }] = await Promise.all([import("typebox/value"), import("typebox/schema")]);
+	let reason: string | null = null;
 	try {
-		const { Value } = await import("typebox/value");
-		Value.Check(schema, {});
+		const ref = unresolvedRef(schema, (pointer) => Value.Pointer.Has(schema, decodeURIComponent(pointer)));
+		const wrong = Errors(Meta["https://json-schema.org/draft/2020-12/schema"], schema)[1][0];
+		if (ref !== null) reason = `$ref ${JSON.stringify(ref)} names nothing under #/$defs/ in this schema`;
+		else if (wrong !== undefined) {
+			const allowed = "allowedValues" in wrong.params ? `: ${wrong.params.allowedValues.join(", ")}` : "";
+			reason = `the schema is wrong at ${wrong.instancePath || "/"}: it ${wrong.message}${allowed}`;
+		} else Value.Check(schema, {});
 	} catch (error) {
-		return {
-			ok: false,
-			slug: "schema_unsupported",
-			reason: `the host validator cannot use this schema: ${error instanceof Error ? error.message : String(error)}`,
-		};
+		reason = `the host validator cannot use this schema: ${error instanceof Error ? error.message : String(error)}`;
 	}
-	return { ok: true, schema };
+	return reason === null ? { ok: true, schema } : { ok: false, slug: "schema_unsupported", reason };
 }
 
-/** The first `$ref` (or `$dynamicRef`) that leaves this document's `#/$defs/`, else null. */
-function foreignRef(value: unknown): string | null {
-	if (Array.isArray(value)) {
-		for (const item of value) {
-			const found = foreignRef(item);
-			if (found !== null) return found;
-		}
-		return null;
-	}
+/** The first `$ref` (or `$dynamicRef`) that names nothing in this document's `#/$defs/`, else null. */
+function unresolvedRef(value: unknown, defined: (pointer: string) => boolean): string | null {
 	if (typeof value !== "object" || value === null) return null;
 	for (const [key, child] of Object.entries(value)) {
-		if ((key === "$ref" || key === "$dynamicRef") && (typeof child !== "string" || !child.startsWith("#/$defs/")))
+		if (
+			(key === "$ref" || key === "$dynamicRef") &&
+			(typeof child !== "string" || !child.startsWith("#/$defs/") || !defined(child.slice(1)))
+		)
 			return typeof child === "string" ? child : JSON.stringify(child);
-		const found = foreignRef(child);
+		const found = unresolvedRef(child, defined);
 		if (found !== null) return found;
 	}
 	return null;
