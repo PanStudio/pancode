@@ -26,9 +26,10 @@ const MAX_ERRORS = 20;
 
 /**
  * Read and check the schema file: JSON, at most 64 KiB, an object root (`type: "object"`), `$ref` only into this
- * document's `#/$defs/`, and valid under the JSON Schema meta-schema, since the host validator lets every value pass a
- * keyword it cannot read. No provider dialect subset applies here: the host, not the provider, enforces the schema. A task envelope's inline `output.schema` (SPEC 6.3) takes the same checks,
- * its serialized size standing in for the file's.
+ * document's `#/$defs/`, and valid under the meta-schema of the draft it names, since the host validator lets every
+ * value pass a keyword it cannot read. No provider dialect subset applies here: the host, not the provider, enforces the
+ * schema. A task envelope's inline `output.schema` (SPEC 6.3) takes the same checks, its serialized size standing in for
+ * the file's.
  */
 export async function loadOutputSchema(
 	source: string | { readonly inline: unknown; readonly label: string },
@@ -92,7 +93,8 @@ async function checkOutputSchema(value: unknown): Promise<OutputSchemaLoad> {
 	let reason: string | null = null;
 	try {
 		const ref = unresolvedRef(schema, (pointer) => Value.Pointer.Has(schema, decodeURIComponent(pointer)));
-		const wrong = Errors(Meta["https://json-schema.org/draft/2020-12/schema"], schema)[1][0];
+		const { $schema: draft, ...body } = schema;
+		const wrong = Errors(metaSchema(Meta, draft), body)[1][0];
 		if (ref !== null) reason = `$ref ${JSON.stringify(ref)} names nothing under #/$defs/ in this schema`;
 		else if (wrong !== undefined) {
 			const allowed = "allowedValues" in wrong.params ? `: ${wrong.params.allowedValues.join(", ")}` : "";
@@ -102,6 +104,17 @@ async function checkOutputSchema(value: unknown): Promise<OutputSchemaLoad> {
 		reason = `the host validator cannot use this schema: ${error instanceof Error ? error.message : String(error)}`;
 	}
 	return reason === null ? { ok: true, schema } : { ok: false, slug: "schema_unsupported", reason };
+}
+
+/**
+ * The meta-schema of the draft an address names, 2020-12 for one that names none or none known here. Files write the
+ * scheme and the empty fragment either way. Draft-03 is left out: it admits any `type`, and the host validator does not
+ * read its boolean `required`.
+ */
+function metaSchema(known: Readonly<Record<string, object>>, draft: unknown): object {
+	const bare = (address: unknown) => String(address).replace(/^https?:|#$/gu, "");
+	const named = Object.keys(known).find((address) => !address.includes("draft-03") && bare(address) === bare(draft));
+	return known[named ?? "https://json-schema.org/draft/2020-12/schema"] ?? {};
 }
 
 /** The first `$ref` (or `$dynamicRef`) that names nothing in this document's `#/$defs/`, else null. */
