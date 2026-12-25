@@ -162,8 +162,11 @@ function scrolledWords(): readonly string[] {
 	return key === null ? ["scrolled up"] : [`scrolled up, ${key} returns`, `${key} returns`, `${GLYPH.down} ${key}`];
 }
 
-/** The one thing said at the left end, the most urgent first; null leaves it to the tasks. */
-function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean): StoneFacts["notice"] {
+/**
+ * The one thing said at the left end, the most urgent first; null leaves it to the tasks. The opened footer has the
+ * tasks and the week elsewhere and the branch there, which only a warning, an error or what is under way displaces.
+ */
+function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean, opened: boolean): StoneFacts["notice"] {
 	const { now, status } = state;
 	const say = (words: string | readonly string[] | null | undefined, alarm = false): StoneFacts["notice"] => {
 		const forms = (typeof words === "string" ? [words] : (words ?? []))
@@ -173,23 +176,24 @@ function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean): Stone
 	};
 	const live = newestFirst(state.notices);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
+	const weekSaid = opened && weekly?.used != null;
 	const urgent =
 		say(pendingKey(state)) ??
 		say(noticeForms(live.find((entry) => entry.level === "error")), true) ??
 		say(routeFault(state), true) ??
 		say(displacedLoopAlertText(state.loops ?? [], now), true) ??
-		say(weekly?.severity === "critical" ? weekly.label : null, true) ??
+		say(weekly?.severity === "critical" && !weekSaid ? weekly.label : null, true) ??
 		say(requestTrouble(state)) ??
 		say(state.scrolledAway ? scrolledWords() : null);
-	if (urgent !== null || (hasTasks && isMainBusy(status))) return urgent;
+	if (urgent !== null || (!opened && hasTasks && isMainBusy(status))) return urgent;
 	const operation = state.agent.contextActivity;
 	const passes = (entry: Notification): boolean =>
 		entry.presentation === "setting" || tierPolicy().noticeFloor === "info";
 	const passing =
-		say(noticeForms(live.find((entry) => entry.level === "warning") ?? live.find(passes))) ??
+		say(noticeForms(live.find((entry) => entry.level === "warning") ?? (opened ? undefined : live.find(passes)))) ??
 		say(operation && operation.completedAtMs === null ? contextActivityWords(operation) : null);
 	// A waiting update and an extension's own line stand there for good, so the tasks come before them.
-	if (passing !== null || hasTasks) return passing;
+	if (passing !== null || hasTasks || opened) return passing;
 	const [fact] = state.extensionFacts ?? [];
 	return (
 		say(state.updateHint) ??
@@ -248,7 +252,7 @@ const runningShells = (state: FooterDashboardRenderState) =>
 /** How long the turn at work has run. */
 const turnMs = ({ now, status }: FooterDashboardRenderState): number => (status.since > 0 ? now - status.since : 0);
 
-export function footerFacts(state: FooterDashboardRenderState): StoneFacts {
+export function footerFacts(state: FooterDashboardRenderState, opened = false): StoneFacts {
 	const { status, session, thinking } = state;
 	const board = state.agent.taskBoard ? taskBoardCounts(state.agent.taskBoard) : null;
 	const tasks = board !== null && board.open > 0 ? { done: board.completed, total: board.total } : null;
@@ -256,7 +260,7 @@ export function footerFacts(state: FooterDashboardRenderState): StoneFacts {
 	const yolo = session.autonomy === "yolo" ? yoloFacts(state) : null;
 	return {
 		tasks,
-		notice: leftNotice(state, tasks !== null),
+		notice: leftNotice(state, tasks !== null, opened),
 		running: activeWorkers(state).length + runningShells(state).length + (state.loops?.length ?? 0),
 		clock: isMainBusy(status) ? turnClock(turnMs(state)) : null,
 		ask: state.ask ?? (yolo?.paused ? PAUSED : workerAsk(state)),
@@ -297,19 +301,21 @@ function runningThings(state: FooterDashboardRenderState): OpenStoneFacts["thing
 	}));
 }
 
-/** The loops and how often they run or, without one, the branch and whether it has changes. */
+/** The loops and how often they run, `every 5, 30 min`, or, without one, the branch and whether it has changes. */
 function lastWords({ loops = [], workspace }: FooterDashboardRenderState): OpenStoneFacts["foot"] {
 	const every = [...new Set(loops.map(({ spec }) => spec.intervalMs))]
 		.sort((a, b) => a - b)
-		.map((ms) => turnClock(ms).replace(/ 00 \w+$/u, ""));
-	if (every.length > 0) return [loops.length === 1 ? "loop" : `${loops.length} loops`, `every ${every.join(", ")}`];
+		.map((ms) => turnClock(ms).replace(/ 00 \w+$/u, ""))
+		.join(", ")
+		.replace(/ (\w+)(?=, \d+ \1(?:,|$))/gu, "");
+	if (every) return [loops.length === 1 ? "loop" : `${loops.length} loops`, `every ${every}`];
 	const at = workspace.branch ?? workspace.detachedAt;
 	const changes = workspace.dirty === null ? "" : workspace.dirty ? "has changes" : "has no changes";
 	return at ? [clean(at), changes] : null;
 }
 
 export function openFooterFacts(state: FooterDashboardRenderState): OpenStoneFacts {
-	const facts = footerFacts(state);
+	const facts = footerFacts(state, true);
 	const { level } = facts;
 	const { contextWindow } = contextOccupancyFrom(state);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
