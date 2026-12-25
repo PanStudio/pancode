@@ -253,12 +253,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 			const panels = panelRouter.canSwitch();
 			return { workers: panels, tasks: panels };
 		},
-		getPermissionInspection: () => {
-			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
-			if (!scope.overlayLifecycle.canInspectMutation()) return "none";
-			return scope.overlayLifecycle.isInspectingMutation() ? "open" : "closed";
-		},
-		getPermissionTerms: () => (scope.overlayLifecycle?.isShowingPermissionTerms() === true ? "open" : "closed"),
 		commitFrame: (reason) => shell.commitCurrentFrame(reason === "teardown" ? 300 : 30_000),
 		hasObservedBackpressure: () => shell.hasObservedBackpressure(),
 		onPacingChange: shell.setStreamPacingActive,

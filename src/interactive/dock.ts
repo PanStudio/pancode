@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TUI, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
 import type { StoneAsk } from "./footer/stone.js";
+import { FIRST_LIGHT_ROWS } from "./theme/first-light.js";
 
 /**
  * The dock: the composer's own slot, where every modal surface now lives.
@@ -87,8 +88,8 @@ export const MAX_DRAFT_ROWS = 6;
 
 /** Every open menu shares this body height while the terminal has room. */
 export const DOCK_BODY_ROWS_MAX = 16;
-/** The band above a dock, the transcript's trailing spacer and two rows of conversation, beside the live footer. */
-const DOCK_RESERVED_ROWS = 4;
+/** The header, the row under it, and a dock's own band and keys, beside the live footer. */
+const DOCK_RESERVED_ROWS = FIRST_LIGHT_ROWS + 3;
 const DOCK_BODY_ROWS_MIN = 3;
 const DEFAULT_TERMINAL_ROWS = 24;
 /** Height breakpoint thresholds matching the unified TUI layout table (#56). */

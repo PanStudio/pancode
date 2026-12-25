@@ -37,7 +37,7 @@ import {
 import { parseEditorSteerMention, steerDraftToken } from "./editor-steer.js";
 import { type FileView, lastFileViewTop, loadFileView, renderFileView } from "./file-viewer.js";
 import { centeredWindow, fitHintEntries, type HintEntry } from "./overlay-frame.js";
-import type { ComposerVoice, EditorChrome, EditorSuggestionChrome } from "./pancode-editor-model.js";
+import type { EditorChrome, EditorSuggestionChrome } from "./pancode-editor-model.js";
 import {
 	APPROVAL_DRAFT_ROWS,
 	canFitGhostSuggestion,
@@ -74,8 +74,6 @@ export class PancodeEditor extends Editor {
 	private revision = 0;
 	private renderedSkinEpoch = skinEpoch();
 	private menuPainter: { width: number; paint: (line: string) => string } | null = null;
-	private renderedTopHidden = 0;
-	private renderedBottomHidden = 0;
 	private surfaceCache: { key: string; lines: string[] } | null = null;
 	private renderedGhostVisible = false;
 	private suggestionChrome: EditorSuggestionChrome | null = null;
@@ -181,16 +179,6 @@ export class PancodeEditor extends Editor {
 		this.surfaceCache = null;
 	}
 
-	/** Whether Compact's new-user `? keys · / commands` door is currently shown on the empty composer. */
-	isCompactKeysDoorVisible(): boolean {
-		return (
-			this.getText().length === 0 &&
-			composerMode(this.chrome, false) === "MESSAGE" &&
-			this.boardSteer === null &&
-			this.chrome.showCompactKeysDoor?.() === true
-		);
-	}
-
 	/** Whether all editor-local guards allow displaying or accepting an inline ghost suggestion (#55). */
 	isCleanEmptyForSuggestion(): boolean {
 		return (
@@ -201,8 +189,7 @@ export class PancodeEditor extends Editor {
 			!this.bracketedPasteActive &&
 			this.voicePreview === null &&
 			dockTop(this.dockHost) === null &&
-			composerMode(this.chrome, false) === "MESSAGE" &&
-			!this.isCompactKeysDoorVisible()
+			composerMode(this.chrome, false) === "MESSAGE"
 		);
 	}
 
@@ -556,22 +543,12 @@ export class PancodeEditor extends Editor {
 	/** Two-column gutter on each side of a docked body, the grid the chat and both edges share. */
 	private static readonly DOCK_GUTTER = 2;
 
-	private voice: ComposerVoice | null = null;
-
-	/** What this box has to say. Its rules carry no words, so the footer's lower row says it. */
-	composerVoice(): ComposerVoice | null {
-		return this.voice;
-	}
-
-	// Pi reports the hidden rows during layout. Leave the two slots empty until
-	// the dock has decided how many more rows to hide and which rails to paint.
-	protected override renderTopBorder(_width: number, hiddenLineCount: number): string {
-		this.renderedTopHidden = hiddenLineCount;
+	// The box draws its own two rules, and a long draft scrolls inside them without a word.
+	protected override renderTopBorder(): string {
 		return "";
 	}
 
-	protected override renderBottomBorder(_width: number, hiddenLineCount: number): string {
-		this.renderedBottomHidden = hiddenLineCount;
+	protected override renderBottomBorder(): string {
 		return "";
 	}
 
@@ -596,41 +573,26 @@ export class PancodeEditor extends Editor {
 		const willSteer = submitted.length > 0 && !draftOp && (target !== null || !parseEditorSteerMention(submitted));
 		const mode = composerMode(this.chrome, willSteer);
 		const steer = mode === "CONFIRM" ? null : target;
-		const compactDoor =
-			text.length === 0 && mode === "MESSAGE" && steer === null && this.chrome.showCompactKeysDoor?.() === true;
-		return { text, submitted, mode, steer, draftOp, compactDoor };
+		return { text, submitted, mode, steer, draftOp };
 	}
 
-	/** Whose draft this is, the keys that work on it and where it stands, or null when the footer's own keys say it all. */
-	private speak(
-		width: number,
-		completing: boolean,
-		frame: ReturnType<PancodeEditor["readFrame"]>,
-	): ComposerVoice | null {
+	/**
+	 * The last row of an open list, or the row over a draft that is no ordinary message: what it is, then the keys that
+	 * work on it. Null when the footer's keys say it all.
+	 */
+	private draftKeys(width: number, completing: boolean, frame: ReturnType<PancodeEditor["readFrame"]>): string | null {
 		const { submitted, steer, draftOp } = frame;
-		const theme = onRaisedTheme(pancodeTheme());
-		const above = this.renderedTopHidden;
-		const below = this.renderedBottomHidden;
-		const lines = this.pasteExpansion === null ? this.getLines().length : this.pasteExpansion.text.split("\n").length;
-		const cut = above + below > 0 || lines > this.getLines().length;
-		const place = [
-			above > 0 ? `${GLYPH.up}${above}` : "",
-			below > 0 ? `${GLYPH.down}${below}` : "",
-			cut ? `${lines} lines` : "",
-		]
-			.filter(Boolean)
-			.join(" ");
-		const note = this.draftNote(width);
-		const shell = draftOp === "shell" ? (submitted.startsWith("!!") ? "private" : "shared") : null;
+		const theme = pancodeTheme();
+		const shell = draftOp === "shell" && !completing ? (submitted.startsWith("!!") ? "private" : "shared") : null;
 		const lead = steer
 			? !steer.live
 				? `${steer.agentId} ended`
 				: steer.queued
 					? `${steer.agentId} is queued`
 					: `to ${steer.agentId}`
-			: shell !== null && !completing
+			: shell !== null
 				? `${shell} shell`
-				: note;
+				: this.draftNote(width);
 		const entries: readonly HintEntry[] = steer
 			? [
 					// Sending is what a typed steer is for, so a narrow row keeps it before it keeps the way out.
@@ -651,19 +613,20 @@ export class PancodeEditor extends Editor {
 							},
 						]
 					: [];
-		if (!lead && entries.length === 0 && !place) return null;
+		if (!lead && entries.length === 0) return null;
 		const tone = steer && (!steer.live || steer.queued) ? "warning" : "draftState";
-		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2 - (place ? visibleWidth(place) + 2 : 0));
+		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
 		const said = lead ? theme.style(tone, truncateToWidth(lead, room, GLYPH.ellipsis, false), { bold: true }) : "";
 		const keys =
 			entries.length > 0 ? fitHintEntries(entries, Math.max(1, room - (said ? visibleWidth(said) + 3 : 0))) : "";
-		return {
-			text: [said, keys ? theme.fg("keyboardHint", keys) : ""]
-				.filter(Boolean)
-				.join(theme.fg("separator", ` ${GLYPH.sep} `)),
-			place: place ? theme.fg("positionCount", place) : "",
-			owns: lead !== "" || entries.length > 0,
-		};
+		return this.keyRow(
+			[said, keys ? theme.fg("keyboardHint", keys) : ""].filter(Boolean).join(theme.fg("separator", ` ${GLYPH.sep} `)),
+			width,
+		);
+	}
+
+	private keyRow(words: string, width: number): string {
+		return padAnsi(`${" ".repeat(PancodeEditor.DOCK_GUTTER)}${words}`, width);
 	}
 
 	/** An open list owns Tab, Enter and Esc. */
@@ -695,7 +658,7 @@ export class PancodeEditor extends Editor {
 		return dockTop(this.dockHost) === null ? 0 : this.renderedRows;
 	}
 
-	/** A docked command or menu: its title on the band above it, its body below, its keys in the footer's lower row. */
+	/** A docked command or menu: its title on the band above it, its body below, its keys on its last row. */
 	private renderDock(entry: DockEntry, width: number, imageRows: number): string[] {
 		const theme = onRaisedTheme(pancodeTheme());
 		const pad = " ".repeat(PancodeEditor.DOCK_GUTTER);
@@ -731,14 +694,9 @@ export class PancodeEditor extends Editor {
 			// An island is framed, so it takes the rows it uses and no compact floor.
 			body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		}
-		const hint = entry.frame.dockHint(contentWidth + 4)?.trim();
-		this.voice = {
-			text: hint ? theme.fg("keyboardHint", truncateToWidth(hint, contentWidth, GLYPH.ellipsis, false)) : "",
-			place: "",
-			owns: true,
-		};
 		const rows = body.map((row) => padAnsi(`${pad}${row}${pad}`, width));
 		if (entry.island) return rows;
+		const hint = entry.frame.dockHint(contentWidth + 4);
 		// A question holds the keyboard like a card does, so the band says it waits for the operator. The title shortens
 		// before that goes.
 		const wait = waits
@@ -749,6 +707,8 @@ export class PancodeEditor extends Editor {
 		return [
 			edgeRow(theme, theme.style(entry.frame.dockTone() ?? "sectionHeading", title, { bold: true }), wait, width),
 			...rows,
+			// A question's keys stand in the footer's point.
+			...(hint && !entry.frame.dockAsk?.() ? [this.keyRow(pancodeTheme().fg("keyboardHint", hint), width)] : []),
 		];
 	}
 
@@ -759,40 +719,19 @@ export class PancodeEditor extends Editor {
 	}
 
 	/**
-	 * A permission card, decisions first (7.4), over the draft when there is one. The card draws its own frame; its place
-	 * in the queue and any key it has no room for stand in the footer's lower row. While the operator steers, focus is in
-	 * the draft below and the card stays visible but dimmed; Esc returns focus to the card and keeps the text.
+	 * A permission card, decisions first (7.4), over the draft when there is one. The card draws its own frame; who
+	 * asks and the keys stand in the footer's point. While the operator steers, focus is in the draft below and the card
+	 * stays visible but dimmed; Esc returns focus to the card and keeps the text.
 	 */
 	private renderApproval(entry: DockEntry, width: number, draft: readonly string[], focused: boolean): string[] {
 		const theme = onRaisedTheme(pancodeTheme());
 		const pad = " ".repeat(PancodeEditor.DOCK_GUTTER);
 		const contentWidth = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
 		entry.frame.setRailRoom?.(contentWidth);
-		const card = entry.frame.renderDockBody(contentWidth, Math.max(1, decisionRows(this.dockHost) + 1 - draft.length));
+		const card = entry.frame.renderDockBody(contentWidth, Math.max(1, decisionRows(this.dockHost) + 2 - draft.length));
 		// The frame pads every body to its budget; a card owes no blank rows below its edge.
 		let end = card.length;
 		while (end > 1 && stripTerminalSequences(card[end - 1] ?? "").trim() === "") end -= 1;
-		const cardKeys = visibleWidth(entry.frame.dockHint(contentWidth + 4) ?? "");
-		const lead = focused
-			? theme.style("draftState", `to ${this.approvalSteerLabel()}`, { bold: true })
-			: entry.frame.dockTitle({ room: Math.max(1, contentWidth - (cardKeys > 0 ? cardKeys + 3 : 0)), actor: "" });
-		const room = Math.max(1, contentWidth - (lead ? visibleWidth(lead) + 3 : 0));
-		const keys = focused
-			? fitHintEntries(
-					[
-						{ key: this.chrome.getSubmitKeyLabel?.() ?? "Enter", verb: "send steer", short: "send", critical: true },
-						{ key: "Esc", verb: "back to card", short: "card", critical: true },
-					],
-					room,
-				)
-			: (entry.frame.dockHint(room + 4) ?? "").trim();
-		this.voice = {
-			text: [lead, keys ? theme.fg("keyboardHint", keys) : ""]
-				.filter(Boolean)
-				.join(theme.fg("separator", ` ${GLYPH.sep} `)),
-			place: "",
-			owns: true,
-		};
 		return card
 			.slice(0, end)
 			.map((row) => padAnsi(`${pad}${focused ? theme.fg("annotation", stripTerminalSequences(row)) : row}${pad}`, width));
@@ -1042,7 +981,6 @@ export class PancodeEditor extends Editor {
 			this.menuPainter = null;
 			this.invalidate();
 		}
-		this.voice = null;
 		this.renderedGhostVisible = false;
 		this.lastRenderWidth = width;
 		// The mark and wrap need a few columns; narrower would overflow the stack.
@@ -1060,12 +998,11 @@ export class PancodeEditor extends Editor {
 		}
 		const ink = boxInk(pancodeTheme());
 		const frame = this.readFrame();
-		const { text, mode, steer, compactDoor } = frame;
+		const { text, mode, steer } = frame;
 		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
 		const ghost =
 			docked === null &&
 			!completing &&
-			!compactDoor &&
 			steer === null &&
 			this.isCleanEmptyForSuggestion() &&
 			this.suggestionChrome?.canShowGhostSuggestion?.() === true
@@ -1073,6 +1010,7 @@ export class PancodeEditor extends Editor {
 				: null;
 		const visibleGhost = ghost !== null && canFitGhostSuggestion(ghost, room) ? ghost : null;
 		this.renderedGhostVisible = visibleGhost !== null;
+		const keys = docked === null ? this.draftKeys(width, completing, frame) : null;
 		let surfaceKey: string | null = null;
 		if (docked === null && !completing) {
 			const cursor = this.getCursor();
@@ -1088,11 +1026,10 @@ export class PancodeEditor extends Editor {
 				cursor,
 				this.getScrollOffset(),
 				selection,
-				compactDoor,
+				keys,
 				visibleGhost,
 			]);
 			if (this.surfaceCache?.key === surfaceKey) {
-				this.voice = this.speak(width, false, frame);
 				return this.surfaceCache.lines;
 			}
 		}
@@ -1121,8 +1058,7 @@ export class PancodeEditor extends Editor {
 						: steer.queued
 							? `${steer.agentId} is queued and can take a message once it starts.`
 							: `Message for ${steer.agentId}${GLYPH.ellipsis}`
-					: emptyPromptFor(mode, compactDoor);
-			if (compactDoor) this.chrome.onCompactKeysDoorShown?.();
+					: emptyPromptFor(mode);
 			const words = visibleGhost === null ? prompt : ghostSuggestionText(visibleGhost);
 			drafted[0] = renderEmptyPrompt(drafted[0], room, words, ink.dim);
 		}
@@ -1130,8 +1066,6 @@ export class PancodeEditor extends Editor {
 		if (drafted.length > most) {
 			const cursor = drafted.findIndex((line) => line.includes(FAKE_CURSOR_START));
 			const [start, end] = centeredWindow(drafted.length, Math.max(0, cursor), most);
-			this.renderedTopHidden += start;
-			this.renderedBottomHidden += drafted.length - end;
 			drafted = drafted.slice(start, end);
 		}
 		const box = drawBox(drafted, width, ink);
@@ -1139,13 +1073,11 @@ export class PancodeEditor extends Editor {
 			const draft = steerFocused || text.length > 0 ? box : [];
 			return [...this.paintMenu(this.renderApproval(docked, width, draft, steerFocused), width), ...draft];
 		}
-		this.voice = this.speak(width, completing, frame);
-		if (completing) {
-			const menu = this.renderSuggestions(lines.slice(border + 1), box.length, width);
-			return [...this.paintMenu(menu, width), ...box];
-		}
-		if (surfaceKey !== null) this.surfaceCache = { key: surfaceKey, lines: box };
-		return box;
+		const over = keys === null ? [] : [keys];
+		const menu = completing ? this.renderSuggestions(lines.slice(border + 1), box.length + over.length, width) : [];
+		const shown = [...this.paintMenu([...menu, ...over], width), ...box];
+		if (surfaceKey !== null) this.surfaceCache = { key: surfaceKey, lines: shown };
+		return shown;
 	}
 
 	/**
