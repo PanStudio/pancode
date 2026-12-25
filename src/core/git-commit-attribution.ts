@@ -1057,13 +1057,10 @@ export function renewRepositoryProbe(): void {
 			({ stdout }) => stdout.trim(),
 			() => null,
 		);
-	probeRenewal = Promise.all(PROBE_QUESTIONS.map(ask))
-		.then((answered) => {
-			if ((probeCache.get(key)?.at ?? 0) <= at) keepGitLookup(probeCache, key, at, repositoryProbeOf(cwd, answered));
-		})
-		.finally(() => {
-			probeRenewal = null;
-		});
+	probeRenewal = Promise.all(PROBE_QUESTIONS.map(ask)).then((answered) => {
+		probeRenewal = null;
+		if ((probeCache.get(key)?.at ?? 0) <= at) keepGitLookup(probeCache, key, at, repositoryProbeOf(cwd, answered));
+	});
 }
 
 function committerIdent(cwd: string, env: NodeJS.ProcessEnv): string | null {

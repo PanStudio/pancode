@@ -497,44 +497,6 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		return (await runGit(["commit-tree", "--no-gpg-sign", staged.tree], call)).stdout.trim();
 	};
 
-	const prepareLocked = async (deadline: number): Promise<void> => {
-		readySnapshots.delete(dir);
-		rmSync(ahead.indexFile, { force: true });
-		if (existsSync(indexFile)) {
-			// Git replaces an index by a rename and never edits one in place, so a second name serves as the copy.
-			try {
-				linkSync(indexFile, ahead.indexFile);
-			} catch {
-				// A file system without hard links.
-				copyGitIndex(indexFile, ahead.indexFile);
-			}
-		}
-		const reading = await readWorkspace([], deadline, ahead);
-		// Without its refs it is no use: the call's own reading may still pin them.
-		if (reading.refs.state !== null) readySnapshots.set(dir, reading);
-	};
-
-	/**
-	 * What `prepare` made ready, if the workspace and its refs still stand as it read them. Files it read after the call
-	 * `arrived` are the files the call would read itself, and are not compared.
-	 */
-	const takeReady = async (
-		request: WorkspaceSnapshotRequest,
-		arrived: number,
-		deadline: number,
-	): Promise<WorkspaceReading | null> => {
-		const ready = readySnapshots.get(dir);
-		readySnapshots.delete(dir);
-		if (ready === undefined || request.refs !== undefined || performance.now() - ready.staged.at >= READY_MS) return null;
-		if (repositoryStamp(ready.repo) !== ready.stamp) return null;
-		if (ready.staged.at >= arrived) return ready;
-		const [stands, commit] = await Promise.all([
-			stillStaged(ahead, ready.repo, ready.staged, deadline),
-			commitReading(ready, request, deadline),
-		]);
-		return stands ? { ...ready, commit } : null;
-	};
-
 	const recordSnapshot = async (
 		request: WorkspaceSnapshotRequest,
 		reading: WorkspaceReading,
@@ -647,18 +609,30 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		return { record, reused: false, pinNote, unpinned: unpinnedRefs(request.refs, heldState, pinsAt(n), pins) };
 	};
 
+	/**
+	 * A snapshot of what `prepare` read, if the workspace and its refs still stand so, or of a new reading. Files read
+	 * after the call `arrived` are the files it would read itself, and are not compared.
+	 */
 	const snapshotLocked = async (
 		request: WorkspaceSnapshotRequest,
 		arrived: number,
 		protect?: WorkspaceSnapshotRecord,
 	): ReturnType<typeof recordSnapshot> => {
 		const deadline = performance.now() + timeoutMs;
+		const ready = readySnapshots.get(dir);
+		readySnapshots.delete(dir);
 		try {
-			const ready = await takeReady(request, arrived, deadline);
-			if (ready !== null) {
-				const taken = await recordSnapshot(request, ready, deadline);
-				renameSync(ahead.indexFile, indexFile);
-				return taken;
+			const current = ready !== undefined && performance.now() - ready.staged.at < READY_MS;
+			if (current && request.refs === undefined && repositoryStamp(ready.repo) === ready.stamp) {
+				const [stands, commit] = await Promise.all([
+					ready.staged.at >= arrived || stillStaged(ahead, ready.repo, ready.staged, deadline),
+					commitReading(ready, request, deadline),
+				]);
+				if (stands) {
+					const taken = await recordSnapshot(request, { ...ready, commit }, deadline);
+					renameSync(ahead.indexFile, indexFile);
+					return taken;
+				}
 			}
 		} catch {
 			// Its files could not be compared, or a `git gc` took the commit no ref held yet: the snapshot is taken anew.
@@ -698,9 +672,26 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		async prepare(likely = false) {
 			if (idProblem !== null || neverReady.has(dir) || (likely && !existsSync(indexFile))) return;
 			// A call that comes soon compares what is ready faster than the workspace is read again.
-			if (performance.now() - (readySnapshots.get(dir)?.staged.at ?? -READY_MS) < READY_MS / 2) return;
-			// A quarter of a call's time: a call that comes while a slow one still runs has enough left for its own.
-			await locked(() => prepareLocked(performance.now() + timeoutMs / 4)).catch(() => neverReady.add(dir));
+			const ready = readySnapshots.get(dir);
+			const recent = ready !== undefined && performance.now() - ready.staged.at < READY_MS / 2;
+			if (recent && repositoryStamp(ready.repo) === ready.stamp) return;
+			await locked(async () => {
+				readySnapshots.delete(dir);
+				rmSync(ahead.indexFile, { force: true });
+				if (existsSync(indexFile)) {
+					// Git replaces an index by a rename and never edits one in place, so a second name serves as the copy.
+					try {
+						linkSync(indexFile, ahead.indexFile);
+					} catch {
+						// A file system without hard links.
+						copyGitIndex(indexFile, ahead.indexFile);
+					}
+				}
+				// A quarter of a call's time: a call that comes while a slow one still runs has enough left for its own.
+				const reading = await readWorkspace([], performance.now() + timeoutMs / 4, ahead);
+				// Without its refs it is no use: the call's own reading may still pin them.
+				if (reading.refs.state !== null) readySnapshots.set(dir, reading);
+			}).catch(() => neverReady.add(dir));
 		},
 		async snapshot(request) {
 			const started = performance.now();
