@@ -28,7 +28,8 @@ export function createChatLoopTurnContext(
 	const { hostInserts, operatorMemory, middleware } = modules;
 	/**
 	 * The continuity fold both live-budget fields read. A publication asks for both at once, so they share one
-	 * resolution at one clock reading. `activePath` returns the same frozen branch until the ledger snapshot or the
+	 * resolution at one clock reading; a branch that holds no handoff holds none at any clock reading, so that answer
+	 * stands until the branch changes. `activePath` returns the same frozen branch until the ledger snapshot or the
 	 * explicit leaf changes: a tree switch moves the leaf without appending (Astra r8-5).
 	 */
 	let budgetFold: {
@@ -42,7 +43,11 @@ export function createChatLoopTurnContext(
 		if (!sessionId) return null;
 		const path = activePath(deps.readSessionEntries?.() ?? [], state.lastTurnId ?? undefined);
 		const nowMs = Date.now();
-		if (budgetFold?.path !== path || budgetFold.sessionId !== sessionId || budgetFold.nowMs !== nowMs)
+		if (
+			budgetFold?.path !== path ||
+			budgetFold.sessionId !== sessionId ||
+			(budgetFold.current !== null && budgetFold.nowMs !== nowMs)
+		)
 			budgetFold = {
 				path,
 				sessionId,

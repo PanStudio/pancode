@@ -45,14 +45,7 @@ import type { RailFocusHint, RailFocusOwner } from "../keyboard-owner.js";
 import { continuousMotionAllowed } from "../motion.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
-import {
-	animationStep,
-	GLYPH,
-	hasTruecolorMotionPalette,
-	onRaisedTheme,
-	paintRaisedSurfaceRow,
-	pancodeTheme,
-} from "../theme/index.js";
+import { animationStep, GLYPH, onRaisedTheme, paintRaisedSurfaceRow, pancodeTheme } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { projectFooterRenderState } from "./chrome-projection.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
@@ -841,8 +834,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		}
 		return frameMonoNow;
 	};
-	let lastTimeKind: "none" | "second" | "animate" = "none";
+	let lastTimeKind: "none" | "second" | "step" | "frame" = "none";
 	let lastFleetExpiryAt: number | null = null;
+	let activityRow: (now: number) => string = () => "";
 	let activityLines: string[] = [];
 	// Check Fleet failure expiry on the monotonic clock so a wall-clock rollback cannot keep a stale footer
 	// cache entry alive past the transient deadline (#70).
@@ -852,11 +846,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (lastTimeKind === "none") return `0${expired}`;
 		const now = currentNow();
 		const sec = Math.floor(now / 1000);
-		if (lastTimeKind === "animate" && continuousMotionAllowed()) {
-			const step = hasTruecolorMotionPalette(pancodeTheme()) ? now : animationStep(now);
-			return `${sec}:${step}${expired}`;
-		}
-		return `${sec}${expired}`;
+		if (lastTimeKind === "second" || !continuousMotionAllowed()) return `${sec}${expired}`;
+		return `${sec}:${lastTimeKind === "frame" ? now : animationStep(now)}${expired}`;
 	};
 	const extKey = (width: number): string => {
 		const extFacts = deps.getExtensionFacts?.();
@@ -973,7 +964,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			backgroundShells.some((shell) => shell.state === "running") ||
 			notices.some((notice) => notice.expiresAt !== null) ||
 			dispatch.some((row) => ACTIVE_DISPATCH_STATUSES.has(row.status));
-		lastTimeKind = mainBusy && status.phase !== "tool_blocked" ? "animate" : hasTimed ? "second" : "none";
+		lastTimeKind = mainBusy && status.phase !== "tool_blocked" ? "step" : hasTimed ? "second" : "none";
 		const compactKeysDoor =
 			snapshot.learned.hydrated &&
 			(snapshot.learned.features["?"]?.count ?? 0) === 0 &&
@@ -1057,8 +1048,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const lifecycleHint = snapshot.extensions.lifecycleHint;
 		const lifecycleLine = lifecycleHint ? [fitDashboardLine(pancodeTheme().fg("annotation", lifecycleHint), width)] : [];
 		// Footer stack order (top to bottom): Alert row -> Pending-approval Fleet band -> Context progress -> Expanded Footer -> Status bar / Row 2.
-		const { activityRows, alertRows, bodyRows, alertHits, bodyHits } = renderStatusLineParts(current, width, rows);
-		if (activityLines[0] !== activityRows[0]) activityLines = activityRows;
+		const { alertRows, bodyRows, alertHits, bodyHits, ...parts } = renderStatusLineParts(current, width, rows);
+		activityRow = parts.activityRow;
 		const fleetRows =
 			deps.fleetBand?.renderPendingApprovals !== undefined
 				? deckOpen && activeBoard === "fleet"
@@ -1069,9 +1060,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 					: [];
 		let nextExpiry: number | null = fleetRows.length > 0 ? (deps.fleetBand?.nextExpiryAt?.() ?? null) : null;
 		const contextProgressRows = deps.contextProgress && rows >= 20 ? deps.contextProgress.render(width) : [];
-		if (contextProgressRows.length > 0 && lastTimeKind !== "animate") {
-			lastTimeKind = "animate";
-		}
+		if (contextProgressRows.length > 0) lastTimeKind = "frame";
 
 		const nextHits: FooterHitSpan[] = [];
 		const offsetHits = (spans: ReadonlyArray<FooterHitSpan> | undefined, rowOffset: number): void => {
@@ -1244,6 +1233,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			render(width) {
 				// Both sides of the composer use the same frame, whichever the layout measures first.
 				view.render(width);
+				const row = activityRow(currentNow());
+				if ((activityLines[0] ?? "") !== row) activityLines = row ? [row] : [];
 				return activityLines;
 			},
 			invalidate: () => view.invalidate(),

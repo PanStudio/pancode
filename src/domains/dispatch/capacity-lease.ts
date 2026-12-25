@@ -284,6 +284,14 @@ function scanCapacityState(nowMs: number): CapacityStateScan {
 	try {
 		parsed = JSON.parse(readFileSync(capacityStatePath(), "utf8")) as CapacityStateFile;
 	} catch (error) {
+		// Writers rename a whole file into place without fsync, so text that is not JSON is a write a power cut lost, and
+		// refusing it stops every start (#112). Owners on that machine died with it; a live one on another host that shares
+		// the state directory finds its lease gone at its next renewal and reports the capacity lost.
+		if (error instanceof SyntaxError)
+			return {
+				state: { version: 2, draining: null, leases: [], reservations: [] },
+				invalid: [{ kind: "capacity lease", label: "whole file, not JSON", live: false }],
+			};
 		return {
 			problem: `dispatch capacity store is unreadable: ${error instanceof Error ? error.message : String(error)}`,
 		};
@@ -318,15 +326,7 @@ function scanCapacityState(nowMs: number): CapacityStateScan {
 		return false;
 	});
 	const { cacheLanes: _stored, ...rest } = parsed;
-	return {
-		state: {
-			...rest,
-			leases: leases.map(clone),
-			reservations: structuredClone(reservations),
-			...(cacheLanes.length > 0 ? { cacheLanes: cacheLanes.map((record) => ({ ...record })) } : {}),
-		},
-		invalid,
-	};
+	return { state: { ...rest, leases, reservations, ...(cacheLanes.length > 0 ? { cacheLanes } : {}) }, invalid };
 }
 
 function liveInvalidRefusal(live: ReadonlyArray<InvalidAdmissionRecord>): string {

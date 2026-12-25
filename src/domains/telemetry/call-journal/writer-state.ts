@@ -39,6 +39,8 @@ export interface CallJournalWriterState {
 	readonly researchCap: number;
 	readonly capacity: number;
 	readonly ring: Array<PendingTelemetry | undefined>;
+	/** Redaction's memo: every request's records repeat the ids, kinds and digests of the one before. */
+	readonly cleanStrings: Set<string>;
 	readonly captureNow: () => TelemetryCapture;
 	readonly headerFor: (capture: TelemetryCapture) => SegmentHeader;
 	readonly publish: (event: WrittenTelemetry) => void;

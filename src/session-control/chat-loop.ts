@@ -739,7 +739,7 @@ export interface CreateChatLoopDeps {
 	/** The registration capability the loop's own outcome collector needs; only its constructor holds it. */
 	middlewareRegistrar?: Pick<MiddlewareRegistrar, "registerHook">;
 	getTaskEstablished?: () => boolean;
-	outcomeDispatch?: Pick<DispatchContract, "getRun">;
+	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorker">;
 	memoryCommitBridge?: MemoryInterventionRegistration | undefined;
 	interactiveGuidance?: boolean;
 	/** An ACP client that advertised interviews: the prompt offers ask_user without the TUI-only guidance. */

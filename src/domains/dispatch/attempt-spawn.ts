@@ -398,6 +398,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			const releaseFollowerHold = (): void => {
 				turnSignal?.removeEventListener("abort", onTurnAbort);
 				takeLane()?.release();
+				attempt.prelaunched?.discard();
 			};
 			void worker.promise.then(releaseFollowerHold, releaseFollowerHold);
 		} else {
