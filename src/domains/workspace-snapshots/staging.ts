@@ -225,7 +225,7 @@ export async function stageWorkspace(
 	}
 	if (skipped.length > 0) {
 		await runGit(
-			["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"],
+			["rm", "--cached", "-f", "-r", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"],
 			objectsCall(ctx.privateObjects, repo, {
 				cwd: repo.root,
 				deadline,
