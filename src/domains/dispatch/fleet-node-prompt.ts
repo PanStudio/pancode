@@ -11,9 +11,9 @@
  * drift from the validator that judges the answer.
  */
 
+import { councilQuestion } from "../../core/views/approval-words.js";
 import { resultContractShape } from "../agents/result-contract-repair.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
-import { COUNCIL_VOTE_DIRECTIVE_OPENING } from "./gate-role-prompts.js";
 
 /**
  * The answer directive for a node holding this contract, or null for `architect-plan`: its shape names a
@@ -31,17 +31,15 @@ function fleetNodeAnswerDirective(kind: ResultContract["kind"], contract?: Resul
 }
 
 /**
- * The operator's task inside a rendered worker task, without the chain directive or the council ballot directive
- * PanCode appended for the worker, so surfaces that word a run's task show what was asked. Other tasks come back
+ * The operator's task inside a rendered worker task, without the chain directive or the poll and ballot directives
+ * PanCode added for the worker, so surfaces that word a run's task show what was asked. Other tasks come back
  * unchanged.
  */
 export function fleetNodeTaskBrief(task: string): string {
 	const chain = task.includes("Your step in this chain is `")
 		? task.search(/\s+Your step in this chain is `[^`]*`\. Do that step now\./u)
 		: -1;
-	const brief = chain > 0 ? task.slice(0, chain).trimEnd() : task;
-	const ballot = brief.indexOf(`\n\n${COUNCIL_VOTE_DIRECTIVE_OPENING}`);
-	return ballot > 0 ? brief.slice(0, ballot).trimEnd() : brief;
+	return councilQuestion(chain > 0 ? task.slice(0, chain).trimEnd() : task);
 }
 
 const EARLIER_STEPS_CHECK_LEAD =
