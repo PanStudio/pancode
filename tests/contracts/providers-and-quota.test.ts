@@ -1755,13 +1755,13 @@ describe("quota tui", () => {
 		});
 		try {
 			const compact = footer.view.render(160);
-			strictEqual(compact.length, 2);
+			strictEqual(compact.length, 3);
 			doesNotMatch(plain(compact), /Claude|Codex|Copilot|weekly/);
 			match(plain(compact), /Your turn/);
 			columns = 50;
 			footer.refresh();
 			const narrow = footer.view.render(50);
-			strictEqual(narrow.length, 2);
+			strictEqual(narrow.length, 3);
 			doesNotMatch(plain(narrow), /Codex|weekly/);
 			ok(narrow.every((l) => visibleWidth(l) <= 50));
 			columns = 160;
@@ -1773,7 +1773,7 @@ describe("quota tui", () => {
 			footer.toggleExpanded();
 			const glance = plain(footer.view.render(160));
 			doesNotMatch(glance, /Codex · Weekly|not reported by provider|\/cost/);
-			match(glance, /Alt\+U/);
+			match(glance, /Nothing is running/);
 		} finally {
 			footer.dispose();
 		}

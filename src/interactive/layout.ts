@@ -116,8 +116,8 @@ interface DockAwareEditor extends Component {
 	isDocked?(): boolean;
 	isCanvasPage?(): boolean;
 	canvasViewport?(): { previousViewportTop: number; previousLines: readonly string[] } | undefined;
-	/** Rows of the last render that lie over the end of the chat instead of moving it. */
-	coveredRows?(): number;
+	/** Rows of the last render that lie over the end of the chat instead of moving it, once it has `chatRows` rows. */
+	coveredRows?(chatRows?: number): number;
 	render(width: number, imageRows?: number): string[];
 }
 
@@ -307,8 +307,12 @@ function transcriptDocument(
  */
 class TranscriptScrollView extends ScrollView {
 	requestContentRender: (() => void) | undefined;
-	/** Rows at the view's lower end the composer draws over. */
-	coveredRows: () => number = () => 0;
+	/** Rows at the view's lower end the composer draws over, once the content has this many. */
+	coveredRows: (contentHeight: number) => number = () => 0;
+	private covered = 0;
+	/** The operator scrolled, so nothing lies over the content until the composer is back at rest. */
+	private reached = false;
+	private requestRender: () => void = () => {};
 	/** The content width the layout asked for last, and the width and height of the content last laid out. */
 	private askedWidth: number | undefined;
 	private laidWidth: number | undefined;
@@ -333,6 +337,30 @@ class TranscriptScrollView extends ScrollView {
 		this.heldShift = undefined;
 	}
 
+	/** The rows under the composer are the operator's to scroll to, from the row in view on. */
+	private reach(): void {
+		if (this.covered === 0) return;
+		this.covered = 0;
+		this.reached = true;
+		super.scrollTo(this.scrollTop, { disableFollow: true });
+		super.updateLayout(this.laidHeight, this.viewportHeight, this.requestRender);
+	}
+
+	override scrollBy(lines: number): number {
+		if (lines !== 0) this.reach();
+		return super.scrollBy(lines);
+	}
+
+	override scrollTo(scrollTop: number, options?: Parameters<ScrollView["scrollTo"]>[1]): void {
+		this.reach();
+		super.scrollTo(scrollTop, options);
+	}
+
+	override scrollToEnd(): void {
+		this.reach();
+		super.scrollToEnd();
+	}
+
 	override getContentWidth(width: number): number {
 		const contentWidth = this.scrollbar !== "hidden" && width > 1 ? width - 1 : width;
 		this.askedWidth = contentWidth;
@@ -352,7 +380,9 @@ class TranscriptScrollView extends ScrollView {
 	 * marker, or a new prompt.
 	 */
 	override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
-		const covered = this.coveredRows();
+		const covers = this.coveredRows(contentHeight);
+		this.reached = this.reached && covers > 0;
+		this.covered = this.reached ? 0 : covers;
 		const top = this.scrollTop;
 		const wasFollowing = this.isFollowingEnd;
 		const held = this.heldShift;
@@ -368,16 +398,17 @@ class TranscriptScrollView extends ScrollView {
 		// Scroll frames reuse the dock. Only crossing the live edge changes the composer rail,
 		// so promote that same frame to a content render before the viewport reuses its rows.
 		// The covered rows count as neither content nor viewport, so the top row is the one it would be at rest.
-		super.updateLayout(Math.max(0, contentHeight - covered), viewportHeight, () => {
+		this.requestRender = () => {
 			if (this.isFollowingEnd !== wasFollowing && this.requestContentRender) this.requestContentRender();
 			else requestRender();
-		});
+		};
+		super.updateLayout(Math.max(0, contentHeight - this.covered), viewportHeight, this.requestRender);
 		this.laidWidth = this.askedWidth;
 		this.laidHeight = contentHeight;
-		if (held !== undefined && held !== 0 && !wasFollowing) this.scrollTo(top + held, { disableFollow: true });
-		if (reflowed) this.scrollTo(Math.round((top * contentHeight) / laidHeight), { disableFollow: true });
+		if (held !== undefined && held !== 0 && !wasFollowing) super.scrollTo(top + held, { disableFollow: true });
+		if (reflowed) super.scrollTo(Math.round((top * contentHeight) / laidHeight), { disableFollow: true });
 		// The clamp above re-engaged following; hold the reader where the clamp left them, at the end but detached.
-		if (!wasFollowing && this.isFollowingEnd) this.scrollTo(this.scrollTop, { disableFollow: true });
+		if (!wasFollowing && this.isFollowingEnd) super.scrollTo(this.scrollTop, { disableFollow: true });
 	}
 }
 
@@ -394,7 +425,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 		scrollbarThumbStyle: () => theme.fg("scrollMarker", GLYPH.barFull),
 	});
 	transcript.requestContentRender = options.requestContentRender;
-	transcript.coveredRows = () => (parts.editor as DockAwareEditor).coveredRows?.() ?? 0;
+	transcript.coveredRows = (rows) => (parts.editor as DockAwareEditor).coveredRows?.(rows) ?? 0;
 	options.onTranscript?.(transcript);
 	const slots = aboveEditorSlots(parts);
 	const manager = bottomRegionManagerOf(parts, options, true);
@@ -532,9 +563,9 @@ class RegularRoot implements Component {
 			aboveLines = this.bottomRegion.budgetAboveEditor(width, editorRows.length, footerRows.length);
 			covered = editor.coveredRows?.() ?? 0;
 			for (const lines of aboveLines) currentBottomRows += lines.length;
-			currentBottomRows += editorRows.length + footerRows.length - covered;
+			currentBottomRows += editorRows.length + footerRows.length;
 		}
-		const belowRows = this.dockReleased ? 0 : currentBottomRows + 1;
+		const belowRows = this.dockReleased ? 0 : currentBottomRows - covered + 1;
 		const terminalRows = this.options.getTerminalRows?.();
 		const previewBudget = this.dockReleased
 			? 0
@@ -577,8 +608,10 @@ class RegularRoot implements Component {
 			}
 		}
 		// A page that ends above the terminal's last row still has room below; only what does not fit there covers the chat.
-		if (terminalRows !== undefined)
-			covered = Math.min(covered, Math.max(0, row + currentBottomRows + covered - terminalRows));
+		covered = Math.min(
+			this.dockReleased ? 0 : (editor.coveredRows?.(row) ?? 0),
+			Math.max(0, row + currentBottomRows - (terminalRows ?? 0)),
+		);
 		if (covered > 0) {
 			row = Math.max(0, row - covered);
 			this.under = { at: row, rows: out.slice(row, row + covered) };
