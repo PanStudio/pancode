@@ -39,6 +39,7 @@ import {
 	NO_TURN_BUCKET,
 	RESULT_STAGNATION_THRESHOLD,
 	SUCCEEDED_FINGERPRINT_LIMIT,
+	setBoundedEntry,
 } from "./loop-guard/shared.js";
 import { loopBlockBaseReason, refusedArgumentsReason, stagnationBlockReason } from "./loop-guard-reasons.js";
 import { callIdentity, stagnationFingerprint } from "./loop-guard-repeat.js";
@@ -240,6 +241,11 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 	const admittedCalls = new Map<string, number>();
 	/** Per turn and tool: calls whose arguments passed. Each starts that tool's refusals anew, so a repaired slip never adds up. */
 	const passedCalls = new Map<string, number>();
+	/**
+	 * Per message and fault: the block its first refused call got, empty when it got none. The model wrote the message's
+	 * other calls before it read that answer, so they get the same one and count neither as a repeat nor as a block.
+	 */
+	const faultBlocks = new Map<string, ReadonlyArray<MiddlewareEffect>>();
 	let clearReadCoverage = () => {};
 	const evidence = createLoopGuardEvidence(() => {
 		clearReadCoverage();
@@ -427,12 +433,19 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 				if (argumentFault !== undefined) {
 					const tool = input.toolName ?? "unknown";
 					const identity = callIdentity(tool, input.toolArgs);
-					const fault = evidence.recordRefusal(identity, argumentFault);
-					const passed = passedCalls.get(passedKey) ?? 0;
-					const repeat = options.safety.observeLoop(`${turnKey}|refused|${passed}|${identity}`, now);
-					return repeat.looping
-						? lockout.blockAsLoop(input, turnKey, tool, repeat.count, refusedArgumentsReason(tool, repeat.count, fault), now)
-						: turnBudgetEffects();
+					const messageKey =
+						input.correlationId === undefined ? undefined : `${turnKey}\0${input.correlationId}\0${identity}`;
+					let block = messageKey === undefined ? undefined : faultBlocks.get(messageKey);
+					if (block === undefined) {
+						const fault = evidence.recordRefusal(identity, argumentFault);
+						const passed = passedCalls.get(passedKey) ?? 0;
+						const { looping, count: seen } = options.safety.observeLoop(`${turnKey}|refused|${passed}|${identity}`, now);
+						block = looping
+							? lockout.blockAsLoop(input, turnKey, tool, seen, refusedArgumentsReason(tool, seen, fault), now)
+							: [];
+						if (messageKey !== undefined) setBoundedEntry(faultBlocks, messageKey, block, SUCCEEDED_FINGERPRINT_LIMIT);
+					}
+					return block.length > 0 ? block : turnBudgetEffects();
 				}
 				if (!rejudge) bumpBoundedCounter(passedCalls, passedKey, SUCCEEDED_FINGERPRINT_LIMIT);
 
