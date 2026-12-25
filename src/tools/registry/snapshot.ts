@@ -17,6 +17,8 @@ export function createSnapshotGate(reg: RegistryScope) {
 	const { deps } = reg;
 	/** The turn whose first mutating call already took its snapshot, or is taking it. */
 	let snapshotTurn: { key: string; pending: Promise<WorkspaceSnapshotOutcome | null> } | null = null;
+	/** The turn whose first call that changes nothing has passed. */
+	let readTurn: string | null = null;
 	const turnKeyOf = (options: ToolInvokeOptions | undefined): string | null =>
 		options?.turnId === undefined ? null : `${options.sessionId ?? ""}\0${options.turnId}`;
 
@@ -24,8 +26,7 @@ export function createSnapshotGate(reg: RegistryScope) {
 	const prepareSnapshot = (call: ClassifierCall, decision: SafetyDecision, options: ToolInvokeOptions): void => {
 		const key = turnKeyOf(options);
 		if (key === null || snapshotTurn?.key === key || workspaceSnapshotTrigger(call, decision).kind !== "turn") return;
-		const session = options.sessionId !== undefined ? { sessionId: options.sessionId } : {};
-		deps.prepareWorkspaceSnapshot?.({ reason: "turn-start", tool: call.tool, ...session });
+		deps.prepareWorkspaceSnapshot?.(options.sessionId);
 	};
 
 	/**
@@ -60,8 +61,14 @@ export function createSnapshotGate(reg: RegistryScope) {
 		// A call admitted because a snapshot undoes it always gets its own.
 		const trigger: WorkspaceSnapshotTrigger =
 			recoverable && triggered.kind !== "always" ? { kind: "always", reason: "destructive" } : triggered;
-		if (trigger.kind === "none") return { note: null, missing: null };
 		const turnKey = turnKeyOf(options);
+		if (trigger.kind === "none") {
+			// A turn that calls tools often writes later: the snapshot that write waits for is read while the model answers.
+			if (turnKey !== null && readTurn !== turnKey && snapshotTurn?.key !== turnKey)
+				deps.prepareWorkspaceSnapshot?.(options?.sessionId, true);
+			readTurn = turnKey;
+			return { note: null, missing: null };
+		}
 		const request = {
 			tool: spec.name,
 			...(options?.toolCallId !== undefined && options.toolCallId.length > 0 ? { toolCallId: options.toolCallId } : {}),
