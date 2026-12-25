@@ -31,7 +31,7 @@ import { signalSandboxPayload } from "./sandbox/signal.js";
 import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
-import { signalWin32ProcessTree } from "./win32-taskkill.js";
+import { killWin32ProcessTree } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -829,6 +829,15 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
+/**
+ * A Windows program such as cmd, PowerShell or a .NET tool writes a pipe in its console's code page, 437 or 850, where a
+ * character the page lacks is lost before PanCode can decode it. The hidden console is this command's own, so it is set
+ * to UTF-8 there, on the command's first line to keep Bash's line numbers.
+ */
+function withWindowsUtf8Console(command: string): string {
+	return process.platform === "win32" ? `chcp.com 65001 >/dev/null 2>&1 || :; ${command}` : command;
+}
+
 export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
 	const shell = bashShellPath();
 	if (shell === null) {
@@ -843,7 +852,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 	// Preserve an upstream failure through output filters such as tail, so
 	// verification receipts cannot report success merely because the filter
 	// succeeded. A caller can explicitly opt out with `set +o pipefail`.
-	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", "-c", command];
+	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", "-c", withWindowsUtf8Console(command)];
 	const contained = planContainedLaunch({
 		argv: shellArgv,
 		cwd,
@@ -896,6 +905,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			...(options.cwd === undefined ? {} : { cwd: options.cwd }),
 			env: contained.spawnEnv,
 			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: contained.stdio(["ignore", "pipe", "pipe"]),
 		});
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);
@@ -942,16 +952,17 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 
 		const killKnown = new Map<number, string>();
 
+		let win32Kill: Promise<void> | null = null;
+
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
-			if (
-				process.platform === "win32" &&
-				signalWin32ProcessTree(pid, signalName, () => {
+			if (process.platform === "win32") {
+				win32Kill = killWin32ProcessTree(pid, () => {
 					if (!settled && child.exitCode === null) child.kill(signalName);
-				})
-			)
+				});
 				return;
-			if (pid && process.platform !== "win32") {
+			}
+			if (pid) {
 				// On Linux, snapshot every live descendant (including children like GNU
 				// `timeout` that call `setpgid(0, 0)` into their own process group) and
 				// verify `/proc/<pid>/stat` start times so PID reuse never kills an
@@ -1018,7 +1029,9 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			}
 			if (killGraceTimer !== null) clearTimeout(killGraceTimer);
 			killGraceTimer = null;
-			finish();
+			// PanCode may exit once this settles, and the kill of what outlived the shell would end with it.
+			if (win32Kill !== null) void win32Kill.then(finish);
+			else finish();
 		};
 
 		const killChild = (): void => {

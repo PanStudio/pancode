@@ -66,6 +66,7 @@ export function probeBinaryVersion(binaryPath: string, args: ReadonlyArray<strin
 			// A version probe must never inherit a terminal or wait on input: some
 			// of these binaries are full-screen programs when given a tty.
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 		};
 		// Closing stdin is not enough: a full-screen program can open /dev/tty itself, put it in raw mode to query
 		// the terminal and read the reply, taking the operator's next keystroke with it when probed from a pane. A session of

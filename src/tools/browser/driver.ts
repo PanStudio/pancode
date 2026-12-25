@@ -974,6 +974,7 @@ function startServer(command: string, cwd: string, ready: string): Server {
 		cwd,
 		shell: true,
 		detached: process.platform !== "win32",
+		windowsHide: true,
 		stdio: ["ignore", "pipe", "pipe"],
 		env: process.env,
 	});

@@ -36,6 +36,7 @@ import type { SandboxLaunchOutcome } from "../../core/sandbox/types.js";
 import { planSandboxedSpawn } from "../../core/sandbox/worker-process.js";
 import { sleep } from "../../core/timers.js";
 import { errorText } from "../../core/type-guards.js";
+import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
 import { createLineFramer, encodeJsonRpcMessage, McpError } from "./protocol.js";
 import type {
 	McpOutboundMessage,
@@ -197,7 +198,9 @@ export function createMcpStdioTransport(
 		}
 		// Node's handle knows whether this pid was reaped, so the direct child is always safe to address.
 		try {
-			child?.kill(signalName);
+			if (process.platform === "win32" && child?.exitCode === null)
+				void killWin32ProcessTree(pid, () => child?.kill(signalName));
+			else child?.kill(signalName);
 		} catch {
 			// Already exited.
 		}
@@ -429,6 +432,7 @@ export function createMcpStdioTransport(
 				cwd,
 				env,
 				detached: process.platform !== "win32",
+				windowsHide: true,
 				stdio: egressPlan === undefined ? ["pipe", "pipe", "pipe"] : egressStdio(["pipe", "pipe", "pipe"]),
 			});
 			// A confined server's network is PanCode's proxy for its own grants, served for as long as it runs.

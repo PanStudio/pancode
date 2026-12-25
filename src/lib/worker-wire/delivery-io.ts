@@ -40,7 +40,8 @@ export function resolveDeliveryIo(overrides?: Partial<DeliveryIo>): DeliveryIo {
 					fsyncSync(fd);
 				} catch (error) {
 					const code = (error as NodeJS.ErrnoException).code;
-					if (code !== "EINVAL" && code !== "EROFS") throw error;
+					// Windows has no directory flush and answers EPERM.
+					if (code !== "EINVAL" && code !== "EROFS" && code !== "EPERM") throw error;
 				} finally {
 					closeSync(fd);
 				}
