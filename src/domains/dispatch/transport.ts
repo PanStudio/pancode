@@ -176,6 +176,13 @@ export function localHostIdentity(): RunHostIdentity {
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
 const DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
 const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;
+/**
+ * Goes before `buildSshArgs`, since ssh keeps the first value of an option. ssh ends a silent link after
+ * interval * (count + 1), 9 s here: a detachable worker's link must end before the heartbeat watchdog
+ * (`DEFAULT_HEARTBEAT_SPEC`, 15 s) takes the silence for a dead worker, because a lost link reconnects and a dead
+ * worker is stopped.
+ */
+const DETACHABLE_LINK_ALIVE = ["-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2"];
 const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
 const DEFAULT_RECONNECT_BUDGET_MS = 5 * 60_000;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 1_000;
@@ -1272,7 +1279,7 @@ async function runDetachableReconnectLoop(input: {
 
 		const attachWorker = spawnWorkerProcess(
 			sshBinary,
-			buildSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`),
+			[...DETACHABLE_LINK_ALIVE, ...buildSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`)],
 			ctx.sshSpec,
 			{
 				...baseSpawnOpts,
@@ -1534,7 +1541,8 @@ function spawnDetachableSshWorker(
 		env: process.env,
 	};
 
-	const worker = spawnWorkerProcess(sshBinary, buildSshArgs(host, buildRemoteWorkerCommand(host, cwd)), ctx.sshSpec, {
+	const launchArgs = [...DETACHABLE_LINK_ALIVE, ...buildSshArgs(host, buildRemoteWorkerCommand(host, cwd))];
+	const worker = spawnWorkerProcess(sshBinary, launchArgs, ctx.sshSpec, {
 		...baseSpawnOpts,
 		admitClock: nowFn,
 		onDeliveryRecord: stageIncomingRecord,
