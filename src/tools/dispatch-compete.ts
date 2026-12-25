@@ -104,7 +104,7 @@ import {
 	worktreeBranchDiff,
 	worktreeBranchDiffStat,
 } from "./worktree-branch-diff.js";
-import { git } from "./worktree-git.js";
+import { git, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
 
 /**
  * Candidates may run on different routes, so the judge is correlated on a
@@ -541,7 +541,11 @@ interface CompeteStop {
 }
 
 export function competeErrorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
+	const message = err instanceof Error ? err.message : String(err);
+	// A failed git command's message opens with the command, which alone can fill what a contest keeps of it.
+	return gitErrorOutput(err, "stderr").trim() === ""
+		? message
+		: `${gitFailureReason(err, message)} (${message.split("\n", 1)[0]})`;
 }
 
 function rejectedReasons(results: ReadonlyArray<PromiseSettledResult<unknown>>): unknown[] {
