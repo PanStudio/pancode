@@ -36,6 +36,16 @@ const STALLED_READER_MS = 10_000;
 const READER_POLL_MS = 10;
 
 /**
+ * Let the next signal end a process whose exit handler is about to block. No signal listener can run there, and one
+ * that is installed keeps the default from applying. A signal then skips the other exit listeners, so they run first;
+ * Node's own later call finds each `once` wrapper spent.
+ */
+function letSignalsEndExit(): void {
+	for (const listener of process.rawListeners("exit")) listener.call(process, process.exitCode);
+	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) process.removeAllListeners(signal);
+}
+
+/**
  * Write `text` to stdout from an `exit` handler, where nothing can be awaited. A pipe takes only what fits, so this
  * waits for the reader until all of it is out. Returns the exit status of a write that failed, as
  * `handleRunStdoutErrors` gives it, or null.
@@ -44,6 +54,7 @@ export function writeStdoutAtExit(text: string): number | null {
 	const bytes = Buffer.from(text);
 	const sleeper = new Int32Array(new SharedArrayBuffer(4));
 	let stalledMs = 0;
+	let waited = false;
 	for (let offset = 0; offset < bytes.length; ) {
 		try {
 			offset += writeSync(1, bytes, offset);
@@ -56,6 +67,8 @@ export function writeStdoutAtExit(text: string): number | null {
 				process.stderr.write(`pancode run: cannot write output: ${reason}\n`);
 				return 1;
 			}
+			if (!waited) letSignalsEndExit();
+			waited = true;
 			Atomics.wait(sleeper, 0, 0, READER_POLL_MS);
 			stalledMs += READER_POLL_MS;
 		}
