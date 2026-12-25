@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The top of PanCode's screen: the welcome until the first message, the header that says where you are after it.
- * `first-light.ts` draws both. This module decides which one stands, puts the words in and keeps what was drawn, so a
+ * `theme/first-light.ts` draws both. This module decides which one stands, puts the words in and keeps what was drawn, so a
  * frame that changes nothing up here gets the same array back. A terminal without truecolor or without room for the
  * letters, and a screen reader, get the same words in plain rows.
  */
@@ -17,7 +17,13 @@ import type { ProvidersContract } from "../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import { type Component, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { drawFirstLight, FIRST_LIGHT_INK, FIRST_LIGHT_MIN_COLS, type FirstLightWords, TAGLINE } from "./first-light.js";
+import {
+	drawFirstLight,
+	FIRST_LIGHT_INK,
+	FIRST_LIGHT_MIN_COLS,
+	type FirstLightWords,
+	TAGLINE,
+} from "./theme/first-light.js";
 import {
 	collapseHomePath,
 	edgeRoom,

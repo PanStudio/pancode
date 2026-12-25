@@ -9,9 +9,9 @@
  * the block character and the two colours that fit it best: halves, quadrants and eighths only, because the
  * maintainer's font has no triangles.
  */
-import { hexRgb } from "../core/theme-sgr.js";
-import type { Rgb } from "../core/theme-token-hex.js";
-import { visibleWidth } from "../engine/tui.js";
+import { hexRgb } from "../../core/theme-sgr.js";
+import type { Rgb } from "../../core/theme-token-hex.js";
+import { visibleWidth } from "../../engine/tui.js";
 
 /** Rows of the header at rest. */
 export const FIRST_LIGHT_ROWS = 4;

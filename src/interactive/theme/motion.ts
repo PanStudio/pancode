@@ -41,11 +41,6 @@ function roleColor(theme: PancodeTheme, role: PancodeToken): Color | null {
 	return rgb === null ? null : rgbColor(rgb[0], rgb[1], rgb[2]);
 }
 
-function liftOklchLightness(color: Color, deltaL: number): Color {
-	const lch = colorToOklch(color);
-	return oklchColor(Math.min(0.96, Math.max(0.05, lch.l + deltaL)), lch.c * 0.85, lch.h);
-}
-
 function cosineEase(t: number): number {
 	return 0.5 * (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, t))));
 }
@@ -261,68 +256,6 @@ export function paintRailSweep(
 		out += styleText(glyph, { fg: mixOklab(base, wave, envelope), ...(bold ? { bold: true } : {}) }, "truecolor");
 	}
 	return out;
-}
-
-/**
- * One-shot cold-boot diagonal OKLCH lightness sheen across the block PAN/CODE wordmark,
- * with a subtle warm ∀-bar glint on the inverted-A crossbar of PAN. Returns `null` when static
- * (reduced motion, non-truecolor, unknown ground, or `progress` outside `(0, 1)`), signalling
- * the caller to paint the exact static wordmark ramp.
- */
-export function paintWelcomeSweep(
-	theme: PancodeTheme,
-	lines: readonly string[],
-	progress: number,
-	horizontal = false,
-): string[] | null {
-	if (!tuiMotionAllowed() || !theme.truecolor || progress <= 0 || progress >= 1) return null;
-	const pan = roleColor(theme, "wordmark");
-	const code = roleColor(theme, "wordmarkCode");
-	if (pan === null || code === null) return null;
-	const spark = roleColor(theme, "warning");
-	const eased = easePancode(progress);
-	const maxCols = lines.reduce((max, line) => Math.max(max, [...line].length), 0);
-	const diagMax = maxCols + lines.length * 1.6;
-	const head = eased * (diagMax + 12) - 6;
-	const deltaL = colorToOklch(pan).l > 0.65 ? 0.16 : 0.2;
-
-	return lines.map((line, rowIdx) => {
-		if (line.trim() === "") return line;
-		const chars = [...line];
-		const rowU = rowIdx / Math.max(1, lines.length - 1);
-		let out = "";
-		for (let col = 0; col < chars.length; col += 1) {
-			const glyph = chars[col] as string;
-			if (glyph === " ") {
-				out += " ";
-				continue;
-			}
-			const baseU = horizontal ? col / Math.max(1, chars.length - 1) : rowU;
-			const base = mixColors(pan, code, baseU, "oklch");
-			const distance = Math.abs(col + rowIdx * 1.6 - head);
-			if (distance > 6) {
-				out += styleText(glyph, { fg: base }, "truecolor");
-				continue;
-			}
-			const envelope = 0.5 * (1 + Math.cos((Math.PI * distance) / 6));
-			const isForAllBar = !horizontal && rowIdx === 1 && col >= 6 && col <= Math.min(14, Math.floor(chars.length * 0.65));
-			const lit =
-				isForAllBar && spark !== null ? mixOklab(base, spark, envelope * 0.7) : liftOklchLightness(base, envelope * deltaL);
-			out += styleText(glyph, { fg: lit }, "truecolor");
-		}
-		return out;
-	});
-}
-
-/**
- * Static OKLCH brand ramp (Brand Emerald -> Teal bridge -> Brand Azure) for the block PAN/CODE
- * wordmark so settling from `paintWelcomeSweep` at `progress >= 1` has zero color jump.
- */
-export function paintBrandRamp(theme: PancodeTheme, text: string, position: number): string {
-	const pan = roleColor(theme, "wordmark");
-	const code = roleColor(theme, "wordmarkCode");
-	if (pan === null || code === null) return theme.fg(position < 0.5 ? "wordmark" : "wordmarkCode", text);
-	return styleText(text, { fg: mixColors(pan, code, Math.max(0, Math.min(1, position)), "oklch") }, "truecolor");
 }
 
 /** Full-width horizontal rule painted across PanCode's OKLCH Brand Emerald -> Teal -> Brand Azure spectrum. */
