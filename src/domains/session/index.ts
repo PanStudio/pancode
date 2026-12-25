@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-export { formatUnreadableSessionMessage, UnreadableSessionError } from "../../engine/session.js";
+export { formatUnreadableSessionMessage, recordedSessionIds, UnreadableSessionError } from "../../engine/session.js";
 export { liveSessionView } from "../../lib/heartbeat/heartbeat.js";
 export { SessionLiveError, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 export {
