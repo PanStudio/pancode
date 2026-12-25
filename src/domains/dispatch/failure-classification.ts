@@ -42,14 +42,19 @@ const FAILURE_CLASS_WORDS: Partial<Record<FailureClass, string>> = {
 	"connection-rate-limit": "the provider rate-limited it",
 	"connection-transient": "the provider was unavailable",
 	capacity: "the route ran out of capacity",
-	"host-channel": "its host stopped answering",
+	"host-channel": "its worker was lost for an unknown reason",
 	"host-version": "its host runs an incompatible version",
 	"host-resource": "its host ran out of resources",
 	"worker-runtime": "the worker failed to run",
 };
 
-/** Why a route was left, in the operator's words; an unmapped reason passes through as it was recorded. */
-export function failureClassWords(failureClass: string): string {
+/**
+ * Why a route was left, in the operator's words; an unmapped reason passes through as it was recorded. Many things end a
+ * worker on its host, so there `detail`, the run's own end, is the reason; a bare exit code names none.
+ */
+export function failureClassWords(failureClass: string, detail: string | null = null): string {
+	if (failureClass === "host-channel" && detail !== null)
+		return detail.startsWith("exit code ") ? `its worker ended for an unknown reason (${detail})` : detail;
 	return FAILURE_CLASS_WORDS[failureClass as FailureClass] ?? failureClass;
 }
 
