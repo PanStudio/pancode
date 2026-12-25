@@ -39,7 +39,7 @@ export function createDispatchHost(rt: DispatchRuntime) {
 			// session that parks or ends and a main turn the operator cancels
 			// revoke what they hold; a run's own exit and abort revoke at the run.
 			rt.grants.subscribeGrantRevocation();
-			// Sweeps orphaned reservations, opens the ledger and begins recovery, unless the boot state already did.
+			// Sweeps orphaned reservations and begins recovery, unless the boot state already did.
 			const recovered = rt.boot.start();
 			if (!options?.bootRecovery) await recovered;
 			rt.heartbeat.startHeartbeatWatchdog();

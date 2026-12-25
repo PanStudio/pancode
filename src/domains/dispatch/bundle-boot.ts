@@ -40,8 +40,9 @@ export function createDispatchBoot(context: DomainContext, options?: DispatchBun
 	let ledger: RunRegistry | null = null;
 	let started: Promise<void> | null = null;
 
+	/** Opened by its first reader, at a launch the recovery after the first frame: every row of it is read and checked. */
 	function openRunLedger(): RunRegistry {
-		const runLedger = openRunRegistry({
+		ledger ??= openRunRegistry({
 			get maxRuns() {
 				return getEffectiveSettings()?.fleet?.history?.maxRuns ?? resolveGuardrail("maxDispatchRuns");
 			},
@@ -51,25 +52,24 @@ export function createDispatchBoot(context: DomainContext, options?: DispatchBun
 					agentRoleFactsResolver((id) => agents?.getSpec(id) ?? null),
 				),
 		});
-		ledger = runLedger;
-		return runLedger;
+		return ledger;
 	}
 
-	/** Sweeps orphaned reservations, opens the ledger and begins recovery once; the promise settles when recovery has. */
+	/** Sweeps orphaned reservations and begins recovery over the ledger once; the promise settles when recovery has. */
 	function start(): Promise<void> {
 		if (started !== null) return started;
 		// No in-memory executor survives a process restart, so every active
 		// side-store lease from an earlier bundle is orphaned and must expire. Boot never waits on the admission lock
 		// for it (M-35): a held lock leaves the sweep to the first plan admission.
 		sweepDispatchReservationsAtStartup(now());
-		started = recovery.beginStartupRecovery(openRunLedger());
+		started = recovery.beginStartupRecovery(openRunLedger);
 		return started;
 	}
 
 	return {
 		flushDurableWrites,
 		get ledger() {
-			return ledger;
+			return started === null ? null : openRunLedger();
 		},
 		recovery,
 		start,

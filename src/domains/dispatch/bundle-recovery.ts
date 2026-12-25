@@ -31,7 +31,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 	// The ledger scan, after restart worktree recovery (start()).
 	let startupRecovery: Promise<void> = Promise.resolve();
 	let startupRecovered = false;
-	let ledger: RunRegistry | undefined;
+	let openLedger: (() => RunRegistry) | undefined;
 
 	/** Starts a boot recovery not yet started and settles once restart recovery has finished. */
 	async function awaitStartupRecovery(): Promise<void> {
@@ -66,7 +66,8 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 	 */
 	async function settleDeadRuns(where: (run: Readonly<RunEnvelope>) => boolean): Promise<void> {
 		await awaitStartupRecovery();
-		if (ledger === undefined) return;
+		if (openLedger === undefined) return;
+		const ledger = openLedger();
 		await reapLocalOrphans(findLocalOrphans(ledger).filter(({ row }) => where(row)));
 		const reservedRunIds = await discoverRecoverableDeliveryRunIds();
 		const recovery = recoverAbandonedRuns(ledger, { where, reservedRunIds });
@@ -74,12 +75,14 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 		if (recovery.abandoned > 0 || recovery.sealed > 0) await ledger.persist();
 	}
 
-	async function recoverStartupRuns(runLedger: RunRegistry): Promise<void> {
-		// The ledger was read before the first frame; a sibling may have settled
-		// a run since, and a scan or reconcile against that stale copy would
-		// settle the run, or the assignment it answers, as abandoned. A ledger
-		// that no longer reads skips both.
+	async function recoverStartupRuns(open: () => RunRegistry): Promise<void> {
+		// A reader may have opened the ledger before this; a sibling may have
+		// settled a run since, and a scan or reconcile against that stale copy
+		// would settle the run, or the assignment it answers, as abandoned. A
+		// ledger that does not read skips both.
+		let runLedger: RunRegistry;
 		try {
+			runLedger = open();
 			runLedger.reload();
 		} catch (error) {
 			reportDispatchDiagnostic("ledger recovery", error);
@@ -219,12 +222,10 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 	}
 
 	/** Boot starts its worktree recovery after the first frame; the scan follows it, so abandoned rows observe the workers it terminated. */
-	function beginStartupRecovery(runLedger: RunRegistry): Promise<void> {
-		ledger = runLedger;
+	function beginStartupRecovery(open: () => RunRegistry): Promise<void> {
+		openLedger = open;
 		const bootRecovery = options?.bootRecovery;
-		startupRecovery = bootRecovery
-			? bootRecovery.settled.then(() => recoverStartupRuns(runLedger))
-			: recoverStartupRuns(runLedger);
+		startupRecovery = bootRecovery ? bootRecovery.settled.then(() => recoverStartupRuns(open)) : recoverStartupRuns(open);
 		void startupRecovery.then(() => {
 			startupRecovered = true;
 		});
