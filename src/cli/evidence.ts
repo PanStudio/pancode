@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
 import { stampLocal } from "../core/format-time.js";
 import { InvalidIdError } from "../core/safe-id.js";
+import { telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
 import {
@@ -22,6 +24,7 @@ import {
 } from "../domains/evidence/index.js";
 import { formatColumns, printError } from "./argv.js";
 import { runEvidenceDetail } from "./evidence-detail.js";
+import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as evidenceLeaves } from "./specs/evidence.js";
 import { truncate } from "./text-layout.js";
 
@@ -33,9 +36,10 @@ to build. A fleet root (fleet-<hex>) is a playbook run, not one run: inspect
 prints its seal, outcome and step runs, and list counts roots apart.
 
 Exit codes:
-  inspect exits 1 when the seal was checked and rejected or the run has not
-  settled (a fleet root: has not sealed, or its seal does not verify). inspect --json prints its document and exits 0 for either; add
-  --exit-code to exit 1 for them there too.
+  inspect exits 1 when this host has no such run, the seal was checked and
+  rejected or the run has not settled (a fleet root: has not sealed, or its seal
+  does not verify). inspect --json prints its document and exits 0 for the last
+  two; add --exit-code to exit 1 for them there too.
 
 inspect --json also joins the task the run is an attempt of, under task: every
 attempt, its checks and the tree each tested, its review and what landed.
@@ -109,8 +113,21 @@ export async function runEvidenceCommand(args: ReadonlyArray<string>): Promise<n
 				printError(`run ${parsed.runId}: ${BLIND_RUNS_NOTE}`);
 				return 1;
 			}
-			if (parsed.json) return runEvidenceDetail(parsed.runId, { exitCode: parsed.exitCode });
 			const root = inspectFleetRootSeal(parsed.runId);
+			if (
+				root === null &&
+				!existsSync(telemetryRunDirectory(stateDir, parsed.runId)) &&
+				openRunRegistry().get(parsed.runId) === null
+			) {
+				writeCliFailure({
+					path: ["evidence", "inspect"],
+					slug: "not_found",
+					message: `this host has no run ${parsed.runId}; \`pancode evidence list\` shows the runs it has`,
+					json: parsed.json,
+				});
+				return 1;
+			}
+			if (parsed.json) return runEvidenceDetail(parsed.runId, { exitCode: parsed.exitCode });
 			if (root !== null) {
 				renderFleetRoot(root);
 				return root.state === "verified" ? 0 : 1;

@@ -700,7 +700,10 @@ export function inspectRunTrustStatus(
 				}),
 			};
 		}
-		const integrity: RunIntegrity = { state: "unsealed", reason: "the run has not settled" };
+		const integrity: RunIntegrity = {
+			state: "unsealed",
+			reason: record === null ? "this host has no record of it" : "the run has not settled",
+		};
 		return { integrity, status: adaptRunTrustStatus(null, integrity) };
 	}
 	const integrity = runIntegrityOfSeal(record.seal);
