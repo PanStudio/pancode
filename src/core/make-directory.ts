@@ -3,6 +3,7 @@
 import { mkdirSync, statSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { brokenLink } from "./broken-link.js";
 
 /*
  * `mkdir -p` that always returns. Node's own recursive mkdir before 26.12 (nodejs/node#66340) retries ENOENT
@@ -43,7 +44,7 @@ function attemptSync(path: string, mode: number | undefined, parentMayHelp: bool
 		if (errorCode(error) === "ENOENT") {
 			if (parentMayHelp) return "missing";
 		} else if (isDirectorySync(path)) return "found";
-		throw error;
+		throw brokenLink(path) ?? error;
 	}
 }
 
@@ -55,7 +56,7 @@ async function attempt(path: string, mode: number | undefined, parentMayHelp: bo
 		if (errorCode(error) === "ENOENT") {
 			if (parentMayHelp) return "missing";
 		} else if (await isDirectory(path)) return "found";
-		throw error;
+		throw brokenLink(path) ?? error;
 	}
 }
 
