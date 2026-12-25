@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { instructionFindings } from "../../../core/instruction-lint.js";
 import type { ResourceDiagnostic } from "../collision.js";
 import { splitYamlFrontmatter } from "../common-loader.js";
 import type { Skill } from "./loader.js";
@@ -68,14 +69,7 @@ function routedSkills(description: string): string[] {
 }
 
 /** Frontmatter shape issues outside the Agent Skills specification, which skills-ref and stricter agents refuse. */
-function frontmatterSpecWarnings(filePath: string): string[] {
-	let raw: string;
-	try {
-		raw = readFileSync(filePath, "utf8");
-	} catch {
-		// The loader already reported a file it could not read.
-		return [];
-	}
+function frontmatterSpecWarnings(raw: string): string[] {
 	const split = splitYamlFrontmatter(raw);
 	if (!split.ok) return [];
 	const warnings: string[] = [];
@@ -165,7 +159,13 @@ export function skillAuthoringDiagnostics(
 				`pancode-verified-at ${verification.date} is ${verification.ageDays} days old; recheck the skill's facts against a live source and update the date`,
 			);
 	}
-	for (const message of frontmatterSpecWarnings(skill.filePath)) push("warning", message);
+	let raw = "";
+	try {
+		raw = readFileSync(skill.filePath, "utf8");
+	} catch {
+		// The loader already reported a file it could not read.
+	}
+	for (const message of [...frontmatterSpecWarnings(raw), ...instructionFindings(raw)]) push("warning", message);
 	for (const key of Object.keys(skill.metadata))
 		if (key.startsWith("pancode-") && !PANCODE_SKILL_METADATA_KEYS.has(key))
 			push("warning", `metadata key ${key} is not one PanCode reads, so it does nothing; check its spelling`);

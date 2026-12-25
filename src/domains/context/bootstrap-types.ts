@@ -206,6 +206,8 @@ export interface RunBootstrapAdoptionSummary {
 	conflictCount: number;
 	rejectedCount: number;
 	includeGlobal: boolean;
+	/** Wording in the instruction and rule files read that costs tokens on current models; reported, never acted on. */
+	wording?: string[];
 }
 
 /** What compiling the handbook merged or corrected in the rules it kept; reported, never silent. */
