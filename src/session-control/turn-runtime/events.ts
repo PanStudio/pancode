@@ -440,6 +440,11 @@ export function createAgentEventHandler(
 					: undefined;
 			if (extractedDelta !== undefined)
 				assessStreamGrowth(scope, repetitionCheck, assistantEvent.partial, extractedDelta, isThinkingDelta);
+			if (assistantEvent.type === "toolcall_start") {
+				const content = assistantEvent.partial?.content;
+				const block = Array.isArray(content) ? content[assistantEvent.contentIndex ?? 0] : undefined;
+				if (block?.type === "toolCall" && block.name === ToolNames.Dispatch) deps.warmWorker?.();
+			}
 			// Some adapters end every call block only when the stream ends, so the calls before a starting one are judged
 			// at its start: their arguments are complete by then, and the stop lands while the flood is still streaming.
 			// A call still marked as streaming its arguments (copilot-sdk's `partialJson`) is skipped until they are final.

@@ -1103,12 +1103,43 @@ function attachWorkerChannel(
 	};
 }
 
+/** The process {@link warmNativeWorker} started, until an admitted run takes it. */
+let warm: { cwd: string; worker: PrelaunchedWorker; expiry: ReturnType<typeof setTimeout> } | null = null;
+
+/** Longest a worker process waits for the call it was started for: a long call takes the model about a minute. */
+const WARM_WORKER_MAX_MS = 60_000;
+
 /**
- * Launch the worker process of an admitted run before its spec is built, so its module graph loads while the parent
- * prepares. Without a spec it has no task and calls no model, and it exits once its stdin closes, so a parent that dies
+ * Start a worker process while the model is still writing the dispatch call, so its modules are loaded by the time a
+ * run is admitted. A call that is refused, or goes to another directory or host, leaves it unused until it expires.
+ */
+export function warmNativeWorker(cwd: string): void {
+	if (warm?.cwd === cwd) return;
+	discardWarmWorker();
+	warm = { cwd, worker: launchAhead(cwd), expiry: setTimeout(discardWarmWorker, WARM_WORKER_MAX_MS) };
+	warm.expiry.unref();
+}
+
+export function discardWarmWorker(): void {
+	if (warm !== null) clearTimeout(warm.expiry);
+	warm?.worker.discard();
+	warm = null;
+}
+
+/** The worker process of an admitted run, loading its modules while the parent builds the spec: the warm one if it fits. */
+export function prelaunchNativeWorker(cwd: string): PrelaunchedWorker {
+	if (warm?.cwd !== cwd) return launchAhead(cwd);
+	clearTimeout(warm.expiry);
+	const { worker } = warm;
+	warm = null;
+	return worker;
+}
+
+/**
+ * Without a spec the process has no task and calls no model, and it exits once its stdin closes, so a parent that dies
  * leaves none behind.
  */
-export function prelaunchNativeWorker(cwd: string): PrelaunchedWorker {
+function launchAhead(cwd: string): PrelaunchedWorker {
 	const args = [join(resolvePackageRoot(), "dist/worker/entry.js")];
 	// A launch that fails, thrown or emitted, is replaced at the spawn, which reports the failure if it repeats.
 	const ignoreLaunchError = (): void => undefined;
