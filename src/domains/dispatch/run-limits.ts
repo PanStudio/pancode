@@ -114,8 +114,9 @@ export function workerLimitsLine(
 		run.turnTimeoutMs || Number.POSITIVE_INFINITY,
 	);
 	const processMs = (runDeadlineAt() ?? Number.POSITIVE_INFINITY) - performance.now();
+	// `resolveRunLimits` sets the round this far before the deadline, by the run's full wall clock.
 	const clock =
-		run.native && processMs > wallMs * WALL_HANDBACK_SHARE
+		run.native && processMs > wallMs - req.runWallMs * (1 - WALL_HANDBACK_SHARE)
 			? wallClockMessage(wallMs)
 			: runStopLine([`${clockWords(Math.min(wallMs, processMs))} from dispatch`]);
 	if (run.budget?.enforcement.classification !== "native-per-tool") return clock;
