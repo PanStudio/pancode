@@ -64,8 +64,8 @@ const MAX_PHRASES_SHOWN = 3;
 
 const NOT_PROSE = /^ {0,3}#{1,6}\s|^\s*\||\b(?:all[- ]caps|capitali[sz]ed|in capitals)\b/iu;
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/gu;
-/** Code, unless it is a reasoning tag: a prompt that asks for one usually writes it as code. */
-const INLINE_CODE = new RegExp(`(\`+)(?!\`)(?!${REASONING_TAG}\`)(.+?)(?<!\`)\\1(?!\`)`, "giu");
+/** Code, with a reasoning tag told apart: a prompt that asks for one usually writes it as code. */
+const INLINE_CODE = new RegExp(`(\`${REASONING_TAG}\`)|\`[^\`\\n]+\``, "giu");
 /** A quotation names the phrase. A quoted YAML value (`description: "..."`) is the text itself. */
 const QUOTATION = /(?<!^[\w-]+:[ \t]*)"(?:[^"\n]|\n(?![ \t]*\r?\n)){1,200}"|“[^”]{1,200}”/gmu;
 /** "MUST, NEVER or ALWAYS" lists the words, which is how a file forbids them. */
@@ -80,8 +80,8 @@ function runningProse(text: string): string {
 		.split("\n")
 		.map((line) => (fenced(line) || NOT_PROSE.test(line) ? blank(line) : line))
 		.join("\n")
+		.replace(INLINE_CODE, (code, tag?: string) => tag ?? blank(code))
 		.replace(COMMENT, blank)
-		.replace(INLINE_CODE, blank)
 		.replace(QUOTATION, blank)
 		.replace(WORD_LIST, blank);
 }
