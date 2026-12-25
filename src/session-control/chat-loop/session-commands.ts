@@ -26,7 +26,7 @@ export function createChatLoopSessionCommands(
 		resumeAutonomy: () => {
 			const autonomy = deps.autonomy;
 			if (autonomy === undefined || autonomy.halted() === null) return false;
-			if (state.disposed || state.streaming || state.activeUserTurnId !== null) return false;
+			if (state.disposed || state.phase.kind === "streaming" || state.activeUserTurnId !== null) return false;
 			autonomy.operatorSpoke();
 			void loop.late.api
 				.submit(
@@ -85,7 +85,7 @@ export function createChatLoopSessionCommands(
 			if (lifetime === "session") state.sessionToolLimits = limits;
 			state.promptToolLimits = limits;
 			// A run in flight keeps the scope it was admitted under (#423).
-			if (!state.streaming) state.currentTurnConstraints = state.promptToolLimits;
+			if (state.phase.kind !== "streaming") state.currentTurnConstraints = state.promptToolLimits;
 			return limits;
 		},
 		toolLimits: () => state.promptToolLimits,

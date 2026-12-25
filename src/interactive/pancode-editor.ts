@@ -449,7 +449,7 @@ export class PancodeEditor extends Editor {
 		// Enter queues during a run, and the STEER beside this note already says so.
 		if (this.restoredDraft) {
 			if (width < 80) return "RESTORED";
-			return this.chrome.isStreaming?.() === true
+			return this.chrome.getTurnPhase?.()?.kind === "streaming"
 				? `RESTORED ${GLYPH.sep} / keeps it aside`
 				: `RESTORED ${GLYPH.sep} Enter sends ${GLYPH.sep} / keeps it aside`;
 		}

@@ -11,6 +11,6 @@ export {
 	type ReasoningUsageView,
 	UNMEASURED_REASONING,
 } from "./reasoning.js";
-export { humanWaitTotalMs } from "./state-machine.js";
+export { finishedTurn, humanWaitTotalMs } from "./state-machine.js";
 export { isGenerationGuardAbort } from "./summary.js";
 export { computeWatchdogTier } from "./watchdog.js";

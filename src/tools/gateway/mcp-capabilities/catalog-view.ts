@@ -154,7 +154,7 @@ export function publishMcpCatalog(
 ): void {
 	const listing = state.listing;
 	if (listing === undefined || state.declaration.scope === "client" || scope.options.persistCatalog === false) return;
-	const client = state.client;
+	const client = state.connection.client();
 	const prior = scope.cachedCatalog(state);
 	// Until this connection lists its prompts, the recorded list stands with its own observation time.
 	const prompts = !declares(client, "prompts")
@@ -200,11 +200,12 @@ export function listingForMcpServer(
 			...mcpTrustRemedy(declaration.id),
 		};
 	}
-	if (state.failure !== null) {
-		if (state.needsAuth === true) {
-			return { ...base, status: "needs-auth", reason: state.failure, remedy: `pancode mcp login ${declaration.id}` };
-		}
-		return { ...base, status: "failed", reason: state.failure };
+	const connection = state.connection.now();
+	if (connection.kind === "failed") {
+		const { reason } = connection;
+		return connection.needsAuth
+			? { ...base, status: "needs-auth", reason, remedy: `pancode mcp login ${declaration.id}` }
+			: { ...base, status: "failed", reason };
 	}
 	const surface = surfaceOfState(state);
 	const surfaced = surface !== null ? { surface } : {};
@@ -226,7 +227,8 @@ export function listingForMcpServer(
 			delivery: [...event.delivery],
 			arguments: neutralizeFramingValue(event.inputSchema) as Record<string, unknown>,
 		}));
-	if (state.client !== null) {
+	if (connection.kind === "up") {
+		const { client } = connection;
 		const tools = state.registered.filter((name) => !isMcpResourceCapability(mcpToolBaseName(declaration.id, name)));
 		const prompts = state.prompts?.prompts.length ?? scope.cachedCatalog(state)?.prompts?.prompts.length;
 		const resourceCount = resourceCountOf(state) ?? scope.cachedCatalog(state)?.resourceCount;
@@ -237,13 +239,13 @@ export function listingForMcpServer(
 			catalog: "live",
 			catalogCount: tools.length,
 			tools,
-			...(declares(state.client, "resources") ? { resources: true as const } : {}),
-			...(declares(state.client, "resources") && resourceCount !== undefined ? { resourceCount } : {}),
-			...(declares(state.client, "prompts") && prompts !== undefined ? { prompts } : {}),
+			...(declares(client, "resources") ? { resources: true as const } : {}),
+			...(declares(client, "resources") && resourceCount !== undefined ? { resourceCount } : {}),
+			...(declares(client, "prompts") && prompts !== undefined ? { prompts } : {}),
 			...(state.truncated ? { truncated: true } : {}),
 			...(state.unregistrable.length > 0 ? { unregistrable: [...state.unregistrable] } : {}),
 			...(state.dropped !== undefined && state.dropped.length > 0 ? { dropped: [...state.dropped] } : {}),
-			...guided(state.client.serverInfo()?.instructions),
+			...guided(client.serverInfo()?.instructions),
 			...surfaced,
 			...(live !== undefined && live.events.length > 0 ? { events: eventsOf(live.events) } : {}),
 			...(live?.truncated === true ? { eventsTruncated: true as const } : {}),
@@ -286,8 +288,8 @@ export function entriesForMcpServer(
 	state: ServerState,
 ): McpCatalogEntry[] {
 	const { declaration } = state;
-	if (declaration.trust.status !== "trusted" || state.failure !== null) return [];
-	if (state.client !== null) {
+	if (declaration.trust.status !== "trusted" || state.connection.failure() !== null) return [];
+	if (state.connection.client() !== null) {
 		return state.registered.flatMap((name) => {
 			const spec = scope.registry.get(name);
 			return spec === undefined
@@ -360,12 +362,13 @@ export function metadataForMcpCapability(
 			},
 		};
 	}
-	if (owner.failure !== null) {
-		return { metadata: null, reason: `mcp server ${declaration.id} failed: ${owner.failure}` };
+	const failure = owner.connection.failure();
+	if (failure !== null) {
+		return { metadata: null, reason: `mcp server ${declaration.id} failed: ${failure}` };
 	}
 	// A connected server's own listing is the session's answer; its
 	// catalog file describes the same connection and adds nothing.
-	if (owner.client !== null) {
+	if (owner.connection.client() !== null) {
 		const offered = owner.tools.find((entry) => entry.name === toolName);
 		return {
 			metadata: null,
@@ -478,8 +481,8 @@ export function authorityNoteForMcpCapability(
 	const confinement = remote
 		? "it runs off this machine, and what a call sends leaves it"
 		: launchConfinement(scope.launches.decide(declaration));
-	const filesOffered =
-		owner.client !== null ? owner.client.filesOffered() !== null : scope.cachedCatalog(owner)?.files === true;
+	const client = owner.connection.client();
+	const filesOffered = client !== null ? client.filesOffered() !== null : scope.cachedCatalog(owner)?.files === true;
 	const sendsFiles =
 		listed !== undefined && filesOffered && mcpFileSchema(listed.inputSchema).kind === "files"
 			? " A call that names a file sends it to the server and storage it names, so that call is an outward action run as at least execute: the safety judge reviews it against the operator's messages, yolo runs it only when those messages name it, and read-only denies it."

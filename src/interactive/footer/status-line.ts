@@ -325,11 +325,6 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 				: theme.fg(token, stripTerminalSequences(fitted));
 		return `${lead} ${paintedSubject}${tail}`;
 	};
-	const waitingForWorkers = (): string => {
-		const live = activeWorkerCount(state.dispatchRows);
-		const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
-		return withClock(spin, width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count, { shortSubject: count });
-	};
 
 	switch (status.phase) {
 		case "tool_blocked":
@@ -367,8 +362,6 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 							: "compacting";
 			return withClock(spin, word, { shortSubject: "compacting" });
 		}
-		case "dispatching":
-			return waitingForWorkers();
 		case "waiting_model":
 			return withClock(spin, width >= 96 ? "waiting for model" : "waiting", { shortSubject: "waiting" });
 		case "thinking":
@@ -381,7 +374,13 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 			if (name === ToolNames.AskUser) {
 				return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", width >= 80 ? "needs input" : "input", { bold: true })}`;
 			}
-			if (name === ToolNames.Dispatch) return waitingForWorkers();
+			if (name === ToolNames.Dispatch) {
+				const live = activeWorkerCount(state.dispatchRows);
+				const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
+				return withClock(spin, width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count, {
+					shortSubject: count,
+				});
+			}
 			if (tool?.judging === true) return withClock(spin, "checking permission", { shortSubject: "checking" });
 			const phrase = toolActivityPhrase(clean(name));
 			return withClock(spin, phrase.full, { shortSubject: phrase.short, compactClockSep: true });
