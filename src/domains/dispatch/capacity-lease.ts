@@ -1303,11 +1303,8 @@ function leaseUsage(leases: ReadonlyArray<CapacityLease>): ReturnType<typeof cap
 /** Coherent current endpoint occupancy, including held reservation waves.
  * The caller still owns admission; process-local streams are not global leases.
  */
-export function endpointCapacityUsage(options?: {
-	nowMs?: number;
-	timeoutMs?: number;
-}): Readonly<Record<string, number>> {
-	return readEndpointAdvisoryUsage(options ?? {}).usage;
+export function endpointCapacityUsage(options: { nowMs?: number; timeoutMs?: number } = {}) {
+	return readEndpointAdvisoryUsage(options).usage;
 }
 
 /**
