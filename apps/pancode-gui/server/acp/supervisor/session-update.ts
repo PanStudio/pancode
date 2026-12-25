@@ -89,7 +89,7 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 			},
 		});
 	const selfTurn = record(record(update._meta)[ACP_SELF_TURN_META_KEY]);
-	if (typeof selfTurn.open === "boolean") selfTurnChanged(host, entry, "mail", selfTurn.open);
+	if (typeof selfTurn.open === "boolean") selfTurnChanged(host, entry, "self-turn", selfTurn.open);
 	const telemetry = sessionUpdateTelemetry(update);
 	if (telemetry)
 		host.publish({
