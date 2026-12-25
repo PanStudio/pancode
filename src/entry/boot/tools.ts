@@ -22,6 +22,7 @@ import type { ConfigContract } from "../../domains/config/contract.js";
 import { createSessionRereadPort } from "../../domains/context/working-set/session-reread.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
+import { createRouteQuotaDenial } from "../../domains/dispatch/index.js";
 import { bundledPackBehindNotice } from "../../domains/hub/index.js";
 import {
 	canonicalMemoryRepositoryIdentity,
@@ -374,6 +375,7 @@ export function registerBootTools(input: BootToolsInput) {
 		getRoutePlan: () => providers.planRoutes?.() ?? null,
 		getKeymap: () => projectKeymap(getCurrentSettings()),
 		getRouteBreakers: () => dispatch.routeBreakers?.() ?? [],
+		getRouteQuotaDenial: () => createRouteQuotaDenial(providers),
 		...(config ? { getSavedSettings: () => config.get() } : {}),
 		...(config?.update
 			? {
