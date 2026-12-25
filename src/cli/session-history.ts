@@ -160,11 +160,7 @@ function unsavedSessions(saved: ReadonlyArray<{ id: string }>, allProjects: bool
 }
 
 function failUnsaved(open: LiveSessionRecord): never {
-	return fail(
-		"session_live",
-		`session ${open.id} is open in another process (${ownerText(open)}) and has saved nothing yet; use it there, or end it with \`pancode session terminate ${open.id}\``,
-		EXIT_CODES.failed,
-	);
+	return fail("session_live", `${liveSessionRefusal(open.id, open)}. It has saved nothing yet`, EXIT_CODES.failed);
 }
 
 type FoundSession = { readonly saved: SessionMeta } | { readonly open: LiveSessionRecord };
