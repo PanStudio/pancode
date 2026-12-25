@@ -79,6 +79,10 @@ export function roundWords(round: ContestRound, form: ContestForm): Words {
 			return { tone: "neutral", label: "Tie, nothing kept" };
 		case "none":
 			return { tone: "neutral", label: "Nothing kept" };
+		case "compared": {
+			const passed = round.coders.filter(canWin).map(({ name }) => name);
+			return { tone: "neutral", label: passed.length > 0 ? `Passed: ${passed.join(", ")}` : "None passed" };
+		}
 	}
 }
 
@@ -89,8 +93,13 @@ const CODER: Record<ContestCoder["state"], Words> = {
 	failed: { tone: "fail", label: "Failed" },
 	canceled: { tone: "neutral", label: "Canceled" },
 };
-export const coderWords = ({ state, failed }: ContestCoder): Words =>
-	failed === undefined ? CODER[state] : { tone: "fail", label: "Cannot win" };
+export function coderWords(coder: ContestCoder, round: ContestRound): Words {
+	if (round.state !== "compared")
+		return coder.failed === undefined ? CODER[coder.state] : { tone: "fail", label: "Cannot win" };
+	// One that never started has no route, and the round says why.
+	if (coder.route === undefined) return { tone: "neutral", label: "Did not start" };
+	return canWin(coder) ? { tone: "success", label: "Passed" } : { tone: "fail", label: "Did not pass" };
+}
 
 /** Facts as label and value; the page leaves out one that has no value yet. */
 export type Facts = [string, string | false | undefined][];

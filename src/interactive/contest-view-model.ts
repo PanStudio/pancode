@@ -136,8 +136,10 @@ function coderState({ round, coder }: CoderRow): TableCell {
 			failed: { text: "did not finish", tone: "error" as const },
 		}[coder.work ?? "working"];
 	if (coder.failed === "candidate") return { text: "did not finish", tone: "error" };
-	if (coder.failed !== undefined) return { text: "cannot win", tone: "error" };
+	if (coder.failed !== undefined)
+		return { text: round.state === "compared" ? "did not pass" : "cannot win", tone: "error" };
 	if (coder.commit === undefined) return { text: "no change", tone: "muted" };
+	if (round.state === "compared") return { text: "passed", tone: "success" };
 	if (round.state === "vote") return { text: "ready", tone: "action" };
 	if (round.winner === coder.name) return { text: round.by === undefined ? "kept" : "won", tone: "success" };
 	return { text: round.state === "tie" ? "tied" : "not kept", tone: "muted" };
@@ -252,6 +254,19 @@ function climbLines(theme: PancodeTheme, facts: ContestFacts, width: number): st
 	];
 }
 
+/** What a contest that picks no winner found, in the words and cells `show` prints. */
+function answerRows(theme: PancodeTheme, { answer }: ContestFacts, width: number): string[] {
+	if (answer === undefined) return [];
+	const [header = [], ...rows] = answer.table;
+	const columns = header.map((label, at) => ({ label, priority: header.length - at }));
+	return [
+		sectionRule(theme, width, "Result"),
+		...(answer.verdict === undefined ? [] : wrapPaths(theme.fg("body", answer.verdict), width)),
+		...tableRows(theme, { header: true, columns, rows }, width),
+		"",
+	];
+}
+
 /** What an open round waits for. */
 function roundMeta({ state, candidates }: RoundFacts): string | undefined {
 	if (state === "vote") return "waits for your vote";
@@ -288,6 +303,7 @@ export function contestDetail(
 		vote: "your vote, before you know who built what",
 		judge: "a judge model",
 		score: `the ${best} ${score?.metric} from ${score?.check}`,
+		none: "nobody; it compares how the coders did",
 	}[facts.pick];
 	const played = playing === undefined ? `${facts.rounds.length} of ${roundsPlanned} played` : undefined;
 	const task = wrapPaths(flat(facts.task), width);
@@ -302,6 +318,7 @@ export function contestDetail(
 			[
 				{ label: "rounds", value: played ?? `${playing?.round} of ${roundsPlanned} is running` },
 				{ label: "decided by", value: pick },
+				...(facts.without !== undefined ? [{ label: "without", value: facts.without }] : []),
 				...(gates.length > 0 ? [{ label: "gates", value: gates.join(", ") }] : []),
 				{ label: "budget", value: limitsText(facts) },
 			],
@@ -310,6 +327,7 @@ export function contestDetail(
 		...(note === null ? [] : wrapPaths(theme.fg("warning", note), width)),
 		"",
 		...climbLines(theme, facts, width),
+		...answerRows(theme, facts, width),
 	];
 	const table = coderTable(theme, facts, view);
 	let cursorRow = 0;

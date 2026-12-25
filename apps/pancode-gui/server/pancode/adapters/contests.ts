@@ -9,6 +9,7 @@ import {
 	ledgerDir,
 	ledgerFilesVersion,
 	readContest as readContestRecord,
+	seatName,
 } from "../../../../../src/session-control/collectives-view.js";
 import type { ContestAnswer, ContestCoder, ContestLive, ContestRequest } from "../../../contracts/contests.js";
 import { AppProblem } from "../../services/problem.js";
@@ -34,7 +35,7 @@ export function readContest(input: ContestRequest): ContestLive | ContestAnswer 
 			version: ledgerFilesVersion(ledgerDir(input.id)),
 			rounds: view.collectives
 				.filter(({ close }) => close?.outcome !== "canceled")
-				.map((round) =>
+				.map((round, at) =>
 					coders.map((member, index): ContestCoder => {
 						const own = round.attempts.filter((each) => each.member === member);
 						const ids = runsOf(round, member);
@@ -43,7 +44,7 @@ export function readContest(input: ContestRequest): ContestLive | ContestAnswer 
 						const ended = outcome === "succeeded" || outcome === "canceled" ? outcome : "failed";
 						const timed = outcome === undefined || !blind.includes(round);
 						return {
-							name: "ABCD"[index] as ContestCoder["name"],
+							name: seatName(view.settings, at + 1, index + 1) as ContestCoder["name"],
 							state: outcome !== undefined ? ended : own.length === 0 ? "waiting" : "running",
 							...(timed && first !== undefined ? { startedAt: first.startedAt } : {}),
 							...(timed && outcome !== undefined && last?.endedAt ? { endedAt: last.endedAt } : {}),
@@ -53,7 +54,7 @@ export function readContest(input: ContestRequest): ContestLive | ContestAnswer 
 		};
 	}
 	const round = view.rounds.find((each) => each.round === input.round)?.collective;
-	const member = coders["ABCD".indexOf(input.coder)];
+	const member = coders.find((_member, index) => seatName(view.settings, input.round, index + 1) === input.coder);
 	const run = round === undefined || member === undefined ? undefined : runsOf(round, member).at(-1);
 	const result = run === undefined ? undefined : readRunInspection(run).record?.result;
 	const output = result?.state === "resolved" ? result.value.output : null;

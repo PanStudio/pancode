@@ -9,21 +9,23 @@
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
-import { awaitsVote, listHostLedgerIds, readContest, readContests } from "../domains/agentives/index.js";
+import { awaitsVote, listHostLedgerIds, readContest, readContests, seatName } from "../domains/agentives/index.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { isGitRepository } from "../tools/compete-worktrees.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "../tools/dispatch-call.js";
-import { resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
+import { type ContestInput, resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
 import { ownerIsAlive } from "../tools/process-lease.js";
 import { formatGain, type PairedGain } from "../tools/verify/paired-grade.js";
 import { git } from "../tools/worktree-git.js";
+import { formatColumns } from "./argv.js";
+import { contestAnswer, hasPassed } from "./contest-answer.js";
 
 type ContestForm = ContestSettings["form"];
 type ContestLimits = { maxTimeMs?: number; maxCostUsd?: number };
 
 /** One contest command as typed, whichever surface it was typed on. */
 export type ContestRequest = { form: ContestForm; json: boolean } & (
-	| ({ act: "start"; settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks"> } & ContestLimits)
+	| ({ act: "start"; settings: ContestInput["settings"] } & ContestLimits)
 	| ({ act: "resume"; id: string; hint?: string } & ContestLimits)
 	/** `candidate` is 1 for A; null keeps none of them, and `tie` says why. */
 	| { act: "vote"; id: string; round?: number; candidate: number | null; tie: boolean }
@@ -36,7 +38,6 @@ export type PlayRequest = Extract<ContestRequest, { act: "start" | "resume" }>;
 /** The contests this process runs, so `cancel` stops the one it names. */
 const running = new Map<string, AbortController>();
 
-const letterOf = (member: string): string => String.fromCharCode(64 + Number(member.slice(1)));
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const listed = (items: ReadonlyArray<string>, last: "and" | "or" = "and"): string =>
 	items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`;
@@ -89,6 +90,7 @@ function workFacts(
 function roundFacts(view: ContestView, round: ContestView["rounds"][number], runsOf?: RunsOf, live = false) {
 	const { id, settings } = view;
 	const { collective, vote, kept } = round;
+	const nameOf = (member: string): string => seatName(settings, round.round, Number(member.slice(1)));
 	const submissions = collective?.board.submissions ?? [];
 	const waiting = live ? settings.pick === "vote" : awaitsVote(view, round);
 	const group = collective?.policy.origin.replace("compete:", "") ?? "";
@@ -103,7 +105,7 @@ function roundFacts(view: ContestView, round: ContestView["rounds"][number], run
 		const submission = submissions.find((each) => each.member === member);
 		const score = collective?.verdicts.at(-1)?.scores?.find((each) => each.member === member);
 		return {
-			name: letterOf(member),
+			name: nameOf(member),
 			...(!waiting && route !== undefined ? { route: `${route.connection}/${route.model}` } : {}),
 			...workFacts(own, waiting),
 			...(submission !== undefined ? { base: submission.base, commit: submission.commit } : {}),
@@ -113,26 +115,28 @@ function roundFacts(view: ContestView, round: ContestView["rounds"][number], run
 	});
 	const winner = vote?.member ?? kept?.member;
 	const commit = vote?.commit ?? kept?.commit;
-	const routeOf = (name: string): string => candidates.find((each) => each.name === name)?.route ?? name;
+	const routeOf = (name: string): string =>
+		(settings.without === undefined ? candidates.find((each) => each.name === name)?.route : undefined) ?? name;
 	// The engine numbers the candidates; a person reads who they were.
 	const why =
 		settings.pick === "vote"
 			? "no coder left a change that can win"
-			: round.detail.replace(/\bcandidate (\d)\b/gu, (_match, n: string) => routeOf(letterOf(`m${n}`)));
-	const best = settings.score?.direction === "min" ? "lowest" : "highest";
-	const by = { vote: "your vote", judge: "the judge's pick", score: `on the ${best} ${settings.score?.metric}` }[
-		settings.pick
-	];
+			: round.detail
+					.replace(/^picks no winner(?:; )?/u, "")
+					.replace(/\bcandidate (\d)\b/gu, (_match, n: string) => routeOf(nameOf(`m${n}`)));
+	const number = `on the ${settings.score?.direction === "min" ? "lowest" : "highest"} ${settings.score?.metric}`;
+	const by = { vote: "your vote", judge: "the judge's pick", score: number, none: "" }[settings.pick];
+	const unkept = vote?.tie === true ? "tie" : settings.pick === "none" ? "compared" : "none";
 	return {
 		round: round.round,
-		state: live ? "running" : waiting ? "vote" : winner !== undefined ? "kept" : vote?.tie === true ? "tie" : "none",
+		state: live ? "running" : waiting ? "vote" : winner !== undefined ? "kept" : unkept,
 		candidates,
-		...(winner !== undefined ? { winner: letterOf(winner), by } : {}),
+		...(winner !== undefined ? { winner: nameOf(winner), by } : {}),
 		...(commit !== undefined
 			? { commit, branch: settings.form === "climb" ? `pancode/climb/${id}` : `pancode/arena/${id}/${round.round}` }
 			: {}),
 		...(kept?.gain !== undefined ? { gain: kept.gain } : {}),
-		...(!live && !waiting && winner === undefined && vote === undefined ? { why } : {}),
+		...(!live && !waiting && winner === undefined && vote === undefined && why !== "" ? { why } : {}),
 	};
 }
 export type RoundFacts = ReturnType<typeof roundFacts>;
@@ -144,6 +148,7 @@ export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 	const rounds = view.rounds.map((round) => roundFacts(view, round, runsOf));
 	const branch = form === "climb" ? rounds.find((round) => round.branch !== undefined)?.branch : undefined;
 	const alive = stop === undefined && (running.has(id) || ownerIsAlive(owner));
+	const answer = alive ? undefined : contestAnswer(view, rounds);
 	const last = view.collectives.at(-1);
 	// A resumed contest's interrupted round is closed as canceled and plays again under a new collective.
 	const playing =
@@ -166,6 +171,8 @@ export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 		...(view.hint !== undefined ? { hint: view.hint } : {}),
 		rounds,
 		...(playing ? { playing: roundFacts(view, next, runsOf, true) } : {}),
+		...(settings.without !== undefined ? { without: settings.without.unit } : {}),
+		...(answer !== undefined ? { answer } : {}),
 		...(branch !== undefined ? { branch } : {}),
 		...(stop?.gain !== undefined ? { gain: stop.gain } : {}),
 		...(holdout !== undefined ? { holdout: { check: holdout, ...heldOutFacts(stop?.holdout) } } : {}),
@@ -193,6 +200,12 @@ export function roundLine(facts: RoundFacts, form: ContestForm): string {
 	const { state, winner, candidates } = facts;
 	if (state === "running") return "running";
 	if (state === "vote") return `waits for your vote on ${listed(candidates.map((each) => each.name))}`;
+	if (state === "compared") {
+		// One that never started has no route, and the detail says why.
+		const played = candidates.filter((each) => each.route !== undefined);
+		const ended = played.map((each) => `${each.name}: ${hasPassed(each) ? "passed" : "did not pass"}`).join(", ");
+		return [ended, facts.why].filter(Boolean).join("; ");
+	}
 	const who = candidates.find((each) => each.name === winner);
 	if (state === "kept") {
 		const gain = facts.gain === undefined ? "" : `, ${formatGain(facts.gain)}`;
@@ -233,7 +246,9 @@ function candidateLines(facts: RoundFacts, view: ContestView): string[] {
 			change,
 			...(each.score !== undefined ? [`${view.settings.score?.metric} ${Number(each.score.toPrecision(6))}`] : []),
 			...(each.failed !== undefined
-				? [`${each.failed === "candidate" ? "did not finish" : `failed the check ${each.failed}`}, so it cannot win`]
+				? [
+						`${each.failed === "candidate" ? "did not finish" : `failed the check ${each.failed}`}${facts.state === "compared" ? "" : ", so it cannot win"}`,
+					]
 				: []),
 			...(view.settings.form === "arena" && each.commit !== undefined && each.base !== undefined
 				? [`git diff ${each.base.slice(0, 12)} ${each.commit.slice(0, 12)}`]
@@ -283,6 +298,7 @@ export function contestText(view: ContestView, words: string): string {
 	const lines = [
 		`${id}: ${stateLine(facts, words)}`,
 		`  task: ${facts.task}`,
+		...(facts.without !== undefined ? [`  one coder of each round works without: ${facts.without}`] : []),
 		...(score !== undefined
 			? [`  number: ${score.metric} from ${score.check}, ${score.direction === "min" ? "lower" : "higher"} is better`]
 			: []),
@@ -306,6 +322,9 @@ export function contestText(view: ContestView, words: string): string {
 		const heldOut = facts.holdout === undefined ? null : heldOutLine(facts.holdout);
 		if (heldOut !== null) lines.push(`  held-out check ${facts.holdout?.check}: ${heldOut}`);
 	} else if (form === "climb" && facts.state === "finished") lines.push("  result: no change was good enough to keep");
+	const { verdict = "", table = [] } = facts.answer ?? {};
+	const rows = formatColumns(table.map(([name, ...cells]) => [`  ${name}`, ...cells])).trimEnd();
+	lines.push(...[verdict, rows].filter(Boolean));
 	return lines.join("\n");
 }
 
@@ -316,11 +335,11 @@ const candidateChoices = (round: RoundFacts): string =>
 		"none",
 	].join("|");
 
-/** The coders of the arenas in `views` by the rounds they won, and how many rounds still wait for a vote. */
+/** The coders of the arenas in `views` that pick winners by the rounds they won, and how many rounds wait for a vote. */
 export function standingsOf(views: ReadonlyArray<ContestView>) {
 	const rows = new Map<string, { coder: string; won: number; tied: number; rounds: number }>();
 	let waiting = 0;
-	for (const view of views.filter((each) => each.settings.form === "arena")) {
+	for (const view of views.filter(({ settings }) => settings.form === "arena" && settings.pick !== "none")) {
 		for (const round of view.rounds.map((each) => roundFacts(view, each))) {
 			if (round.state === "vote") waiting += 1;
 			else

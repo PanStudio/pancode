@@ -234,7 +234,7 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 			/>
 		);
 	if (contest === undefined) return <p role="status">Reading the contest…</p>;
-	const { form, rounds, score, gates, deadlineAt, costLimit, spent, operationId } = contest;
+	const { form, rounds, score, gates, answer, deadlineAt, costLimit, spent, operationId } = contest;
 	const kept = rounds.filter((each) => each.state === "kept");
 	const note = stateNote(contest);
 	// A resumed contest runs as a new operation, which an earlier cancel says nothing about.
@@ -248,10 +248,11 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 			"Picked by",
 			score !== undefined
 				? `${score.metric} from ${score.check}, ${score.direction === "min" ? "lower" : "higher"} is better`
-				: contest.pick === "vote"
-					? "your blind vote"
-					: "a judge model",
+				: { vote: "your blind vote", judge: "a judge model", score: "", none: "nobody; it compares how the coders did" }[
+						contest.pick
+					],
 		],
+		["Without", contest.without],
 		["Gates", gates.join(", ")],
 	];
 	return (
@@ -273,6 +274,7 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 			</header>
 			{canResume(contest) ? <Resume client={client} workspace={workspace} contest={contest} /> : null}
 			{form === "climb" ? <ClimbResult contest={contest} kept={kept} /> : null}
+			{answer !== undefined ? <Answer {...answer} /> : null}
 			{[...rounds].reverse().map((round) => (
 				<Round
 					key={round.round}
@@ -280,7 +282,7 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 					workspace={workspace}
 					contest={contest}
 					round={round}
-					open={form === "arena" || round.round === rounds.length}
+					open={(form === "arena" && contest.pick !== "none") || round.round === rounds.length}
 					voted={(next) => {
 						queries.setQueryData(key, next);
 						void queries.invalidateQueries({ queryKey: ["contests", workspace, "list"] });
@@ -305,6 +307,38 @@ function FactList({ facts }: { facts: Facts }) {
 				) : null,
 			)}
 		</dl>
+	);
+}
+
+/** What a contest without a winner found, as the commands print it. */
+function Answer({ verdict, table: [header = [], ...rows] }: NonNullable<Contest["answer"]>) {
+	return (
+		<section className="contest-answer" aria-label="Answer">
+			{verdict !== undefined ? <p>{verdict}</p> : null}
+			{rows.length > 0 ? (
+				<table>
+					<thead>
+						<tr>
+							{header.map((cell) => (
+								<th key={cell} scope="col">
+									{cell}
+								</th>
+							))}
+						</tr>
+					</thead>
+					<tbody>
+						{rows.map(([name, ...cells]) => (
+							<tr key={name}>
+								<th scope="row">{name}</th>
+								{cells.map((cell, index) => (
+									<td key={header[index + 1]}>{cell}</td>
+								))}
+							</tr>
+						))}
+					</tbody>
+				</table>
+			) : null}
+		</section>
 	);
 }
 
@@ -370,7 +404,7 @@ function Round({
 							<span className="contest-coders__name">{coder.name}</span>
 							{coder.route !== undefined ? <code>{coder.route}</code> : null}
 						</h4>
-						<StatusMark {...coderWords(coder)} />
+						<StatusMark {...coderWords(coder, round)} />
 						<FactList facts={coderFacts(coder, round, contest)} />
 						{round.state !== "running" ? (
 							<button
@@ -460,7 +494,7 @@ function Vote({
 	});
 	if (contest.state === "running")
 		return <p className="panel-note">You can vote on this round when the arena has stopped running.</p>;
-	const choices = [...round.coders.filter(canWin).map(({ name }) => name), "tie", "none"] as const;
+	const choices = [...round.coders.filter(canWin).map(({ name }) => name), "tie", "none"] as ContestVote["choice"][];
 	return (
 		<form
 			className="contest-vote"
