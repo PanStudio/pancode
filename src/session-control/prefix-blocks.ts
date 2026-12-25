@@ -7,6 +7,8 @@ import type { CompiledSessionPrompt } from "../domains/prompts/compiler.js";
 
 /** Blocks past this many are counted, not named, so a long session's record stays bounded (#434). */
 const MAX_BLOCKS = 4096;
+/** A lost record breaks every list built on it, so a list is rebuilt from at most this many records. */
+const MAX_LINKS = 64;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 type PrefixCaptured = EventPayload<"prompt.prefix_captured">;
@@ -16,6 +18,8 @@ export interface CapturedPrefix {
 	sessionId: string | null;
 	attemptId: string;
 	blocks: PrefixCaptured["blocks"];
+	/** How many records this list is rebuilt from, its own included. */
+	links: number;
 }
 
 /**
@@ -29,7 +33,7 @@ export function prefixSince(captured: PrefixCaptured, last: CapturedPrefix | nul
 		return prior?.hash !== hash || prior.kind !== kind || prior.id !== id;
 	});
 	const shared = moved < 0 ? blocks.length : moved;
-	return last === null || shared === 0
+	return last === null || last.links >= MAX_LINKS || shared === 0
 		? captured
 		: { ...captured, base: { attemptId: last.attemptId, blocks: shared }, blocks: blocks.slice(shared) };
 }

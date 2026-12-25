@@ -245,8 +245,14 @@ export function createTranscriptStream(
 						if (!captured) return;
 						const sessionId = scope.journalLease?.context.sessionId ?? null;
 						const last = scope.rt.capturedPrefix?.sessionId === sessionId ? scope.rt.capturedPrefix : null;
-						telemetryHub().emit("prompt.prefix_captured", prefixSince(captured, last));
-						scope.rt.capturedPrefix = { sessionId, attemptId: attempt.attemptId, blocks: captured.blocks };
+						const record = prefixSince(captured, last);
+						telemetryHub().emit("prompt.prefix_captured", record);
+						scope.rt.capturedPrefix = {
+							sessionId,
+							attemptId: attempt.attemptId,
+							blocks: captured.blocks,
+							links: record.base && last ? last.links + 1 : 1,
+						};
 					});
 				}
 				// This attempt carries the host inserts that render on its session's branch; none needs re-issuing after a later cut.
