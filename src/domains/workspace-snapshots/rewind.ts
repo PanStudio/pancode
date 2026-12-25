@@ -4,6 +4,7 @@
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isStrictDescendant } from "../../core/path-containment.js";
+import { shellJoin } from "../../core/shell-quote.js";
 import { errorText } from "../../core/type-guards.js";
 import { GITLINK_MODE, parseRawDiff, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
 import {
@@ -14,7 +15,15 @@ import {
 	readRefState,
 	rewindRefs,
 } from "./pins.js";
-import { objectsCall, plumbingConfig, type Repository } from "./staging.js";
+import {
+	bytesCall,
+	objectsCall,
+	plumbingConfig,
+	type Repository,
+	readConverted,
+	readFiltered,
+	type StagingContext,
+} from "./staging.js";
 import type { RewindKept, RewindOutcome, RewindPlan, WorkspaceSnapshotRecord } from "./store.js";
 
 /** True when anything, of any type, is at `rel` under `root`. */
@@ -61,20 +70,22 @@ export async function ignoredOccupiedPaths(
  * or a nested repository, and a rewind never touches those.
  */
 export async function planRewind(
-	privateObjects: string,
+	ctx: StagingContext,
 	repo: Repository,
 	target: WorkspaceSnapshotRecord,
 	current: string,
 	deadline: number,
-): Promise<Omit<RewindPlan, "refs">> {
-	const diff = parseRawDiff(
+): Promise<Omit<RewindPlan, "refs"> & { converted: ReadonlySet<string> }> {
+	const raw = parseRawDiff(
 		(
 			await runGit(
 				["diff-tree", "-r", "-z", "--no-renames", target.tree, current],
-				objectsCall(privateObjects, repo, { cwd: repo.root, deadline }),
+				objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline }),
 			)
 		).stdout,
 	);
+	const { entries: diff, converted } = await readConverted(ctx, repo, raw, deadline);
+	const filtered = await readFiltered(ctx, repo, converted, deadline);
 	let restore: string[] = [];
 	let remove: string[] = [];
 	const kept: RewindKept[] = [];
@@ -89,6 +100,13 @@ export async function planRewind(
 			!lstatSync(insideRoot(repo.root, entry.path)).isDirectory()
 		) {
 			kept.push({ path: entry.path, why: "an ignored or untracked file is in the way" });
+		} else if (filtered.has(entry.path)) {
+			// The snapshot's commit and not the index, which holds the agent's version once that is staged or committed.
+			const command = shellJoin(["git", "checkout", target.commit.slice(0, 12), "--", entry.path]);
+			kept.push({
+				path: entry.path,
+				why: `the snapshot has only what its Git filter (such as Git LFS) stored, not its content; \`${command}\` brings it back`,
+			});
 		} else {
 			restore.push(entry.path);
 		}
@@ -136,6 +154,7 @@ export async function planRewind(
 		restore: restore.filter((rel) => !blocked.includes(rel)),
 		remove: remove.filter((rel) => !blocked.some((parent) => rel.startsWith(`${parent}/`))),
 		kept,
+		converted,
 	};
 }
 
@@ -214,15 +233,14 @@ function removeFile(root: string, rel: string): void {
 }
 
 export async function applyRewind(options: {
-	dir: string;
-	privateObjects: string;
+	ctx: StagingContext;
 	repo: Repository;
 	target: WorkspaceSnapshotRecord;
 	pre: WorkspaceSnapshotRecord;
 	deadline: number;
 }): Promise<RewindOutcome> {
-	const { dir, privateObjects, repo, target, pre, deadline } = options;
-	const plan = await planRewind(privateObjects, repo, target, pre.tree, deadline);
+	const { ctx, repo, target, pre, deadline } = options;
+	const plan = await planRewind(ctx, repo, target, pre.tree, deadline);
 	for (const rel of [...plan.remove, ...plan.restore]) insideRoot(repo.root, rel);
 	const removed: string[] = [];
 	const failed: RewindKept[] = [];
@@ -244,26 +262,28 @@ export async function applyRewind(options: {
 	}
 	if (writable.length > 0) {
 		// A throwaway index holding the snapshot tree lets checkout-index write
-		// exactly these paths with their modes, links and filters.
-		const scratchIndex = path.join(dir, "rewind-index");
+		// exactly these paths with their modes and links.
+		const scratchIndex = path.join(ctx.dir, "rewind-index");
 		rmSync(scratchIndex, { force: true });
 		rmSync(`${scratchIndex}.lock`, { force: true });
 		try {
 			const config = await plumbingConfig(repo, deadline);
 			await runGit(
 				["read-tree", target.tree],
-				objectsCall(privateObjects, repo, { cwd: repo.root, deadline, indexFile: scratchIndex, config }),
+				objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile: scratchIndex, config }),
 			);
-			await runGit(
-				["checkout-index", "-f", "-z", "--stdin"],
-				objectsCall(privateObjects, repo, {
+			for (const convert of [false, true]) {
+				const paths = writable.filter((rel) => plan.converted.has(rel) === convert);
+				if (paths.length === 0) continue;
+				const call = objectsCall(ctx.privateObjects, repo, {
 					cwd: repo.root,
 					deadline,
 					indexFile: scratchIndex,
 					config,
-					input: `${writable.join("\0")}\0`,
-				}),
-			);
+					input: `${paths.join("\0")}\0`,
+				});
+				await runGit(["checkout-index", "-f", "-z", "--stdin"], convert ? call : bytesCall(repo, call));
+			}
 		} finally {
 			rmSync(scratchIndex, { force: true });
 		}
