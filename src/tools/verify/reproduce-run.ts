@@ -638,6 +638,7 @@ async function runReproduceIn(input: ReproduceRunInput, scratchRoot: string): Pr
 				workspaceRoot: environment.root,
 				timeoutMs: input.timeoutMs,
 				maxOutputBytes: REPRODUCE_MAX_OUTPUT_BYTES,
+				projectCommand: true,
 				env: {
 					PATH: withNodeFallback(process.env).PATH ?? "",
 					...(spec.seed !== undefined ? { [spec.seed.env]: spec.seed.value } : {}),
