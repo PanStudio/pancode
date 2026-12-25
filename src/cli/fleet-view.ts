@@ -435,7 +435,7 @@ async function followRun(
 	};
 	let model = loadRunViewModel(runId, { scope, ledger: rows });
 	let following = model?.terminal !== true;
-	let currentSurfaceState: SurfaceState = laneStatusOf(model);
+	let currentLaneStatus: SurfaceState = laneStatusOf(model);
 
 	const view = {
 		render(width: number): string[] {
@@ -444,7 +444,7 @@ async function followRun(
 			lines.push("");
 			lines.push(
 				laneMode !== null
-					? laneFooterHint(currentSurfaceState, laneMode)
+					? laneFooterHint(currentLaneStatus, laneMode)
 					: following
 						? `following${GLYPH.ellipsis} q to quit`
 						: "run finished. q to quit",
@@ -486,7 +486,7 @@ async function followRun(
 		const syncLaneState = (): void => {
 			if (laneMode === null) return;
 			const nextStatus = laneStatusOf(model);
-			currentSurfaceState = nextStatus;
+			currentLaneStatus = nextStatus;
 			emitTitle();
 			// Best effort: a window that does not answer leaves the tab unmarked, never the view broken.
 			tabMarkPump?.set(nextStatus);
@@ -527,7 +527,7 @@ async function followRun(
 				return { consume: true };
 			}
 			if (laneMode !== null) {
-				if ((data === "\r" || data === "\n") && currentSurfaceState === "done") {
+				if ((data === "\r" || data === "\n") && currentLaneStatus === "done") {
 					finish();
 					return { consume: true };
 				}

@@ -5,7 +5,7 @@
  * hidden tabs (#63) are one list under the runs whose rows take the hub's own keys. Only a PanCode window with tab
  * control wires the port; without it the hub lists runs as it always did.
  */
-import { runOutcomeView } from "../core/views/run-lifecycle.js";
+import type { RunLifecycleView } from "../core/views/run-lifecycle.js";
 import { runSurfaceState, type SurfaceState, surfaceStateWords } from "../core/views/surface-state.js";
 import { matchesKey, truncateToWidth } from "../engine/tui.js";
 import { isPantermControlAvailable } from "../lib/panterm/control.js";
@@ -15,7 +15,7 @@ import { freeTerminalName, type TerminalEntry, type TerminalSnapshot } from "../
 import { visibleSurface } from "../tools/window-map.js";
 import { rowNeedsInput } from "./activity-marks.js";
 import { boardRule } from "./dispatch-board-items.js";
-import { completedRunFailure, type DispatchBoardRow, isTerminalStatus, SEP } from "./dispatch-row-model.js";
+import { completedRunFailure, type DispatchBoardRow, SEP } from "./dispatch-row-model.js";
 import { type HintEntry, windowRows } from "./overlay-frame.js";
 import { confirmOnceRail } from "./overlays/confirm-once.js";
 import { GLYPH, type PancodeTheme, RAIL_MARKS } from "./theme/index.js";
@@ -224,9 +224,15 @@ function matchWorkerEntry(snapshot: TerminalSnapshot, runId: string): TerminalEn
 	return snapshot.entries.find((entry) => !entry.self && !entry.exited && entry.paneId !== null && entry.run === runId);
 }
 
+const ENDED_VIEW: Partial<Record<DispatchBoardRow["status"], RunLifecycleView>> = {
+	completed: "done",
+	canceled: "stopped",
+	failed: "failed",
+	stalled: "failed",
+};
+
 function rowSurfaceState(row: DispatchBoardRow): SurfaceState {
-	const view = isTerminalStatus(row.status) ? runOutcomeView(row.status) : "running";
-	return runSurfaceState(view, rowNeedsInput(row), completedRunFailure(row) === null);
+	return runSurfaceState(ENDED_VIEW[row.status] ?? "running", rowNeedsInput(row), completedRunFailure(row) === null);
 }
 
 /**

@@ -12,15 +12,6 @@
  * and nothing after it moves the run. A row of the run ledger is read through the same fold. Browser-safe: no imports.
  *
  * A run must never leave its end: no late frame, late heartbeat or second end revives a settled run or renames it.
- * Every phase against every event, where `-` refuses the event and returns the state itself:
- *
- *                 enqueued  started  progressed  aborted     ended  settled
- *     none        queued    running  running     cancelling  ended  settled
- *     queued      -         running  running     cancelling  ended  settled
- *     running     -         -        -           cancelling  ended  settled
- *     cancelling  -         -        -           -           ended  settled
- *     ended       -         -        -           -           ended  settled
- *     settled     -         -        -           -           -      -
  */
 
 export type RunLifecycleKind = "enqueued" | "started" | "progressed" | "aborted" | "ended" | "settled";
@@ -80,7 +71,7 @@ export function runLifecycleEvent(topic: string, payload: unknown): RunLifecycle
 
 /** How an ended run with this outcome draws: done, stopped or failed. */
 export function runOutcomeView(outcome: string): RunLifecycleView {
-	if (outcome === "succeeded" || outcome === "completed") return "done";
+	if (outcome === "succeeded") return "done";
 	return outcome === "canceled" || outcome === "cancelled" ? "stopped" : "failed";
 }
 
@@ -93,28 +84,36 @@ export function runEndStatus(outcome: string): "completed" | "failed" | "cancele
 /** What a run ledger row says of its run. */
 export interface RunRecord {
 	readonly id: string;
-	readonly status: "queued" | "running" | "completed" | "failed" | "interrupted" | "stale" | "dead";
+	/** A {@link RunRecordStatus}, or whatever a newer build wrote. */
+	readonly status: string;
 	readonly endedAt: string | null;
 	readonly outcome?: string | null;
 }
 
 /** The event that brings a run to where its row stands, and the outcome an ended row implies when it carries none. */
-const RECORD_STATUS: Readonly<Record<RunRecord["status"], readonly [RunLifecycleKind, string]>> = {
+const RECORD_STATUS = {
 	queued: ["enqueued", "failed"],
 	running: ["started", "failed"],
 	// A worker late on its heartbeat still runs.
 	stale: ["started", "failed"],
-	// Without an end, a silent worker the watchdog is still stopping.
+	// A silent worker the watchdog is still stopping.
 	dead: ["aborted", "stalled"],
 	completed: ["settled", "succeeded"],
 	failed: ["settled", "failed"],
 	interrupted: ["settled", "canceled"],
-};
+} as const satisfies Readonly<Record<string, readonly [RunLifecycleKind, string]>>;
+/** Every status this build writes on a ledger row. */
+export type RunRecordStatus = keyof typeof RECORD_STATUS;
 
-/** A ledger row's run, through the fold the live events take. */
+/** Whether this build knows a row's status. A row with another one belongs to a newer build. */
+export function runStatusKnown(status: string): status is RunRecordStatus {
+	return Object.hasOwn(RECORD_STATUS, status);
+}
+
+/** A ledger row's run, through the fold the live events take. A row with an end is over, whatever its status says. */
 export function runRecordLifecycle(run: RunRecord): RunLifecycle {
-	const [open, implied] = RECORD_STATUS[run.status];
-	const kind = run.status === "dead" && run.endedAt !== null ? "settled" : open;
+	const [open, implied] = runStatusKnown(run.status) ? RECORD_STATUS[run.status] : (["started", "unknown"] as const);
+	const kind = run.endedAt !== null ? "settled" : open;
 	return reduceRunLifecycle(undefined, {
 		kind,
 		runId: run.id,
@@ -127,10 +126,10 @@ export function runRecordEnded(run: RunRecord): boolean {
 	return !runLifecycleLive(runRecordLifecycle(run));
 }
 
-/** The one name of a ledger row's state, the board's own once it ended; `stalled` while a silent worker is stopped. */
+/** The one name of a ledger row's state: its outcome once it ended, and `stalled` while a silent worker is stopped. */
 export function runRecordWord(run: RunRecord): string {
 	const { outcome } = runRecordLifecycle(run);
-	return outcome !== null ? runEndStatus(outcome) : run.status === "dead" ? "stalled" : run.status;
+	return outcome ?? (run.status === "dead" ? "stalled" : runStatusKnown(run.status) ? run.status : "unknown");
 }
 
 /** Display labels for a settled run that declared partial work with kept changes (`worker_partial_work`). */

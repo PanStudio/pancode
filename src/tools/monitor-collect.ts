@@ -144,9 +144,7 @@ interface CollectRow {
 /** How a row's run ended, or that its ledger row is gone; a declared partial with kept changes is not a crash. */
 function rowState(row: CollectRow) {
 	if (row.run === null) return "missing";
-	return isPartialWorkOutcomeCode(row.run.outcomeCode)
-		? PARTIAL_WORK_SHORT_LABEL
-		: (row.run.outcome ?? runRecordWord(row.run));
+	return isPartialWorkOutcomeCode(row.run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : runRecordWord(row.run);
 }
 
 interface CollectedRunRow extends CollectRow {
@@ -167,7 +165,7 @@ function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): strin
 	const run = row.run;
 	const lines = run
 		? [
-				`- ${run.id} agent=${run.agentId} state=${isPartialWorkOutcomeCode(run.outcomeCode) ? `${PARTIAL_WORK_SHORT_LABEL} (${PARTIAL_WORK_LABEL})` : (run.outcome ?? run.status)} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+				`- ${run.id} agent=${run.agentId} state=${isPartialWorkOutcomeCode(run.outcomeCode) ? `${PARTIAL_WORK_SHORT_LABEL} (${PARTIAL_WORK_LABEL})` : runRecordWord(run)} host=${run.host?.id ?? "local"} exit=${run.exitCode ?? "n/a"} tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 			]
 		: [`- ${row.runId} agent=${row.agentId} state=missing (ledger row pruned; its run journal may still exist)`];
 	if (row.assignmentId !== null) {

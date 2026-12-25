@@ -3,6 +3,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
+import { runRecordWord } from "../../../../src/core/views/run-lifecycle.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
 import { formatTime } from "../api/clock.js";
@@ -133,7 +134,7 @@ function EvidenceActions({
 									.flatMap((page) => page.items)
 									.map((run) => (
 										<option value={run.id} key={run.id}>
-											{run.agentId} · {run.outcome ?? run.status} · {run.id}
+											{run.agentId} · {runRecordWord(run)} · {run.id}
 										</option>
 									))}
 							</select>

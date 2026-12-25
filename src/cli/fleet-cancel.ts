@@ -21,7 +21,7 @@
 import { hostname } from "node:os";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { type OwnerState, ownerState, processAlive, processStartedAtMs } from "../core/process-identity.js";
-import { runRecordEnded } from "../core/views/run-lifecycle.js";
+import { runRecordEnded, runRecordWord } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	cancelDetail,
@@ -310,7 +310,7 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 				ownerPid: null,
 				action: "already_sealed",
 				state: "sealed",
-				outcome: row.outcome ?? row.status,
+				outcome: runRecordWord(row),
 				outcomeDetail: row.outcomeDetail ?? null,
 			},
 			json,

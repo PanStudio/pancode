@@ -22,7 +22,7 @@ import {
 } from "../../core/process-identity.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
-import { runRecordEnded, runRecordLifecycle } from "../../core/views/run-lifecycle.js";
+import { runRecordEnded, runRecordLifecycle, runStatusKnown } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { SettledRunRecord } from "../telemetry/index.js";
 import { readRunJournalRecords, readSettledRun } from "../telemetry/index.js";
@@ -117,6 +117,14 @@ function lastJournaledAt(records: readonly TelemetryRecord[]): number {
 	return last;
 }
 
+/**
+ * A run recovery may close. A status this build does not know belongs to a newer one, whose own recovery says what the
+ * run needs: this one neither writes its record nor stops its worker.
+ */
+function recoverableOpenRun(run: RunEnvelope): boolean {
+	return runStatusKnown(run.status) && !runRecordEnded(run);
+}
+
 function workerPidAlive(row: RunEnvelope, localHost: string, localPidNs: string | null): boolean {
 	if (row.pid === null) return false;
 	if (row.owner !== undefined) {
@@ -172,7 +180,7 @@ export function findLocalOrphans(ledger: RunRegistry): LocalOrphanTarget[] {
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
 	const orphans: LocalOrphanTarget[] = [];
-	for (const row of ledger.list({ where: (run) => !runRecordEnded(run) })) {
+	for (const row of ledger.list({ where: recoverableOpenRun })) {
 		if (row.pid === null || !verifiedLocalOrphanAlive(row, localHost, localPidNs)) continue;
 		orphans.push({ runId: row.id, row, pid: row.pid });
 	}
@@ -264,7 +272,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
 	// Only open rows can be abandoned; selecting them first spares cloning every finished row in the ring.
-	for (const row of ledger.list({ where: (run) => !runRecordEnded(run) && options.where?.(run) !== false })) {
+	for (const row of ledger.list({ where: (run) => recoverableOpenRun(run) && options.where?.(run) !== false })) {
 		if (reservedRunIds?.has(row.id) === true) continue;
 		// Transport-scoped liveness: the recorded pid is always a process on
 		// the orchestrator host that created the row (for ssh runs it is the
@@ -346,7 +354,9 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			row.owner !== undefined
 				? ownerInSameEnvironment(row.owner)
 				: row.identity === undefined || row.identity.host === localHost;
-		return runRecordEnded(row) && !settling.has(row.id) && sameHost && journalUnsealed(row.id);
+		return (
+			runStatusKnown(row.status) && runRecordEnded(row) && !settling.has(row.id) && sameHost && journalUnsealed(row.id)
+		);
 	};
 	for (const row of ledger.list({ where: terminalUnsealed })) {
 		const run = readSettledRun(stateDir, row.id);

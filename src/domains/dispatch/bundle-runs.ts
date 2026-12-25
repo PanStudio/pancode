@@ -145,8 +145,7 @@ export function createRunTable(rt: DispatchRuntime) {
 				readRoots: projection.readRoots,
 				writeRoots: projection.writeRoots,
 				scopeSource: projection.scopeSource,
-				status: "queued",
-				outcome: null,
+				state: "queued",
 				toolCalls: null,
 				grounding: null,
 			});

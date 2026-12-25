@@ -49,7 +49,7 @@ interface RunningRow {
 	agentId: string;
 	budget: RunToolBudgetEnvelope | null;
 	runtimeKind: RunEnvelope["runtimeKind"];
-	outcomePhase: RunEnvelope["status"];
+	outcomePhase: string;
 	heartbeat: "alive" | "stale" | "dead";
 	lineage: NonNullable<RunEnvelope["lineage"]>;
 	startedAt: string;
@@ -284,7 +284,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 				agentId: row.agentId,
 				budget: row.budget ?? null,
 				runtimeKind: row.runtimeKind,
-				outcomePhase: row.status,
+				outcomePhase: runRecordWord(row),
 				heartbeat: rowHeartbeat(row),
 				lineage: row.lineage ?? { parentRunId: null, rootRunId: row.id, attempt: 0, depth: 0 },
 				startedAt: row.startedAt,
@@ -298,7 +298,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 		runs: records.map(({ row, orphaned, telemetry }) => ({
 			runId: row.id,
 			agentId: row.agentId,
-			state: (row.endedAt !== null ? row.outcome : null) ?? (orphaned ? "orphaned" : runRecordWord(row)),
+			state: orphaned ? "orphaned" : runRecordWord(row),
 			startedAt: row.startedAt,
 			endedAt: row.endedAt,
 			elapsed: telemetry.activity.elapsed,

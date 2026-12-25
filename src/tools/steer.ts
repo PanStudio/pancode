@@ -106,7 +106,7 @@ function cancel(deps: SteerToolDeps, runId: string): ToolResult {
 	if (assignmentId === undefined && (!run || runRecordEnded(run))) {
 		return {
 			kind: "error",
-			message: `steer: run or assignment '${runId}' already finished (state=${assignment?.status ?? run?.outcome ?? (run ? runRecordWord(run) : "unknown")}); nothing to cancel`,
+			message: `steer: run or assignment '${runId}' already finished (state=${assignment?.status ?? (run ? runRecordWord(run) : "unknown")}); nothing to cancel`,
 		};
 	}
 	if (deps.dispatch.abort(assignmentId ?? runId, STEER_CANCEL) === "too_late")

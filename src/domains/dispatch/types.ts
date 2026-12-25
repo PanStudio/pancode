@@ -37,7 +37,7 @@ import type {
 } from "../../core/telemetry/run-vocabulary.js";
 import { RUN_OUTCOME_CODES } from "../../core/telemetry/run-vocabulary.js";
 import type { CallUsage, RunUsageFacts } from "../../core/telemetry/schemas.js";
-import type { RunRecord } from "../../core/views/run-lifecycle.js";
+import type { RunRecordStatus } from "../../core/views/run-lifecycle.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ToolProfileName } from "../../tools/profiles.js";
 import type { DeclaredCheckReport } from "../../tools/verify/scripts.js";
@@ -49,7 +49,7 @@ import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RoutingIntent } from "./routing-intent.js";
 import type { DispatchFailoverMode } from "./validation.js";
 
-export type RunStatus = RunRecord["status"];
+export type RunStatus = RunRecordStatus;
 
 /**
  * Terminal outcome taxonomy. Every run that reaches finalization gets exactly

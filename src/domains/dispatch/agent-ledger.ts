@@ -10,6 +10,7 @@
  */
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
+import { runRecordWord } from "../../core/views/run-lifecycle.js";
 import type { BodyOf } from "../../lib/worker-wire/agentives.js";
 import type { LedgerReader, LedgerSeatRef, LedgerSource } from "../agentives/index.js";
 import {
@@ -23,7 +24,7 @@ import {
 	workspaceSharedEntries,
 } from "../agentives/index.js";
 import type { SettledRunRecord } from "../telemetry/index.js";
-import type { RunEnvelope, RunLedgerProjection, RunOutcome, RunStatus } from "./types.js";
+import type { RunEnvelope, RunLedgerProjection } from "./types.js";
 
 /**
  * Main reads every entry of a dispatch's collective, restricted ones included; the caller carries their sets into
@@ -53,8 +54,7 @@ export interface LedgerAssignment {
 	task: string;
 	readRoots: ReadonlyArray<string>;
 	writeRoots: ReadonlyArray<string>;
-	status: RunStatus;
-	outcome: RunOutcome | null;
+	state: string;
 	toolCalls: number | null;
 	grounding: string | null;
 	scopeSource?: RunLedgerProjection["scopeSource"];
@@ -86,8 +86,7 @@ export function projectLedgerAssignments(
 			readRoots: scope?.readRoots ?? [],
 			writeRoots: scope?.writeRoots ?? [],
 			scopeSource: scope?.scopeSource ?? "none",
-			status: run.status,
-			outcome: run.outcome ?? null,
+			state: runRecordWord(run),
 			toolCalls: settled?.toolCalls ?? null,
 			grounding: settled?.validationGrounding
 				? `claimed:${settled.validationGrounding.claimed} grounded:${settled.validationGrounding.grounded}`
@@ -135,7 +134,7 @@ function assignmentLine(item: LedgerAssignment): string {
 			? "scope undeclared"
 			: `reads ${item.readRoots.map(oneLine).join(", ") || "workspace"}; writes ${item.writeRoots.map(oneLine).join(", ") || "none"}`;
 	const task = Array.from(oneLine(item.task)).slice(0, 160).join("");
-	return `${oneLine(item.agentId)} (run ${oneLine(item.runId)}) ${item.outcome ?? item.status}: "${task}"; ${scope}; tool calls ${item.toolCalls ?? "?"}; grounding ${item.grounding ?? "n/a"}`;
+	return `${oneLine(item.agentId)} (run ${oneLine(item.runId)}) ${item.state}: "${task}"; ${scope}; tool calls ${item.toolCalls ?? "?"}; grounding ${item.grounding ?? "n/a"}`;
 }
 
 /**

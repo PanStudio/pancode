@@ -6,7 +6,7 @@ import { dispatchTargetsScout, isReadOnlyCall } from "../../../core/read-only-ca
 import { renderCalls } from "../../../core/telemetry/render.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { turnCanCallTool } from "../../../core/turn-constraints.js";
-import { runRecordEnded } from "../../../core/views/run-lifecycle.js";
+import { runRecordEnded, runRecordWord } from "../../../core/views/run-lifecycle.js";
 import { expandPath } from "../../../tools/path-utils.js";
 import {
 	type MiddlewareEffect,
@@ -483,7 +483,7 @@ export function batchesCollectedElsewhere(
 		const runs = record.runs.map((run) => {
 			const assignment = dispatch.assignments?.getStored(run.assignmentId) ?? null;
 			const row = dispatch.getRun(assignment?.terminalRunId ?? run.runId);
-			const outcome = row === null ? "ledger row missing" : (row.outcome ?? row.status);
+			const outcome = row === null ? "ledger row missing" : runRecordWord(row);
 			const runId = row?.id ?? run.runId;
 			const facts = readRunResultFacts(runId);
 			return {

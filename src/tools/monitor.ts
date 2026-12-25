@@ -161,7 +161,7 @@ function observeDispatchChanges(
 }
 
 function runLine(run: RunEnvelope): string {
-	const state = isPartialWorkOutcomeCode(run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : (run.outcome ?? run.status);
+	const state = isPartialWorkOutcomeCode(run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : runRecordWord(run);
 	return `- ${run.id} agent=${run.agentId} state=${state} host=${run.host?.id ?? "local"} started=${run.startedAt} tokens=${renderFactField(run.spend.totalTokens)}`;
 }
 
@@ -213,7 +213,7 @@ function listRuns(deps: MonitorToolDeps, options: ToolInvokeOptions | undefined)
 		details: {
 			mode: "list",
 			runCount: scoped.length,
-			runs: shown.map((run) => ({ runId: run.id, agentId: run.agentId, state: run.outcome ?? run.status })),
+			runs: shown.map((run) => ({ runId: run.id, agentId: run.agentId, state: runRecordWord(run) })),
 		},
 	};
 }
@@ -247,7 +247,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				]
 			: []),
 		`run ${run.id} (${run.agentId})`,
-		`state: ${runRecordWord(run)}${run.outcome ? ` outcome=${run.outcome}` : ""}${isPartialWorkOutcomeCode(run.outcomeCode) ? ` (${PARTIAL_WORK_LABEL})` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+		`state: ${runRecordWord(run)}${isPartialWorkOutcomeCode(run.outcomeCode) ? ` (${PARTIAL_WORK_LABEL})` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} host=${run.host?.id ?? "local"}${reroutes}`,
 		`started=${run.startedAt} ended=${run.endedAt ?? "n/a"} exit=${run.exitCode ?? "n/a"}`,
 		`tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}`,
@@ -299,7 +299,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				: {}),
 			runId: run.id,
 			agentId: run.agentId,
-			status: run.status,
+			status: runRecordWord(run),
 			outcome: run.outcome ?? null,
 			exitCode: run.exitCode,
 			spend: run.spend,
@@ -504,7 +504,7 @@ function settledRunRecord(
 		return {
 			error: {
 				kind: "error",
-				message: `monitor: run '${runId}' has not settled (state=${run.outcome ?? run.status}); try mode="status" or mode="peek"`,
+				message: `monitor: run '${runId}' has not settled (state=${runRecordWord(run)}); try mode="status" or mode="peek"`,
 			},
 		};
 	}

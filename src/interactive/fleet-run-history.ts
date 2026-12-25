@@ -146,7 +146,6 @@ function* durableWorkerRunRows(
 		if (run.gate?.blind === true) continue;
 		if (!ownership.inProject(run.cwd)) continue;
 		const status = runEndStatus(runRecordLifecycle(run).outcome ?? "failed");
-		if (status === undefined) continue;
 		yield;
 		try {
 			rows.push(historyRow(run, status, readResult(run.id)));

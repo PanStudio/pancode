@@ -123,7 +123,7 @@ export function followAgentsBoard(owner: ViewOwner): Promise<number> {
 		if (completed.length > 0) {
 			rows.push(`Completed (${completed.length})`);
 			for (const run of completed) {
-				rows.push(formatRunLine(completedGlyph(run), run, run.outcome ?? runRecordWord(run), nowMs));
+				rows.push(formatRunLine(completedGlyph(run), run, runRecordWord(run), nowMs));
 			}
 		}
 
