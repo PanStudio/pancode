@@ -25,7 +25,11 @@ import { isRecord } from "../core/type-guards.js";
 import type { AgentSpec } from "../domains/agents/spec.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type AgentRoleFactsResolver, requestRunRole } from "../domains/dispatch/execution-role.js";
-import { relativizeWorkspaceAbsoluteTokens } from "../domains/dispatch/path-scope.js";
+import {
+	declaredScopeReplacementDiagnostic,
+	relativizeWorkspaceAbsoluteTokens,
+	resolveDispatchPathScope,
+} from "../domains/dispatch/path-scope.js";
 import { canonicalWriteRoots } from "../domains/dispatch/writer-set.js";
 import { dispatchTaskArgs } from "./dispatch-arguments.js";
 import type { DispatchMode } from "./dispatch-types.js";
@@ -216,6 +220,13 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 		notices.push(
 			`${NOTICE_PREFIX} ${label(index)}: worker '${request.agentId}' will not have ${missing.join(", ")} (workers only receive MCP tools declared in their recipe); run those MCP tools in the main session or declare them in a recipe.`,
 		);
+	}
+
+	// Only the caller that declared a write scope can widen it, so it alone hears what the task names outside it.
+	for (const [index, request] of requests.entries()) {
+		if (request.intent === undefined || request.intent.writeRoots.length === 0) continue;
+		const omitted = declaredScopeReplacementDiagnostic(resolveDispatchPathScope(request));
+		if (omitted !== null) notices.push(`${NOTICE_PREFIX} ${label(index)}: ${omitted}`);
 	}
 
 	if (args.detach === true) {

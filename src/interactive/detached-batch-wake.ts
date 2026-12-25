@@ -209,7 +209,12 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		for (const id of ids) decisionWakes.set(id, nextWake(id, event));
 	};
 
-	const wake = (text: string, unsavedIds: ReadonlyArray<string>, decisionIds: ReadonlyArray<string>): void => {
+	const wake = (
+		text: string,
+		readyIds: ReadonlyArray<string>,
+		unsavedIds: ReadonlyArray<string>,
+		decisionIds: ReadonlyArray<string>,
+	): void => {
 		const origin = DETACHED_BATCH_WAKE_ORIGIN;
 		const sessionId = deps.chat.getSessionId();
 		const { stops } = personActivity();
@@ -220,6 +225,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 			.submit(text, {
 				display: { text, note: origin },
 				origin,
+				announcedWork: readyIds,
 				isAdmissionCurrent: () => !disposed && deps.chat.getSessionId() === sessionId,
 				onQueued: () => moveDecisions(decisionIds, "admitted"),
 				onAdmitted: () => {
@@ -267,6 +273,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 					fresh,
 					unsaved,
 				),
+				ready.map((view) => view.id),
 				unsaved.map((view) => view.id),
 				freshIds,
 			);

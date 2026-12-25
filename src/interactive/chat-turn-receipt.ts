@@ -35,9 +35,15 @@ export function isReceiptSettling(usage: ChatPanelTurnUsage | undefined, nowMs: 
 	}
 	const elapsed = nowMs - usage.endedAtMs;
 	if (elapsed < 0 || elapsed >= MOTION_BASE_MS) return false;
-	const outcome = usage.outcome ?? "Done";
-	return outcome !== "Cancelled" && !outcome.startsWith(TURN_ENDED);
+	const outcome = receiptOutcome(usage);
+	return outcome !== "Cancelled" && outcome !== TURN_ENDED;
 }
+
+/** A turn that ended before its workers did has ended, but its work was not done then. */
+const receiptOutcome = (usage: ChatPanelTurnUsage): string => {
+	const outcome = usage.outcome ?? "Done";
+	return outcome === "Done" && usage.workers !== undefined ? TURN_ENDED : outcome;
+};
 
 /**
  * `in` is the sum of every model call the turn made, not the size of one
@@ -53,7 +59,7 @@ export function renderTurnUsageLine(
 	receipt: TranscriptDetailPolicy["receipt"],
 	nowMs: number,
 ): string[] {
-	const outcome = usage.outcome ?? "Done";
+	const outcome = receiptOutcome(usage);
 	// Every form leads with the outcome glyph and word; an operator's stop reads as one (`⊘ Stopped`).
 	const word = outcome === "Cancelled" ? "Canceled" : outcome;
 	// When the turn ended closes every receipt, after the outcome and duration a reader scans for first.
@@ -107,11 +113,12 @@ export function renderTurnUsageLine(
 		if ((usage.humanWaitMs ?? 0) < 1000 || visibleWidth(joinFacts([...facts, ...endedFact])) <= room) return facts;
 		return [label, ...receiptDuration(usage, true), ...notes];
 	};
-	if (receipt === "outcome") return finish(briefFacts(word));
 	const spend = usage.spend;
-	// A turn that left workers running states their spend apart and live, so its outcome drops their count frozen at its end.
-	const shownOutcome = spend?.workers !== undefined && outcome.startsWith(TURN_ENDED) ? TURN_ENDED : word;
-	const workersFact = spend?.workers === undefined ? null : turnWorkersFact(spend.workers);
+	const workersFact =
+		usage.workers === undefined
+			? null
+			: turnWorkersFact(usage.workers, receipt === "outcome" ? undefined : spend?.workers);
+	if (receipt === "outcome") return finish([...briefFacts(word), ...(workersFact === null ? [] : [workersFact])]);
 	// A wait the provider asked for spends no retry, so the receipt keeps it apart: a count of them approached no limit.
 	const retries =
 		[
@@ -142,7 +149,7 @@ export function renderTurnUsageLine(
 		// Detailed keeps the sum.
 		const stated = moved !== null ? spend?.answer : spend;
 		// A narrow row loses the least useful facts whole, so it never ends on half an amount.
-		const rowFacts = briefFacts(shownOutcome);
+		const rowFacts = briefFacts(word);
 		const callsFact =
 			calls !== null || retries !== null || moved !== null ? [calls, retries, moved].filter(Boolean).join(", ") : null;
 		// `in` is the uncached part, so the cached shares travel with the amounts: a narrow row that dropped them alone
@@ -158,12 +165,17 @@ export function renderTurnUsageLine(
 		// Keep the token amounts and their cache breakdown together or omit the group.
 		// A bare call count yields to the amounts it qualifies. Separate worker spend ranks first.
 		const ordered = [callsFact, coverageNote, amounts, workersFact === null ? null : (spend?.cost ?? null), workersFact];
-		const rank = [4, ...(retries === null && moved === null ? [2, 1, 0] : [0, 1, 2]), 3];
+		const rank = [...(retries === null && moved === null ? [2, 1, 0] : [0, 1, 2]), 3];
 		const kept = new Set<number>();
 		const fits = (index: number) => {
 			const trial = ordered.filter((_, at) => at === index || kept.has(at)) as string[];
 			return visibleWidth(joinFacts([...rowFacts, ...trial, ...endedFact])) <= room;
 		};
+		// How the workers stand is why the turn ended rather than finished, so only what they spent yields.
+		if (usage.workers !== undefined) {
+			if (!fits(4)) ordered[4] = turnWorkersFact(usage.workers, undefined);
+			kept.add(4);
+		}
 		for (const index of rank) {
 			if (ordered[index] == null) continue;
 			if (fits(index)) kept.add(index);
@@ -172,7 +184,7 @@ export function renderTurnUsageLine(
 		return finish(rowFacts);
 	}
 	const facts: string[] = [
-		shownOutcome,
+		word,
 		...[callsNotRun, retries, moved].filter((fact): fact is string => fact !== null),
 		...receiptDuration(usage),
 	];
@@ -244,14 +256,10 @@ const PROMPT_RECALL_FACT = `${GLYPH.up} recalls your prompt`;
 
 const TURN_ENDED = "Turn ended";
 
-export function turnEndedWithWorkers(count: number): string {
-	return `${TURN_ENDED}${RECEIPT_SEP}${count} worker${count === 1 ? "" : "s"} running`;
-}
-
 function paintOutcomeWord(outcome: string, text: string): string {
 	const theme = pancodeTheme();
 	if (outcome === "Done") return theme.fg("success", text);
-	if (outcome === "Cancelled" || outcome.startsWith(TURN_ENDED)) return dimText(text);
+	if (outcome === "Cancelled" || outcome === TURN_ENDED) return dimText(text);
 	if (outcome === "Failed" || outcome === "No answer") return theme.style("error", text, { bold: true });
 	return theme.style("warning", text, { bold: true });
 }
@@ -263,7 +271,7 @@ function receiptGlyph(outcome: string, settleProgress: number | null): string {
 		return `${GREEN_OK()}${GLYPH.ok}${RESET} `;
 	}
 	// Nothing went wrong, and the work is not done either: the dispatch mark says where it went.
-	if (outcome.startsWith(TURN_ENDED)) return `${dimText(GLYPH.phaseDispatch)} `;
+	if (outcome === TURN_ENDED) return `${dimText(GLYPH.phaseDispatch)} `;
 	if (outcome === "Failed" || outcome === "No answer") {
 		if (settleProgress !== null)
 			return `${paintRoleTransition(pancodeTheme(), GLYPH.error, "wordmark", "error", settleProgress)} `;

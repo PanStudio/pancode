@@ -88,7 +88,7 @@ import { createChatLoopToolOptions, toolInvokeOptions } from "./chat-loop/tool-o
 import { createTurnPhase, type TurnPhaseListener, turnInFlight } from "./chat-loop/turn-phase.js";
 import type { HandoffRepairInput } from "./handoff-round.js";
 import type { TeamRouteSeat } from "./mail-delivery.js";
-import type { NoticeSource } from "./notice-source.js";
+import type { HostNoticeSink, NoticeSource } from "./notice-source.js";
 import type { OperatorMemoryChip, OperatorMemoryCommands, OperatorMemoryStorePort } from "./operator-memory.js";
 import { type OutOfTurnRoute, runSideQuestion } from "./side-question.js";
 import type { AgentStatusEvent, ModelRequestFacts } from "./status-types.js";
@@ -300,6 +300,8 @@ export interface ChatSubmitOptions {
 	 * model.
 	 */
 	origin?: string;
+	/** Ended background work this turn's own text names, so its collection is not announced again. */
+	announcedWork?: ReadonlyArray<string>;
 	/** An `origin` turn whose text the operator wrote (an operator loop's task or an attach pair message); the safety judge reads it. */
 	operatorAuthored?: boolean;
 	/** Rechecked after admission awaits; a retired task inbox cannot start a turn. */
@@ -940,11 +942,12 @@ export interface CreateChatLoopDeps {
 	registerDeferredReminderSink?: (sink: (message: string, isCurrent?: () => boolean) => void) => void;
 	onMemoryRequestSubmitted?: ((messages: readonly AgentMessage[], systemPrompt?: string) => void) | undefined;
 	/**
-	 * The same seam for findings that are for the operator rather than the model.
-	 * The watchdog uses it: its run settles after the turn it reviewed, and its
-	 * blockers become one transcript notice that never enters model context.
+	 * The same seam for what is for the operator rather than the model: the
+	 * watchdog's blockers, whose run settles after the turn it reviewed, and the
+	 * host's own notices. Each becomes one transcript notice that never enters
+	 * model context.
 	 */
-	registerDeferredNoticeSink?: (sink: (text: string) => void) => void;
+	registerDeferredNoticeSink?: (sink: HostNoticeSink) => void;
 	/**
 	 * Host-finalizer seam for branch-anchored interview snapshots. Called once,
 	 * after the ask-user host finalizer has settled the policy and its transcript.

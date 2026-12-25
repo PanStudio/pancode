@@ -721,9 +721,9 @@ function replayEntries(
 		options.readWorkerRunResult ?? readWorkerRunResultFactsForReplay,
 		settledRuns,
 	);
-	// When each worker ran, from its start entry and its receipt's duration, so a replayed turn end can say which were
-	// still working as the live one did. A run whose receipt states no duration is left out rather than guessed.
-	const workerSpans = new Map<string, { startedAtMs: number; endedAtMs: number }>();
+	// When each worker ended, from its start entry and its receipt's duration, so a replayed turn end can say which ran past
+	// it as the live one did. A run whose receipt states no duration is left out rather than guessed.
+	const workerEnds = new Map<string, number>();
 	for (const entry of selected) {
 		if (entry.kind !== "workerRun") continue;
 		const state = workerStates.get(entry.assignmentId);
@@ -731,23 +731,9 @@ function replayEntries(
 		// The receipt is the assignment's last attempt's, so only that attempt's start dates it.
 		if (state?.result === undefined || state.runId !== entry.runId || !Number.isFinite(startedAtMs)) continue;
 		const { stillRunning, durationMs } = state.result;
-		if (stillRunning === true) workerSpans.set(entry.runId, { startedAtMs, endedAtMs: Number.POSITIVE_INFINITY });
-		else if (durationMs !== undefined) workerSpans.set(entry.runId, { startedAtMs, endedAtMs: startedAtMs + durationMs });
+		if (stillRunning === true) workerEnds.set(entry.runId, Number.POSITIVE_INFINITY);
+		else if (durationMs !== undefined) workerEnds.set(entry.runId, startedAtMs + durationMs);
 	}
-	const workersRunningAt = (atMs: number): number => {
-		let count = 0;
-		for (const span of workerSpans.values()) {
-			if (span.startedAtMs <= atMs && span.endedAtMs > atMs) count += 1;
-		}
-		return count;
-	};
-	const workerRunIdsRunningAt = (atMs: number): string[] => {
-		const runIds: string[] = [];
-		for (const [runId, span] of workerSpans) {
-			if (span.startedAtMs <= atMs && span.endedAtMs > atMs) runIds.push(runId);
-		}
-		return runIds;
-	};
 	const placedAssignments = new Set<string>();
 	// A settled run's duration and operator wait as the live clocks measured them, which ledger rows only approximate.
 	const turnTimings = recordedTurnTimings(selected);
@@ -810,11 +796,8 @@ function replayEntries(
 			...(Number.isFinite(endedAt) ? { endedAtMs: endedAt } : {}),
 			...(runColdReasons.length > 0 ? { coldReasons: [...runColdReasons] } : {}),
 		};
-		const workersRunning = Number.isFinite(endedAt) ? workersRunningAt(endedAt) : 0;
-		if (workersRunning > 0) {
-			replayed.workersRunning = workersRunning;
-			replayed.workerRunIdsRunning = workerRunIdsRunningAt(endedAt);
-		}
+		const outlived = [...workerEnds].flatMap(([runId, endedAtMs]) => (endedAtMs > endedAt ? [runId] : []));
+		if (outlived.length > 0) replayed.workersOutlived = new Set(outlived);
 		if (timing?.humanWaitMs !== undefined) replayed.humanWaitMs = timing.humanWaitMs;
 		if (timing?.assessed !== undefined) replayed.assessed = timing.assessed;
 		const messages = runAssistantMessages;

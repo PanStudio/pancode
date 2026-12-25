@@ -243,7 +243,7 @@ function tokenMeasure(activity: ContextActivitySnapshot): string {
 		const cap = formatCount(activity.total);
 		return `${written.padStart(cap.length)} of ${cap} output cap`;
 	}
-	return `${written} ${activity.current === 1 ? "token" : "tokens"}, no limit`;
+	return `${written} ${activity.current === 1 ? "token" : "tokens"} written`;
 }
 
 /** `text` within `room` cells, cut after a whole word when one ends in the last third of the room. */

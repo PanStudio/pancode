@@ -170,7 +170,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		deps.registerDeferredReminderSink?.((message, isCurrent) =>
 			middleware.injectDeferredReminder(message, "advisory", isCurrent, "memory"),
 		);
-		deps.registerDeferredNoticeSink?.((text) => middleware.emitDeferredNotice(text, "warning", "watchdog"));
+		deps.registerDeferredNoticeSink?.(middleware.emitDeferredNotice);
 	} catch {
 		// A background observer losing its delivery path must not stop the loop
 		// from starting; it simply stays silent.

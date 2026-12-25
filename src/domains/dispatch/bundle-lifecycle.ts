@@ -12,7 +12,6 @@ import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilit
 import { endpointIdentityHash, toolSignatureOf } from "../../lib/worker-wire/protocol.js";
 import { toolPromptHintsForNames } from "../../tools/builtin-tool-catalog.js";
 import type { CheckoutRootLookup } from "../../tools/task-worktree.js";
-import { agentHasTrait } from "../agents/spec.js";
 import { workerHandbookAudience } from "../context/handbook-units.js";
 import {
 	sisterRepositoryNotice,
@@ -53,12 +52,7 @@ import {
 } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { sealedAnswerBudgetBytes } from "./handback.js";
-import {
-	type DispatchPathScope,
-	declaredScopeReplacementDiagnostic,
-	inferredScopeParentTokenNotice,
-	resolveDispatchPathScope,
-} from "./path-scope.js";
+import { type DispatchPathScope, inferredScopeParentTokenNotice, resolveDispatchPathScope } from "./path-scope.js";
 import { type PeerInstructions, peerInstructionsStaleMessage, resolvePeerInstructions } from "./peer-instructions.js";
 import type { FleetPlacementPreview } from "./placement.js";
 import {
@@ -236,15 +230,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		// Scope provenance remains in receipts; retries must not repeat a generated path inventory.
 		if ((req.lineage?.attempt ?? 0) > 0 || (rootRunId !== undefined && publishedPathScopeRoots.has(rootRunId))) return;
 		if (rootRunId !== undefined) publishedPathScopeRoots.add(rootRunId);
-		const internalOrigin = req.requestOrigin === "internal" || req.requestOrigin === "harness";
-		// Context generators embed source paths as evidence under an explicit
-		// repository-wide read scope. That expected inventory is retained in the
-		// receipt, but warning on it obscures their actual stage progress.
-		const replacementDiagnostic = declaredScopeReplacementDiagnostic(pathScope);
-		const contextGenerator = agentHasTrait(agents.getSpec(req.agentId), "context-generator");
-		if (replacementDiagnostic !== null && internalOrigin && !contextGenerator) {
-			reportDispatchDiagnostic("task scope", new Error(replacementDiagnostic));
-		}
 		// A reinterpreted "../" token is the one inferred-mode scope fact that earns
 		// a notice, so it cannot warn on an ordinary intent-less dispatch. It travels on the bus
 		// and in the dispatch plan artifact. Operator stderr stays free of it

@@ -56,6 +56,7 @@ import type { createToolProseRegistration } from "../../interactive/tool-prose-r
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop, createTurnControlRunner } from "../../session-control/chat-loop.js";
+import type { HostNoticeSink } from "../../session-control/notice-source.js";
 import type { createTurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { runWatchdogReview } from "../../session-control/watchdog-run.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
@@ -72,7 +73,7 @@ type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
 interface BootTurnHooksCells {
 	readonly askUserHandler: AskUserHandler | null;
 	readonly chat: ChatLoop;
-	readonly deferredWatchdogNoticeSink: ((text: string) => void) | null;
+	readonly deferredWatchdogNoticeSink: HostNoticeSink | null;
 }
 
 /** What registerBootTurnHooks reads from the names bootOrchestrator built before it. */
@@ -161,7 +162,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		const notice = restoreResumedRoute();
 		if (notice === null) return;
 		if (interactive && cells.deferredWatchdogNoticeSink) {
-			cells.deferredWatchdogNoticeSink(notice);
+			cells.deferredWatchdogNoticeSink(notice, "warning", "tip");
 		} else if (options.acp !== undefined) {
 			// ACP has no advisory channel outside a prompt; record it where the
 			// routing notices already go (see the config.next_turn_scheduled subscriber in boot/acp-surface.ts).
@@ -297,8 +298,8 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		getTurnConstraints: () => cells.chat.currentTurnConstraints?.(),
 		finishedDetachedBatchIds: (snapshot) => finishedDetachedBatchIds(dispatch, fleetRuns, snapshot),
 		...(fleetRuns ? { fleetRuns } : {}),
-		emitNotice: (text) => {
-			if (cells.deferredWatchdogNoticeSink) cells.deferredWatchdogNoticeSink(text);
+		emitNotice: (text, level) => {
+			if (cells.deferredWatchdogNoticeSink) cells.deferredWatchdogNoticeSink(text, level);
 			else bootStderr(`${text}\n`);
 		},
 	});
@@ -321,7 +322,9 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 					dispatch,
 					bus,
 					...(agents ? { getAgentRoleFacts: agentRoleFactsResolver((id: string) => agents.getSpec(id)) } : {}),
-					...(cells.deferredWatchdogNoticeSink ? { emitNotice: cells.deferredWatchdogNoticeSink } : {}),
+					...(cells.deferredWatchdogNoticeSink
+						? { emitNotice: (text) => cells.deferredWatchdogNoticeSink?.(text, "warning", "watchdog") }
+						: {}),
 				}),
 		}),
 	);

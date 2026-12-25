@@ -56,6 +56,7 @@ import type { createLoopGuardRegistration, readOrchTurnToolCallBudget } from "..
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { createChatLoop } from "../../session-control/chat-loop.js";
 import type { replayCurrentSession } from "../../session-control/index.js";
+import type { HostNoticeSink } from "../../session-control/notice-source.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
 import type { TurnControlRunner } from "../../session-control/turn-control-runner.js";
 import type { TurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
@@ -81,7 +82,7 @@ type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
 interface BootChatCells {
 	readonly declaredCompletionFacts: readonly CompletionFact[];
 	deferredMemoryReminderSink: ((message: string, isCurrent?: () => boolean) => void) | null;
-	deferredWatchdogNoticeSink: ((text: string) => void) | null;
+	deferredWatchdogNoticeSink: HostNoticeSink | null;
 	isChatStreaming: () => boolean;
 	lastMemoryPromptRuntimeId: string | undefined;
 	operatorTask: string;

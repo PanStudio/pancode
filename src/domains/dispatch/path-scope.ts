@@ -683,7 +683,7 @@ export function resolveDispatchPathScope(req: DispatchRequest): DispatchPathScop
 		inferredOnlyPaths,
 		// Empty on purpose: the declaration is the scope here, so no "../" token
 		// changed what the worker sees and there is nothing for the parent-token notice
-		// to report. A dropped one still reaches the operator through
+		// to report. A dropped one still reaches the calling agent through
 		// inferredOnlyPaths above.
 		parentTokens: [],
 		provenance: {
@@ -713,7 +713,7 @@ function renderOmittedPaths(paths: ReadonlyArray<string>): string {
 	return `${paths.slice(0, OMITTED_PATH_REPORT_CAP).join(", ")} and ${paths.length - OMITTED_PATH_REPORT_CAP} more`;
 }
 
-/** Render the named diagnostic for the declared-scope replacement tradeoff. */
+/** What a dispatch call is told when its task names paths outside the scope it declared. */
 export function declaredScopeReplacementDiagnostic(scope: DispatchPathScope): string | null {
 	if (scope.source !== "declared") return null;
 	const omitted = scope.inferredOnlyPaths.filter((path) => REPORTABLE_OMITTED_PATH_RE.test(path));

@@ -30,6 +30,9 @@ export function isNoticeSource(value: unknown): value is NoticeSource {
 
 export type { NoticeLevel };
 
+/** Where the host puts a notice for the person outside a run; one with no source is a plain line. */
+export type HostNoticeSink = (text: string, level?: "info" | "warning", source?: NoticeSource) => void;
+
 /** Typed presentation cues carried alongside a notice so the transcript does not sniff words out of its text. */
 export interface NoticeOptions {
 	/** Set when the operation or run ended by cancellation, so the TUI draws the stop mark instead of the info mark. */

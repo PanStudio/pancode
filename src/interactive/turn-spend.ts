@@ -49,7 +49,7 @@ export interface TurnSpend {
 	cacheWritten?: string;
 	/** One call's own amounts, for a turn whose sum mixes a call that was moved away from with the one that answered. */
 	answer?: { tokens: string | null; cached: string | null; cacheWritten?: string };
-	/** The worker runs of a turn that ended with some still running, stated apart from its own spend and read live. */
+	/** What the workers of a turn that ended before they did spent, stated apart from its own spend and read live. */
 	workers?: TurnWorkerSpend;
 	/** Time to the turn's first generated token from the read model; absent when unmeasured. */
 	firstToken?: string;
@@ -59,14 +59,15 @@ export interface TurnSpend {
 	admissionWait?: string;
 }
 
-/** What the worker runs of a turn that left some running spent so far, as the read model folds them. */
-interface TurnWorkerSpend {
-	/** Every worker run the turn started. */
-	runs: number;
-	/** How many of those have not settled, how many were stopped, and how many settled without completing. */
+/** The workers a turn started: how many, how many still run, were stopped, and ended without completing. */
+export interface TurnWorkerCounts {
+	total: number;
 	running: number;
 	canceled: number;
 	failed: number;
+}
+
+interface TurnWorkerSpend {
 	/** Their priced spend, or null when nothing of theirs was priced. */
 	cost: string | null;
 	/** Their API calls; null when the count is unknown. */
@@ -187,75 +188,39 @@ function answerSpend(view: TelemetryView, turnId: string, callId: string): NonNu
 }
 
 /**
- * The calls the worker runs a turn left running at its end hold under that turn: known and unknown. Their calls belong
- * to the worker's own row and card, so the ended turn's count leaves them out and stays what the turn itself made
- * (ns:49-50). Only a run the turn started counts here; the turn's quantity holds no other.
+ * What the turn's worker runs spent, read apart from its own calls. Null for a turn whose own calls this session's journal
+ * does not hold (a fork's copied turn journaled them under its parent), which keeps the turn's figures whole (f-m-turn-row
+ * ruling).
  */
-function detachedCalls(
-	view: TelemetryView,
-	turnId: string,
-	runIds: ReadonlyArray<string>,
-): { known: number; unknown: number } {
-	const detached = { known: 0, unknown: 0 };
-	if (runIds.length === 0) return detached;
-	const ids = new Set(runIds);
-	for (const run of view.runs()) {
-		if (!ids.has(run.runId) || run.turnId !== turnId) continue;
-		const fact = run.apiCalls.fact;
-		detached.known += known(run.apiCalls);
-		detached.unknown += "kind" in fact ? (fact.kind === "unknown" ? 1 : 0) : fact.unknownCount;
-	}
-	return detached;
-}
-
-/**
- * The turn's worker runs, read apart from its own calls, when it left one of `detachedRunIds` running and the view holds
- * that run. Null otherwise, and for a turn whose own calls this session's journal does not hold (a fork's copied turn
- * journaled them under its parent), which keeps the turn's figures whole (f-m-turn-row ruling).
- */
-function turnWorkers(
-	view: TelemetryView,
-	turnId: string,
-	detachedRunIds: ReadonlyArray<string>,
-): TurnWorkerSpend | null {
-	if (detachedRunIds.length === 0) return null;
-	const detached = new Set(detachedRunIds);
-	const runs = view.runs().filter((run) => run.turnId === turnId);
-	if (!runs.some((run) => detached.has(run.runId))) return null;
+function turnWorkerSpend(view: TelemetryView, turnId: string): TurnWorkerSpend | null {
 	const read = (scope: FactScope, metric: FactMetric) =>
 		view.quantity(factRef({ scope, owner: view.sessionId, metric, group: { by: "turn", key: turnId } }));
 	const ownCalls = read("own", "calls");
 	const calls = read("runs", "calls");
 	const usd = read("runs", "usd");
 	if (!ownCalls || !contributed(ownCalls) || !calls || !usd) return null;
-	const running = runs.filter((run) => run.terminalReason === null).length;
-	const canceled = runs.filter((run) => run.terminalReason?.startsWith("cancelled_by_")).length;
-	const completed = runs.filter((run) => run.terminalReason === "completed").length;
 	return {
-		runs: runs.length,
-		running,
-		canceled,
-		failed: runs.length - running - canceled - completed,
 		cost: contributed(usd) && usd.display !== COST_NOT_MEASURED ? usd.display : null,
 		calls: "kind" in calls.fact || calls.fact.unknownCount === 0 ? known(calls) : null,
 	};
 }
 
 /**
- * The receipt's worker fact: how many runs, how many still run, then what they spent, `workers 1 running $0.05`. It
+ * The receipt's worker fact: how many workers, how many still run, then what they spent, `workers 1 running $0.05`. It
  * settles as they do, to `workers 1 done $0.12`, `workers 2 canceled` or `workers 2 failed`; a mixed count names each of
  * those that is not zero.
  */
-export function turnWorkersFact(workers: TurnWorkerSpend): string {
+export function turnWorkersFact(workers: TurnWorkerCounts, spend: TurnWorkerSpend | undefined): string {
 	const unfinished = (["running", "canceled", "failed"] as const).filter((state) => workers[state] > 0);
-	const only = unfinished.length === 0 ? "done" : unfinished.find((state) => workers[state] === workers.runs);
+	const only = unfinished.length === 0 ? "done" : unfinished.find((state) => workers[state] === workers.total);
 	const state =
 		only !== undefined
-			? `workers ${workers.runs} ${only}`
-			: `workers ${workers.runs}, ${unfinished.map((name) => `${workers[name]} ${name}`).join(", ")}`;
-	if (workers.cost !== null) return `${state} ${workers.cost}`;
-	return workers.calls !== null && workers.calls > 0
-		? `${state}, ${workers.calls} ${workers.calls === 1 ? "call" : "calls"}`
+			? `workers ${workers.total} ${only}`
+			: `workers ${workers.total}, ${unfinished.map((name) => `${workers[name]} ${name}`).join(", ")}`;
+	if (spend == null) return state;
+	if (spend.cost !== null) return `${state} ${spend.cost}`;
+	return spend.calls !== null && spend.calls > 0
+		? `${state}, ${spend.calls} ${spend.calls === 1 ? "call" : "calls"}`
 		: state;
 }
 
@@ -306,18 +271,17 @@ export function turnQuantityReader(
 /**
  * Null when the view cannot resolve the turn's references. `answeringCallId` also reads that one call's own amounts.
  * A replayed turn reads the `lineage` scope: a forked session's copied turns journaled their calls under its parent.
- * `detachedRunIds` names the worker runs still going when the turn ended. Their turn reads its own calls, tokens and cost
- * with every worker run's spend in `workers`; without the runs in view, the count alone leaves their calls out.
+ * `workersApart` reads a turn that ended before its workers did: its own calls, tokens and cost, with every worker run's
+ * spend in `workers` (ns:49-50).
  */
-
 export function turnSpend(
 	view: TelemetryView,
 	turnId: string,
 	answeringCallId?: string,
 	scope: "session" | "lineage" = "session",
-	detachedRunIds: ReadonlyArray<string> = [],
+	workersApart = false,
 ): TurnSpend | null {
-	const workers = turnWorkers(view, turnId, detachedRunIds);
+	const workers = workersApart ? turnWorkerSpend(view, turnId) : null;
 	const read = turnQuantityReader(view, turnId, workers === null ? scope : "own");
 	const calls = read("calls");
 	// `in` is the uncached input on every surface, with the cache read beside it: the receipt's whole prompt read
@@ -338,12 +302,8 @@ export function turnSpend(
 	const skipped = known(neverSent);
 	const tokens = measuredTokens(input, output, cacheRead);
 	const neverSentNote = skipped > 0 ? `${skipped} ${skipped === 1 ? "call" : "calls"} never sent` : null;
-	const detached = workers === null ? detachedCalls(view, turnId, detachedRunIds) : { known: 0, unknown: 0 };
 	return {
-		calls:
-			"kind" in calls.fact || calls.fact.unknownCount - detached.unknown <= 0
-				? Math.max(0, known(calls) - detached.known)
-				: null,
+		calls: "kind" in calls.fact || calls.fact.unknownCount === 0 ? known(calls) : null,
 		...(skipped > 0 ? { neverSent: skipped } : {}),
 		input: compactFigure(input),
 		output: compactFigure(output),
