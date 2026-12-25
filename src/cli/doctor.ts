@@ -448,9 +448,9 @@ async function deepFindings(
 		// nothing, and on an untouched home there are no settings to read.
 		let connectionCount = 0;
 		try {
-			connectionCount = readLayeredSettings(process.cwd()).settings.connections.length;
+			connectionCount = readStrictLayeredSettings(process.cwd()).settings.connections.length;
 		} catch {
-			// The settings row already reports an unreadable document.
+			// The settings row already reports a document that does not load, and the config domain would refuse it.
 		}
 		if (connectionCount > 0) {
 			const [{ loadDomains }, { ConfigDomainModule }, { ProvidersDomainModule }] = await Promise.all([
