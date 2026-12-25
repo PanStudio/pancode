@@ -12,6 +12,7 @@
 import { readdirSync } from "node:fs";
 import { enableCompileCache, flushCompileCache } from "node:module";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
 import { resolvePancodeDirs } from "./xdg.js";
 
 /** Its value is the injected directory, which tells PanCode's injection from an operator NODE_COMPILE_CACHE. */
@@ -26,6 +27,9 @@ let settled: string | null | undefined;
  */
 export function enablePancodeCompileCache(): string | null {
 	if (settled !== undefined) return settled;
+	// The installed launcher's young-generation limit has been read by now. Back at its default, the flag no longer
+	// marks the cache as another V8's, so a process started with it and one started without share the same files.
+	setFlagsFromString("--max-semi-space-size=0");
 	const env = process.env;
 	// Settling null also keeps the cache out of dispatched workers, since the spawn path injects only what this returns.
 	if (env.NODE_DISABLE_COMPILE_CACHE !== undefined) {
