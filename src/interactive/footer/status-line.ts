@@ -33,11 +33,12 @@ import type { AgentStatus } from "../status/index.js";
 import {
 	activityMark,
 	brandMark,
+	edgeRoom,
+	edgeRow,
 	GLYPH,
 	onRaisedTheme,
 	type PancodeTheme,
 	type PancodeToken,
-	paintRaisedSurfaceRow,
 	pancodeTheme,
 	wordmarkName,
 } from "../theme/index.js";
@@ -314,8 +315,7 @@ function collectFooterAlerts(
 	const leftMs =
 		window !== null && window.caps.minutes > 0 ? window.caps.minutes * 60_000 - window.usage.activeMs : null;
 	const ending = readout !== null && (readout.tone === "warning" || (leftMs !== null && leftMs < WINDOW_ENDING_MS));
-	// A modal surface owns the bottom rail and hides the loop chip, so a failing loop speaks on the alert row instead.
-	const displacedLoop = options.surfaceOwnsKeys ? displacedLoopAlertText(state.loops ?? [], now) : null;
+	const displacedLoop = displacedLoopAlertText(state.loops ?? [], now);
 
 	const plain = (kind: FooterAlertKind, text: string, tone: PancodeToken, glyph: string | null): FooterAlert => ({
 		kind,
@@ -548,14 +548,6 @@ function renderRunsWith(theme: PancodeTheme, state: FooterDashboardRenderState, 
 	return painted.find((form) => visibleWidth(form) <= room) ?? fitRoom(painted.at(-1) ?? "", room);
 }
 
-/** Left text, then right text at the row's end; the right end yields whole when both do not fit. */
-export function edgeRow(theme: PancodeTheme, left: string, right: string, width: number): string {
-	const inner = width >= 4 ? width - 2 : width;
-	const gap = inner - visibleWidth(left) - visibleWidth(right);
-	const line = right && gap >= 2 ? `${left}${" ".repeat(gap)}${right}` : left;
-	return paintRaisedSurfaceRow(theme, line, width, GLYPH.ellipsis);
-}
-
 /** What rides at the voice row's right end while there is room: an extension's own line, then work that is not a turn. */
 function renderAside(theme: PancodeTheme, state: FooterDashboardRenderState, room: number): string {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
@@ -581,19 +573,30 @@ function renderAside(theme: PancodeTheme, state: FooterDashboardRenderState, roo
 
 /** The one place PanCode speaks. */
 function renderVoice(theme: PancodeTheme, state: FooterDashboardRenderState, width: number): string {
-	const inner = width >= 4 ? width - 2 : width;
+	const inner = edgeRoom(width);
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const row = (left: string, right = ""): string => edgeRow(theme, left, right, width, false);
 	const keyContext = state.keyContext ?? "idle";
+	const composer = state.composer ?? null;
 	const { alerts, feedback } = collectFooterAlerts(state, width, {
 		surfaceOwnsKeys: keyContext === "surface" || state.approvalDocked === true,
 	});
 	const first = alerts[0];
+	const now = first?.kind === "urgent" || first?.kind === "voice";
+	const detailKey = actionKeyLabel("pancode.status.toggle");
 	// An answer to the key just pressed comes before a notice that was already there.
-	if (feedback !== undefined && first?.kind !== "urgent" && first?.kind !== "voice") {
-		return edgeRow(theme, theme.fg("fieldValue", fitNoticeWords(clean(feedback.text), inner)), "", width);
+	if (feedback !== undefined && !now) return row(theme.fg("fieldValue", fitNoticeWords(clean(feedback.text), inner)));
+	const newest = state.scrolledBack === true ? actionKeyLabel("tui.altScreen.bottom") : null;
+	const place = [composer?.place ?? "", newest ? theme.fg("keyboardHint", `${newest} newest`) : ""]
+		.filter(Boolean)
+		.join(sep);
+	// The keys a card, a menu or an addressed draft answers now come before a notice, which waits at the row's end.
+	if (composer?.owns === true && composer.text && !now) {
+		const waiting = alerts.length > 0 ? theme.fg("keyboardHint", `${detailKey ?? ""} +${alerts.length}`.trim()) : "";
+		return row(composer.text, place || waiting);
 	}
 	if (first !== undefined) {
 		const lead = first.glyph === null ? "" : `${theme.fg(first.tone, first.glyph)} `;
-		const detailKey = actionKeyLabel("pancode.status.toggle");
 		const dismiss = first.notice && width >= 80 ? state.dismissKeyLabel?.split(/ [·|.] /u).at(-1) : undefined;
 		const cut = first.more || visibleWidth(first.text) > inner - 40;
 		const keys = [
@@ -601,15 +604,17 @@ function renderVoice(theme: PancodeTheme, state: FooterDashboardRenderState, wid
 			alerts.length > 1 ? `${detailKey ?? ""} +${alerts.length - 1}`.trim() : cut && detailKey ? `${detailKey} all` : "",
 			dismiss && !dismiss.startsWith("unbound") ? `${dismiss} dismiss` : "",
 		].filter(Boolean);
-		const right = keys.length > 0 ? theme.fg("keyboardHint", keys.join(` ${GLYPH.sep} `)) : "";
+		// While someone dictates, the words heard so far stand beside the key that takes them.
+		const heard = first.kind === "voice" ? (composer?.text ?? "") : "";
+		const right = heard || place || (keys.length > 0 ? theme.fg("keyboardHint", keys.join(` ${GLYPH.sep} `)) : "");
 		const room = inner - visibleWidth(lead) - (right ? visibleWidth(right) + 2 : 0);
 		const text = fitNoticeWords(first.text, Math.max(12, room));
-		return edgeRow(theme, `${lead}${theme.fg(first.glyph === null ? first.tone : "notice", text)}`, right, width);
+		return row(`${lead}${theme.fg(first.glyph === null ? first.tone : "notice", text)}`, right);
 	}
 	const hint =
 		state.workspaceLine ?? footerKeyHint(state.now, width <= NARROW_CELLS, inner, keyContext, state.keyHintFacts) ?? "";
 	const left = theme.fg("keyboardHint", hint);
-	return edgeRow(theme, left, renderAside(theme, state, Math.max(0, inner - visibleWidth(left) - 2)), width);
+	return row(left, place || renderAside(theme, state, Math.max(0, inner - visibleWidth(left) - 2)));
 }
 
 /** The bottom edge at this width: the state row, then the voice row. */
@@ -620,7 +625,7 @@ export function renderFooterRows(
 ): readonly [string, string] {
 	const cells = Math.max(1, Math.floor(width));
 	const theme = onRaisedTheme(themeOverride ?? pancodeTheme());
-	const inner = cells >= 4 ? cells - 2 : cells;
+	const inner = edgeRoom(cells);
 	// The left end keeps this much whatever it says, so the right end never shifts with the words beside it.
 	const stateRoom = Math.max(Math.min(inner, 24), Math.floor(inner * 0.42));
 	const runsWith = renderRunsWith(theme, state, cells, Math.max(4, inner - stateRoom - 2));

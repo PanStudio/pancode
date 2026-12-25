@@ -24,10 +24,9 @@ import { AUTONOMY_LEVELS } from "../lib/autonomy/autonomy.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
-import { edgeRow } from "./footer/status-line.js";
 import type { WorkspaceFacts } from "./footer/widgets.js";
 import { askGoalLink, askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
-import { onRaisedTheme, pancodeTheme } from "./theme/index.js";
+import { edgeRoom, edgeRow, onRaisedTheme, pancodeTheme } from "./theme/index.js";
 import { collapseHomePath, fitPathLabel, shortSessionId } from "./theme/labels.js";
 
 /** Other sessions of the thread the card offers, newest first. */
@@ -280,7 +279,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			render(width) {
 				if (sessionKey(deps.current()) !== readFor) schedule();
 				const theme = onRaisedTheme(pancodeTheme());
-				const inner = Math.max(1, width >= 4 ? width - 2 : width);
+				const inner = edgeRoom(width);
 				const title = entry?.row.title ?? "";
 				const folders = entry?.thread.resources?.folders?.length ?? 0;
 				// The title is what tells sessions apart, so on a narrow screen the folder gives way first, then the branch.

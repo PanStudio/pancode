@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { extractAnsiCode } from "../../engine/tui.js";
+import { GLYPH } from "../../core/glyphs.js";
+import { extractAnsiCode, visibleWidth } from "../../engine/tui.js";
 import { padAnsi } from "./rules.js";
 import { type PancodeTheme, type SemanticRole, SGR_RESET } from "./tokens.js";
 
@@ -81,4 +82,32 @@ export function paintRaisedSurfaceRow(theme: PancodeTheme, inner: string, width:
 	const safeWidth = Math.max(1, Math.floor(width));
 	const padded = safeWidth >= 4 ? ` ${padAnsi(inner, safeWidth - 2, ellipsis)} ` : padAnsi(inner, safeWidth, ellipsis);
 	return paintRaisedSurfaceSpan(theme, padded, safeWidth, ellipsis);
+}
+
+/** Cells the text of an edge row keeps from each side of the screen: the grid of the chat's own text. */
+const EDGE_PAD = 2;
+
+/** The cells an edge row of `width` has for its text. */
+export function edgeRoom(width: number): number {
+	return Math.max(1, width >= 12 ? width - EDGE_PAD * 2 : width);
+}
+
+/**
+ * A row of PanCode's own: `left`, then `right` at the row's end, on the surface that says this is not the conversation.
+ * The right end yields whole when both do not fit. A terminal without that surface (16 colours, no colour) gets a line
+ * through the gap instead, unless the row above already drew it.
+ */
+export function edgeRow(theme: PancodeTheme, left: string, right: string, width: number, line = true): string {
+	const room = edgeRoom(width);
+	const used = visibleWidth(left) + (right ? visibleWidth(right) + 1 : 0);
+	const shown = right && used < room ? right : "";
+	const gap = Math.max(0, room - visibleWidth(left) - visibleWidth(shown));
+	const ruled = line && gap > 2 && theme.bg("raisedSurface", "").replace(SGR_RESET, "") === "";
+	const start = left ? 1 : 0;
+	const end = shown ? 1 : 0;
+	const fill = ruled
+		? `${" ".repeat(start)}${theme.fg("divider", GLYPH.rule.repeat(gap - start - end))}${" ".repeat(end)}`
+		: " ".repeat(gap);
+	const pad = room < width ? " ".repeat(EDGE_PAD) : "";
+	return paintRaisedSurfaceSpan(theme, `${pad}${left}${fill}${shown}${pad}`, Math.max(1, width), GLYPH.ellipsis);
 }

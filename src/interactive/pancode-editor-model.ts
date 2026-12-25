@@ -10,8 +10,7 @@ import type { JobRecord } from "../core/job-types.js";
 import type { AutonomyModeReadout } from "../domains/safety/autonomy-readout.js";
 import { renderFakeCursor, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { TurnPhase } from "../session-control/turn-state.js";
-import { fitHintEntries } from "./overlay-frame.js";
-import { type PermissionInspectionHint, type PermissionTermsHint, permissionHintEntries } from "./permission-hint.js";
+import type { PermissionInspectionHint, PermissionTermsHint } from "./permission-hint.js";
 import type { SuggestionGhostView } from "./suggestion-controller.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { GLYPH } from "./theme/index.js";
@@ -83,46 +82,18 @@ export interface EditorSuggestionChrome {
 
 type ComposerMode = "MESSAGE" | "FOLLOW-UP" | "STEER" | "CONFIRM" | "PREPARING" | "COMPACTING";
 
-/** One unit of an overlay rule's right end: plain text for fitting, painted when drawn. */
-export interface RuleUnit {
-	text: string;
-	paint: (text: string) => string;
+/** What the input box has to say, painted for the footer's lower row. */
+export interface ComposerVoice {
+	/** Whose draft this is or what runs it, then the keys that work on it. */
+	readonly text: string;
+	/** Where a longer draft stands, for the row's right end. */
+	readonly place: string;
+	/** The keyboard means something else than the footer's own keys say, so the row is the composer's. */
+	readonly owns: boolean;
 }
 
-/**
- * Cells an overlay rule spends around its labels: `━ ` and a space around the title, at least one cell of fill, and a
- * space and `━` on each side of the right units. Without right units the title keeps `━ `, its space and one fill cell.
- */
-export const OVERLAY_RULE_CHROME = 7;
 /** Draft rows a decision card leaves visible under itself. */
 export const APPROVAL_DRAFT_ROWS = 2;
-export const OVERLAY_RULE_BARE = 4;
-
-/**
- * The shell unit that leads the bottom rail while the draft is a shell line, fullest first. The distinguishing word
- * comes first, so every shorter form keeps it.
- */
-export const SHELL_RAIL_FORMS: Readonly<Record<"shared" | "private", readonly string[]>> = {
-	shared: [
-		`$ shared shell ${GLYPH.sep} Enter runs ${GLYPH.sep} Panos sees the output`,
-		`$ shared shell ${GLYPH.sep} Enter runs`,
-		`$ shared ${GLYPH.sep} Enter runs`,
-		"$ shared",
-	],
-	private: [
-		`$ private shell ${GLYPH.sep} Enter runs ${GLYPH.sep} output stays with you`,
-		`$ private shell ${GLYPH.sep} Enter runs`,
-		`$ private ${GLYPH.sep} Enter runs`,
-		"$ private",
-	],
-};
-
-/** Shortened shell rail forms once `"!"` has been used. */
-export const SHELL_RAIL_LEARNED_FORMS: Readonly<Record<"shared" | "private", readonly string[]>> = {
-	shared: [`$ shared ${GLYPH.sep} Enter runs`, "$ shared"],
-	private: [`$ private ${GLYPH.sep} Enter runs`, "$ private"],
-};
-
 export function composerMode(chrome: EditorChrome, willSteer: boolean): ComposerMode {
 	if (chrome.isAwaitingApproval?.() ?? false) return "CONFIRM";
 	const turn = chrome.getTurnPhase?.() ?? null;
@@ -130,16 +101,6 @@ export function composerMode(chrome: EditorChrome, willSteer: boolean): Composer
 	if (turn?.kind === "preparing") return turn.compacting ? "COMPACTING" : "PREPARING";
 	if (turn?.kind !== "streaming") return "MESSAGE";
 	return willSteer ? "STEER" : "FOLLOW-UP";
-}
-
-/** The permission keys on the composer rail, fitted like the dialog footer. */
-export function confirmRailHint(
-	theme: PancodeTheme,
-	width: number,
-	inspection: PermissionInspectionHint,
-	terms: PermissionTermsHint = "closed",
-): string {
-	return theme.fg("decisionKey", fitHintEntries(permissionHintEntries(inspection, terms), Math.max(1, width - 3)));
 }
 
 /** The line the empty composer shows for the mode it is in. */

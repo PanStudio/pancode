@@ -31,12 +31,12 @@ import {
 } from "../engine/tui.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
-import { createEditorMouseClipboardHooks, createProcessInteractiveShell } from "./interactive-shell.js";
+import { createProcessInteractiveShell } from "./interactive-shell.js";
 import { EXIT_IDLE, type ExitArm, nextExitArm } from "./interrupt-window.js";
 import { createKeybindingManager, formatKeyLabel, type PancodeKeybindingManager } from "./keybinding-manager.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
-import { terminalFocusState, terminalReportKind } from "./terminal-reports.js";
+import { terminalReportKind } from "./terminal-reports.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 import { createBootWelcome } from "./welcome-dashboard.js";
 
@@ -350,7 +350,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const tui = shell.tui;
 	tui.frameClock.setRate(settings.interface.frameRate);
 	const editor = new PancodeEditor(tui, editorChromeProxy);
-	editor.setMouseClipboardHooks(createEditorMouseClipboardHooks(tui));
 	editor.focused = true;
 	const pendingPanel = new BootSubmissionPanel();
 	let exitArm: ExitArm = EXIT_IDLE;
@@ -480,7 +479,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		}
 		// A pointer or focus report is not the operator going on working.
 		if (terminalReportKind(data) !== undefined) {
-			if (terminalFocusState(data) === false) editor.cancelMouseInteractions?.();
 			return undefined;
 		}
 		moveExitArm({ kind: "clear" });
@@ -653,7 +651,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 					attempt(() => finishInputBlock());
 					attempt(() => bootAbort.abort());
 					attempt(() => disposeStableOwners());
-					attempt(() => editor.dispose?.());
 					attempt(() => shell.releaseAnchor());
 					attempt(() => shell.stop());
 					try {

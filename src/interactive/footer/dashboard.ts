@@ -43,6 +43,7 @@ import { createHarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusHint, RailFocusOwner } from "../keyboard-owner.js";
 import { continuousMotionAllowed } from "../motion.js";
+import type { ComposerVoice } from "../pancode-editor-model.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
 import { animationStep, GLYPH, onRaisedTheme, paintRaisedSurfaceRow, pancodeTheme } from "../theme/index.js";
@@ -156,6 +157,10 @@ export interface FooterDashboardDeps {
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	isFleetBoardOpen?: () => boolean;
 	isApprovalDocked?: () => boolean;
+	/** What the input box has to say, as of its last render. */
+	getComposerVoice?: () => ComposerVoice | null;
+	/** Whether the fullscreen chat stands above its newest rows. */
+	isScrolledBack?: () => boolean;
 	/** True when local PanTerm quick-shell split (`Alt+~`) is available for Row 2 `Shell` chip. */
 	isPantermShellAvailable?: () => boolean;
 	/** Handler for clickable footer status-line and Expanded Footer actions (#56). */
@@ -186,6 +191,8 @@ export interface FooterDashboardRenderState {
 	fleetDenied?: boolean;
 	keyContext?: ComposerKeyContext;
 	approvalDocked?: boolean;
+	composer?: ComposerVoice | null;
+	scrolledBack?: boolean;
 	keyHintFacts?: KeyHintFacts;
 	background?: ReadonlyArray<BackgroundCall>;
 	welcomeVisible?: boolean;
@@ -900,8 +907,10 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const extFacts = deps.getExtensionFacts?.();
 		const ws = deps.getWorkspaceLine?.(width);
 		const history = historySession() !== null && deps.isApprovalDocked?.() !== true;
-		if ((!extFacts || extFacts.length === 0) && !ws && !history) return "";
-		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}\x1d${history}`;
+		const said = deps.getComposerVoice?.() ?? null;
+		const back = deps.isScrolledBack?.() === true;
+		if ((!extFacts || extFacts.length === 0) && !ws && !history && said === null && !back) return "";
+		return `${extensionFactsKey(extFacts)}\x1d${ws ?? ""}\x1d${history}\x1d${back}\x1d${said?.text}\x1d${said?.place}`;
 	};
 	const view = new FooterView(
 		(width, refreshFacts) => composeFooter(width, refreshFacts),
@@ -1030,6 +1039,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
 		const extensionFacts = deps.getExtensionFacts?.() ?? [];
 		const approvalDocked = deps.isApprovalDocked?.() === true;
+		const composer = deps.getComposerVoice?.() ?? null;
+		const scrolledBack = deps.isScrolledBack?.() === true;
 		const fleetDenied = settings?.fleet.permissions.mode === "deny";
 		const rawKeyHintFacts = deps.getKeyHintFacts?.(snapshot);
 		const effectiveKeyContext: ComposerKeyContext | undefined =
@@ -1040,7 +1051,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				: rawKeyHintFacts;
 		const uiKey =
 			backgroundShells.length === 0
-				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${activeBoard}|${deckFocused ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${pantermShellAvailable ? 1 : 0}|${effectiveKeyContext ?? ""}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ? `${keyHintFacts.focus.owner}:${keyHintFacts.focus.enter ?? ""}` : ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}` : ""}`
+				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${activeBoard}|${deckFocused ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${pantermShellAvailable ? 1 : 0}|${effectiveKeyContext ?? ""}|${workspace ?? ""}|${composer?.text}|${composer?.place}|${scrolledBack}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ? `${keyHintFacts.focus.owner}:${keyHintFacts.focus.enter ?? ""}` : ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}` : ""}`
 				: null;
 		let current: FooterDashboardRenderState;
 		if (
@@ -1070,6 +1081,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			const baseState: FooterDashboardRenderState = {
 				...projected,
 				...(approvalDocked ? { approvalDocked: true } : {}),
+				composer,
+				scrolledBack,
 				...(pantermShellAvailable ? { pantermShellAvailable: true } : {}),
 				...(backgroundShells.length > 0 ? { backgroundShells } : {}),
 				...(stopPick !== undefined ? { stopPick } : {}),
