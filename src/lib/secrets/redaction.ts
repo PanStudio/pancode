@@ -287,7 +287,7 @@ function redactAssignment(match: string, prefix: string, secret: string): string
 }
 // Display hides Authorization, git host tokens, live Stripe/provider keys and command/header shapes. Other value shapes
 // (AWS key ids, Slack tokens/webhooks, Stripe test keys) stay with evidence redaction so docs examples remain readable.
-export const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
+const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
 	AUTHORIZATION_SHAPE,
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
