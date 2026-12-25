@@ -7,7 +7,6 @@
  */
 
 import { peekHarnessProfile, subscribeHarnessProfile } from "../../core/harness-profile.js";
-import type { CompactionPayload } from "../../core/telemetry/live-events.js";
 import { dockTop, setDockFooterRows } from "../dock.js";
 import type { FooterDashboardDeps } from "../footer/dashboard.js";
 import type { KeyHintFacts } from "../footer/key-hints.js";
@@ -175,13 +174,10 @@ export function createPresentationFooter(scope: PresentationScope) {
 			deps.bus.subscribe("context.activity_changed", repaintSpend),
 			deps.bus.subscribe("compaction.started", (_payload, context) => {
 				if (foreignSession(context)) return;
-				scope.lastCompactionStop = null;
 				harnessFacts.bump();
 			}),
-			deps.bus.subscribe("compaction.ended", (payload: CompactionPayload, context) => {
+			deps.bus.subscribe("compaction.ended", (_payload, context) => {
 				if (foreignSession(context)) return;
-				scope.lastCompactionStop =
-					payload?.outcome === "cancelled" || payload?.outcome === "failed" ? payload.outcome : null;
 				repaintSpend();
 			}),
 		);

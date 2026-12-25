@@ -119,7 +119,6 @@ interface HarnessActivityFacts {
 	readonly contextActivity: HarnessContextActivity;
 	readonly lastTurn: TurnSummary | null;
 	readonly lastShell: ShellSettlement | null;
-	readonly lastCompactionStop: "cancelled" | "failed" | null;
 	readonly backgroundCalls: ReadonlyArray<BackgroundCall>;
 	readonly toolCounts: ToolTallySnapshot;
 }
@@ -280,7 +279,6 @@ export interface HarnessFactsProducers {
 	getSemanticTitle?: () => { readonly title: string; readonly state?: string } | null;
 	getLastTurnSummary?: () => TurnSummary | null;
 	getLastShell?: () => ShellSettlement | null;
-	getLastCompactionStop?: () => "cancelled" | "failed" | null;
 	getExtensionStats?: () => { active: number; installed: number; hooks?: number };
 	getLifecycleHint?: () => string | null;
 	getConnections?: () => { mcp: string[]; plugins: string[] };
@@ -322,7 +320,6 @@ export interface HarnessFactsSource {
 	settlements(): {
 		readonly lastTurn: TurnSummary | null;
 		readonly lastShell: ShellSettlement | null;
-		readonly lastCompactionStop: "cancelled" | "failed" | null;
 	};
 	/** Fast occupancy-only slice (skips contextState, extensionStats, and ledger when revisioned). */
 	contextOccupancy(): ContextOccupancyFacts;
@@ -543,7 +540,6 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.activity.contextActivity === next.activity.contextActivity &&
 		prev.activity.lastTurn === next.activity.lastTurn &&
 		prev.activity.lastShell === next.activity.lastShell &&
-		prev.activity.lastCompactionStop === next.activity.lastCompactionStop &&
 		sameArray(prev.activity.backgroundCalls, next.activity.backgroundCalls) &&
 		sameToolCounts(prev.activity.toolCounts, next.activity.toolCounts) &&
 		sameRecord(prev.context.budget, next.context.budget) &&
@@ -682,7 +678,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	const settlements = () => ({
 		lastTurn: producers.getLastTurnSummary?.() ?? null,
 		lastShell: producers.getLastShell?.() ?? null,
-		lastCompactionStop: producers.getLastCompactionStop?.() ?? null,
 	});
 	const contextUsageFields = (usage: ReturnType<NonNullable<HarnessFactsProducers["getContextUsage"]>>) => ({
 		...(usage?.revision
@@ -761,7 +756,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			contextActivity,
 			lastTurn: producers.getLastTurnSummary?.() ?? null,
 			lastShell: producers.getLastShell?.() ?? null,
-			lastCompactionStop: producers.getLastCompactionStop?.() ?? null,
 			backgroundCalls: producers.getBackgroundCalls?.() ?? [],
 			toolCounts: producers.getToolCounts?.() ?? EMPTY_TOOL_COUNTS,
 		};

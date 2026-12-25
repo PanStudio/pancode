@@ -174,7 +174,6 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		shared.compactionController = controller;
 		const operationArgs: Parameters<TurnContext["runAutoCompact"]> = [...args];
 		operationArgs[6] = args[6] ? AbortSignal.any([args[6], controller.signal]) : controller.signal;
-		shared.lastCompactionCardSettled = false;
 		compaction.foldDecision = null;
 		shared.reductionPendingText = args[4];
 		const compactStarted = performance.now();
@@ -200,7 +199,6 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 					const outcome =
 						operationArgs[6]?.aborted || (error instanceof Error && error.name === "AbortError") ? "cancelled" : "failed";
 					// A stop is the operator's own choice, not a fault, and what it left behind is the fact they need.
-					// The card is the one place a stop is reported, so it carries the size the context stayed at.
 					const inputTokens =
 						outcome === "cancelled" && compaction.compactionFacts.length === 0 ? budgetProducer.current()?.inputTokens : null;
 					const conclusion =
@@ -209,7 +207,6 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 								? `nothing saved; context still ${inputTokens != null ? `${formatCount(inputTokens)} tokens` : "as it was"}`
 								: "cancelled before the summary was saved"
 							: compactionFailureMessage(error);
-					shared.lastCompactionCardSettled = compaction.compactionOperation !== null && outcome === "cancelled";
 					compaction.compactionOperation?.finish(outcome, conclusion, {
 						facts: compaction.compactionFacts,
 						...(compaction.compactionTokens ? { tokens: compaction.compactionTokens } : {}),
