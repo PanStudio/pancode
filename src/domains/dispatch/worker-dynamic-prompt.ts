@@ -143,18 +143,16 @@ function renderBoundSkillBlock(recipe: AgentRecipe, readOnly = false): string {
 
 /** A recipe that never bound `skill`: neither its prompt nor its `context` tool offers it. */
 export function withoutBoundSkill(recipe: AgentRecipe, skill: string): AgentRecipe {
-	const mcp = recipe.boundMcpSkills ?? [];
-	const kept = (name: string): boolean => name !== skill;
+	const { skills, boundSkillPaths, boundSkillDescriptions = [], boundMcpSkills = [] } = recipe;
+	const kept = (of: ReadonlyArray<string>, names = of) => of.filter((_each, index) => names[index] !== skill);
 	// Only a skill in a file has a path, and the paths are in the order of the skills.
-	const local = recipe.skills.filter((name) => !mcp.includes(name));
+	const local = skills.filter((name) => !boundMcpSkills.includes(name));
 	return {
 		...recipe,
-		skills: recipe.skills.filter(kept),
-		boundSkillPaths: recipe.boundSkillPaths.filter((_path, index) => local[index] !== skill),
-		boundSkillDescriptions: (recipe.boundSkillDescriptions ?? []).filter(
-			(_text, index) => recipe.skills[index] !== skill,
-		),
-		...(mcp.length > 0 ? { boundMcpSkills: mcp.filter(kept) } : {}),
+		skills: kept(skills),
+		boundSkillPaths: kept(boundSkillPaths, local),
+		boundSkillDescriptions: kept(boundSkillDescriptions, skills),
+		...(boundMcpSkills.length > 0 ? { boundMcpSkills: kept(boundMcpSkills) } : {}),
 	};
 }
 
