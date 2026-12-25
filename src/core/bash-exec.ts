@@ -9,6 +9,7 @@ import { StringDecoder } from "node:string_decoder";
 import { holdUnresolvedUserinfo, isSecretArgKey } from "../lib/secrets/redaction.js";
 import { AI_AGENT_NAME } from "./agent-environment.js";
 import { bashShellEnvironment, bashShellPath } from "./bash-shell.js";
+import { releaseFrames } from "./frame-clock.js";
 import {
 	gitCommitAttributionEnabled,
 	pathEnvKey,
@@ -898,6 +899,8 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			detached: process.platform !== "win32",
 			stdio: contained.stdio(["ignore", "pipe", "pipe"]),
 		});
+		// The command runs, so the thread is free to draw until it answers.
+		releaseFrames();
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);
 		const groupId = process.platform !== "win32" ? child.pid : undefined;
 		if (groupId !== undefined) liveCommandGroups.set(groupId, captureSpawnCommandGroup(groupId));

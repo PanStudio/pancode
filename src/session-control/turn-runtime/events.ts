@@ -10,6 +10,7 @@ import { performance } from "node:perf_hooks";
 import { replySegment } from "../../core/answer-segments.js";
 import { outputLimitCutOffToolCallIds } from "../../core/assistant-output.js";
 import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
+import { holdFrames } from "../../core/frame-clock.js";
 import { isHostAuthored } from "../../core/message-accounting.js";
 import { modelRoutingObservationFromRecord, modelRoutingObservationLabel } from "../../core/model-router-routing.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
@@ -155,6 +156,9 @@ export function createAgentEventHandler(
 	let text = streamedBlocks("text");
 	let thinkingText = streamedBlocks("thinking");
 	const onAgentEvent = async (event: AgentEvent): Promise<void> => {
+		// The model waits from its last word until its command runs, and from a tool's end until the next request leaves.
+		if (event.type === "tool_execution_end" || (event.type === "message_end" && hasStructuredToolCall(event.message)))
+			holdFrames();
 		if (event.type === "agent_start") {
 			scope.runIdentity = deps.turnIdentity?.();
 			scope.runTurnId =

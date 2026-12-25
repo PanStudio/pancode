@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { releaseFrames } from "./frame-clock.js";
 import { rememberedCallFailure } from "./oauth-retry.js";
 import { formatRateLimitResetHeader, isProviderQuotaExhausted } from "./quota-exhaustion.js";
 
@@ -162,7 +163,9 @@ export function trackCallFetch(fetchImpl: typeof globalThis.fetch = (url, init) 
 		rateLimitResetAt = null;
 		transportError = undefined;
 		try {
-			const response = await fetchImpl(url, init);
+			const sending = fetchImpl(url, init);
+			releaseFrames();
+			const response = await sending;
 			status = response.status;
 			if (status < 200 || status >= 300) {
 				retryAfterMs = retryAfterHeaderMs(response.headers);
