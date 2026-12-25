@@ -13,6 +13,7 @@ import type {
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, problemCode } from "../api/client.js";
 import { Icon } from "../design/icons.js";
+import { useModalDialog } from "../interaction/use-focus-trap.js";
 import { useShortcutLayer } from "../interaction/use-shortcut.js";
 import { ControlTransferControls, useSessionControl } from "./ControlBanner.js";
 import { type ControlState, elicitationAccess } from "./control-model.js";
@@ -167,6 +168,7 @@ function ElicitationDialog({
 	prompt,
 	controlState,
 	transfer,
+	resume,
 	onDismiss,
 }: {
 	client: Client;
@@ -174,6 +176,7 @@ function ElicitationDialog({
 	prompt: ElicitationPrompt;
 	controlState: ControlState;
 	transfer: ReturnType<typeof useSessionControl>["transfer"];
+	resume: RefObject<HTMLButtonElement | null>;
 	onDismiss: () => void;
 }) {
 	const queries = useQueryClient();
@@ -190,11 +193,7 @@ function ElicitationDialog({
 	);
 	const [shown, setShown] = useState(false);
 	useShortcutLayer("dialog", true);
-	useEffect(() => {
-		const node = dialog.current;
-		node?.showModal();
-		return () => node?.close();
-	}, []);
+	useModalDialog(dialog, resume);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a stage change replaces the visible heading.
 	useEffect(() => heading.current?.focus(), [stage]);
 	const send = useMutation({
@@ -418,6 +417,7 @@ export function Elicitation({
 }) {
 	const enabled = sessionOpen && capabilities?.elicitation?.version === 1;
 	const [dismissedPromptId, setDismissedPromptId] = useState<string | null>(null);
+	const resume = useRef<HTMLButtonElement>(null);
 	const { state: controlState, transfer } = useSessionControl(client, sessionId, enabled);
 	const pending = useQuery({
 		queryKey: ["session-elicitation", sessionId],
@@ -438,7 +438,7 @@ export function Elicitation({
 				action={
 					<div className="task-state__actions">
 						{access.canAnswer ? (
-							<button type="button" className="primary" onClick={() => setDismissedPromptId(null)}>
+							<button ref={resume} type="button" className="primary" onClick={() => setDismissedPromptId(null)}>
 								Resume request
 							</button>
 						) : (
@@ -463,6 +463,7 @@ export function Elicitation({
 			prompt={prompt}
 			controlState={controlState}
 			transfer={transfer}
+			resume={resume}
 			onDismiss={() => setDismissedPromptId(prompt.id)}
 		/>
 	);
