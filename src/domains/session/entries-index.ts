@@ -185,18 +185,23 @@ interface ReadLedger {
  * no key waits. A refused open leaves it unclaimed; the timer then drops it.
  */
 let readAhead: (ReadLedger & { path: string }) | null = null;
+let readAheadExpiry: NodeJS.Timeout | undefined;
 const READ_AHEAD_MS = 60_000;
+
+/** The pending timer refers to this alone, so it holds no read. */
+function dropReadAhead(): void {
+	readAhead = null;
+}
 
 /** Read the ledger of a session about to be opened, and keep it for `takeLedger`. Throws when it cannot be opened. */
 export function readLedgerAhead(path: string, sessionId: string): ReadonlyArray<SessionEntry> {
 	const index = new SessionEntriesIndex(path);
-	const held = { path, index, records: index.load() };
-	const issue = sessionHeaderIssue(held.records, path, sessionId);
+	const records = index.load();
+	const issue = sessionHeaderIssue(records, path, sessionId);
 	if (issue !== null) throw new UnreadableSessionError(path, issue.reason, issue.message, sessionId);
-	readAhead = held;
-	setTimeout(() => {
-		if (readAhead === held) readAhead = null;
-	}, READ_AHEAD_MS).unref();
+	readAhead = { path, index, records };
+	clearTimeout(readAheadExpiry);
+	readAheadExpiry = setTimeout(dropReadAhead, READ_AHEAD_MS).unref();
 	return index.read();
 }
 

@@ -28,7 +28,7 @@ import type { EventHub } from "../../services/event-hub.js";
 import { AppProblem, checkSchema } from "../../services/problem.js";
 import type { WorkspaceService } from "../../services/workspaces.js";
 import type { Entry } from "../child-entry.js";
-import { DROPPED_FRAMES_PER_TURN, FrameFault, STDERR_TAIL_BYTES } from "../child-lifecycle.js";
+import { DROPPED_FRAMES_PER_TURN, FrameFault, STDERR_TAIL_BYTES, TURN_UNREADABLE } from "../child-lifecycle.js";
 import type { ChildRow } from "../children-file.js";
 import { AcpClient, acpProblem, record } from "../client.js";
 import { Elicitations } from "../elicitations.js";
@@ -40,6 +40,7 @@ import { SessionWorkers } from "../session-overview.js";
 import { type JobProjectionHost, jobChanged, seedJobs } from "./job-projection.js";
 import { type RetirementHost, retire } from "./retirement.js";
 import { type SessionUpdateHost, update } from "./session-update.js";
+import { IDLE } from "./turn-life.js";
 import { failTurn, finishReplay, hasQueue } from "./turn-slots.js";
 
 /** The Supervisor members starting and wiring one bound ACP child read and write. */
@@ -118,8 +119,7 @@ export async function openSession(
 			cwd: workspace.path,
 			client: new AcpClient(transport),
 			row,
-			turnId: null,
-			replay: null,
+			turn: IDLE,
 			closing: false,
 			bound: false,
 			eventSequence: 0,
@@ -163,7 +163,7 @@ export async function openSession(
 		transport.onRequest(INTERVIEW_REQUEST_METHOD, (params) => {
 			if (!owned.client.capabilities.interviews)
 				throw new AppProblem("conflict", "This peer has not announced interview support.");
-			return owned.interviews?.request(owned.id, owned.turnId, params);
+			return owned.interviews?.request(owned.id, owned.turn.turnId, params);
 		});
 		transport.onNotification(INTERVIEW_CANCEL_METHOD, (params) => {
 			if (owned.client.capabilities.interviews?.cancel === INTERVIEW_CANCEL_METHOD)
@@ -182,7 +182,7 @@ export async function openSession(
 		transport.onRequest(ELICITATION_REQUEST_METHOD, (params) => {
 			if (!owned.client.capabilities.elicitation)
 				throw new AppProblem("conflict", "This peer has not announced MCP elicitation support.");
-			return owned.elicitations?.request(owned.id, owned.turnId, params);
+			return owned.elicitations?.request(owned.id, owned.turn.turnId, params);
 		});
 		transport.onNotification(ELICITATION_CANCEL_METHOD, (params) => {
 			if (owned.client.capabilities.elicitation?.cancel === ELICITATION_CANCEL_METHOD)
@@ -258,7 +258,7 @@ export async function openSession(
 		});
 		transport.onRequest("session/request_permission", (params) => {
 			try {
-				return owned.permissions?.request(owned.id, owned.turnId, params, host.snapshot(owned.id).timeline);
+				return owned.permissions?.request(owned.id, owned.turn.turnId, params, host.snapshot(owned.id).timeline);
 			} catch {
 				// Every non-operator answer is `cancelled`; the session keeps running.
 				console.error(`[pancode:gui] declined an unreadable approval request on session ${owned.id}`);
@@ -317,7 +317,7 @@ export async function openSession(
 		await entry.client.initialize();
 		const boundId = await entry.client.open(workspace.path, existingId, !resume);
 		delete entry.resuming;
-		if (entry.replay !== null && entry.turnId) finishReplay(host, entry);
+		finishReplay(host, entry);
 		if (resume) await restoreChoices(host, entry, boundId);
 		if (boundId !== id) {
 			if (host.entries.has(boundId))
@@ -381,8 +381,9 @@ function dropFrame(host: OpenSessionHost, entry: Entry, faultClass: string, kind
 		faults.add(faultClass);
 		host.notice(entry, `PanCode sent an update this window could not read; it was skipped. (${faultClass})`);
 	}
-	if (entry.turnId === null) return;
+	if (entry.turn.kind === "idle") return;
 	entry.droppedFrames = (entry.droppedFrames ?? 0) + 1;
-	if (entry.droppedFrames > DROPPED_FRAMES_PER_TURN)
-		failTurn(host, entry, new AppProblem("upstream_acp", "Too many unreadable updates from PanCode in one turn."));
+	// The agent goes on with a job's turn until its bracket closes, and a message sent before that is refused.
+	if (entry.droppedFrames > DROPPED_FRAMES_PER_TURN && entry.turn.kind !== "scheduled")
+		failTurn(host, entry, entry.turn.turnId, new AppProblem("upstream_acp", TURN_UNREADABLE));
 }

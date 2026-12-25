@@ -21,7 +21,7 @@ import { pancodeStateDir, pancodeStatePath, resolvePancodeDirs } from "../../cor
 import { readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { scratchRootProblem } from "../../lib/scratch-roots/scratch-roots.js";
 import type { SessionMeta } from "./contract.js";
-import { listSessionsNaming } from "./history.js";
+import { listSessionsWhere } from "./history.js";
 import { ownedSessionState } from "./manager.js";
 import type {
 	AttachToMemberGoal,
@@ -245,10 +245,7 @@ export function threadSettingsLayer(member: SessionMeta, cwd: string): ThreadSet
  * is read from the members, never from headers: a founder's record holds its own id and a pointer holds `t_` and it.
  */
 export const listGoalMembers: ListGoalMembers = (goals) =>
-	listSessionsNaming(
-		[...goals].map((id) => id.slice(2)),
-		(meta) => goals.has(effectiveThreadId(meta)),
-	);
+	listSessionsWhere((meta) => goals.has(effectiveThreadId(meta)));
 
 function withCatalogLock<T>(fn: () => T): T {
 	const dir = join(pancodeStateDir(), "threads");

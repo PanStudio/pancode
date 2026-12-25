@@ -21,7 +21,7 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { StartupTimer } from "../../core/startup-timer.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { yieldToEventLoop } from "../../core/timers.js";
+import { yieldToInput } from "../../core/timers.js";
 import { captureProjectSurface, projectSurfaceTrustNotice } from "../../core/workspace-trust.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
 import { createWorktreeBootRecovery } from "../../domains/dispatch/index.js";
@@ -222,10 +222,7 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 	const lease = options.terminalLease;
 	const bootPhaseBoundary = lease
 		? async (): Promise<void> => {
-				// The first immediate of a phase that began in an I/O callback runs before the loop polls again, so it reads no
-				// key; the second one follows a poll wherever the phase began.
-				await yieldToEventLoop();
-				await yieldToEventLoop();
+				await yieldToInput();
 				lease.abortSignal.throwIfAborted();
 			}
 		: undefined;
@@ -378,7 +375,6 @@ async function runBootFoundation(
 		bootStderr,
 		BUILTIN_SLASH_COMMANDS: seams.BUILTIN_SLASH_COMMANDS,
 		bus,
-		capabilityGate,
 		createAcpElicitationChannel: seams.createAcpElicitationChannel,
 		createAcpInterviewChannel: seams.createAcpInterviewChannel,
 		options,
@@ -899,9 +895,11 @@ async function runBootRuntime(
 	}
 
 	if (resumeState.resumedSessionAtBoot) await bootPhaseBoundary?.();
-	const preparedReplay = resumeState.resumedSessionAtBoot
-		? prepareBootReplay(sessionStart.session, turnHooks.readCurrentSessionEntries, seams.replayCurrentSession)
-		: null;
+	const buildResumedMessages = prepareBootReplay(
+		resumeState.resumedSessionAtBoot ? sessionStart.session : undefined,
+		turnHooks.readCurrentSessionEntries,
+		seams.replayCurrentSession,
+	);
 	// The last boundary before the application. Once the chat loop starts, its producers' notices reach only the
 	// built application, so the loop and the application are built in the same turn.
 	await bootPhaseBoundary?.();
@@ -949,7 +947,7 @@ async function runBootRuntime(
 		readCurrentSessionEntries: turnHooks.readCurrentSessionEntries,
 		readOrchTurnToolCallBudget: seams.readOrchTurnToolCallBudget,
 		releasePancodeLoadedModelsOnExit: seams.releasePancodeLoadedModelsOnExit,
-		preparedReplay,
+		buildResumedMessages,
 		replayCurrentSession: seams.replayCurrentSession,
 		resolveEffectiveAutonomy: autonomy.resolveEffectiveAutonomy,
 		resumedSessionAtBoot: resumeState.resumedSessionAtBoot,

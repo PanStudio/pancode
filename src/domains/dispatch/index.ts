@@ -24,7 +24,7 @@ export { planHostTab, probeHostTab } from "./host-tab.js";
 export { DISPATCH_INTENT_PATH_LIST_CAP } from "./intent.js";
 export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";
-export { createLiveRouteOrderer, createMeasuredRouteOrderer } from "./route-order.js";
+export { createLiveRouteOrderer, createMeasuredRouteOrderer, createRouteQuotaDenial } from "./route-order.js";
 export { runUsageFromCallRecords } from "./run-call-usage.js";
 export type {
 	FleetRunContext,
@@ -58,7 +58,7 @@ export {
 	runResultWireFacts,
 } from "./run-result-facts.js";
 export { type FleetStepVerdict, fleetStepOfRun, readFleetRun } from "./state.js";
-export { buildSshArgs } from "./transport.js";
+export { buildOwnSshArgs, isRefusedLogin, sharedLoginOpen } from "./transport.js";
 export type { WorkerControlReceipt } from "./worker-control-mailbox.js";
 export {
 	readAndRemoveWorkerControlReceipt,

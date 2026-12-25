@@ -405,7 +405,7 @@ export function createAcpServerEvents(scope: AcpServerScope) {
 	const noticeSession = () => (scope.handshake.initialized ? currentSessionId() : null);
 	const jobNotices = createAcpJobNotices(scope, currentSessionId);
 	const unbindJobNotices = (): void => jobNotices.unbind();
-	/** True only while this job's scheduled turn has sent its first frame and not yet released. */
+	/** True only while this job's scheduled turn has been shown to the client and not yet released. */
 	const jobTurnOpen = (jobId: string): boolean =>
 		scope.machineLease !== null &&
 		scope.machineLease.jobId === jobId &&

@@ -94,6 +94,8 @@ export type EngineAgentOptions = Omit<AgentOptions, "streamFn"> & {
 	 * response whose served id names another model into an error before any of its tool calls run.
 	 */
 	refuseServedModelMismatch?: (model: Parameters<StreamFn>[0]) => boolean;
+	/** Keep the provider client's load out of the next second, which belongs to the keys of a surface that just opened. */
+	deferClientLoad?: boolean;
 };
 
 export interface EngineAgentHandle {
@@ -241,8 +243,8 @@ export async function compactEngineCodex(
  * Pi loads an API's client on that API's first request, which put 55 ms of module loading between the operator's Enter
  * and the first request. An agent is built while a session resumes or its cache warms, so the load starts there; the
  * request imports the same module and shares its outcome, failure included. No runtime here speaks Vertex, and the
- * clients left out load in 10 ms or less. The load waits until the resume that built the agent has settled, since the
- * import holds the thread for its whole length.
+ * clients left out load in 10 ms or less. The import holds the thread for its whole length, so an interactive surface
+ * defers it until the resume that built the agent has settled, and a prompt that comes first starts it.
  */
 const API_CLIENTS = new Map<string | undefined, () => Promise<unknown>>([
 	["anthropic-messages", () => import("@earendil-works/pi-ai/api/anthropic-messages")],
@@ -252,10 +254,9 @@ const API_CLIENTS = new Map<string | undefined, () => Promise<unknown>>([
 ]);
 const API_CLIENT_DELAY_MS = 1000;
 
-function loadApiClient(api: string | undefined): void {
-	const load = API_CLIENTS.get(api);
+export function loadApiClient(api: string | undefined): void {
 	// The request that needs the client reports why it cannot load.
-	if (load) setTimeout(() => load().catch(() => {}), API_CLIENT_DELAY_MS).unref();
+	void API_CLIENTS.get(api)?.().catch(() => {});
 }
 
 export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgentHandle {
@@ -268,9 +269,12 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 		beforeStreamRequest,
 		authResolvedByHost,
 		refuseServedModelMismatch,
+		deferClientLoad,
 		...agentOptions
 	} = options;
-	loadApiClient(options.initialState?.model?.api);
+	const api = options.initialState?.model?.api;
+	if (deferClientLoad) setTimeout(loadApiClient, API_CLIENT_DELAY_MS, api).unref();
+	else setImmediate(loadApiClient, api).unref();
 	const correlations = new WeakMap<AgentMessage, string>();
 	let activeCorrelationId: string | undefined;
 	const invoke: StreamFn = async (model, context, streamOptions) => {

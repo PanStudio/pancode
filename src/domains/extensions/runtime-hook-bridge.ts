@@ -44,6 +44,8 @@ export interface ExtensionRuntimeHookExecutor {
 	 * key replaces it (WTF-P F13). A surface without it gets `notify`.
 	 */
 	advise?(message: string, key: string): void;
+	/** A prompt reached the prompt gate, so the turn before it hears its `turn_end` ahead of any `prompt_submit` hook. */
+	observeTurnOver?(): void;
 	/** A prompt passed the prompt gate and starts a turn; delivered as the `turn_start` observation. */
 	observeTurnStart?(text: string): void;
 	/** One call to a tool a running runtime serves. */

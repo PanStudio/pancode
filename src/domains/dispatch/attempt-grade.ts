@@ -330,6 +330,7 @@ export async function gradeAttemptResult(
 	// Words appended to the graded detail: they inform the operator and decide nothing.
 	const detailNotes: string[] = [];
 	if (stagedUnaccountedWorkNote !== null) detailNotes.push(stagedUnaccountedWorkNote);
+	if (result.remoteEnd !== undefined) detailNotes.push(result.remoteEnd);
 	if (resolvedOutcomeCode.conflict !== null) {
 		reportDispatchDiagnostic(`run ${envelope.id}`, new Error(resolvedOutcomeCode.conflict));
 		detailNotes.push(resolvedOutcomeCode.conflict);

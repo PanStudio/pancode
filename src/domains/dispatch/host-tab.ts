@@ -15,6 +15,7 @@ import { validateSettingsFile } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
+import { SSH_ANSWER_BOUND_MS } from "./remote-worker-state.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs, LOCAL_HOST_ID } from "./transport.js";
 
@@ -25,8 +26,6 @@ const NAME_RULE = "1-32 lowercase letters, digits or dashes, starting with a let
 const DEFAULT_PANCODE_ENTRY = "pancode worker";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const LAUNCH_TOKEN = /^[0-9a-f]{32}$/u;
-/** Above the transport's 10 s connect timeout, so a host that does not answer is reported by ssh itself. */
-const PROBE_TIMEOUT_MS = 15_000;
 const STDERR_TAIL_MAX = 200;
 
 type Refused = { readonly ok: false; readonly error: string };
@@ -221,7 +220,7 @@ export async function probeHostTab(
 	let result: Awaited<ReturnType<typeof runCommandVector>>;
 	try {
 		result = await run("ssh", args, {
-			timeoutMs: PROBE_TIMEOUT_MS,
+			timeoutMs: SSH_ANSWER_BOUND_MS,
 			maxOutputBytes: 4096,
 			killGraceMs: 200,
 			baseEnv: process.env,
@@ -230,7 +229,7 @@ export async function probeHostTab(
 		return sshFailed(error instanceof Error ? error.message : String(error));
 	}
 	const tail = stderrTail(result.stderr);
-	if (result.timedOut) return sshFailed(tail.length > 0 ? tail : `no answer in ${PROBE_TIMEOUT_MS / 1000} s`);
+	if (result.timedOut) return sshFailed(tail.length > 0 ? tail : `no answer in ${SSH_ANSWER_BOUND_MS / 1000} s`);
 	if (result.launched === false || result.exitCode === null || result.exitCode === 255) return sshFailed(tail);
 	if (result.exitCode === 0) return { ok: true, state: "exists" };
 	if (result.exitCode === 1) return { ok: true, state: "absent" };

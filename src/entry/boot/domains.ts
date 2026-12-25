@@ -21,7 +21,6 @@ import { InteropDomainModule } from "../../domains/interop/module.js";
 import { whenMemoryDeliveryLedgerSettled } from "../../domains/memory/delivery-ledger.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
 import { MemoryRuntime, memoryRecordCount } from "../../domains/memory/index.js";
-import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
 import { createMiddlewareDomain } from "../../domains/middleware/module.js";
 import { readServedPlugins } from "../../domains/plugins/index.js";
 import { PluginsDomainModule } from "../../domains/plugins/module.js";
@@ -76,7 +75,6 @@ interface BootDomainsInput {
 	bootStderr: (text: string) => void;
 	BUILTIN_SLASH_COMMANDS: typeof BUILTIN_SLASH_COMMANDS;
 	bus: TelemetryHub;
-	capabilityGate: CapabilityGate;
 	createAcpElicitationChannel: typeof createAcpElicitationChannel;
 	createAcpInterviewChannel: typeof createAcpInterviewChannel;
 	options: BootOptions;
@@ -96,7 +94,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 		bootStderr,
 		BUILTIN_SLASH_COMMANDS,
 		bus,
-		capabilityGate,
 		createAcpElicitationChannel,
 		createAcpInterviewChannel,
 		options,
@@ -143,7 +140,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 	const getSessionId = (): string | null => cells.sessionOriginForDispatch?.()?.id ?? null;
 	const dispatchModule = createDispatchDomainModule(
 		{
-			getCapabilityGate: () => capabilityGate,
 			noMcp: options.noMcp === true,
 			budgetWaitForRaise: !options.headless && !options.acp,
 			// Only an operator surface answers worker escalations (F9): the TUI
