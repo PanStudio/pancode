@@ -178,16 +178,18 @@ export function createChatLoopNotices(
 		}
 		const activated = skillSurfaceLabels(policy).filter((label) => !loadedBefore?.has(label.split(" ")[0] ?? label));
 		if (activated.length > 0) {
+			const names = activated.map((label) => label.split(" ")[0] ?? label);
+			const listsTools = names.some((name) => policy?.loadedSkillPolicies.get(name)?.allowedTools?.length);
 			const loaded: SkillSurfaceChange = {
 				version: 1,
 				state: "loaded",
-				names: activated.map((label) => label.split(" ")[0] ?? label),
+				names,
 				previous: [],
 				allowedTools: [],
 				disallowedTools: [],
 			};
 			emitNotice(
-				policy?.allowListAdvisory === true && current.length === 0
+				policy?.allowListAdvisory === true && listsTools && current.length === 0
 					? `[PanCode] Skill activated: ${activated.join(", ")}. Its allowed-tools list is guidance in yolo; explicit disallowed-tools still apply.`
 					: current.length > 0
 						? `[PanCode] Skill activated: ${activated.join(", ")}. Its tool surface stays active across turns. The model may release only its own workflows.${deps.headless === true ? "" : " You can clear the surface with /skill off."}`
