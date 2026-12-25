@@ -1,19 +1,39 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isMcpToolName } from "./tool-names.js";
+import { levenshtein } from "./settings-issues.js";
+import { ALL_TOOL_NAMES, isHarnessExtensionToolName, isMcpToolName } from "./tool-names.js";
 import type { ToolSurfaceSource } from "./turn-constraints.js";
 
 /**
  * One `--allow-tools`/`--delegate-tools` value: comma-separated capability
  * names, or `none` for no tools. Every entry surface (`run`, the interactive
  * session, `acp`) reads the flag through this, so the three agree. Keep the
- * startup parser independent of the runtime registry.
+ * startup parser independent of the runtime registry: a name no tool can have
+ * is refused here, and an MCP or extension tool is taken by its shape.
  */
 export function parseToolLimitList(flag: string, value: string): readonly string[] | { error: string } {
 	const names = value === "none" ? [] : value.split(",").map((name) => name.trim());
 	if (names.some((name) => !isToolLimitEntry(name)))
 		return { error: `${flag} needs comma-separated capability names or * globs, or none` };
+	const unknown = names.find((name) => !canNameTool(name));
+	if (unknown !== undefined) {
+		const distance = (tool: string) => levenshtein(unknown.toLowerCase(), tool);
+		const nearest = [...ALL_TOOL_NAMES].sort((a, b) => distance(a) - distance(b)).slice(0, 3);
+		return {
+			error: `${flag}: no tool is named ${unknown}; the nearest are ${nearest.join(", ")} (an MCP tool is mcp_<server>__<tool>, an extension tool extension_<id>__<tool>)`,
+		};
+	}
 	return [...new Set(names)];
+}
+
+function canNameTool(entry: string): boolean {
+	const prefix = entry.split("*", 1)[0] ?? "";
+	return (
+		ALL_TOOL_NAMES.some((tool) => toolLimitMatches(entry, tool)) ||
+		(entry.includes("*")
+			? ["mcp_", "extension_"].some((space) => space.startsWith(prefix) || prefix.startsWith(space))
+			: isMcpToolName(entry) || isHarnessExtensionToolName(entry))
+	);
 }
 
 /** One tool name, as a template's turnPolicy.stepTool must give. */
