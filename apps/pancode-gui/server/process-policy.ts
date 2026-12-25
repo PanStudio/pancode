@@ -32,6 +32,8 @@ import {
 import {
 	createStdioTransport,
 	isSshSession,
+	LONG_LIVED_NODE_FLAGS,
+	longLivedProcessEnv,
 	makeDirectory,
 	processAlive,
 	processBirthToken,
@@ -64,7 +66,9 @@ export async function startAcpChild(cwd: string, env: NodeJS.ProcessEnv = proces
 	return createStdioTransport(command.file, [...command.prefix, "acp", "--cwd", cwd, "--permission-timeout", "605s"], {
 		cwd,
 		outlivesParent: true,
-		env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+		env: Object.fromEntries(
+			Object.entries(longLivedProcessEnv(env)).filter((entry): entry is [string, string] => entry[1] !== undefined),
+		),
 	});
 }
 async function resolvePancodeCommand(
@@ -78,10 +82,13 @@ async function resolvePancodeCommand(
 		});
 		if (!(await stat(file)).isFile())
 			throw new AppProblem("validation", "The configured pancode command must be a file.");
-		return /\.[cm]?js$/.test(file) ? { file: process.execPath, prefix: [file] } : { file, prefix: [] };
+		return /\.[cm]?js$/.test(file)
+			? { file: process.execPath, prefix: [...LONG_LIVED_NODE_FLAGS, file] }
+			: { file, prefix: [] };
 	}
 	const checkout = join(resolvePackageRoot(), "dist/cli/index.js");
-	if (existsSync(checkout)) return { file: process.execPath, prefix: [await realpath(checkout)] };
+	if (existsSync(checkout))
+		return { file: process.execPath, prefix: [...LONG_LIVED_NODE_FLAGS, await realpath(checkout)] };
 	for (const directory of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
 		const file = join(directory, process.platform === "win32" ? "pancode.cmd" : "pancode");
 		try {
@@ -214,7 +221,7 @@ export function startSshForward(
 export function startPrivateGui(entry: string, pagePath: string, token: string, env: NodeJS.ProcessEnv = process.env) {
 	const child = spawn(
 		process.execPath,
-		[entry, "--foreground", "--no-open", "--port", "0", "--token-stdin", "--path", pagePath],
+		[...LONG_LIVED_NODE_FLAGS, entry, "--foreground", "--no-open", "--port", "0", "--token-stdin", "--path", pagePath],
 		{ env, shell: false, stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
 	);
 	child.stdin.on("error", () => {});
