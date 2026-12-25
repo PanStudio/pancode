@@ -40,6 +40,7 @@ export {
 	readRunJournalRecords,
 	readRunRecord,
 	readRunRecordAsync,
+	readRunRecordParts,
 	readSettledRun,
 	readVerifiedRun,
 } from "./run-record.js";

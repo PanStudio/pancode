@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
-import { yieldToInput } from "../core/timers.js";
+import { type Parts, runInTurns } from "../core/telemetry/turns.js";
 import { runEndStatus, runRecordLifecycle } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
@@ -10,7 +10,7 @@ import { dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus } from "../domains/evidence/trust-projection.js";
-import { readRunRecord } from "../domains/telemetry/index.js";
+import { readRunRecord, readRunRecordParts } from "../domains/telemetry/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import {
 	type RunResultRead,
@@ -125,16 +125,17 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
  * projection behind the board folds only this process's bus, so after a restart the workers vanished while the plans,
  * read from their durable roots, stayed. A malformed row costs itself, never the board.
  *
- * Yields once per run read, each a journal read that can take 10 ms or more, so a caller may turn the loop between them.
  * Each row lands in `rows` as it is read, so a reader sees the newest runs before the rest arrive.
  */
 function* durableWorkerRunRows(
 	cwd: string,
 	worktreeRoot: string | undefined,
 	rows: DispatchBoardRow[],
-): Generator<void, void> {
+	abandoned: () => boolean,
+): Parts<void> {
 	const ownership = dispatchOwnership({ sessionId: null, cwd, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}) });
-	const readResult = workerRunResultReader(pancodeStateDir());
+	const stateDir = pancodeStateDir();
+	const readResult = workerRunResultReader(stateDir);
 	const settled = [...openRunRegistry().list({ where: (run) => run.endedAt !== null })].sort(
 		(a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt),
 	);
@@ -148,8 +149,9 @@ function* durableWorkerRunRows(
 		if (!ownership.inProject(run.cwd)) continue;
 		const status = runEndStatus(runRecordLifecycle(run).outcome ?? "failed");
 		yield;
+		if (abandoned()) return;
 		try {
-			rows.push(historyRow(run, status, readResult(run.id)));
+			rows.push(historyRow(run, status, readResult(run.id, yield* readRunRecordParts(stateDir, run.id))));
 		} catch {
 			// Written by another build; the listing goes on without it.
 		}
@@ -171,14 +173,13 @@ const HISTORY_DELAY_MS = 1000;
 
 /**
  * The durable worker rows for a board, never read on the caller's turn: the first read starts a load that waits a
- * second, reads a run per loop turn and returns nothing yet, so nothing typed at launch waits for it. Later reads
+ * second, reads the runs in turns and returns nothing yet, so nothing typed at launch waits for it. Later reads
  * show the rows loaded so far; `onArrive` fires once the last one is in. An unreadable ledger loads no rows.
  */
 export function readDurableWorkerRuns(
 	cwd: string,
 	worktreeRoot?: string,
 	onArrive?: () => void,
-	nextTurn: () => Promise<void> = () => yieldToInput(true),
 ): DurableWorkerRunsRead {
 	const current = loading;
 	if (current !== null && current.cwd === cwd && current.worktreeRoot === worktreeRoot) {
@@ -190,16 +191,15 @@ export function readDurableWorkerRuns(
 	void (async () => {
 		await new Promise<void>((resolve) => setTimeout(resolve, HISTORY_DELAY_MS).unref());
 		try {
-			const steps = durableWorkerRunRows(cwd, worktreeRoot, load.rows);
-			for (;;) {
-				await nextTurn();
-				// A newer read for another project abandons this load.
-				if (loading !== load) return;
-				if (steps.next().done) break;
-			}
+			await runInTurns(
+				durableWorkerRunRows(cwd, worktreeRoot, load.rows, () => loading !== load),
+				true,
+			);
 		} catch {
 			// An unreadable ledger costs the rest of the history, never the board.
 		}
+		// A newer read for another project abandoned this load.
+		if (loading !== load) return;
 		load.complete = true;
 		onArrive?.();
 	})();

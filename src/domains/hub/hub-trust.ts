@@ -598,6 +598,9 @@ export async function autoRefreshRemoteIndex(options: HubTrustOptions = {}): Pro
 	return result.ok ? undefined : describeRefusal(result);
 }
 
+/** The kept index as last parsed, under the digest its bytes matched: 20 ms of YAML for every catalog listing. */
+let parsedIndex: { sha256: string; value: unknown } | undefined;
+
 type RemoteIndexStatus = "off" | "none" | "expired" | "damaged" | "current";
 
 /**
@@ -641,7 +644,9 @@ export function remoteIndexRows(
 		return { rows: [], status: "damaged", state };
 	}
 	try {
-		const validated = validateHubCatalog(parseYaml(bytes.toString("utf8")), file, {
+		if (parsedIndex?.sha256 !== state.indexSha256)
+			parsedIndex = { sha256: state.indexSha256, value: parseYaml(bytes.toString("utf8")) };
+		const validated = validateHubCatalog(parsedIndex.value, file, {
 			mode: "remote",
 			packsRoot: options.packsRoot,
 			bytes,
