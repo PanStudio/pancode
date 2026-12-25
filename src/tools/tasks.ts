@@ -613,6 +613,8 @@ async function runThreadScope(
 			`Agent's reason: ${note}`,
 		].join("\n"),
 		options: [{ label: SETTLE_OPTIONS.settle }, { label: SETTLE_OPTIONS.keep }],
+		// Opens on keeping it: an Enter that lands as the agent's card appears must not settle the goal.
+		defaultOption: 1,
 		fixedChoices: true,
 	};
 	let answer: ReturnType<typeof settleAnswer>;
