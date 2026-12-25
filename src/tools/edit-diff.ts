@@ -3,10 +3,14 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import * as Diff from "diff";
+import { CODE_EXTENSION } from "../core/test-paths.js";
 import { isRecord } from "../core/type-guards.js";
 import type { DiffDocument } from "../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../core/views/diff-rows.js";
-import { hasBinaryNul, redactLinePreserving, redactMultilinePemBlocks } from "./diff-engine/budget.js";
+import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
+import { redactSecretString } from "../lib/secrets/redaction.js";
+import { hasBinaryNul, redactMultilinePemBlocks } from "./diff-engine/budget.js";
+import { holdsSecretName } from "./diff-engine/structured.js";
 import { generateDiffDocument } from "./diff-engine.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
@@ -43,7 +47,7 @@ export interface TextHunk {
 
 export interface EditDiffDocumentResult {
 	diffDoc: DiffDocument;
-	/** Every changed region; empty for a binary or huge change, which keeps its text answer only. */
+	/** Every changed region; empty for a binary or huge change or one near a keyed secret, which keeps its text answer only. */
 	textHunks: TextHunk[];
 	firstChangedLine: number | undefined;
 	addedLines: number;
@@ -698,27 +702,51 @@ export function formatDiffFilePath(cwd: string, targetPath: string): string {
 	return sep === "\\" ? rel.replace(/\\/gu, "/") : rel;
 }
 
-/** The most text one change's hunks may hold, and the most changed lines they are computed for. */
-const MAX_TEXT_HUNK_CHARS = 64 * 1024;
+/** The most UTF-8 bytes one change's hunks may take as JSON, and the most changed lines they are computed for. */
+const MAX_TEXT_HUNK_BYTES = 64 * 1024;
 const MAX_TEXT_HUNK_EDITS = 2_000;
 
-/** Scrubbed as the rows of a `DiffDocument` are, so neither form shows a secret the other hides. */
-function textHunksOf(before: string, after: string): TextHunk[] {
+/** Files whose secret names are mostly variables and words. Every other file, `.env` and `.tfvars` included, is data. */
+const CODE_OR_PROSE = new RegExp(
+	`${CODE_EXTENSION.source}|\\.(?:[ch]pp|h|css|scss|html?|vue|svelte|sql|lua|bash|zsh|mdx?|markdown|rst|adoc|tex)$`,
+	"u",
+);
+/** A name given a value that stays open past its line, which the line rules of the scrub cannot follow. */
+const OPEN_VALUE = /(?<![\w.-])([\w.-]+)["']?\s*[:=]\s*(?:\w{0,2}(?:"""|''')|(["'`])(?:(?!\2).)*$)/gmu;
+
+/**
+ * Whether plain text could show a value the diff engine hides by its key. Data names its secrets in ways only a parser
+ * follows (a block scalar, a list, a key above the region), so one secret name anywhere in it is enough.
+ */
+function mayShowKeyedSecret(text: string, filePath = ""): boolean {
+	if (!CODE_OR_PROSE.test(filePath)) return holdsSecretName(text);
+	return holdsSecretName(Array.from(text.matchAll(OPEN_VALUE), (match) => match[1]).join("\n"));
+}
+
+/** The changed regions, scrubbed as a call's arguments are, or none when a keyed secret could show ({@link mayShowKeyedSecret}). */
+function textHunksOf(before: string, after: string, filePath?: string): TextHunk[] {
 	if (hasBinaryNul(before) || hasBinaryNul(after)) return [];
 	const [old = "", next = ""] = [before, after].map((text) => redactMultilinePemBlocks(normalizeToLF(text)));
+	if (mayShowKeyedSecret(old, filePath) || mayShowKeyedSecret(next, filePath)) return [];
 	const patch = Diff.structuredPatch("", "", old, next, "", "", { context: 3, maxEditLength: MAX_TEXT_HUNK_EDITS });
 	const cut = (text: string) => {
 		const lines = text.split(/(?<=\n)/u);
-		return (start: number, count: number): string => lines.slice(start - 1, start - 1 + count).join("");
+		return (start: number, count: number): string => {
+			if (count === 0) return "";
+			// The line above joins the scrub, for a name there whose value opens the region.
+			const from = Math.max(start - 2, 0);
+			const scrubbed = redactCommandOutputSecrets(redactSecretString(lines.slice(from, start - 1 + count).join("")));
+			return scrubbed.slice(start - 1 > from ? scrubbed.indexOf("\n") + 1 : 0);
+		};
 	};
 	const [oldLines, newLines] = [cut(old), cut(next)];
-	const hunks = (patch?.hunks ?? []).map((hunk) => ({
-		oldText: oldLines(hunk.oldStart, hunk.oldLines),
-		newText: newLines(hunk.newStart, hunk.newLines),
-	}));
-	if (hunks.reduce((sum, hunk) => sum + hunk.oldText.length + hunk.newText.length, 0) > MAX_TEXT_HUNK_CHARS) return [];
-	const scrub = (text: string): string => text.replace(/[^\n]+/gu, (line) => redactLinePreserving(line).text);
-	return hunks.map((hunk) => ({ oldText: scrub(hunk.oldText), newText: scrub(hunk.newText) }));
+	const hunks = (patch?.hunks ?? []).flatMap((hunk) => {
+		const oldText = oldLines(hunk.oldStart, hunk.oldLines);
+		const newText = newLines(hunk.newStart, hunk.newLines);
+		// The scrub hid the only change.
+		return oldText === newText ? [] : [{ oldText, newText }];
+	});
+	return Buffer.byteLength(JSON.stringify(hunks), "utf8") > MAX_TEXT_HUNK_BYTES ? [] : hunks;
 }
 
 export function generateEditDiffDocument(
@@ -735,7 +763,7 @@ export function generateEditDiffDocument(
 	});
 	return {
 		diffDoc,
-		textHunks: textHunksOf(before, after),
+		textHunks: textHunksOf(before, after, opts?.filePath),
 		firstChangedLine: diffDoc.summary.firstChangedLine,
 		addedLines: diffDoc.summary.addedLines,
 		removedLines: diffDoc.summary.removedLines,

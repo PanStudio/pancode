@@ -38,7 +38,6 @@ import {
 	turnNoAnswerSentence,
 } from "../session-control/chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY } from "../session-control/compaction-lines.js";
-import type { TextHunk } from "../tools/edit-diff.js";
 import { gatewayChainPlan } from "../tools/gateway-display.js";
 import { builtinToolClass, type ToolClass } from "../tools/presentation.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
@@ -52,7 +51,6 @@ import {
 	boundRawOutput,
 	boundString,
 	chunkText,
-	redactCallText,
 	safeStoredIdentifier,
 	safeStoredString,
 } from "./server-bounds.js";
@@ -354,18 +352,17 @@ type AcpToolResultContent =
 
 /**
  * The regions an `edit` or `write` changed as ACP `diff` blocks, which an editor draws; `oldText` is null for a new file.
- * Scrubbed as the call's `rawInput` is, and a region whose only change the scrub hides is left out.
+ * The tool scrubbed and bounded them (`textHunksOf` in `tools/edit-diff.ts`). A malformed stored region is left out.
  */
 function toolResultDiffs(result: unknown): AcpToolResultContent[] {
 	const details = isRecord(result) && isRecord(result.details) ? result.details : {};
 	const path = Array.isArray(details.paths) ? details.paths[0] : undefined;
 	if (typeof path !== "string" || !Array.isArray(details.textHunks)) return [];
 	const created = isRecord(details.file) && details.file.before === null;
-	return details.textHunks.flatMap((hunk: TextHunk) => {
-		const oldText = redactCallText(hunk.oldText);
-		const newText = redactCallText(hunk.newText);
-		if (oldText === newText) return [];
-		return [{ type: "diff" as const, path: redactUrlCredentials(path), oldText: created ? null : oldText, newText }];
+	return details.textHunks.flatMap((hunk: unknown) => {
+		if (!isRecord(hunk) || typeof hunk.oldText !== "string" || typeof hunk.newText !== "string") return [];
+		const oldText = created ? null : hunk.oldText;
+		return [{ type: "diff" as const, path: redactUrlCredentials(path), oldText, newText: hunk.newText }];
 	});
 }
 
