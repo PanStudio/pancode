@@ -100,8 +100,10 @@ function plainWords(text: string, hidden: ReadonlyArray<string>): string {
 	const line = sanitizeCallTargetText(text)
 		.replace(/<\/?[a-z][^>]*>|[`*#<>|~"“”[\]\\]/giu, "")
 		.trim();
-	const names = hidden.map((name) => name.replace(/[^\w\s]/gu, "\\$&")).join("|");
-	if (new RegExp(`(?<!\\w)(?:${names})(?!\\w)`, "i").test(line) || containsInstructionMarkers(line)) return "";
+	// However a coder joins the words of a name: "Claude Opus 5.6" is claude-opus-5-6.
+	const names = hidden.map((name) => name.replace(/[\W_]+/gu, "[\\W_]*")).join("|");
+	const named = new RegExp(`(?<![a-z\\d])(?:${names})(?![a-z\\d])`, "i");
+	if (named.test(line) || containsInstructionMarkers(line)) return "";
 	return line.length > MAX_WORDS ? `${line.slice(0, MAX_WORDS - 1).trimEnd()}…` : line;
 }
 
