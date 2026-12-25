@@ -42,7 +42,7 @@ export interface SemanticRecord {
 	path: string;
 	contentHash: string;
 	extractionVersion: string;
-	visibility: "project" | "private" | "global";
+	visibility: "project" | "global";
 	text: string;
 	input: SemanticInput;
 	location: SemanticLocation;
@@ -78,8 +78,6 @@ export interface SemanticFilters {
 	after?: string;
 	before?: string;
 	visibility?: readonly SemanticRecord["visibility"][];
-	/** Private records are hidden unless explicitly authorized. */
-	includePrivate?: boolean;
 	/** Recompute through the memory public eligibility API at query time. Omitted hides memories. */
 	eligibleMemoryIds?: readonly string[];
 	limit?: number;
