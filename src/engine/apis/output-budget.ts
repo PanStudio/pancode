@@ -19,7 +19,7 @@ import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
 import type { ThinkingLevel } from "../../domains/providers/types/capability-flags.js";
 import type { LocalModelQuirks } from "../../domains/providers/types/local-model-quirks.js";
 import type { ModelRoute } from "../../domains/providers/types/model-route.js";
-import { ceilChars, estimateAgentMessageTokens, toolSchemaChars } from "../../domains/session/context-accounting.js";
+import { ceilChars, estimateAgentMessageTokens, toolSchemaTokens } from "../../domains/session/context-accounting.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
 import { modelRoute } from "./route.js";
 
@@ -430,8 +430,7 @@ export function estimateInputTokensFromContext(input: Context): number {
 	const context = resolvedRequestContext(input);
 	const system = context.systemPrompt ? ceilChars(context.systemPrompt.length) : 0;
 	const messages = context.messages.reduce((sum, msg) => sum + estimateAgentMessageTokens(msg), 0);
-	const tools = (context.tools ?? []).reduce((sum, tool) => sum + ceilChars(toolSchemaChars(tool)), 0);
-	return system + messages + tools;
+	return system + messages + toolSchemaTokens(context.tools ?? []);
 }
 
 /**

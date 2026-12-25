@@ -88,6 +88,9 @@ export function finalizeAttempt(
 		: request.context;
 }
 
+/** The send takes a few milliseconds and several turns of the event loop; no model answers sooner than this. */
+const PREFIX_CAPTURE_DELAY_MS = 25;
+
 type TranscriptStreamFn = NonNullable<NonNullable<Parameters<TurnRuntimeDeps["createAgent"]>[0]>["transcriptStreamFn"]>;
 
 export function createTranscriptStream(
@@ -256,7 +259,7 @@ export function createTranscriptStream(
 						};
 					};
 					attempt.withContext(() => {
-						if (telemetryCaptures("prompt.prefix_captured")) setImmediate(capture);
+						if (telemetryCaptures("prompt.prefix_captured")) setTimeout(capture, PREFIX_CAPTURE_DELAY_MS);
 					});
 				}
 				// This attempt carries the host inserts that render on its session's branch; none needs re-issuing after a later cut.
