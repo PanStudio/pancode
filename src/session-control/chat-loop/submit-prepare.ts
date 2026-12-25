@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../../core/pancode-repo.js";
 import { isPlanOnlyRequest } from "../../core/plan-request.js";
-import { hostFramedTexts, neutralizeFraming } from "../../core/reminder-framing.js";
+import { hostFramedTexts, neutralizeFraming, undeliveredBlock } from "../../core/reminder-framing.js";
 import { mainRoute } from "../../core/route-layers.js";
 import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
 import { skillActivationFromToolDetails, withModelSkillActivation } from "../../core/skill-activation.js";
@@ -25,7 +25,7 @@ import { countImageBlocks } from "../../engine/image-context.js";
 import type { ImageContent } from "../../engine/types.js";
 import { modelMayActivateSkills } from "../../lib/autonomy/autonomy.js";
 import { resolveSessionTools } from "../../tools/agent-tools.js";
-import { scopedCapabilityShapes, scopeShapesDelta } from "../../tools/gateway/scope-shapes.js";
+import { scopedCapabilityShapes } from "../../tools/gateway/scope-shapes.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import { toolResultContextText } from "../../tools/result-disposition.js";
 import { visionObservationText } from "../../tools/vision-sidecar.js";
@@ -540,21 +540,27 @@ export async function prepareSubmittedTurn(
 	// Continuations repeat it so a mid-turn compaction cannot drop it.
 	const turnScope = turnScopeGuidance(state.currentTurnConstraints);
 	const scopeShapes = scopedCapabilityShapes(deps.toolRegistry, state.currentTurnConstraints?.allowedTools);
+	// A run's limits close its first reminder, behind what runs with other limits share (#422). They stay in history
+	// with their own message, so a resumed session states only its new run's; a continuation restates dropped ones.
+	const runLimits = deps.runLimits?.(agentRuntime.runtimeResolution, state.currentTurnConstraints) ?? "";
+	const continues = options.requestContinuation === true || options.yoloContinuation === true;
 	// The prompt delta is read when the text is composed, after
 	// ensureSessionPrompt below has compared the live inputs (#423).
 	// Pinned extension blocks and the scope's argument shapes are read
 	// then too, after any compaction, and go only when the context lacks them.
 	const voiceRegister = voiceRegisterForOrigin(options.origin, text);
-	const reminderProjection = middleware.takePendingReminderProjection(() =>
-		[
+	const reminderProjection = middleware.takePendingReminderProjection(() => {
+		const framed = hostFramedTexts(agentRuntime.agent.state.messages);
+		return [
 			turnScope,
 			...(voiceRegister.length > 0 ? [voiceRegister] : []),
 			...hostSkills.map((load) => load.body),
-			scopeShapesDelta(scopeShapes, hostFramedTexts(agentRuntime.agent.state.messages)),
+			undeliveredBlock(scopeShapes, framed),
 			context.sessionPromptDelta(),
 			...context.pinnedContextDelta(agentRuntime),
-		].filter((part) => part.length > 0),
-	);
+			continues ? undeliveredBlock(runLimits, framed) : runLimits,
+		].filter((part) => part.length > 0);
+	});
 	// Pending skill requests are plain visible text in the user message
 	// itself: persisted in the ledger, no hidden prompt machinery.
 	const skillPreamble = pendingSkillRequestPreamble(pendingSkillRequests, agentRuntime.agent.state.tools);

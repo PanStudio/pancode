@@ -216,7 +216,10 @@ export interface DispatchRequest extends JobSpec {
 	 * call's timeout_ms.
 	 */
 	assignmentDeadlineAt?: number;
-	/** Hard deadline already on the call (explicit timeout_ms, retry root, routing or collective limit), never extended at slot admission. */
+	/**
+	 * Hard deadline already on the call (explicit timeout_ms, retry root, routing, `run --timeout` or collective limit),
+	 * never extended at slot admission.
+	 */
 	assignmentHardDeadlineAt?: number;
 	/** The run's wall clock in ms, stamped by dispatch beside `assignmentDeadlineAt`; never model-authored. */
 	runWallMs?: number;

@@ -29,7 +29,7 @@ import {
 } from "./fleet-change-return.js";
 import { gateVerdictFactsOf } from "./gate-decisions.js";
 import { type GradeContract, type GradeFacts, type GradeVerdict, grade } from "./grading.js";
-import { wallHandbackOutcomeDetail } from "./handback.js";
+import { WALL_HANDBACK_REPORTED, wallHandbackOutcomeDetail } from "./handback.js";
 import { resolveObligation } from "./obligation.js";
 import { type RunTerminationEvidence, resolveRunOutcome, resultContractWasDue } from "./outcome.js";
 import type { HostRemoveOutcome } from "./remove-requests.js";
@@ -269,6 +269,9 @@ export async function gradeAttemptResult(
 		changeReturnFailure = importedResult.changeReturnFailure;
 		stagedUnaccountedWorkNote = importedResult.unaccountedWorkNote;
 	}
+	// DESIGN 4.5: the wall clock asked this worker for its report, and it exits 0 only once it has answered. That answer
+	// came before the deadline, so the run is graded on it like any other; one stopped without it stays timed_out.
+	const reportedInTime = outcome === "succeeded" && trustedOutcomeCodes.delete("worker_run_timeout");
 	const resolvedOutcomeCode = resolveTrustedOutcomeCodes(trustedOutcomeCodes);
 	// Carry out admitted `limitation(reason: "remove")` requests on the host
 	// before measuring mutated paths, running host checks, or committing the
@@ -330,6 +333,7 @@ export async function gradeAttemptResult(
 	const detailNotes: string[] = [];
 	if (stagedUnaccountedWorkNote !== null) detailNotes.push(stagedUnaccountedWorkNote);
 	if (result.remoteEnd !== undefined) detailNotes.push(result.remoteEnd);
+	if (reportedInTime) detailNotes.push(WALL_HANDBACK_REPORTED);
 	if (resolvedOutcomeCode.conflict !== null) {
 		reportDispatchDiagnostic(`run ${envelope.id}`, new Error(resolvedOutcomeCode.conflict));
 		detailNotes.push(resolvedOutcomeCode.conflict);

@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatLimit } from "../../core/format-time.js";
-import { budgetLimitWords, type RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
+import {
+	budgetLimitWords,
+	type RunToolBudgetEnvelope,
+	workerBudgetFromEnvelope,
+} from "../../core/run-budget-envelope.js";
+import { clockStop, runStopLine } from "../../core/run-stop-line.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
 import { renderUsdEstimate } from "../../core/telemetry/render.js";
+import { runDeadlineAt } from "../../core/termination-phase.js";
+import type { DispatchRequest } from "./contract.js";
 import { HANDBACK_CONTEXT_SHARE, HANDBACK_NOTE_SHARE, WALL_HANDBACK_SHARE } from "./handback.js";
 import type { RunRole } from "./obligation.js";
 
@@ -35,7 +42,7 @@ export interface RunLimits {
 /**
  * One run's wall clock: the operator's cap (`fleet.limits.runTimeoutMs`, or `internalRunTimeoutMs` for an internal
  * generator), lowered by the recipe's `budget.timeoutMs` and by an earlier deadline the call already carries (its
- * `timeout_ms`, or a retry's root assignment deadline). Nothing raises it.
+ * `timeout_ms`, a retry's root assignment deadline or `run --timeout`). Nothing raises it.
  */
 export function resolveRunWall(input: { capMs: number; recipeMs?: number; startedAt: number; deadlineAt?: number }): {
 	wallMs: number;
@@ -44,6 +51,26 @@ export function resolveRunWall(input: { capMs: number; recipeMs?: number; starte
 	const ownMs = Math.max(1, Math.min(input.capMs, input.recipeMs ?? Number.POSITIVE_INFINITY));
 	const deadlineAt = Math.min(input.startedAt + ownMs, input.deadlineAt ?? Number.POSITIVE_INFINITY);
 	return { wallMs: Math.max(1, Math.min(ownMs, deadlineAt - input.startedAt)), deadlineAt };
+}
+
+/**
+ * What a worker leaves the main run that sent it, of the time `pancode run --timeout` still has when it is dispatched.
+ * A quarter, because the main model still needs an answer round and a `finish` round, and a local 27B model took about
+ * 35 s for one draft. At most two minutes, because those rounds take no longer in a longer run.
+ */
+const MAIN_RUN_SHARE = 0.25;
+const MAIN_RUN_KEEPS_AT_MOST_MS = 120_000;
+
+/**
+ * The epoch instant `pancode run --timeout` leaves a worker dispatched at `now` to run to, so its handback round and
+ * its stop both come while the main run can still use what it reports; infinite without a `--timeout`. The one worker of
+ * `run --agent` has no main run and gets all of it.
+ */
+export function runTimeoutDeadlineAt(now: number, hasMainRun: boolean): number {
+	const endsAt = runDeadlineAt();
+	if (endsAt === null) return Number.POSITIVE_INFINITY;
+	const leftMs = endsAt - performance.now();
+	return Math.floor(now + leftMs - (hasMainRun ? Math.min(leftMs * MAIN_RUN_SHARE, MAIN_RUN_KEEPS_AT_MOST_MS) : 0));
 }
 
 /** The operator's wall-clock cap for a run of this origin: internal generators keep their own, longer ceiling. */
@@ -80,14 +107,33 @@ export function resolveRunLimits(input: {
 }
 
 /**
- * The one line that tells a worker its wall clock, in its dynamic prompt. It states the handback, never a cue to stop:
+ * The one line that tells a worker its limits, in its dynamic prompt, from the values that stop it: its wall clock, an
+ * earlier hard deadline of the call, the peer's own turn timeout and the tool ceiling of a runtime whose calls PanCode
+ * counts. Only a native worker's loop has a handback round on the clock, so any other run is told of a stop instead.
+ *
+ * With a handback round the line states the handback, never a cue to stop:
  * told it would "stop as timed out", luna and haiku coders quit 13 to 21 s into a 2 min run (fleet M8). It names no
  * moment tools go away either: told the host withdraws tools at 85%, a luna coder quit at 25 s claiming the tool window
  * had closed (M-37). The handback round itself tells the worker its tools are withdrawn.
  */
-export function wallClockMessage(wallMs: number): string {
-	const minutes = (ms: number): string => `${Math.max(1, Math.round(ms / 60_000))} min`;
-	return `Wall clock: this run has ${minutes(wallMs)} from dispatch, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`;
+export function workerLimitsLine(
+	req: Pick<DispatchRequest, "runWallMs" | "assignmentHardDeadlineAt">,
+	run: { native: boolean; budget?: RunToolBudgetEnvelope; turnTimeoutMs?: number },
+): string {
+	if (req.runWallMs === undefined) return "";
+	const wallMs = Math.min(
+		req.runWallMs,
+		(req.assignmentHardDeadlineAt ?? Number.POSITIVE_INFINITY) - Date.now(),
+		run.turnTimeoutMs || Number.POSITIVE_INFINITY,
+	);
+	// Whole seconds, rounded up: the milliseconds admission took do not cost the run one.
+	const clock = clockStop(Math.ceil(wallMs / 1_000) * 1_000, "from dispatch");
+	const line = run.native
+		? `Wall clock: this run has ${clock.at}, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`
+		: runStopLine([clock]);
+	if (run.budget?.enforcement.classification !== "native-per-tool") return line;
+	const { ceiling, hardCap, synthesis } = workerBudgetFromEnvelope(run.budget);
+	return `${line} The run may make ${ceiling ?? hardCap} tool calls; at that count the host ${synthesis ? "asks for your report" : "stops it without asking for a report"}.`;
 }
 
 interface PlanCardLimitsInput {

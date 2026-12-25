@@ -10,7 +10,8 @@ import type { SpawnedWorkerResult } from "./worker-spawn.js";
 const OUTCOME_CODE_SPECIFICITY: ReadonlyArray<RunOutcomeCode> = [
 	// The same restricted context meets the same connection on every attempt.
 	"information_flow_blocked",
-	// The wall clock moved the run to handback; whatever it hit after that, it seals timed_out (fleet M8).
+	// The wall clock moved the run to handback and no report ended it; whatever it hit after that, it seals timed_out
+	// (fleet M8).
 	"worker_run_timeout",
 	"worker_context_exhausted",
 	"worker_turn_timeout",
