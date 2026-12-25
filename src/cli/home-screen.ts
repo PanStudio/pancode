@@ -18,6 +18,7 @@ import { isLauncherWindow } from "../core/terminal-host.js";
 import { colorDepth } from "../core/terminal-preferences.js";
 import { type PaletteColor, paletteProjection } from "../core/theme-token-hex.js";
 import { workspaceConcern } from "../core/workspace-concern.js";
+import type { OfferedStarter } from "../domains/plugins/index.js";
 import { validateReadableSessionForHome } from "../domains/session/history.js";
 import {
 	buildHomeEntries,
@@ -33,10 +34,17 @@ import { expandFolderInput, validateFolderPath } from "./workspace-check.js";
 const ESC = "\u001B";
 const BEL = "\u0007";
 
+/** A first prompt an installed skill or plugin offers (#117). Choosing it asks for the folder to open it in. */
+interface StarterEntry {
+	kind: "starter";
+	text: string;
+}
+
+/** `starter` is the first prompt the operator chose; it goes into the message box and is never sent from here. */
 export type HomeScreenResult =
-	| { kind: "open"; dir: string }
-	| { kind: "resume"; dir: string; id: string }
-	| { kind: "start-here"; dir: string }
+	| { kind: "open"; dir: string; starter?: string }
+	| { kind: "resume"; dir: string; id: string; starter?: string }
+	| { kind: "start-here"; dir: string; starter?: string }
 	| { kind: "relaunch" }
 	| { kind: "exit" }
 	| { kind: "cancel" };
@@ -48,6 +56,8 @@ export interface RunHomeScreenOptions {
 	/** Pre-consumed launcher window verdict (when the caller already consumed and deleted the one-launch marker). */
 	launcherWindow?: boolean;
 	sources?: HomeEntriesInput["sources"];
+	/** First prompts of the installed skills and plugins, asked only once the screen is drawn. */
+	starters?: () => Promise<ReadonlyArray<OfferedStarter>>;
 	/** Validate a resume pick before leaving Home; returns an error message or null when readable. */
 	validateResume?: (id: string, dir: string, recordedCwd?: string) => string | null;
 	/** Called on top-level Home focus-in; returns true when the host should relaunch onto an activated build. */
@@ -199,6 +209,18 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 	const narrow = columns < 60 || rows < 16;
 	const choices = buildSelectChoices(sections, narrow, now);
 	const baseHeading = ["", titleRow(canonical, canonicalHome, columns, palette)];
+	let starter = "";
+	const askStarters = options.starters;
+	const starterChoices = askStarters
+		? async (): Promise<SelectChoice<HomeEntry | StarterEntry>[]> =>
+				(await askStarters()).map(({ text, from }) => ({
+					value: { kind: "starter", text },
+					// The pack leads and the text follows, so a long prompt never narrows the folder column above.
+					label: from,
+					hint: text,
+					section: "Try asking",
+				}))
+		: undefined;
 
 	let lastError: string | null = null;
 	let startupNotice: string | null = options.notice ? sanitizeCallTargetText(options.notice) : null;
@@ -247,17 +269,25 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 	};
 
 	for (;;) {
-		const banner = lastError ? palette.error(lastError) : startupNotice ? palette.notice(startupNotice) : null;
+		const banner = lastError
+			? palette.error(lastError)
+			: startupNotice
+				? palette.notice(startupNotice)
+				: starter
+					? palette.notice(`Choose where to ask: ${starter}`)
+					: null;
 		const heading = banner ? [...baseHeading, "", banner] : baseHeading;
 		lastError = null;
 		startupNotice = null;
 		let relaunch = false;
-		const result = await select<HomeEntry>({
+		const result = await select<HomeEntry | StarterEntry>({
 			heading,
 			choices,
 			initialIndex: 0,
-			backLabel: launcher ? "close window" : "exit",
+			backLabel: starter ? "back" : launcher ? "close window" : "exit",
 			clearOnExit: true,
+			// A narrow screen has no room for the text beside the name of its pack.
+			...(starterChoices && !starter && !narrow ? { lateChoices: starterChoices } : {}),
 			formatSection: palette.section,
 			formatSelected: palette.selected,
 			formatMarker: palette.marker,
@@ -273,8 +303,17 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 		});
 		if (relaunch) return { kind: "relaunch" };
 		if (result.kind === "quit" && result.cancelled === true) return { kind: "cancel" };
+		if (result.kind === "back" && starter) {
+			starter = "";
+			continue;
+		}
 		if (result.kind !== "selected") return { kind: "exit" };
 		const picked = result.value;
+		if (picked.kind === "starter") {
+			starter = picked.text;
+			continue;
+		}
+		const chosen = starter ? { starter } : {};
 		if (picked.kind === "start-here") {
 			let liveReal: string;
 			try {
@@ -327,13 +366,13 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 				if (confirm.kind !== "selected" || !confirm.value) continue;
 			}
 			announceOpening(liveReal);
-			return { kind: "start-here", dir: liveReal };
+			return { kind: "start-here", dir: liveReal, ...chosen };
 		}
 		if (picked.kind === "project") {
 			const real = resolveProjectTarget(picked.dir, false);
 			if (real !== null && tryChdir(real)) {
 				announceOpening(real);
-				return { kind: "open", dir: real };
+				return { kind: "open", dir: real, ...chosen };
 			}
 			continue;
 		}
@@ -347,7 +386,7 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 			}
 			if (tryChdir(real)) {
 				announceOpening(real);
-				return { kind: "resume", dir: real, id: picked.id };
+				return { kind: "resume", dir: real, id: picked.id, ...chosen };
 			}
 			continue;
 		}
@@ -373,7 +412,7 @@ export async function runHomeScreen(options: RunHomeScreenOptions = {}): Promise
 		const real = resolveProjectTarget(expandFolderInput(answer.value, canonical, canonicalHome), creating);
 		if (real !== null && tryChdir(real)) {
 			announceOpening(real);
-			return { kind: "open", dir: real };
+			return { kind: "open", dir: real, ...chosen };
 		}
 	}
 }
