@@ -26,7 +26,7 @@ import { asksToLeaveSandbox, sandboxEscapeLongRunningWarning } from "../domains/
 import { unsandboxedReason } from "../domains/safety/unsandboxed-reason.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { SessionEntry } from "../domains/session/entries.js";
-import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "../domains/session/history.js";
+import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "../domains/session/listing-scan.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { describeCallTarget, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";

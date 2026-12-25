@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isRecord } from "../core/type-guards.js";
+import { runRecordEnded, runRecordWord } from "../core/views/run-lifecycle.js";
 import { heldLedger } from "../domains/agentives/index.js";
 import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority, type AgentSpec } from "../domains/agents/spec.js";
 import type { AbortReason, DispatchContract, DispatchRequest } from "../domains/dispatch/contract.js";
@@ -40,8 +41,6 @@ import type { ToolResult } from "./tool-spec.js";
  * which after /fork is the fork that adopted it (bt-11), and the grant broker
  * decides that.
  */
-
-const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", "stale", "dead"]);
 
 /** The dispatching session asked for this cancel, so its run settles canceled, not undelivered (ns:61). */
 const STEER_CANCEL: AbortReason = { cause: "steer", detail: "canceled through steer by the dispatching session" };
@@ -104,10 +103,10 @@ function cancel(deps: SteerToolDeps, runId: string): ToolResult {
 	const assignment = deps.dispatch.assignments?.getStored(runId) ?? null;
 	if (!run && !assignment) return { kind: "error", message: `steer: unknown run or assignment '${runId}'` };
 	const assignmentId = assignment?.status === "running" ? assignment.assignmentId : undefined;
-	if (assignmentId === undefined && (!run || TERMINAL_STATUSES.has(run.status))) {
+	if (assignmentId === undefined && (!run || runRecordEnded(run))) {
 		return {
 			kind: "error",
-			message: `steer: run or assignment '${runId}' already finished (state=${assignment?.status ?? run?.outcome ?? run?.status ?? "unknown"}); nothing to cancel`,
+			message: `steer: run or assignment '${runId}' already finished (state=${assignment?.status ?? (run ? runRecordWord(run) : "unknown")}); nothing to cancel`,
 		};
 	}
 	if (deps.dispatch.abort(assignmentId ?? runId, STEER_CANCEL) === "too_late")

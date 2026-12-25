@@ -350,9 +350,10 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 				current: () => deps.session?.current() ?? null,
 				waitingSessionId: () => waitingSessionId,
 				rows: () => appPresentation.dispatchBoardStore.liveRows(),
-				refresh: () => tui.requestRender(),
+				refresh: () => appPresentation.threadHeader?.refresh(),
 			})
 		: null;
+	if (goalProjection) getTerminationCoordinator().onDrain(goalProjection.dispose);
 	const boardWindowTabs = wireDispatchBoardWindowTabs(deps.terminalHost, {
 		defaultCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 		sessionId: () => deps.session?.current()?.id ?? null,
@@ -380,7 +381,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		return await scope.applicationController.run;
 	} finally {
 		boardWindowTabs?.dispose();
-		goalProjection?.dispose();
 		contextBoard?.dispose();
 		workspaceFacts.dispose();
 		clearTimeout(scope.updateTimer);

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import { type DecisionLedgerEntry, type DecisionRecord, type DecisionSource, decisionRef } from "./entries.js";
-import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "./history.js";
+import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "./listing-scan.js";
 
 export interface DecisionLedgerEntryFields {
 	kind: "decisionLedger";

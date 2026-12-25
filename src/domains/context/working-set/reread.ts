@@ -51,10 +51,12 @@ interface RereadPortDeps {
 	onRecalled?: (payload: ContextRecalledPayload) => void;
 }
 
-interface HashIndex {
+interface EvictedBodies {
 	sessionId: string | null;
-	/** Content hash to the evicted reads carrying it, in ledger order. */
-	byHash: Map<string, Array<{ ref: string; path: string }>>;
+	/** Content hash to the evicted entries carrying it, in ledger order. */
+	refsByHash: Map<string, string[]>;
+	/** What each entry read, folded at the first hash that matches: it parses every call of the session, and most reads match none. */
+	readsByRef?: ReturnType<typeof buildPathIndex>["byRef"];
 }
 
 interface RereadRecallPort extends ReadRecallPort {
@@ -62,56 +64,51 @@ interface RereadRecallPort extends ReadRecallPort {
 	invalidate(): void;
 }
 
-function buildIndex(deps: RereadPortDeps): HashIndex {
-	const entries = deps.readEntries();
-	const index = buildPathIndex(entries, { cwd: deps.cwd() });
-	const byHash = new Map<string, Array<{ ref: string; path: string }>>();
-	for (const entry of entries) {
+function evictedBodies(deps: RereadPortDeps): EvictedBodies {
+	const refsByHash = new Map<string, string[]>();
+	for (const entry of deps.readEntries()) {
 		if (entry.kind !== "contextEviction") continue;
-		for (const item of entry.evicted) {
-			if (item.contentHash === undefined) continue;
-			const observation = index.byRef.get(item.ref.entry);
-			if (observation === undefined || observation.op !== "read" || observation.path.length === 0) continue;
-			const bucket = byHash.get(item.contentHash);
-			const row = { ref: item.ref.entry, path: observation.path };
-			if (bucket === undefined) byHash.set(item.contentHash, [row]);
-			else bucket.push(row);
+		for (const { contentHash, ref } of entry.evicted) {
+			if (contentHash === undefined) continue;
+			const refs = refsByHash.get(contentHash);
+			if (refs === undefined) refsByHash.set(contentHash, [ref.entry]);
+			else refs.push(ref.entry);
 		}
 	}
-	return { sessionId: deps.sessionId(), byHash };
+	return { sessionId: deps.sessionId(), refsByHash };
 }
 
 export function createRereadRecallPort(deps: RereadPortDeps): RereadRecallPort {
-	let index: HashIndex | null = null;
-	const ensure = (): HashIndex => {
-		const sessionId = deps.sessionId();
-		if (index === null || index.sessionId !== sessionId) index = buildIndex(deps);
-		return index;
-	};
+	let index: EvictedBodies | null = null;
 	return {
 		invalidate(): void {
 			index = null;
 		},
 		matchEvictedRead(path, contentHash): RereadMatch | null {
-			if (deps.sessionId() === null) return null;
+			const sessionId = deps.sessionId();
+			if (sessionId === null) return null;
+			if (index?.sessionId !== sessionId) index = evictedBodies(deps);
+			const refs = index.refsByHash.get(contentHash);
+			if (refs === undefined) return null;
 			const wanted = canonicalize(path, deps.cwd());
-			const rows = ensure().byHash.get(contentHash);
-			if (rows === undefined || wanted.length === 0) return null;
-			const candidates = rows.filter((row) => row.path === wanted);
-			if (candidates.length === 0) return null;
+			if (wanted.length === 0) return null;
 			// A hit is rare and worth one fold: the ref must still be evicted on
 			// the branch the session is on, or the marker the model is answering
 			// does not exist there.
 			const entries = deps.readEntries();
+			index.readsByRef ??= buildPathIndex(entries, { cwd: deps.cwd() }).byRef;
+			const byRef = index.readsByRef;
+			const candidates = refs.filter((ref) => byRef.get(ref)?.op === "read" && byRef.get(ref)?.path === wanted);
+			if (candidates.length === 0) return null;
 			const leaf = deps.activeLeafTurnId();
 			const view = foldWorkingSet(entries, leaf);
 			for (let i = candidates.length - 1; i >= 0; i -= 1) {
-				const candidate = candidates[i];
-				if (candidate === undefined || !view.evicted.has(candidate.ref)) continue;
-				const resolved = resolveRecall(entries, view, candidate.ref, leaf);
+				const ref = candidates[i];
+				if (ref === undefined || !view.evicted.has(ref)) continue;
+				const resolved = resolveRecall(entries, view, ref, leaf);
 				if (!resolved.ok) continue;
-				const alias = view.evicted.get(candidate.ref)?.alias;
-				return { ref: candidate.ref, ...(alias === undefined ? {} : { alias }) };
+				const alias = view.evicted.get(ref)?.alias;
+				return { ref, ...(alias === undefined ? {} : { alias }) };
 			}
 			return null;
 		},

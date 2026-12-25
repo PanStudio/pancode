@@ -28,7 +28,7 @@ import { Value } from "typebox/value";
 import { resolveGuardrail } from "../../core/guardrails.js";
 import { ownerIdentity, processBirthToken } from "../../core/process-identity.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
-import { withStateFileLock } from "../../core/state-file-lock.js";
+import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
 import { EXECUTION_ROLE_VOCABULARY, gatePositionRole } from "../../core/telemetry/run-vocabulary.js";
 import { RunSpendSumsSchema, RunUsageFactsSchema } from "../../core/telemetry/schemas.js";
@@ -294,9 +294,26 @@ function isValidLedgerLocator(value: unknown): value is RunLedgerLocator | null 
 
 function readRuns(path = runsPath(), agentRoles?: AgentRolesResolver): RunEnvelope[] {
 	if (!existsSync(path)) return [];
-	const raw = readFileSync(path, "utf8").trim();
-	if (raw.length === 0) return [];
-	const parsed = JSON.parse(raw) as unknown;
+	let parsed: unknown;
+	try {
+		const raw = readFileSync(path, "utf8").trim();
+		if (raw.length === 0) return [];
+		parsed = JSON.parse(raw);
+	} catch (error) {
+		// Nothing writes over such a file: a persist reads it first and fails here. `ledgerReason` reaches an ACP client,
+		// whose wire carries no path and no cause (acp/deferred-boot.ts).
+		const cause = error instanceof Error ? error.message : String(error);
+		const denied = (error as NodeJS.ErrnoException).code === "EACCES";
+		const ledgerReason = denied ? "permission denied" : error instanceof SyntaxError ? "not valid JSON" : "read failed";
+		const detail = denied ? ledgerReason : `${ledgerReason}: ${cause}`;
+		throw Object.assign(
+			new Error(
+				`run ledger ${path} does not read (${detail}). Make it readable, or move it away to start with an empty run list, then run PanCode again.`,
+				{ cause: error },
+			),
+			{ ledgerReason },
+		);
+	}
 	if (!Array.isArray(parsed)) return [];
 	// The ledger is live fleet state, not history: a file in any other shape is replaced on the next write, never
 	// read, so a row whose spend is not one fact and one sum per quantity drops the whole file (#434).
@@ -455,6 +472,22 @@ function withRunsLock(target: string, fn: () => Promise<void>): Promise<void> {
 	const run = queuedPersist.then(() => (stateRootRemoved() ? undefined : withStateFileLock(target, fn)));
 	queuedPersist = run.catch(() => {});
 	return run;
+}
+
+/**
+ * Close one unfinished row from a forced exit, which can await nothing. The lock is waited for only briefly: its holder
+ * may be this process's own persist, which never resumes, and an exit that waited longer would look hung.
+ */
+export function closeRunRowNow(runId: string, patch: Partial<RunEnvelope>): void {
+	const target = runsPath();
+	const close = (): void => {
+		const rows = readRuns(target);
+		const row = rows.find((run) => run.id === runId);
+		if (row === undefined || row.endedAt !== null) return;
+		Object.assign(row, patch);
+		safeResourceWrite(target, JSON.stringify(rows, null, 2), { mode: 0o600 });
+	};
+	if (!stateRootRemoved()) withStateFileLockSync(target, close, { timeoutMs: 500, onAcquireFailure: "run-unlocked" });
 }
 
 /** A file's identity and content stamp; a rename over it changes the inode, an append its size and mtime. */

@@ -35,6 +35,7 @@ import type {
 	PermissionRequestedPayload,
 	PermissionResolvedPayload,
 } from "../../core/telemetry/live-events.js";
+import { runRecordEnded, runRecordLifecycle } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { writeRunCancelRequest } from "./cancel-requests.js";
 import {
@@ -430,7 +431,7 @@ export function createCrossProcessFleet(deps: CrossProcessFleetDeps): CrossProce
 		ledger = readLedgerSnapshot(ledger, stateDir());
 		const live = new Set<string>();
 		for (const row of ledger.runs) {
-			if (row.status !== "running" && row.status !== "stale") continue;
+			if (row.status === "queued" || runRecordEnded(row)) continue;
 			live.add(row.id);
 			if (settled.has(row.id) || followed.has(row.id) || deps.isLocalRun(row.id)) continue;
 			const record = readRunOwnerRecord(stateDir(), row.id);
@@ -467,7 +468,7 @@ export function createCrossProcessFleet(deps: CrossProcessFleetDeps): CrossProce
 		}
 		for (const run of [...followed.values()]) {
 			if (probe(run.owner) === "gone") {
-				endRun(run, "dead", "the PanCode process that owned this run exited");
+				endRun(run, "stalled", "the PanCode process that owned this run exited");
 				continue;
 			}
 			if (readFeed(run)) continue;
@@ -475,7 +476,7 @@ export function createCrossProcessFleet(deps: CrossProcessFleetDeps): CrossProce
 			// The ledger settled it and the feed held no terminal row: the ledger's word ends it.
 			if (!live.has(run.runId)) {
 				const row = ledger.runs.find((candidate) => candidate.id === run.runId);
-				endRun(run, row?.outcome ?? (row?.status === "completed" ? "succeeded" : "failed"), null);
+				endRun(run, (row && runRecordLifecycle(row).outcome) ?? "failed", null);
 			}
 		}
 	};

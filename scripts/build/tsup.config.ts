@@ -70,30 +70,36 @@ export const buildIdPlugin = {
 };
 
 /**
- * Serves the sha256 of the route history fold, bundled alone, as src/domains/telemetry/fold-code.ts: the fold's cache
- * holds across every build that folds a run with the same code. This bundle takes none of the outer build's options
- * and minifies its paths away, so the same source gives the same hash in every checkout.
+ * Serves the sha256 of `entry`, bundled alone, as the module `filter` names: a cache of what that code derives holds
+ * across every build that carries the same code. This bundle takes none of the outer build's options, so the same source
+ * gives the same hash in every checkout.
+ *
+ * `shortNames` moves the hash with any edit to a file the entry reaches, because esbuild deals them by the letters of
+ * whole files. The route history fold takes them all the same: a bundle with lazy modules otherwise carries its
+ * node_modules paths, which differ between checkouts.
  */
-const foldCodePlugin: Plugin = {
-	name: "pancode-fold-code",
+const codeHashPlugin = (filter: RegExp, constant: string, entry: string, shortNames: boolean): Plugin => ({
+	name: `pancode-code-hash-${constant}`,
 	setup(build) {
-		build.onLoad({ filter: /[\\/]src[\\/]domains[\\/]telemetry[\\/]fold-code\.ts$/ }, async () => {
-			const fold = await build.esbuild.build({
-				entryPoints: ["src/domains/telemetry/route-history.ts"],
+		build.onLoad({ filter }, async () => {
+			const { outputFiles } = await build.esbuild.build({
+				entryPoints: [entry],
 				bundle: true,
 				write: false,
-				minify: true,
+				minifyWhitespace: true,
+				minifySyntax: true,
+				minifyIdentifiers: shortNames,
 				platform: "node",
 				format: "esm",
 				target: "node24",
 			});
-			const bundle = fold.outputFiles[0];
-			if (!bundle?.contents.length) throw new Error("The route history fold bundled to nothing.");
-			const digest = createHash("sha256").update(bundle.contents).digest("hex");
-			return { contents: `export const foldCode: string | null = "${digest}";\n`, loader: "ts" };
+			const contents = outputFiles[0]?.contents;
+			if (!contents?.length) throw new Error(`${entry} bundled to nothing.`);
+			const digest = createHash("sha256").update(contents).digest("hex");
+			return { contents: `export const ${constant}: string | null = "${digest}";\n`, loader: "ts" };
 		});
 	},
-};
+});
 
 /** The id the most recent build carries; `onSuccess` writes it to dist/build.json. */
 export function currentBuildId(): string {
@@ -384,7 +390,8 @@ export default defineConfig({
 		...(process.argv.includes("--watch") ? [] : [chunkMergePlugin()]),
 		requireBannerPlugin,
 		buildIdPlugin,
-		foldCodePlugin,
+		codeHashPlugin(/[\\/]telemetry[\\/]fold-code\.ts$/, "foldCode", "src/domains/telemetry/route-history.ts", true),
+		codeHashPlugin(/[\\/]session[\\/]listing-code\.ts$/, "listingCode", "src/domains/session/listing-scan.ts", false),
 	],
 	format: ["esm"],
 	target: "node24",

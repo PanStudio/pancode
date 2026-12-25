@@ -616,22 +616,24 @@ async function executeRunCommand(
 							? parseRouteTarget(mainFlagTarget)?.connection
 							: undefined;
 					const borrowed = await borrowHeadlessRoute(mainFlagConn, parsed.model, parsed.routeSet, startupLayered);
-					const callRouted = (settings: PancodeSettings): PancodeSettings => applyCallRoutes(settings, callFlags);
 					if (typeof borrowed === "number") return borrowed;
 					if (borrowed !== null) process.stderr.write(`pancode run: ${borrowed.notice}\n`);
 					// --dry-run (CLI-L4): resolve and print, before any session, model call or --verify command.
 					if (parsed.dryRun === true) {
-						const { buildRunPlan, dryRunPricingRefusal, writeRunPlan } = await import("./run-plan.js");
+						const { buildRunPlan, planRunSettings, writeRunPlan } = await import("./run-plan.js");
 						// The same layered stack the real run boots from, so a trusted project's main route is the one previewed.
-						const settings =
-							borrowed?.settings ?? callRouted((startupLayered ?? readStrictLayeredSettings(process.cwd())).settings);
-						// CLI-P16: a run the require-priced preflight would refuse is refused here too, not previewed.
-						const pricing = await dryRunPricingRefusal(parsed, settings);
-						if (pricing !== undefined) {
-							writeRunDiagnostic(pricing.message, pricing.slug);
+						const saved = borrowed?.settings ?? (startupLayered ?? readStrictLayeredSettings(process.cwd())).settings;
+						// A run its own start would refuse is refused here too, not previewed.
+						const planned = await planRunSettings(parsed, saved, callFlags);
+						if ("refusal" in planned) {
+							writeRunDiagnostic(planned.refusal, planned.slug);
 							return 2;
 						}
-						const plan = buildRunPlan(parsed, settings, parsed.verifyTimeoutSeconds ?? DEFAULT_VERIFY_TIMEOUT_SECONDS);
+						const plan = buildRunPlan(
+							parsed,
+							planned.settings,
+							parsed.verifyTimeoutSeconds ?? DEFAULT_VERIFY_TIMEOUT_SECONDS,
+						);
 						// SPEC 6.8: the enforcement the run would use, before any spend.
 						const shown: typeof plan & { outputSchema?: { enforcedBy: "host" } } =
 							outputSchema !== undefined ? { ...plan, outputSchema: { enforcedBy: "host" } } : plan;
@@ -639,7 +641,7 @@ async function executeRunCommand(
 					}
 					// No route at all is a configuration refusal before any work: exit 2 under every output format.
 					if (borrowed === null && startupLayered !== undefined) {
-						if (classifyDefaultConnection(callRouted(startupLayered.settings)).kind === "no-connection") {
+						if (classifyDefaultConnection(applyCallRoutes(startupLayered.settings, callFlags)).kind === "no-connection") {
 							writeRunDiagnostic(
 								"pancode run: not configured: no model connection is saved; run `pancode configure` or pass --route main=<connection/model>\n",
 								"not_configured",
@@ -1319,11 +1321,14 @@ export function admissionRefusedFrame(
 
 /** The refused shadow run as the user-facing command that covers it, keeping the route flags (DF-3). */
 function shadowStandInCommand(parsed: RunCliArgs, standIn: string): string {
+	// The stand-in reads the route under its own name, not under the refused agent's.
+	const { [parsed.agentId ?? ""]: own, ...others } = parsed.routes ?? {};
+	const routes = own === undefined ? others : { [standIn]: own, ...others };
 	const quote = (value: string): string => (/^[\w./@:=+-]+$/u.test(value) ? value : JSON.stringify(value));
 	const parts = ["pancode run", "--agent", standIn, "--read-only"];
 	if (parsed.cwd !== undefined) parts.push("--cwd", quote(parsed.cwd));
 	if (parsed.review !== undefined) parts.push("--review", quote(parsed.review));
-	for (const [role, target] of Object.entries(parsed.routes ?? {})) parts.push("--route", quote(`${role}=${target}`));
+	for (const [role, target] of Object.entries(routes)) parts.push("--route", quote(`${role}=${target}`));
 	if (parsed.routeSet !== undefined) parts.push("--routes", quote(parsed.routeSet));
 	if (parsed.model !== undefined) parts.push("--model", quote(parsed.model));
 	if (parsed.thinking !== undefined) parts.push("--thinking", parsed.thinking);

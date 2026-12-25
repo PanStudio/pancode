@@ -636,7 +636,7 @@ export async function main(args = process.argv.slice(2)) {
 			console.error(
 				`[pancode:gui] Cannot listen on ${address}: ${error.message}. This machine's addresses: ${own.join(", ") || "none"}.`,
 			);
-			fail(`listen error: ${errorMessage(error)}`);
+			fail(`listen error: ${errorMessage(error)}`, false);
 		});
 	}
 	const listen = () => {
@@ -713,9 +713,9 @@ export async function main(args = process.argv.slice(2)) {
 			await log.close();
 		}
 	};
-	// `banner` is false when the caller already said why it stops, as a --tailnet refusal does.
+	// `banner` is false when the caller already said why it stops, as a --tailnet or --listen refusal does.
 	const fail = (reason: string, banner = true) => {
-		if (banner) console.error("[pancode:gui] Server or lifecycle log failed; shutting down.");
+		if (banner) console.error(`[pancode:gui] Shutting down: ${reason}`);
 		process.exitCode = 1;
 		void close(reason).catch(() => {
 			process.exitCode = 1;
@@ -743,8 +743,11 @@ export async function main(args = process.argv.slice(2)) {
 			listen();
 			return;
 		}
-		console.error("[pancode:gui]", error.message);
-		fail(`server error: ${errorMessage(error)}`);
+		fail(
+			error.code === "EADDRINUSE"
+				? `port ${candidates[0]} is already in use.${persistent ? "" : " Pass another --port, or --port 0 for any free port."}`
+				: `server error: ${errorMessage(error)}`,
+		);
 	});
 	listen();
 	process.once("SIGINT", onSignal);

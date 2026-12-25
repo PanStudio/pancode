@@ -34,6 +34,7 @@
  */
 
 import { GLYPH } from "../core/glyphs.js";
+import { runOutcomeView } from "../core/views/run-lifecycle.js";
 import { runSurfaceState, type SurfaceState } from "../core/views/surface-state.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
@@ -107,9 +108,6 @@ const POLL_MS = 250;
 /** Raw-mode Ctrl-C arrives as a byte, not as SIGINT, so the follow loop matches it. */
 const QUIT_CTRL_C = String.fromCharCode(3);
 const QUIT_ESCAPE = String.fromCharCode(27);
-
-/** The run's state in the shared set (#65): working, waiting on an approval, done, or failed. */
-type LaneStatus = Exclude<SurfaceState, "idle">;
 
 // ---------------------------------------------------------------------------
 // Command
@@ -385,17 +383,13 @@ function isCleanSuccess(model: RunViewModel): boolean {
 	return true;
 }
 
-function laneStatusOf(model: RunViewModel | null): LaneStatus {
+function laneStatusOf(model: RunViewModel | null): SurfaceState {
 	if (model === null) return "failed";
-	const state = runSurfaceState({
-		ended: model.terminal,
-		clean: isCleanSuccess(model),
-		needsInput: model.needsInput,
-	});
-	return state === "idle" ? "working" : state;
+	const view = model.terminal ? runOutcomeView(model.outcome ?? "failed") : "running";
+	return runSurfaceState(view, model.needsInput, isCleanSuccess(model));
 }
 
-function laneFooterHint(status: LaneStatus, lane: LaneMode): string {
+function laneFooterHint(status: SurfaceState, lane: LaneMode): string {
 	const panos = lane.parentTabId !== null ? `p to focus Panos ${GLYPH.sep} ` : "";
 	const closes = lane.closeAfterRun ? `this tab closes when you leave it ${GLYPH.sep} ` : "";
 	switch (status) {
@@ -407,6 +401,8 @@ function laneFooterHint(status: LaneStatus, lane: LaneMode): string {
 			return `run finished. ${closes}${panos}q or Enter to close`;
 		case "failed":
 			return `run failed or needs review. ${closes}${panos}q to close`;
+		case "idle":
+			return `run canceled. ${closes}${panos}q to close`;
 	}
 }
 
@@ -439,7 +435,7 @@ async function followRun(
 	};
 	let model = loadRunViewModel(runId, { scope, ledger: rows });
 	let following = model?.terminal !== true;
-	let currentLaneStatus: LaneStatus = laneStatusOf(model);
+	let currentLaneStatus: SurfaceState = laneStatusOf(model);
 
 	const view = {
 		render(width: number): string[] {

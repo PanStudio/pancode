@@ -185,10 +185,11 @@ export function launchOnboardingTour(
 			hasPendingInput: false as const,
 			handleInput(data: string): void {
 				if (closed || isKeyRelease(data)) return;
+				// Only the keys the card names; text closes it and reaches the composer (`routeOverlayKey`).
 				if (matchesKey(data, "escape")) act("skip");
-				else if (matchesKey(data, "left") || matchesKey(data, "backspace")) act("back");
+				else if (matchesKey(data, "left")) act("back");
 				else if (matchesKey(data, "right")) act("next");
-				else if (matchesKey(data, "enter")) act(index < steps.length - 1 ? "next" : "prompt");
+				else if (matchesKey(data, "enter") && index === steps.length - 1) act("prompt");
 			},
 		},
 	);

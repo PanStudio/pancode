@@ -2,7 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
 import { detachRouteLayers } from "../core/route-layers.js";
-import { readLayeredSettings, updateLayeredSettings, updateProjectLocalSettings } from "../core/settings-layers.js";
+import {
+	readStrictLayeredSettings,
+	updateLayeredSettings,
+	updateProjectLocalSettings,
+} from "../core/settings-layers.js";
 import type { OneShotPort } from "../domains/providers/one-shot.js";
 import { printError } from "./argv.js";
 import { leafUsage } from "./lib/help.js";
@@ -84,8 +88,7 @@ function parseArgs(argv: ReadonlyArray<string>): ParsedArgs {
 }
 
 async function runStatus(): Promise<number> {
-	const layered = readLayeredSettings(process.cwd());
-	const { settings } = layered;
+	const { settings } = readStrictLayeredSettings(process.cwd());
 	const { describeStatus, formatStatus } = await import("../domains/system-one/status.js");
 	const { credentialAvailable } = await import("../domains/providers/credentials.js");
 	const lines = formatStatus(
@@ -178,7 +181,7 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 
 /** One content-free decision. A passive check proves an endpoint answers, never which build would answer. */
 async function runCheck(name: string): Promise<number> {
-	const settings = readLayeredSettings(process.cwd()).settings;
+	const { settings } = readStrictLayeredSettings(process.cwd());
 	const { attachRouteLayers, buildRouteLayer, overlayRouteLayer, routeLayersOf } = await import(
 		"../core/route-layers.js"
 	);
@@ -187,6 +190,12 @@ async function runCheck(name: string): Promise<number> {
 	const callLayer = buildRouteLayer("call", { decide: name }, live.routeSets);
 	attachRouteLayers(live, overlayRouteLayer(routeLayersOf(settings, { includeDefault: false }), callLayer));
 	const resolved = resolveDecideRoutes(live, undefined, "decide", { announce: false });
+	// Resolution falls through to the saved route when the named engine cannot serve, and a check vouches for that one.
+	const refused = resolved.resolution.resolution.steps.find((step) => step.scope === "call" && step.skipped !== null);
+	if (refused !== undefined) {
+		printError(`${name}: ${refused.skipped}; nothing was sent. \`pancode connections\` lists what you can name.`);
+		return 1;
+	}
 	const first = resolved.engines[0];
 	if (first === undefined) {
 		printError(resolved.resolution.explanation[0] ?? `'${name}' is not a valid decide target`);

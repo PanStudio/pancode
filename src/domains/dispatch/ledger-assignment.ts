@@ -8,7 +8,6 @@
  */
 import { type AttemptView, type CollectiveView, readCollective } from "../agentives/index.js";
 import type { AssignmentStatus } from "./assignment.js";
-import { assignmentStatusForOutcome } from "./outcome.js";
 import type { RunLedgerLocator } from "./types.js";
 
 export interface LedgerAssignment {
@@ -27,7 +26,7 @@ export function ledgerCollective(locator: RunLedgerLocator): CollectiveView | un
 
 function endedStatus(end: NonNullable<AttemptView["end"]>): AssignmentStatus {
 	if (end.noRun === "queue-timeout") return "timed_out";
-	return end.outcome === "abandoned" ? "failed" : assignmentStatusForOutcome(end.outcome);
+	return end.outcome === "abandoned" ? "failed" : end.outcome;
 }
 
 /**

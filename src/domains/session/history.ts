@@ -7,7 +7,6 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	cwdHash,
-	defaultSessionJsonlWarning,
 	formatUnreadableSessionMessage,
 	type PancodeSessionOwner,
 	readSessionFileEntries,
@@ -19,20 +18,14 @@ import {
 } from "../../engine/session.js";
 import { type LiveSessionView, listLiveSessions, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
 import { liveSessionOwner, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
-import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 import { resolveSessionCwd } from "./cwd-fallback.js";
-import {
-	isSessionHeader,
-	type LabelEntry,
-	latestLedgerSessionName,
-	type SessionEntry,
-	type SessionInfoEntry,
-} from "./entries.js";
+import { latestLedgerSessionName } from "./entries.js";
+import { readLedgerAhead } from "./entries-index.js";
 import { sessionActivityAt } from "./home-entries.js";
-import { type ListingCache, type ListingFacts, openListingCache } from "./listing-cache.js";
-import { payloadText } from "./message-projection.js";
-import { resumedSessionRoute } from "./resumed-route.js";
+import { type ListingCache, openListingCache } from "./listing-cache.js";
+import { listingFacts, type ScanResult, scanCurrentJsonl, scanEntries } from "./listing-scan.js";
+import { ownedSessionState, readCurrentEntries } from "./manager.js";
 
 function ledgerReadFailureReason(error: unknown): string {
 	const code = (error as NodeJS.ErrnoException | null)?.code;
@@ -72,6 +65,7 @@ function readListingEntry(
 	sessionDir: string,
 	dirName: string,
 	cache: ListingCache,
+	opening = false,
 ): { kind: "skip" } | { kind: "session"; meta: SessionMeta } | { kind: "unreadable"; entry: UnreadableSession } {
 	const metaPath = join(sessionDir, "meta.json");
 	const currentPath = join(sessionDir, "current.jsonl");
@@ -96,7 +90,7 @@ function readListingEntry(
 	}
 	const meta = read.meta as SessionMeta;
 	try {
-		enrichMetaForListing(meta, currentPath, cache);
+		enrichMetaForListing(meta, currentPath, cache, opening);
 		return { kind: "session", meta };
 	} catch (error) {
 		return makeUnreadable(
@@ -140,6 +134,38 @@ export function listSessionListing(cwd: string): SessionListing {
 		a.lastActivityAt === b.lastActivityAt ? a.id.localeCompare(b.id) : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
 	);
 	return { sessions, unreadable };
+}
+
+/**
+ * Every readable session of any workspace that `accept` takes, enriched as a listing row. Each `meta.json` is read once
+ * and only an accepted session costs its transcript, so the walk stays flat as transcripts grow.
+ */
+export function listSessionsWhere(accept: (meta: SessionMeta) => boolean): SessionMeta[] {
+	const root = join(pancodeStateDir(), "sessions");
+	const found: SessionMeta[] = [];
+	const folders = (dir: string): string[] =>
+		existsSync(dir)
+			? readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
+			: [];
+	for (const bucket of folders(root)) {
+		let cache: ListingCache | undefined;
+		for (const name of folders(join(root, bucket))) {
+			const sessionDir = join(root, bucket, name);
+			const read = readSessionMetaFile(join(sessionDir, "meta.json"), name);
+			if (!read.ok) continue;
+			const meta = read.meta as SessionMeta;
+			if (!accept(meta)) continue;
+			cache ??= openListingCache(bucket);
+			try {
+				enrichMetaForListing(meta, join(sessionDir, "current.jsonl"), cache, false);
+				found.push(meta);
+			} catch {
+				// A session whose transcript cannot be read is not listed.
+			}
+		}
+		cache?.save();
+	}
+	return found;
 }
 
 export interface WorkspaceSessionEntry {
@@ -399,12 +425,13 @@ export function sessionWithMissingCwd(id: string): SessionMeta | null {
 
 /**
  * One session's row of {@link listSessionListing}, read the same way but without parsing the other ledgers of `cwd`,
- * so `/resume <id>` costs one transcript instead of every transcript in the project.
+ * so `/resume <id>` costs one transcript instead of every transcript in the project. For a session about to be opened:
+ * the open takes over the transcript this read (`readLedgerAhead`).
  */
 export function sessionListingFor(cwd: string, id: string): SessionListing {
 	const hash = cwdHash(cwd);
 	const cache = openListingCache(hash);
-	const item = readListingEntry(cwd, join(pancodeStateDir(), "sessions", hash, id), id, cache);
+	const item = readListingEntry(cwd, join(pancodeStateDir(), "sessions", hash, id), id, cache, true);
 	cache.save();
 	return {
 		sessions: item.kind === "session" ? [item.meta] : [],
@@ -761,234 +788,7 @@ export function latestPriorSession(
 	return null;
 }
 
-const PREVIEW_MAX_CHARS = 240;
-/** Persisted flow labels; the same custom entry type `src/entry/flow-ledger.ts` writes. */
-export const FLOW_RESTRICTION_ENTRY_TYPE = "pancode_flow_restrictions";
-/** The custom entry `src/domains/memory/recording-marker.ts` writes when recording with memory off. */
-export const MEMORY_OFF_ENTRY_TYPE = "pancode_memory_off";
-
-function collapseWhitespace(text: string): string {
-	return text.replace(/\s+/g, " ").trim();
-}
-
-/**
- * Pull the first non-empty piece of text out of a message payload. Structured
- * message payloads may contain a bare string, a text property, or pi-ai
- * content blocks.
- */
-function rawMessageText(payload: unknown): string | null {
-	const text = payloadText(payload);
-	return text.trim().length > 0 ? text : null;
-}
-
-function extractMessageText(payload: unknown): string | null {
-	const raw = rawMessageText(payload);
-	if (raw === null) return null;
-	const collapsed = collapseWhitespace(raw);
-	return collapsed.length > 0 ? collapsed : null;
-}
-
-/**
- * Whether a user turn's payload is something the operator wrote. A
- * continuation nudge PanCode synthesized is not, and neither is a machine turn
- * (`origin`: a job's prompt or follow-up, a yolo continuation), whose text the
- * agent or PanCode wrote, unless it is flagged `operatorAuthored` (an
- * operator-created loop's own task).
- */
-export function isOperatorTypedUserPayload(payload: unknown): boolean {
-	if (!payload || typeof payload !== "object") return true;
-	const p = payload as { synthetic?: unknown; origin?: unknown; operatorAuthored?: unknown };
-	if (p.synthetic === true) return false;
-	return typeof p.origin !== "string" || p.operatorAuthored === true;
-}
-
-/** A user-role message can also be peer mail, a scheduled job or a continuation nudge. */
-export function isOperatorMessage(entry: SessionEntry): boolean {
-	return entry.kind === "message" && entry.role === "user" && isOperatorTypedUserPayload(entry.payload);
-}
-
-/** Verbatim instructions, retaining line breaks and an explicitly empty operatorText. */
-export function operatorMessageText(entry: SessionEntry): string | null {
-	if (entry.kind !== "message" || !isOperatorMessage(entry)) return null;
-	const typed = (entry.payload as { operatorText?: unknown } | null)?.operatorText;
-	return typeof typed === "string" ? typed : rawMessageText(entry.payload);
-}
-
-/**
- * What the operator typed for a user turn, for the picker preview.
- *
- * The persisted text is the composed prompt: a `<system-reminder>` block and
- * any `[Skill request]` preamble ride ahead of the operator's words as visible
- * text the model receives. Reading that verbatim made every row of the
- * `/resume` picker read `<system-reminder> [Skills] 9 installed…`, so sessions
- * were indistinguishable and the type-to-filter matched them all (issue #188).
- * Entries whose composed text differs from the typed text carry it as
- * `operatorText`; others drop the leading scaffolding. Null when nothing
- * operator-authored remains, so the caller moves on to the next turn.
- */
-export function operatorTextOfUserPayload(payload: unknown): string | null {
-	// An expansion (prompt template, command, attached file) replaced the typed
-	// input. The typed input is the title; the expansion starts with generated
-	// scaffolding or holds a file's text. An empty one is a turn the operator
-	// typed nothing for, never a reason to read the expansion as their words.
-	if (payload && typeof payload === "object" && typeof (payload as { displayText?: unknown }).displayText === "string") {
-		const typed = collapseWhitespace((payload as { displayText: string }).displayText);
-		return typed.length > 0 ? typed : null;
-	}
-	if (
-		payload &&
-		typeof payload === "object" &&
-		typeof (payload as { operatorText?: unknown }).operatorText === "string"
-	) {
-		const collapsed = collapseWhitespace((payload as { operatorText: string }).operatorText);
-		return collapsed.length > 0 ? collapsed : null;
-	}
-	// Strip before collapsing: the preamble's line structure is what the
-	// patterns anchor on.
-	const text = rawMessageText(payload);
-	if (text === null) return null;
-	const stripped = collapseWhitespace(stripInjectedPreamble(text));
-	return stripped.length > 0 ? stripped : null;
-}
-
-const LEADING_SYSTEM_REMINDER = /^\s*<system-reminder>[\s\S]*?<\/system-reminder>\s*/u;
-const LEADING_SKILL_REQUEST =
-	/^\s*\[Skill request\][\s\S]*?Only these pending skill names are allowed this turn\.[^\n]*\s*/u;
-
-/**
- * Drop the composed scaffolding (leading `<system-reminder>` blocks and a
- * `[Skill request]` preamble) from a persisted user message, keeping the
- * operator's words and their line structure.
- */
-export function stripInjectedPreamble(text: string): string {
-	let current = text;
-	for (;;) {
-		const next = current.replace(LEADING_SYSTEM_REMINDER, "").replace(LEADING_SKILL_REQUEST, "");
-		if (next === current) return current;
-		current = next;
-	}
-}
-
-interface ScanResult {
-	hasModelTurn: boolean;
-	firstUserMessage: string | null;
-	/** The first assistant text, the preview when no turn carries operator words. */
-	firstAssistantMessage: string | null;
-	messageCount: number;
-	lastTimestamp: string | null;
-	name: string | null;
-	labels: Map<string, { label: string; timestamp: string }>;
-	flowRestricted: boolean;
-	memoryOff: boolean;
-	/** The newest recorded `modelChange` route; null fields when the session never switched. */
-	route: { connection: string | null; model: string | null };
-	/** False when a damaged line was skipped: the listing cache must not keep it, so the warning repeats. */
-	clean: boolean;
-}
-
-function hasAssistantContent(payload: unknown): boolean {
-	// rawMessageText already refuses whitespace-only text; collapsing every reply here was a quarter of a /resume listing.
-	if (rawMessageText(payload) !== null) return true;
-	if (!payload || typeof payload !== "object") return false;
-	const content = (payload as { content?: unknown }).content;
-	return Array.isArray(content) && content.some((block) => block?.type === "toolCall");
-}
-
-export function entriesHaveModelTurn(entries: readonly SessionEntry[]): boolean {
-	return entries.some(
-		(entry) =>
-			entry.kind === "message" &&
-			(entry.role === "tool_call" || (entry.role === "assistant" && hasAssistantContent(entry.payload))),
-	);
-}
-
-function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
-	const result: ScanResult = {
-		hasModelTurn: false,
-		firstUserMessage: null,
-		firstAssistantMessage: null,
-		messageCount: 0,
-		lastTimestamp: null,
-		name: null,
-		labels: new Map(),
-		flowRestricted: false,
-		memoryOff: false,
-		route: { connection: null, model: null },
-		clean: true,
-	};
-	if (!existsSync(currentPath)) return result;
-	const fileEntries = readSessionFileEntries(currentPath, {
-		onWarning: (warning) => {
-			result.clean = false;
-			defaultSessionJsonlWarning(warning);
-		},
-	});
-	const headerIssue = sessionHeaderIssue(fileEntries, currentPath, sessionId);
-	if (headerIssue !== null) {
-		throw new UnreadableSessionError(currentPath, headerIssue.reason, headerIssue.message, sessionId);
-	}
-	const records = fileEntries.filter((entry) => !isSessionHeader(entry));
-	const entries = collectSessionEntries(records, currentPath, sessionId);
-	result.route = resumedSessionRoute({ connection: null, model: null }, entries);
-	result.hasModelTurn = entriesHaveModelTurn(entries);
-	for (const parsed of entries) {
-		if (parsed.kind === "custom" && parsed.customType === FLOW_RESTRICTION_ENTRY_TYPE) result.flowRestricted = true;
-		if (parsed.kind === "custom" && parsed.customType === MEMORY_OFF_ENTRY_TYPE) result.memoryOff = true;
-		if (result.lastTimestamp === null || parsed.timestamp > result.lastTimestamp) {
-			result.lastTimestamp = parsed.timestamp;
-		}
-		if (parsed.kind === "message" && parsed.role === "user") {
-			result.messageCount += 1;
-			if (result.firstUserMessage === null) {
-				const text = operatorTextOfUserPayload(parsed.payload);
-				if (text !== null) result.firstUserMessage = text;
-			}
-		}
-		if (parsed.kind === "message" && parsed.role === "assistant" && result.firstAssistantMessage === null) {
-			const text = extractMessageText(parsed.payload);
-			if (text !== null) result.firstAssistantMessage = text;
-		}
-		if (parsed.kind === "sessionInfo") {
-			const info = parsed as SessionInfoEntry;
-			if (info.name !== undefined) {
-				result.name = info.name.trim();
-			}
-			if (info.targetTurnId && info.label !== undefined) {
-				const existing = result.labels.get(info.targetTurnId);
-				if (!existing || existing.timestamp <= info.timestamp) {
-					result.labels.set(info.targetTurnId, { label: info.label, timestamp: info.timestamp });
-				}
-			}
-		}
-		if (parsed.kind === "label") {
-			const label = parsed as LabelEntry;
-			const existing = result.labels.get(label.targetTurnId);
-			if (!existing || existing.timestamp <= label.timestamp) {
-				result.labels.set(label.targetTurnId, { label: label.label ?? "", timestamp: label.timestamp });
-			}
-		}
-	}
-	return result;
-}
-
-/** What a listing row takes from the ledger. Changing it? Bump CACHE_FORMAT in listing-cache.ts. */
-function scanListingFacts(currentPath: string, id: string): { facts: ListingFacts; clean: boolean } {
-	const scan = scanCurrentJsonl(currentPath, id);
-	const preview = scan.firstUserMessage ?? scan.firstAssistantMessage;
-	const facts: ListingFacts = {
-		hasModelTurn: scan.hasModelTurn,
-		connection: scan.route.connection,
-		model: scan.route.model,
-		name: scan.name,
-		labels: [...scan.labels.values()].map((entry) => entry.label.trim()).filter((label) => label.length > 0),
-		preview: preview && preview.length > PREVIEW_MAX_CHARS ? `${preview.slice(0, PREVIEW_MAX_CHARS - 1)}…` : preview,
-		messageCount: scan.messageCount,
-		lastTimestamp: scan.lastTimestamp,
-	};
-	return { facts, clean: scan.clean };
-}
-
-function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: ListingCache): void {
+function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: ListingCache, opening: boolean): void {
 	// Statted before the parse, so an append racing it leaves an older key and the next listing parses again.
 	let ledger: Stats | undefined;
 	try {
@@ -996,11 +796,17 @@ function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: Lis
 	} catch {
 		// No ledger: the scan reads it as empty and there is nothing to key a cache entry on.
 	}
-	let facts = ledger && cache.get(meta.id, ledger);
+	// A session this process holds is in memory already, and every append would outdate a cached row of it.
+	const own = ownedSessionState(meta.id);
+	let facts = own
+		? listingFacts(scanEntries(readCurrentEntries(own)))
+		: opening && ledger
+			? listingFacts(scanEntries(readLedgerAhead(currentPath, meta.id)))
+			: ledger && cache.get(meta.id, ledger);
 	if (!facts) {
-		const scanned = scanListingFacts(currentPath, meta.id);
-		facts = scanned.facts;
-		if (ledger && scanned.clean) cache.set(meta.id, ledger, facts);
+		const scan = scanCurrentJsonl(currentPath, meta.id);
+		facts = listingFacts(scan);
+		if (ledger && scan.clean) cache.set(meta.id, ledger, facts);
 	}
 	meta.hasModelTurn = facts.hasModelTurn;
 	if (facts.connection !== null && facts.model !== null) {

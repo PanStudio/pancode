@@ -122,14 +122,6 @@ function taggedRow(
 	return `${tagCol}${lrLine(body, right, bodyRoom)}`;
 }
 
-function formatYoloBadge(theme: PancodeTheme, state: FooterDashboardRenderState): string {
-	if (state.session.autonomy !== "yolo") return "";
-	const confinement = state.session.yoloConfinement === "unconfined" ? "unconfined" : "contained";
-	const osSandbox = state.session.autonomyWindow?.osSandbox !== false;
-	const readout = autonomyModeReadout({ confinement, osSandbox, narrow: true, dot: GLYPH.sep });
-	return theme.style(readout.tone === "error" ? "error" : "yoloLabel", readout.text, { bold: true });
-}
-
 function formatBudgetRow(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
@@ -418,12 +410,13 @@ function formatYoloWindowRow(
 			? [`${theme.fg("fieldName", "peak")} ${theme.fg(peak >= 80 ? "warning" : "counter", `${peak}%`)}`]
 			: []),
 	];
-	const posture =
-		state.session.yoloConfinement === "unconfined"
-			? theme.fg("error", "unconfined")
-			: window.osSandbox
-				? theme.fg("annotation", "os sandbox")
-				: theme.fg("warning", "no sandbox");
+	const mode = autonomyModeReadout({
+		confinement: state.session.yoloConfinement,
+		osSandbox: window.osSandbox,
+		narrow: true,
+		dot: GLYPH.sep,
+	});
+	const posture = mode.word === "contained" ? theme.fg("annotation", "os sandbox") : theme.fg(mode.tone, mode.word);
 	return { body: parts.join(sep), right: posture };
 }
 
@@ -571,21 +564,13 @@ export function renderDeckDrawer(
 		statusPills.push(theme.style("wordmark", `${GLYPH.running} streaming`, { bold: true }));
 	}
 
-	// Row 0: Header (`◥▼◤ PanCode · <title state / version> [· YOLO confinement]` | live status pills). The goal
-	// itself lives only in the thread header above the transcript (product spec §4).
+	// Row 0: Header (`◥▼◤ PanCode · <title state / version>` | live status pills). The goal itself lives only in the
+	// thread header above the transcript (product spec §4), and YOLO in its own row and on the rails.
 	const liveState = policy.evidence && busy && statusPills.length > 0 ? state.semanticTitle?.state?.trim() : undefined;
 	const sessionLabel = liveState
 		? theme.fg("wordmarkCode", clean(liveState))
 		: theme.fg("metadata", `v${PACKAGE_VERSION}`);
-	const showYoloRow = state.session.autonomy === "yolo" && state.session.autonomyWindow !== undefined;
-	// Show autonomy once in the HUD: the YOLO window row owns autonomy + confinement when present;
-	// only fall back to a header badge when no YOLO window row will render.
-	const yoloBadge = showYoloRow ? "" : formatYoloBadge(theme, state);
-	const headerLeft = [
-		`${brandMark(theme)} ${wordmarkName(theme)}`,
-		...(yoloBadge ? [yoloBadge] : [sessionLabel]),
-		...(yoloBadge && w >= 92 ? [sessionLabel] : []),
-	].join(sep);
+	const headerLeft = [`${brandMark(theme)} ${wordmarkName(theme)}`, sessionLabel].join(sep);
 
 	if (statusPills.length === 0) {
 		const cachePill =
@@ -696,10 +681,6 @@ export function renderDeckDrawer(
 		const tool = state.status.tool;
 		const elapsed = formatElapsed(Math.max(0, state.now - (state.status.toolStartedAt ?? state.status.since)));
 		const name = clean(tool?.toolName ?? "tool");
-		const sandboxPart =
-			!showYoloRow && state.session.autonomyWindow !== undefined
-				? `${sep}${theme.fg(state.session.autonomyWindow.osSandbox ? "annotation" : "warning", state.session.autonomyWindow.osSandbox ? "os sandbox" : "unsandboxed")}`
-				: "";
 		const admission = tool?.admission;
 		const judgePart =
 			tool?.judging === true
@@ -707,7 +688,7 @@ export function renderDeckDrawer(
 				: admission !== undefined
 					? `${sep}${theme.fg(admission.verdict === "allow" ? "success" : admission.verdict === "block" ? "error" : "warning", `judge: ${admission.verdict}${admission.latencyMs !== undefined ? ` (${admission.latencyMs}ms)` : ""}`)}`
 					: "";
-		const execBody = `${theme.fg("wordmark", GLYPH.running)} ${theme.style("fieldValue", name, { bold: true })}${sandboxPart}${judgePart}${sep}${theme.fg("counter", elapsed)}`;
+		const execBody = `${theme.fg("wordmark", GLYPH.running)} ${theme.style("fieldValue", name, { bold: true })}${judgePart}${sep}${theme.fg("counter", elapsed)}`;
 		const totalTools = Object.values(state.toolCounts.tools).reduce((sum, count) => sum + count, 0);
 		const tallyRight =
 			totalTools > 0 ? theme.fg("annotation", `${totalTools} ${totalTools === 1 ? "call" : "calls"} session`) : "";

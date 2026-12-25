@@ -3,7 +3,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { canonicalJson } from "../../core/canonical-json.js";
-import { readSettings } from "../../core/config.js";
 import { writeDiagnostic, writeHeadlessDiagnostic } from "../../core/diagnostics.js";
 import { sha256Hex } from "../../core/hash.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
@@ -11,6 +10,7 @@ import { detectPancodeRepo } from "../../core/pancode-repo.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { RESERVED_ROUTE_NAMES } from "../../core/routes.js";
+import { readLayeredSettings } from "../../core/settings-layers.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import type { LoadSkillsInput, SkillList } from "../hub/skills/loader.js";
 import { mcpSkillReferenceServer } from "../mcp/skills.js";
@@ -103,13 +103,13 @@ function resolveBoundSkills(loadSkills: SkillCatalogLoader, recipe: AgentRecipe,
 		source.source === "plugin"
 			? boundSkillCatalog(loadSkills, {
 					cwd: source.cwd ?? process.cwd(),
-					trustProjectCompatRoots: readSettings().integrations.hub.trustProjectImports,
+					trustProjectCompatRoots: readLayeredSettings(null).settings.integrations.hub.trustProjectImports,
 					disableDiscovery: true,
 					explicitSkillPaths: source.skillRoot === undefined ? [] : [source.skillRoot],
 				})
 			: boundSkillCatalog(loadSkills, {
 					cwd: source.cwd ?? process.cwd(),
-					trustProjectCompatRoots: readSettings().integrations.hub.trustProjectImports,
+					trustProjectCompatRoots: readLayeredSettings(null).settings.integrations.hub.trustProjectImports,
 					...(source.source === "builtin" && existsSync(packageSkills) ? { explicitSkillPaths: [packageSkills] } : {}),
 				});
 	if (source.source === "plugin" && source.skillRoot !== undefined) {

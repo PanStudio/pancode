@@ -32,7 +32,7 @@ import {
 	verifiedSkillContextCheckpoint,
 } from "../domains/session/entries.js";
 import { HANDOFF_SEED_CUSTOM_TYPE, handoffSeedContextText, isHandoffSeedData } from "../domains/session/handoff.js";
-import { isOperatorMessage } from "../domains/session/history.js";
+import { isOperatorMessage } from "../domains/session/listing-scan.js";
 import { foldTaskBoard } from "../domains/session/task-board.js";
 import { filterEntriesToActivePath, findLastEntry } from "../domains/session/tree/active-path.js";
 import {
@@ -45,7 +45,7 @@ import {
 } from "../engine/messages.js";
 import type { AgentMessage } from "../engine/types.js";
 import { interruptedTurnNotice, unrecordedToolResult } from "../engine/unrecorded-tool-call.js";
-import { type AgentStateView, isSelfExplainingAbort } from "./chat-loop/messages.js";
+import { type AgentStateView, isSelfExplainingAbort, OPERATOR_CANCEL_REASON } from "./chat-loop/messages.js";
 import { readPostureGeneration, readPostureUpdate } from "./posture-policy.js";
 import type { WorkerRunResultReader } from "./worker-stream.js";
 
@@ -517,11 +517,15 @@ export function messageFailure(entry: MessageEntry): { stopReason: "error" | "ab
 	if (stopReason !== "error" && stopReason !== "aborted") return null;
 	const raw = obj.errorMessage;
 	if (isSelfExplainingAbort({ stopReason, errorMessage: raw, text: extractTurnText(entry.payload) })) return null;
+	// The ledger drops the operator's own cancel as the reason of a reply that had only thought, but keeps its class.
+	const cancelled = payloadObject(obj.failure)?.errorClass === "operator_cancel";
 	const errorMessage =
 		typeof raw === "string" && raw.length > 0
 			? raw
 			: stopReason === "aborted"
-				? "request aborted"
+				? cancelled
+					? OPERATOR_CANCEL_REASON
+					: "request aborted"
 				: "model connection returned an error";
 	return { stopReason, errorMessage };
 }

@@ -197,7 +197,7 @@ export const editTool: BuiltinToolSurface = {
 						output: `edited ${pathArg}: ${summary}.${validate}${!diff ? `\nnote: ${DIFF_SKIPPED_NOTE}` : ""}${file.durabilityWarning ? `\n${file.durabilityWarning}` : ""}${harnessNote !== null ? `\n${harnessNote}` : ""}`,
 						details: {
 							file: { before: file.before, after: file.after },
-							...(diff ? { diffDoc: diff.diffDoc } : {}),
+							...(diff ? { diffDoc: diff.diffDoc, textHunks: diff.textHunks } : {}),
 							firstChangedLine: diff?.firstChangedLine,
 							paths: [filePath],
 						},

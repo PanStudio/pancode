@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
-import { THINKING_LEVELS, type ThinkingLevel } from "../../core/defaults.js";
 import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { planResumedRouting, type ResumedRoute, type RoutingPatch } from "../../core/session-routing.js";
+import { THINKING_LEVELS, type ThinkingLevel } from "../../core/views/thinking-levels.js";
 import type { SessionContract } from "./contract.js";
 import type { SessionEntry } from "./entries.js";
 

@@ -8,10 +8,10 @@ import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { settingsPath, settingsValuesEqual } from "../core/config.js";
 import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { type RouteEntryValue, setRoute } from "../core/route-layers.js";
-import { parseRouteTable } from "../core/routes.js";
+import { parseRouteTable, routeKeyOf } from "../core/routes.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { getAtPath, isRoutingPath, setAtPath, settingPathKeys } from "../core/session-routing.js";
-import { applyControlValue, formatControlValue, routeKeyOf, settingControl } from "../core/settings-controls.js";
+import { applyControlValue, formatControlValue, settingControl } from "../core/settings-controls.js";
 import { parseSettingsText, readSettingsText } from "../core/settings-document.js";
 import {
 	projectSettingsPath,
