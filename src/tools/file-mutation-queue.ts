@@ -5,6 +5,7 @@ import { type FileHandle, lstat, open, readlink, realpath, rename, stat, unlink 
 import { basename, dirname, join } from "node:path";
 import { makeDirectory } from "../core/make-directory.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
+import { retryRefused } from "../core/safe-resource-write.js";
 import { type AuthoredFileIdentity, recordAuthoredPublish } from "../core/session-authored-files.js";
 
 const fileMutationQueues = new Map<string, Promise<void>>();
@@ -219,7 +220,10 @@ export async function publishFileAtomically(
 		await options.beforeRename?.();
 		if (!directory.handle) await assertDirectoryUnchanged(directory, tempPath, published, filePath);
 		if (options.rename) await options.rename(join(directory.path, tempName), target);
-		else await rename(tempPath, targetVia);
+		else {
+			const source = tempPath;
+			await retryRefused(() => rename(source, targetVia));
+		}
 		tempPath = undefined;
 		recordAuthoredPublish(target, previous, published);
 		const result: AtomicPublishResult = {
