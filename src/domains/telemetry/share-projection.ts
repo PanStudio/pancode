@@ -247,6 +247,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		},
 		unclassifiedAfterLastCheck: { count: "keep", commands: "withhold" },
 		routeWarnings: "withhold",
+		notices: "withhold",
 		answerBudgetBytes: "keep",
 		verdict: {
 			version: "keep",

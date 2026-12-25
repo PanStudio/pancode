@@ -495,6 +495,11 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 			 */
 			routeWarnings: Type.Optional(Type.Array(diagnostic, { maxItems: 16 })),
 			/**
+			 * What the dispatching model has to act on, such as an expected output the run did not write, in the line both
+			 * the dispatch result and a later collect print. Absent when there is nothing.
+			 */
+			notices: Type.Optional(Type.Array(diagnostic, { maxItems: 16 })),
+			/**
 			 * Bytes of the run's answer its parent sees at sync, collect and record, fixed at dispatch and told to the
 			 * worker (M3). Absent on a run settled unfinished, which reads as a lone run's budget.
 			 */

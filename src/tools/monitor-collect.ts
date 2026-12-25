@@ -151,13 +151,15 @@ interface CollectedRunRow extends CollectRow {
 function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): string[] {
 	// The answer budget sealed at dispatch, the number the sync result showed and the worker was told (M3).
 	const answerBytes = row.evidence.run !== null ? runAnswerBudgetBytes(row.evidence.run) : ANSWER_BUDGET_BYTES;
-	// The route warnings the dispatch result printed, read back from the sealed record (FL-6).
-	const routeWarnings = (row.evidence.run?.facts.routeWarnings ?? []).map(
-		(message) => `  route_warning ${row.runId}: ${message}`,
-	);
+	// The route warnings and notices the dispatch result prints, read back from the sealed record (FL-6).
+	const facts = row.evidence.run?.facts;
+	const notices = [
+		...(facts?.routeWarnings ?? []).map((message) => `  route_warning ${row.runId}: ${message}`),
+		...(facts?.notices ?? []).map((notice) => `  ${notice}`),
+	];
 	if (row.evidence.run !== null) {
 		const helperLines = compactHelperResultLines(row.evidence.run, row.evidence.integrity, answerBytes);
-		if (helperLines !== null) return [...helperLines, ...routeWarnings];
+		if (helperLines !== null) return [...helperLines, ...notices];
 	}
 	const run = row.run;
 	const lines = run
@@ -186,7 +188,7 @@ function collectRunLine(row: CollectedRunRow, dispatch: DispatchContract): strin
 		);
 	}
 	if (row.evidence.integrityNote) lines.push(`  ${row.evidence.integrityNote}`);
-	lines.push(...routeWarnings);
+	lines.push(...notices);
 	lines.push(`  ${workerTextLabel(row.evidence.trustStatus, row.evidence.run)}`);
 	const output = row.evidence.run?.delivered?.output ?? null;
 	if (output) {

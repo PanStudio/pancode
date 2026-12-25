@@ -5,6 +5,8 @@
  * it names, built together so the journal and the object never disagree.
  */
 
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import {
 	cloneRunToolBudgetEnvelope,
 	formatBudgetPolicy,
@@ -142,6 +144,56 @@ function routeWarningsOf(run: Pick<RunResultDraft, "runtimeResolution">): Pick<R
 		.slice(0, 16)
 		.flatMap((message) => diagnostic(message) ?? []);
 	return warnings.length > 0 ? { routeWarnings: warnings } : {};
+}
+
+// The worker's denial for an operator-authority ask nobody can answer (src/engine/worker-run/permissions.ts).
+const OPERATOR_UNAVAILABLE_DENIAL =
+	/^permission denied by policy: \S+ raised an operator-authority ask and no operator can answer worker asks/u;
+
+/**
+ * One line when the worker had calls denied because they needed an operator and no operator can answer worker asks
+ * for this dispatch. The policy stands; the parent learns the worker's own checks were limited, so a pass the
+ * worker reports does not cover what those calls would have checked (bt-23).
+ */
+function operatorUnavailableLine(run: RunResultDraft): string | null {
+	const denied = (run.safety?.permissionRequestedAttempts ?? []).filter((attempt) =>
+		OPERATOR_UNAVAILABLE_DENIAL.test(attempt.reason ?? ""),
+	);
+	if (denied.length === 0) return null;
+	const tools = [...new Set(denied.map((attempt) => attempt.tool))].join(", ");
+	return (
+		`verification_limited ${run.runId}: ${denied.length} worker ${denied.length === 1 ? "call" : "calls"} (${tools}) ` +
+		"needed operator approval that no one can give a worker in this dispatch, so they did not run; " +
+		"run any check they covered yourself before relying on the worker's verification."
+	);
+}
+
+/**
+ * Declared expected outputs absent on disk once the run settled. A worker whose contract puts its document elsewhere
+ * (an architect plan under .pancode/artifacts) names the path it wrote in its answer, and the caller moves the file
+ * where the task wanted it instead of searching for it (row 295). A merged task worktree is removed after merge-back,
+ * so the paths its merge added or modified count as written; a path it deleted does not (M-17).
+ */
+function unwrittenExpectedOutputsLine(run: RunResultDraft): string | null {
+	const outputs = run.intent?.expectedOutputs ?? [];
+	const roots = [run.worktree?.path, run.reproducibility?.cwd].filter((root) => root !== undefined);
+	if (outputs.length === 0 || roots.length === 0) return null;
+	const deleted = new Set(run.worktree?.deletedPaths ?? []);
+	const merged = new Set(
+		run.worktree?.applied === true ? (run.worktree.changedPaths ?? []).filter((path) => !deleted.has(path)) : [],
+	);
+	const missing = outputs.filter(
+		(output) => !merged.has(output) && !roots.some((root) => existsSync(resolve(root, output))),
+	);
+	if (missing.length === 0) return null;
+	return `expected_outputs ${run.runId}: not written ${JSON.stringify(missing)}; its answer names what it wrote, so move or write these where the task needs them`;
+}
+
+function noticesOf(run: RunResultDraft): Pick<RunSettled, "notices"> {
+	const notices = [operatorUnavailableLine(run), unwrittenExpectedOutputsLine(run)].flatMap(
+		(line) => diagnostic(line) ?? [],
+	);
+	return notices.length > 0 ? { notices } : {};
 }
 
 function hostOf(run: Pick<RunEnvelope, "host">): RunSettled["host"] {
@@ -475,6 +527,7 @@ export function settleFinishedRun(
 					}
 				: {}),
 			...routeWarningsOf(receipt),
+			...noticesOf(receipt),
 			...(receipt.answerBudgetBytes !== undefined ? { answerBudgetBytes: receipt.answerBudgetBytes } : {}),
 			...(receipt.verdict !== undefined
 				? {
