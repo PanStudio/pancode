@@ -169,18 +169,24 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	ask(): StoneAsk {
 		const { origin } = this.view;
 		const act = verdictAct(this.view);
-		const inner = this.reviewing || this.terms || this.isInspecting();
-		const enter = this.reviewing
-			? { key: REVIEW_CONFIRM_KEY, long: "allow", short: "yes" }
-			: this.reviewsStandingGrant()
-				? { key: GLYPH.enterKey, long: "review", short: "review" }
-				: { key: GLYPH.enterKey, long: "allow", short: "yes" };
+		const { draft } = safeRead(this.around, ALONE);
+		const inner = draft !== null || this.reviewing || this.terms || this.isInspecting();
+		// A draft that has the keyboard takes Enter and Esc for itself, and an empty one sends nothing.
+		const enter =
+			draft !== null
+				? { key: GLYPH.enterKey, long: "send note", short: "send" }
+				: this.reviewing
+					? { key: REVIEW_CONFIRM_KEY, long: "allow", short: "yes" }
+					: this.reviewsStandingGrant()
+						? { key: GLYPH.enterKey, long: "review", short: "review" }
+						: { key: GLYPH.enterKey, long: "allow", short: "yes" };
+		const silent = draft === null ? this.choicesOutOfView() : draft === "empty";
 		return {
 			who: origin.kind === "worker" ? origin.agentId : "Panos",
 			wants: `wants ${act}`,
 			brief: `${act.replace(/^to /u, "")}?`,
 			keys: [
-				...(this.choicesOutOfView() ? [] : [enter]),
+				...(silent ? [] : [enter]),
 				inner ? { key: "Esc", long: "back", short: "back" } : { key: "Esc", long: "deny", short: "no" },
 			],
 		};
@@ -266,12 +272,13 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	isCardScrollable(): boolean {
-		if (this.reviewing || this.isInspecting()) return false;
+		if (this.reviewing) return false;
+		if (this.isInspecting()) return this.lastLineCount > this.lastVisibleRows;
 		return this.terms ? this.termsMaxScroll > 0 : this.face.maxScroll > 0;
 	}
 
 	scrollCard(delta: number): boolean {
-		if (!this.isCardScrollable()) return false;
+		if (this.isInspecting() || !this.isCardScrollable()) return false;
 		if (this.terms) {
 			this.termsScroll = clampScroll(this.termsScroll, delta, this.termsPageRows, this.termsMaxScroll);
 			return true;
@@ -390,7 +397,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			}
 			const rule = sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation");
 			const verdict = verdictRows(theme, this.view, content, desk);
-			const opts = { unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS };
+			const opts = { unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS, blocks: [verdict, [rule, ...rows]] };
 			return this.syncInspect(windowReadingRows(verdict, [rule], rows, this.scroll, this.bodyRows, content, opts));
 		}
 		if (this.reviewing && this.standing !== null) return this.renderReview(width, this.standing, desk);
@@ -444,6 +451,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 				{ head: [], overflow: [...verdict, ...sub], tail: confirm, minRoom: 0 },
 			],
 			tail: confirm,
+			blocks: [verdict, target, [rule, ...keeps], confirm],
 		});
 		this.face.maxScroll = 0;
 		this.reviewSeen = confirm.every((row) => windowed.lines.includes(row));
@@ -462,7 +470,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		];
 		this.face.maxScroll = 0;
 		const verdict = verdictRows(theme, this.view, content, desk);
-		const windowed = windowReadingRows(verdict, [...target, rule], rows, this.termsScroll, this.bodyRows, content);
+		const windowed = windowReadingRows(verdict, [...target, rule], rows, this.termsScroll, this.bodyRows, content, {
+			blocks: [verdict, target, [rule, ...rows]],
+		});
 		this.termsPageRows = windowed.visibleRows;
 		this.termsScroll = windowed.start;
 		this.termsMaxScroll = windowed.maxScroll;

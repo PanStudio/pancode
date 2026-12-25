@@ -23,13 +23,11 @@ const PREPARING_PROMPT = "PanCode has your prompt";
 const COMPACTING_PROMPT = "PanCode is compacting the session context";
 
 export interface EditorChrome {
-	/** Actor name passed to a docked approval card's top rule. */
-	getApprovalActor?: () => string;
 	/** Whether a permission prompt owns the keyboard. */
 	isAwaitingApproval?: () => boolean;
 	/** True while focus is in the explicit steer composer under an open approval card. */
 	isApprovalSteerFocused?: () => boolean;
-	/** Asking agent for the open approval card so the steer rail addresses it. */
+	/** Asking agent for the open approval card so an empty note names it. */
 	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 	/** What the conversation is doing: whether Enter steers a run, or waits behind a prompt being prepared (#251). */
 	getTurnPhase?: () => TurnPhase | null;

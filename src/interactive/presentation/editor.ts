@@ -4,7 +4,7 @@ import { outputStyleLabel } from "../../core/defaults.js";
 import { setPresentationTier } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { resolveSteerTarget } from "../editor-steer.js";
-import { harnessEditorChrome, projectThinkingRail } from "../footer/chrome-projection.js";
+import { projectThinkingRail } from "../footer/chrome-projection.js";
 import type { PancodeEditor } from "../pancode-editor.js";
 import type { EditorChrome, EditorSuggestionChrome } from "../pancode-editor-model.js";
 import type { SuggestionController } from "../suggestion-controller.js";
@@ -16,7 +16,6 @@ export function createPresentationEditor(scope: PresentationScope) {
 	const { deps, factories } = scope;
 	const { harnessFacts, notifications } = scope.factsStage;
 	const editorChrome: EditorChrome = {
-		...harnessEditorChrome(harnessFacts),
 		...(deps.isAwaitingApproval ? { isAwaitingApproval: deps.isAwaitingApproval } : {}),
 		...(deps.isApprovalSteerFocused ? { isApprovalSteerFocused: deps.isApprovalSteerFocused } : {}),
 		...(deps.getApprovalSteerTarget ? { getApprovalSteerTarget: deps.getApprovalSteerTarget } : {}),

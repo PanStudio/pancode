@@ -183,8 +183,19 @@ export function windowReadingRows(
 	scroll: number,
 	budget: number,
 	width: number,
-	opts: { unit?: string; unboundedRows?: number; tail?: ReadonlyArray<string>; extra?: ReadonlyArray<PinRung> } = {},
+	opts: {
+		unit?: string;
+		unboundedRows?: number;
+		tail?: ReadonlyArray<string>;
+		extra?: ReadonlyArray<PinRung>;
+		/** The same view in blocks: where all of it fits with a free row between them, it stands so. */
+		blocks?: ReadonlyArray<ReadonlyArray<string>>;
+	} = {},
 ) {
+	const free = (opts.blocks ?? []).flatMap((block, at) => (at === 0 ? block : ["", ...block]));
+	if (free.length > 0 && free.length <= budget) {
+		return { lines: free, shown: free, verdictVisible: true, lineCount: 0, visibleRows: 0, start: 0, maxScroll: 0 };
+	}
 	const theme = pancodeTheme();
 	const [verdictLead, verdictRest] = splitFirstRow(verdict);
 	const fullHead = [...verdict, ...sub];

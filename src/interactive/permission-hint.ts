@@ -86,8 +86,8 @@ export function permissionOverlayHint(
 	// Terms hold Enter until the whole command has been on screen, so the row offers the way down instead.
 	else if (!inspecting) entries.push({ key: GLYPH.down, verb: "read command", critical: true });
 	if (copyKey !== null) entries.push({ key: copyKey, verb: "copy command", short: "copy" });
-	if (inspecting) entries.push(scroll);
-	else if (inspection === "closed")
+	if (inspecting && card.scrollable) entries.push(scroll);
+	if (inspection === "closed")
 		entries.push({ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: "inspect details", short: "inspect" });
 	if (card.stops)
 		entries.push({

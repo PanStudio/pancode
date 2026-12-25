@@ -293,7 +293,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	// Presentation drives the lease's editor through this proxy. Required makes
 	// the next new input-owned chrome field a type error here.
 	const editorChromeProxy: Required<EditorChrome> = {
-		getApprovalActor: () => editorChrome.getApprovalActor?.() ?? "",
 		isAwaitingApproval: () => editorChrome.isAwaitingApproval?.() ?? false,
 		isApprovalSteerFocused: () => editorChrome.isApprovalSteerFocused?.() ?? false,
 		getApprovalSteerTarget: () => editorChrome.getApprovalSteerTarget?.() ?? null,

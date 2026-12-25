@@ -176,7 +176,7 @@ function answerChoices(
 		const count = view.egressOriginCount ?? 1;
 		const target = count > 1 ? `these ${count} origins` : "it";
 		return choiceList(
-			`sandboxed commands reach ${target} until this session ends or restarts`,
+			`lets sandboxed commands reach ${target} until this session ends or restarts`,
 			`refuses ${target} until this session ends or restarts`,
 		);
 	}
