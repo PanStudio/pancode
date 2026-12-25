@@ -311,7 +311,10 @@ interface SessionFileRecorder {
  */
 export function createSessionFileRecorder(deps: {
 	path?: string;
+	/** The exit summary. Only the final record reads it: it re-reads the session's spend and every git hook. */
 	snapshot: () => ExitSummarySnapshot | null;
+	/** The session the live record names. */
+	session: () => { id: string; name: string | null } | null;
 	cwd: string;
 	now?: () => Date;
 	warn?: (line: string) => void;
@@ -341,14 +344,6 @@ export function createSessionFileRecorder(deps: {
 			`PanCode: could not write the session record to ${targetPath}: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	};
-	const readSnapshot = (): ExitSummarySnapshot | null => {
-		try {
-			return deps.snapshot();
-		} catch {
-			// A session that cannot be read still gets its state and outcome on record.
-			return null;
-		}
-	};
 	const currentApprovalWaiting = (): LiveWaitingOn | undefined =>
 		(onScreenApprovalId !== undefined ? pendingApprovals.get(onScreenApprovalId) : undefined) ??
 		pendingApprovals.values().next().value;
@@ -370,18 +365,18 @@ export function createSessionFileRecorder(deps: {
 			: {}),
 		pendingInput: { queued: pendingInput.queued, queuedTurns: pendingInput.queuedTurns },
 	});
-	const notifyLive = (snapshot: ExitSummarySnapshot | null, effectiveSince: string): void => {
-		deps.onLiveChange?.(buildActivity(effectiveSince), snapshot?.sessionName ?? null);
+	const notifyLive = (effectiveSince: string): void => {
+		deps.onLiveChange?.(buildActivity(effectiveSince), deps.session()?.name ?? null);
 	};
 	const writeLive = (): void => {
-		const snapshot = readSnapshot();
-		notifyLive(snapshot, since);
+		notifyLive(since);
 		if (deps.path === undefined) return;
+		const session = deps.session();
 		const provenance = readBuildProvenance();
 		const record: SessionFileLiveRecord = {
 			version: 1,
-			sessionId: snapshot?.sessionId ?? null,
-			sessionName: snapshot?.sessionName ?? null,
+			sessionId: session?.id ?? null,
+			sessionName: session?.name ?? null,
 			state,
 			since,
 			turns,
@@ -426,7 +421,12 @@ export function createSessionFileRecorder(deps: {
 			done = true;
 			if (deps.path === undefined) return false;
 			try {
-				const snapshot = readSnapshot();
+				let snapshot: ExitSummarySnapshot | null = null;
+				try {
+					snapshot = deps.snapshot();
+				} catch {
+					// A session that cannot be read still gets its state and outcome on record.
+				}
 				writeSessionFile(deps.path, sessionFileRecord({ snapshot, outcome, exitCode, cwd: deps.cwd, endedAt: now() }));
 				return true;
 			} catch (error) {
@@ -475,7 +475,7 @@ export function createSessionFileRecorder(deps: {
 				pendingInput = next;
 				// Before the first transition there is no `--session-file` live record to amend; still update live heartbeat.
 				if (since !== "") writeLive();
-				else notifyLive(readSnapshot(), now().toISOString());
+				else notifyLive(now().toISOString());
 			} else if (event.type === "agent_end" && !event.retryPending) {
 				// An attempt that recovery will retry ends no turn.
 				inTurn = false;
@@ -551,14 +551,13 @@ export function createSessionFileRecorder(deps: {
 				since = effectiveSince;
 				writeLive();
 			} else {
-				notifyLive(readSnapshot(), effectiveSince);
+				notifyLive(effectiveSince);
 			}
 		},
 		publishLive() {
 			if (done) return;
-			const snapshot = readSnapshot();
-			if (!snapshot?.sessionId) return;
-			notifyLive(snapshot, since || now().toISOString());
+			if (deps.session() === null) return;
+			notifyLive(since || now().toISOString());
 		},
 	};
 }

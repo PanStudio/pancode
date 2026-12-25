@@ -831,8 +831,15 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 		deps.bus.subscribe("run.completed", settled),
 		deps.bus.subscribe("run.failed", settled),
 	];
+	/** The session the summary names: null until a model turn ran in it, or when the visit reopened it. */
+	const namedSession = (): { id: string; name: string | null } | null => {
+		const session = deps.session?.current();
+		if (!session || (!hasModelTurn && reopenedSessionId !== session.id)) return null;
+		return { id: session.id, name: session.name ?? null };
+	};
 	return {
 		sessionChanged,
+		namedSession,
 		observeChat(event: ChatLoopEvent): void {
 			if (event.type === "agent_start") {
 				const model = deps.getModel();
@@ -888,8 +895,8 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			noteFiles(mutatingReceipts([entry], { workspaceRoot: process.cwd() }).paths);
 		},
 		snapshot(): ExitSummarySnapshot | null {
-			const session = deps.session?.current();
-			if (!session || (!hasModelTurn && reopenedSessionId !== session.id)) return null;
+			const session = namedSession();
+			if (session === null) return null;
 			for (const runId of workersWithoutWriteRecord) {
 				if (!workers.has(runId) || receiptsRead.has(runId)) continue;
 				try {
@@ -943,7 +950,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			const humanWaitMs = visitHumanWaitMs(entries, visitFrom);
 			return {
 				sessionId: session.id,
-				sessionName: session.name ?? null,
+				sessionName: session.name,
 				wallMs: Math.max(0, now() - startedAt),
 				...(humanWaitMs >= 1000 ? { humanWaitMs } : {}),
 				turns: turns.visit,
