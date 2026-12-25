@@ -145,8 +145,7 @@ function buildDetachedBatchWakeMessage(
 	decisions: ReadonlyArray<DetachedBatchDecision> = [],
 	unsaved: ReadonlyArray<DetachedBatchNudgeView> = [],
 ): string {
-	const jobs = new Set([...ready, ...unsaved].map((view) => view.id).concat(decisions.map(({ batchId }) => batchId)));
-	const parts = [`[PanCode] Background work ${[...jobs].join(", ")} changed while this session was idle.`];
+	const parts = ["[PanCode] Background work changed while this session was idle."];
 	if (ready.length > 0)
 		parts.push(
 			`${ready.length} background item(s) settled:\n` +

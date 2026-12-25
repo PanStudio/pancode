@@ -35,7 +35,7 @@ export interface TreeSnapshotNode {
 	parentId: string | null;
 	at: string;
 	kind: TreeNodeKind;
-	/** What started a user turn no person typed (`background work sh-1`, agent mail). */
+	/** Where a user turn came from when it was not this terminal's prompt (`background work`, agent mail, an attached terminal). */
 	origin?: string;
 	label?: string;
 	/**
