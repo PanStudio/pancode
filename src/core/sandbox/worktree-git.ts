@@ -81,8 +81,15 @@ export function dotGitTarget(dotGit: string): string | null {
 
 /** Impure: the dir `gitDir` shares hooks, config and objects from: the one its `commondir` names, or itself. */
 export function gitCommonDir(gitDir: string): string {
-	const text = readFollowedFile(path.join(gitDir, "commondir"));
-	return (text === null ? null : pointedDir(gitDir, text)) ?? gitDir;
+	return namedCommonDir(gitDir) ?? gitDir;
+}
+
+/** Impure: `gitDir` without a `commondir`, else the dir that one names, or null when it names none. */
+function namedCommonDir(gitDir: string): string | null {
+	const pointer = path.join(gitDir, "commondir");
+	if (!pathExists(pointer)) return gitDir;
+	const text = readFollowedFile(pointer);
+	return text === null ? null : pointedDir(gitDir, text);
 }
 
 /**
@@ -94,8 +101,9 @@ export function endsGitSearch(dotGit: string): boolean {
 	const gitDir = dotGitTarget(dotGit);
 	if (gitDir === null) return false;
 	const head = readRegularFile(path.join(gitDir, "HEAD")) ?? "";
-	const commonDir = gitCommonDir(gitDir);
+	const commonDir = namedCommonDir(gitDir);
 	return (
+		commonDir !== null &&
 		/^(?:ref:[ \t]{0,9}refs\/|[0-9a-fA-F]{40})/u.test(head) &&
 		["objects", "refs"].every((name) => searchable(path.join(commonDir, name)))
 	);

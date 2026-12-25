@@ -20,6 +20,7 @@ import { expandHome } from "../expand-home.js";
 import { sha256Hex } from "../hash.js";
 import { gitExecFileSync } from "../internal-git-run.js";
 import { isStrictDescendant } from "../path-containment.js";
+import { taskWorktreeClaimParent } from "../task-worktree-claim.js";
 import { bareGitDirLayout, gitConfigScopeFiles, mainSandboxGitLayout, unreadGitPointer } from "./main-session.js";
 import type { WorkerSandboxSpec } from "./types.js";
 import { endsGitSearch, searchable } from "./worktree-git.js";
@@ -63,7 +64,7 @@ export interface GitHookFile {
 	/** Absolute path as listed in its hooks directory; for config, the file that sets it, or git's origin label. */
 	path: string;
 	kind: "file" | "symlink" | "config" | "unread";
-	/** The config key as git lists it (`core.fsmonitor`, `filter.lfs.clean`); absent for a hook file. */
+	/** The config key as git lists it (`core.fsmonitor`, `filter.lfs.clean`), or a walk limit; absent for a hook file. */
 	key?: string;
 	/** For config, the scope git read it in: `system`, `global`, `local`, `worktree` or `command`. */
 	scope?: string;
@@ -272,10 +273,24 @@ function readContent(file: string, hash: ReturnType<typeof createHash>): { ok: b
 	}
 }
 
-/** What a walk found: repository tops, and by path why it could not look somewhere git could. */
+/** What a walk found: repository tops, and by {@link gitHookEntryId} where git could look and it could not. */
 interface Walked {
 	tops: string[];
-	unread: Map<string, string>;
+	unread: Map<string, GitHookFile>;
+}
+
+/** `limit` names the walk limit that hid something below `file`, each one an entry of its own. */
+function noteUnread(unread: Map<string, GitHookFile>, file: string, why: string, limit?: string): void {
+	const entry: GitHookFile = {
+		path: file,
+		kind: "unread",
+		...(limit !== undefined ? { key: limit } : {}),
+		executable: true,
+		size: -1,
+		hash: sha256Hex(why),
+		firstLine: why,
+	};
+	unread.set(gitHookEntryId(entry), entry);
 }
 
 /** A folder's listing, or for one that cannot be listed what a stat of the names git looks for tells. */
@@ -296,7 +311,9 @@ function buildListedDirectory(dir: string, key: string, entries: ReadonlyArray<D
  * Repository tops under `root`, breadth first so the bound spends itself on
  * shallow levels. The caller reads each folder the generator yields and sends
  * back its stat, null when it has none, and then, only when that stat key moved
- * since the walk that cached the folder, its entries.
+ * since the walk that cached the folder, its entries. Each task worktree
+ * PanCode made in the workspace is bounded on its own, so making one more
+ * does not hide the rest; contained commands cannot add to that folder.
  */
 function* walkRepositories(
 	root: string,
@@ -304,29 +321,36 @@ function* walkRepositories(
 ): Generator<{ dir: string; read: "stat" | "list" }, Walked, Stats | Dirent[] | null> {
 	const next = new Map<string, ListedDirectory>();
 	const tops: string[] = [];
-	const unread = new Map<string, string>();
-	const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-	for (const { dir, depth } of queue) {
-		if (next.size >= DISCOVERY_MAX_DIRECTORIES) {
-			unread.set(root, `more than ${DISCOVERY_MAX_DIRECTORIES} folders, the rest not searched for repositories`);
-			break;
+	const unread = new Map<string, GitHookFile>();
+	const taskWorktrees = taskWorktreeClaimParent(root);
+	const queue = [{ dir: root, depth: 0, tree: { visited: 0 } }];
+	for (const { dir, depth, tree } of queue) {
+		if (tree.visited >= DISCOVERY_MAX_DIRECTORIES) {
+			const why = `more than ${DISCOVERY_MAX_DIRECTORIES} folders, the rest not searched for repositories`;
+			noteUnread(unread, root, why, "(folder count limit)");
+			continue;
 		}
+		tree.visited++;
 		const stat = (yield { dir, read: "stat" }) as Stats | null;
 		if (stat === null) {
-			if (undecoded(dir)) unread.set(dir, UNREAD_NAME);
+			if (undecoded(dir)) noteUnread(unread, dir, UNREAD_NAME);
 			continue;
 		}
 		const key = statKey(stat);
 		let listed = memory.walked.get(dir);
 		if (listed?.key !== key) {
 			listed = buildListedDirectory(dir, key, (yield { dir, read: "list" }) as Dirent[] | null);
-			if (listed.key === "" && searchable(dir)) unread.set(dir, UNREAD_FOLDER);
+			if (listed.key === "" && searchable(dir)) noteUnread(unread, dir, UNREAD_FOLDER);
 		}
 		next.set(dir, listed);
 		if (listed.repository) tops.push(dir);
-		if (depth < DISCOVERY_MAX_DEPTH) for (const sub of listed.subdirs) queue.push({ dir: sub, depth: depth + 1 });
-		else if (listed.subdirs.length > 0)
-			unread.set(root, `folders below level ${DISCOVERY_MAX_DEPTH} not searched for repositories`);
+		if (dir === taskWorktrees) for (const sub of listed.subdirs) queue.push({ dir: sub, depth: 0, tree: { visited: 0 } });
+		else if (depth < DISCOVERY_MAX_DEPTH) {
+			for (const sub of listed.subdirs) queue.push({ dir: sub, depth: depth + 1, tree });
+		} else if (listed.subdirs.length > 0) {
+			const why = `folders below level ${DISCOVERY_MAX_DEPTH} not searched for repositories`;
+			noteUnread(unread, root, why, "(folder depth limit)");
+		}
 	}
 	memory.walked = next;
 	return { tops, unread };
@@ -460,11 +484,14 @@ interface ConfigListing {
 
 function statStamp(files: ReadonlyArray<string>, requiredDirs: ReadonlyArray<string>): string {
 	const stamps = files.map((file) => {
-		try {
-			return `${file}\0${fileIdentity(statSync(file))}`;
-		} catch {
-			return `${file}\0-`;
+		for (const stat of [statSync, lstatSync]) {
+			try {
+				return `${file}\0${fileIdentity(stat(file))}`;
+			} catch {
+				// A link that leads nowhere is still there: git takes a HEAD that links to a branch not born yet.
+			}
 		}
+		return `${file}\0-`;
 	});
 	return [...stamps, ...requiredDirs.map((dir) => `${dir}\0${searchable(dir)}`)].join("\n");
 }
@@ -783,14 +810,14 @@ export function createGitHooksFingerprinter(
 			const files = new Map<string, GitHookFile>();
 			for (const scope of scopes) {
 				for (const entry of scope.unread)
-					unread.set(entry, [".git", "commondir"].includes(path.basename(entry)) ? UNREAD_POINTER : UNREAD_FOLDER);
+					noteUnread(unread, entry, [".git", "commondir"].includes(path.basename(entry)) ? UNREAD_POINTER : UNREAD_FOLDER);
 			}
 			for (const dir of directories) {
 				let stat: Stats;
 				try {
 					stat = statSync(dir);
 				} catch {
-					if (undecoded(dir)) unread.set(dir, UNREAD_NAME);
+					if (undecoded(dir)) noteUnread(unread, dir, UNREAD_NAME);
 					continue;
 				}
 				if (!stat.isDirectory()) continue;
@@ -801,7 +828,7 @@ export function createGitHooksFingerprinter(
 					try {
 						names = readdirSync(dir).filter((name) => !name.endsWith(".sample"));
 					} catch {
-						if (searchable(dir)) unread.set(dir, UNREAD_FOLDER);
+						if (searchable(dir)) noteUnread(unread, dir, UNREAD_FOLDER);
 						continue;
 					}
 					listed = { key, names };
@@ -820,16 +847,7 @@ export function createGitHooksFingerprinter(
 				// The global and system entries every repository lists share one id.
 				for (const [id, entry] of listing.entries) files.set(id, entry);
 			}
-			for (const [entry, why] of unread) {
-				files.set(entry, {
-					path: entry,
-					kind: "unread",
-					executable: true,
-					size: -1,
-					hash: sha256Hex(why),
-					firstLine: why,
-				});
-			}
+			for (const [id, entry] of unread) files.set(id, entry);
 			memory.listings = nextListings;
 			memory.hashed = nextHashed;
 			memory.configs = nextConfigs;
