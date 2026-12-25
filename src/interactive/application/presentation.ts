@@ -74,7 +74,7 @@ function subscribeThreadHeader(deps: ApplicationScope["deps"], listener: (rescan
 	let awaitingSettle = false;
 	let runSignal = threadHeaderRunSignal(deps.telemetry.snapshot().runs);
 	const watchSettle = (): void => {
-		if (awaitingSettle || !deps.chat.isStreaming()) return;
+		if (awaitingSettle || deps.chat.turnPhase().kind === "idle") return;
 		awaitingSettle = true;
 		void deps.chat.whenSettled().then(() => {
 			awaitingSettle = false;
@@ -191,7 +191,11 @@ export function createAppPresentation(scope: ApplicationScope) {
 					}
 					if (overlays.getState() !== "closed") return "Finish the active prompt before opening workspace items.";
 					if (editor.getText()) return "Finish or clear the composer draft first.";
-					if (deps.chat.isStreaming() || deps.chat.queueEntries().length || scope.editorSubmit.hasActiveEditorBash()) {
+					if (
+						deps.chat.turnPhase().kind !== "idle" ||
+						deps.chat.queueEntries().length ||
+						scope.editorSubmit.hasActiveEditorBash()
+					) {
 						return "Finish the current work before switching goals.";
 					}
 					overlays.openResumeOverlayState(sessionId);
@@ -243,6 +247,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getShutdownArmed: () => scope.shutdownArmed,
 		getVoiceState: () => scope.voiceState,
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
+		isApprovalWaiting: () => scope.overlayLifecycle?.permissionCards().isWaiting() === true,
 		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
@@ -322,8 +327,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 						return false;
 					}
 					if (scope.arcade?.isOpen() === true) return false;
-					if (deps.chat.isStreaming()) return false;
-					if (deps.chat.turnPreparation().phase !== "idle") return false;
+					if (deps.chat.turnPhase().kind !== "idle") return false;
 					if (scope.editorSubmit?.hasActiveEditorBash() === true) return false;
 					if (scope.upgradeFlow?.isRunning() === true) return false;
 					if (scope.appOverlays?.pendingNewSession()) return false;

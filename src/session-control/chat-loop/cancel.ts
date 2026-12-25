@@ -46,13 +46,13 @@ export function createChatLoopCancel(
 				const { atToolBoundary: _deferred, ...stop } = options;
 				// Mid-run the stop waits for the round's tool batch; finishTurn lands it
 				// before the next model request. Between runs nothing is in flight.
-				if (state.streaming && state.runtime?.agent.signal?.aborted !== true) {
+				if (state.phase.kind === "streaming" && state.runtime?.agent.signal?.aborted !== true) {
 					if (state.boundaryStop === null || boundaryStopRank(stop) > boundaryStopRank(state.boundaryStop))
 						state.boundaryStop = stop;
 					return;
 				}
 				// The window stays latched for the next autonomous run; there is no turn left to cancel.
-				if (!state.streaming && stop.abortReason === AUTONOMOUS_CAP_REASON) return;
+				if (state.phase.kind !== "streaming" && stop.abortReason === AUTONOMOUS_CAP_REASON) return;
 				loop.late.api.cancel(stop);
 				return;
 			}
@@ -81,7 +81,7 @@ export function createChatLoopCancel(
 			state.pendingPreTurnRead?.abort();
 			state.pendingVisionSidecar?.abort();
 			state.pendingCompactionPaint?.abort();
-			const wasStreaming = state.streaming;
+			const wasStreaming = state.phase.kind === "streaming";
 			context.cancelCompaction();
 			recovery.cancelRetryCountdown();
 			// Settle the queue before the abort settles the in-flight prompt: a

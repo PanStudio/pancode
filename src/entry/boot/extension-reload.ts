@@ -92,7 +92,7 @@ export function wireBootExtensions(input: BootExtensionsInput) {
 	let bootHookNotices = true;
 	const reloadPlugins = () =>
 		reloadPluginResourcesAndNotify(process.cwd(), (event) => bus.emit("plugin.reloaded", event));
-	const chatIdle = () => !cells.chat.isStreaming() && cells.chat.turnPreparation().phase === "idle";
+	const chatIdle = () => cells.chat.turnPhase().kind === "idle";
 	const reloadClasses = createReloadClasses({
 		noContextFiles: options.noContextFiles === true,
 		config,

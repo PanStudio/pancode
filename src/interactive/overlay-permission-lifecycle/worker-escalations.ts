@@ -125,6 +125,7 @@ export interface WorkerEscalations {
 		cause: WorkerWithdrawCause | "late-answer",
 	): void;
 	requeue(entry: WorkerEscalationEntry): void;
+	hasQueued(): boolean;
 	/** The asks waiting behind the card on screen, as their cards would show them. */
 	queuedViews(): ApprovalRequestView[];
 	notePresence(): boolean;
@@ -277,8 +278,8 @@ export function createWorkerEscalations(
 			if (refusalOf(entry) !== null) continue;
 			foreignWorkers.delete(requestId);
 			foreignNoticeIds.delete(requestId);
-			deps.onOperatorParked?.();
 			workerQueue.push(entry);
+			deps.onOperatorParked?.();
 		}
 		const shown = state.pendingWorker;
 		if (shown !== null && refusalOf(shown) !== null) {
@@ -366,8 +367,8 @@ export function createWorkerEscalations(
 			holdForeignWorker(entry, refusal);
 			return;
 		}
-		deps.onOperatorParked?.();
 		workerQueue.push(entry);
+		deps.onOperatorParked?.();
 		maybeOpen();
 	};
 	const unsubscribeWorker = deps.bus.subscribe("approval.requested", (payload) => onWorkerRequested(payload));
@@ -461,6 +462,7 @@ export function createWorkerEscalations(
 		requeue: (entry) => {
 			workerQueue.unshift(entry);
 		},
+		hasQueued: () => workerQueue.length > 0,
 		queuedViews: () => workerQueue.map(viewOf),
 		notePresence,
 		dispose: () => {

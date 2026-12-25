@@ -134,8 +134,6 @@ export interface ApplicationScope {
 }
 
 interface OperatorIdleOptions {
-	/** Require no active chat turn (streaming or preparing). Default: true. */
-	turn?: boolean;
 	/** Require empty composer, no armed leader/shutdown, and no busy operator extension. Default: true. */
 	input?: boolean;
 	/** Require no running dispatch workers or queued chat messages. Default: false. */
@@ -147,12 +145,12 @@ interface OperatorIdleOptions {
 }
 
 /**
- * Whether the interactive application is idle for the requested gates. Every caller checks closed overlays and no
- * active local `!bash`; narrower callers opt out of `turn` (detached-batch wake) or `input` (extension reloads),
- * while update and upgrade flows also require quiet background work, upgrade flow, or footer notifications.
+ * Whether the interactive application is idle for the requested gates. Every caller checks closed overlays, no
+ * active local `!bash` and an idle turn; extension reloads opt out of `input`, while update and upgrade flows also
+ * require quiet background work, upgrade flow, or footer notifications.
  */
 export function operatorIdle(scope: ApplicationScope, options: OperatorIdleOptions = {}): boolean {
-	const { turn = true, input = true, background = false, upgrade = false, quietFooter = false } = options;
+	const { input = true, background = false, upgrade = false, quietFooter = false } = options;
 	if ((scope.overlayLifecycle?.getState() ?? "closed") !== "closed") return false;
 	if (scope.editorSubmit?.hasActiveEditorBash()) return false;
 	if (input) {
@@ -166,9 +164,7 @@ export function operatorIdle(scope: ApplicationScope, options: OperatorIdleOptio
 		}
 	}
 	if (upgrade && scope.upgradeFlow?.isRunning() === true) return false;
-	if (turn) {
-		if (scope.deps.chat.isStreaming() || scope.deps.chat.turnPreparation().phase !== "idle") return false;
-	}
+	if (scope.deps.chat.turnPhase().kind !== "idle") return false;
 	if (background) {
 		if (scope.deps.dispatch.snapshot().running.length > 0) return false;
 		const queue = scope.deps.chat.queuedMessages();

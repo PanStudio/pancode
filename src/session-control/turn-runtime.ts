@@ -123,7 +123,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 
 	const CONNECTION_PROBE_POLL_MS = 5_000;
 	const selectedRoutePoll = setInterval(() => {
-		if (state.streaming) return;
+		if (state.phase.kind === "streaming") return;
 		void ensureLiveCapabilitiesForSelectedModel({ silent: true }).catch(() => {});
 	}, CONNECTION_PROBE_POLL_MS);
 	selectedRoutePoll.unref();
