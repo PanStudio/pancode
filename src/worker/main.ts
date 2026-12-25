@@ -51,7 +51,7 @@ import {
 import type { WorkerHookTransport } from "../engine/worker-extension-hooks.js";
 import type { WorkerRunHandle, WorkerRunInput } from "../engine/worker-run-types.js";
 import { startWorkerRun, workerProviderSupportsTools } from "../engine/worker-runtime.js";
-import { attestedToolNames, attestedToolSchemaSignature } from "../engine/worker-tools.js";
+import { attestedToolNames, attestedToolSchemaSignature, bareWorkerToolRegistry } from "../engine/worker-tools.js";
 import { canonicalDeliveryJson, maskDeliveryDiagnostics } from "../lib/worker-wire/delivery-codec.js";
 import {
 	configureStdoutSpool,
@@ -171,14 +171,17 @@ function envelopeMcp(
 function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 	assertStaticHead(spec);
 	const specDigest = workerSpecDigest(spec);
-	const toolNames = attestedToolNames({
-		allowedTools: workerSpecToolNames(spec),
-		toolsSupported: workerProviderSupportsTools(input),
-		...(spec.helperResult === true ? { helperResult: true } : {}),
-		agentId: spec.agentId,
-		task: spec.task,
-		runtime: spec.runtime,
-	});
+	const toolNames = attestedToolNames(
+		{
+			allowedTools: workerSpecToolNames(spec),
+			toolsSupported: workerProviderSupportsTools(input),
+			...(spec.helperResult === true ? { helperResult: true } : {}),
+			agentId: spec.agentId,
+			task: spec.task,
+			runtime: spec.runtime,
+		},
+		bareWorkerToolRegistry(),
+	);
 	// Only SSH workers need machine-id attestation (avoids synchronous ioreg on local macOS workers).
 	const machine = process.env.SSH_CONNECTION || process.env.SSH_CLIENT ? observeMachineFingerprintSync() : null;
 	emitControlFrame({
@@ -395,6 +398,8 @@ async function main(): Promise<number> {
 	process.stdin.on("error", () => demux.eof());
 	process.stdin.resume();
 
+	// The announcement reads this registry, and a worker started ahead of its run has the time to build it now.
+	bareWorkerToolRegistry();
 	const spec = await demux.readSpec();
 	const diagnosticSecrets = collectDiagnosticSecrets(spec);
 	activeSecrets = spec.detach !== undefined ? diagnosticSecrets : [];

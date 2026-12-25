@@ -373,13 +373,15 @@ interface AttestedToolIdentityInput {
  * orchestrator compares the signature against the surface the plan approved, so a worker whose registry resolved a
  * different tool set is refused rather than run.
  */
-export function attestedToolNames(input: AttestedToolIdentityInput): string[] {
+export function attestedToolNames(input: AttestedToolIdentityInput, registry?: ToolRegistry): string[] {
 	if (!input.toolsSupported || input.allowedTools.length === 0) {
 		return input.helperResult === true && input.toolsSupported ? [INTERNAL_HELPER_RESULT_TOOL] : [];
 	}
-	const registry = createWorkerToolRegistry(undefined, deferredWorkerSafety());
 	// The envelope's names this build serves, as resolveAgentTools attaches them: no second narrowing (fleet M7).
-	const names = envelopeSurfaceNames(registry, input.allowedTools);
+	const names = envelopeSurfaceNames(
+		registry ?? createWorkerToolRegistry(undefined, deferredWorkerSafety()),
+		input.allowedTools,
+	);
 	// The registry projection attaches `gateway` for any gateway-placed
 	// capability it admits. An external agent loop is never offered it, and
 	// dispatch admission leaves it off that surface, so the worker must too or
@@ -396,6 +398,12 @@ export function attestedToolNames(input: AttestedToolIdentityInput): string[] {
 
 let schemaRegistry: ToolRegistry | undefined;
 
+/** One bare worker registry for the life of the process. A worker builds it before its spec arrives and attests from it. */
+export function bareWorkerToolRegistry(): ToolRegistry {
+	schemaRegistry ??= createWorkerToolRegistry(undefined, deferredWorkerSafety());
+	return schemaRegistry;
+}
+
 /**
  * Digest of the model-facing parameter schemas behind a signed name list. The name signature cannot see a tool whose
  * name stayed while its parameters changed (another build on a fleet host), so the worker announces this beside it and
@@ -405,8 +413,7 @@ let schemaRegistry: ToolRegistry | undefined;
  */
 export function attestedToolSchemaSignature(names: ReadonlyArray<string>): string {
 	if (names.length === 0) return sha256Hex("pancode.toolSchemas:[]");
-	schemaRegistry ??= createWorkerToolRegistry(undefined, deferredWorkerSafety());
-	const registry = schemaRegistry;
+	const registry = bareWorkerToolRegistry();
 	const entries = [...new Set(names)].sort().map((name) => {
 		const spec = registry.get(name as ToolName);
 		return { name, parameters: spec ? wireParameterSchema(spec.modelParameters ?? spec.parameters) : null };
