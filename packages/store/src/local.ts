@@ -58,6 +58,7 @@ import {
 	validatePlacementRules,
 	validateStoreRoots,
 	validateTagName,
+	windowsBlobNameProblem,
 } from "./paths/index.js";
 
 /** Where a local store lives and how it orders its writers. */
@@ -819,6 +820,8 @@ export function createLocalStoreBackend(options: LocalStoreOptions): StoreBacken
 				}
 				if (!sourceInfo.isFile()) throw new StoreRefusal("not-a-file", `${source} is not a regular file.`);
 				if (signal?.aborted) throw new StoreRefusal("io", `The put of ${blob} into ${tag} was aborted.`);
+				const nameProblem = process.platform === "win32" ? windowsBlobNameProblem(blob) : null;
+				if (nameProblem !== null) throw new StoreRefusal("invalid-name", nameProblem);
 				await refuseNameConflict(place, tag, blob);
 				// The records of a removed blob stay, and would take those of another spelling.
 				await blobTarget(recordsTag(tag), `${blob}#00000001`, true);

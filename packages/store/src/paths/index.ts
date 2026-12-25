@@ -76,6 +76,22 @@ export function validateBlobName(blob: string): string | null {
 	return pathShapeProblem("blob", blob);
 }
 
+/** What Windows takes in no file name. A last dot or space and `NUL` get past Node, but no other program opens the file. */
+const NOT_IN_WINDOWS_NAMES = /[<>:"|?*]|[. ]$|^(?=(?:con|prn|aux|nul|com\d|lpt\d)$)./giu;
+
+/** null when files on Windows can carry the blob's name, else a sentence naming the rule broken. */
+export function windowsBlobNameProblem(blob: string): string | null {
+	if (blob.split("/").every((segment) => segment.search(NOT_IN_WINDOWS_NAMES) < 0)) return null;
+	return `Windows cannot store a blob named ${blob}: no part of the name may contain one of < > : " | ? *, end with a dot or a space, or be a device such as CON or NUL.`;
+}
+
+/** A segment of a blob's name as a file on Windows, with `%XX` where Windows takes no such name; `decodeURIComponent` undoes it. */
+export function escapeWindowsSegment(segment: string): string {
+	return segment
+		.replaceAll("%", "%25")
+		.replace(NOT_IN_WINDOWS_NAMES, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 export function validateS3Prefix(prefix: string): string | null {
 	if (prefix === "") return null;
 	if (!prefix.endsWith("/") || prefix.startsWith("/") || prefix.split("/").some((part) => part === "." || part === ".."))
