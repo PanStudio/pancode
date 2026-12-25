@@ -256,13 +256,18 @@ function nodeVersionError(): { message: string; detail: string } | null {
  */
 function resolveOwnChunksOnce(): void {
 	const root = new URL("../", import.meta.url).href;
-	const present = new Set<string>();
+	const found = new Map<string, string>();
 	registerHooks({
 		resolve(specifier, context, nextResolve) {
 			if (specifier.startsWith(".") && specifier.endsWith(".js") && context.parentURL?.startsWith(root)) {
-				const url = new URL(specifier, context.parentURL).href;
-				if (!present.has(url) && url.startsWith(root) && existsSync(fileURLToPath(url))) present.add(url);
-				if (present.has(url)) return { url, format: "module", shortCircuit: true };
+				const path = context.parentURL.slice(0, context.parentURL.lastIndexOf("/") + 1) + specifier;
+				let url = found.get(path);
+				if (url === undefined) {
+					url = new URL(path).href;
+					if (!url.startsWith(root) || !existsSync(fileURLToPath(url))) return nextResolve(specifier, context);
+					found.set(path, url);
+				}
+				return { url, format: "module", shortCircuit: true };
 			}
 			return nextResolve(specifier, context);
 		},
