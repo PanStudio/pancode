@@ -448,7 +448,7 @@ function createHostControlFacade(input: {
 	readFacts: () => SessionControlRuntimeFacts;
 	getOpenHost: () => AttachHost | null;
 }): AttachControlSurface & {
-	ensure: (explicitSessionId?: string) => SessionControlMachine;
+	ensure: () => SessionControlMachine;
 	closeSession: (reason?: string) => void;
 	notifyChanged: () => void;
 	dispose: () => void;
@@ -491,8 +491,8 @@ function createHostControlFacade(input: {
 		}
 	};
 
-	const ensure = (explicitSessionId?: string): SessionControlMachine => {
-		const id = explicitSessionId ?? input.sessionId() ?? "pending";
+	const ensure = (): SessionControlMachine => {
+		const id = input.sessionId() ?? "pending";
 		if (machine !== null && machine.sessionId === id) return machine;
 		// The first submit of a fresh session captures the pending machine's link and grant before the session exists;
 		// rebuilding here made that grant stale and the first prompt was recorded but never sent.
@@ -1174,7 +1174,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		}
 		const host = createAttachHost({
 			session: port,
-			control: controlFacade.ensure(id),
+			// Never the reserved id: until the session exists the next `ensure` would end that machine under the open host.
+			control: controlFacade.ensure(),
 			onSessionStopped: (reason?: string) => {
 				const stopReason = reason ?? "stopped by attach";
 				if (screen.cancelTurn !== undefined) screen.cancelTurn(stopReason);
