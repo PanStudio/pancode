@@ -271,7 +271,7 @@ export async function landAttemptWorktree(
 				// fleet land's checks, so no sandboxed agent ever needs to run it.
 				try {
 					// A live claim reads as a running task to fleet land; the closing settle repeats this harmlessly.
-					await options?.beforeLandSnapshot?.(req.taskWorktree.root).catch(() => undefined);
+					await options?.checkoutSnapshot?.(req.taskWorktree.root).catch(() => undefined);
 					if (activeRunAborted(activeRun.state)) throw new Error("run canceled before landing");
 					moveActiveRun(activeRun, { type: "seal" });
 					settleTaskWorktree(req.taskWorktree, preview);

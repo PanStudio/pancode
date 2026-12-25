@@ -19,7 +19,7 @@ import {
 	snapshotPins,
 	unpinnedRefs,
 } from "./pins.js";
-import { applyRewind, ignoredOccupiedPaths, leftOutPaths, placePins, planRewind } from "./rewind.js";
+import { applyRewind, ignoredOccupied, leftOutPaths, placePins, planRewind } from "./rewind.js";
 import {
 	compactPrivateObjects,
 	nameIndex,
@@ -729,17 +729,13 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 						(entry) => records[entry.pair] !== undefined && entry.fromMode !== GITLINK_MODE && entry.toMode !== GITLINK_MODE,
 					);
 					const { entries } = await readConverted(staging, repo, files, deadline);
-					const ignoredPaths = await ignoredOccupiedPaths(
-						repo,
-						entries.map((entry) => entry.path),
-						deadline,
-					);
+					const ignoredEntries = await ignoredOccupied(repo, entries, deadline);
 					const counts = new Map<number, number>();
 					const ignored = new Map<number, number>();
 					for (const [pair, record] of records.entries()) {
 						const own = entries.filter((entry) => entry.pair === pair);
 						const leftOut = await leftOutPaths(staging, repo, record, own, deadline);
-						const alone = own.filter((entry) => ignoredPaths.has(entry.path) || leftOut.has(entry.path)).length;
+						const alone = own.filter((entry) => ignoredEntries.has(entry) || leftOut.has(entry.path)).length;
 						ignored.set(record.n, alone);
 						counts.set(record.n, own.length - alone);
 					}
