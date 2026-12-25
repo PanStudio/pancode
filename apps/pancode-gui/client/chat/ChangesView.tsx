@@ -5,6 +5,7 @@ import { Icon } from "../design/icons.js";
 import { changeLine, extensionBadge, type FileChange, summarizeChanges, touchedFiles } from "./changes-model.js";
 import { DiffView } from "./Diff.js";
 import type { PaneSession } from "./pane-model.js";
+import { DiffStat } from "./TurnChanges.js";
 
 const TOUCHED_SHOWN = 60;
 
@@ -21,9 +22,7 @@ function FileRow({ file, open, toggle }: { file: FileChange; open: boolean; togg
 					{file.dir ? <small>{file.dir}</small> : null}
 				</span>
 				{file.pending ? <span className="change-file__pending">pending</span> : null}
-				<span className="diffstat">
-					<span className="diffstat__add">+{file.adds}</span> <span className="diffstat__del">−{file.dels}</span>
-				</span>
+				<DiffStat count={file.count} />
 			</button>
 			{open ? (
 				<div className="change-file__diffs">
@@ -63,14 +62,7 @@ export function ChangesView({ session, workspaceRoot }: { session: PaneSession; 
 			{changes.files.length > 0 ? (
 				<div className="changes__head">
 					<p>
-						{changed.applied !== null ? (
-							<>
-								{changed.applied}{" "}
-								<span className="diffstat">
-									<span className="diffstat__add">+{changes.adds}</span> <span className="diffstat__del">−{changes.dels}</span>
-								</span>
-							</>
-						) : null}
+						{changed.applied} <DiffStat count={changes.count} />
 						{changed.pending}
 					</p>
 					<button

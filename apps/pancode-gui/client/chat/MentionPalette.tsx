@@ -7,9 +7,10 @@
  * every key.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Icon, type IconName } from "../design/icons.js";
 import "./slash-palette.css";
+import { useFitAbove } from "./fit-above.js";
 
 export interface SuggestionRow {
 	readonly id: string;
@@ -43,11 +44,13 @@ export function SuggestionPalette({
 	onActivate: (index: number) => void;
 	onPick: (index: number) => void;
 }) {
+	const palette = useRef<HTMLDivElement>(null);
+	useFitAbove(palette);
 	useEffect(() => {
 		document.getElementById(suggestionOptionId(listId, activeIndex))?.scrollIntoView({ block: "nearest" });
 	}, [listId, activeIndex]);
 	return (
-		<div className="slash-palette">
+		<div className="slash-palette" ref={palette}>
 			<div className="slash-palette__list" id={listId} role="listbox" aria-label={label} tabIndex={0}>
 				{rows.map((row, index) => (
 					// biome-ignore lint/a11y/useKeyWithClickEvents: the textarea owns every key.

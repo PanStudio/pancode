@@ -729,7 +729,9 @@ export async function collectDoctorFindings(options: DoctorCollectOptions = {}):
 }
 
 function formatUnknownKeyEntry(entry: UnknownSettingsKeyEntry): string {
-	const base = entry.line !== undefined ? `${entry.path} (line ${entry.line})` : entry.path;
+	const key =
+		entry.value !== undefined && entry.suggestedKey === undefined ? `${entry.path}: ${entry.value}` : entry.path;
+	const base = entry.line !== undefined ? `${key} (line ${entry.line})` : key;
 	return entry.suggestedKey !== undefined ? `${base} -> ${entry.suggestedKey}` : base;
 }
 
@@ -743,7 +745,7 @@ async function repairUnknownKeysInFile(
 	const toRename = listed.keys.filter((entry) => entry.suggestedKey !== undefined);
 	const toRemove = listed.keys.filter((entry) => entry.suggestedKey === undefined);
 	const renameSummary = toRename.map(formatUnknownKeyEntry).join(", ");
-	const removeSummary = toRemove.map(formatUnknownKeyEntry).join(", ");
+	const removeSummary = toRemove.map(formatUnknownKeyEntry).join("; ");
 	const actionPhrase =
 		toRename.length > 0 && toRemove.length > 0
 			? `rename ${renameSummary} and remove ${removeSummary} in ${listed.file}`
@@ -777,7 +779,7 @@ async function repairUnknownKeysInFile(
 		out.push({
 			ok: true,
 			name,
-			detail: `removed ${result.removed.map(formatUnknownKeyEntry).join(", ")}`,
+			detail: `removed from ${listed.file}: ${result.removed.map(formatUnknownKeyEntry).join("; ")}`,
 			repaired: true,
 		});
 	}
@@ -804,19 +806,27 @@ async function repairUnknownKeysForDoctor(
 	options: Pick<DoctorCollectOptions, "fix" | "confirm">,
 	workspaceRoot: string,
 ): Promise<DoctorFinding[]> {
-	if (options.fix !== true) return [];
-	const userFindings = await repairUnknownKeysInFile(
-		"settings.yaml unknown keys",
-		listUnknownSettingsKeys(),
-		options.confirm,
-		(paths) => removeUnknownSettingsKeys(paths),
-	);
+	// Without --fix the settings.yaml row names the user file's keys; no other row names the project's.
+	const userFindings =
+		options.fix === true
+			? await repairUnknownKeysInFile("settings.yaml unknown keys", listUnknownSettingsKeys(), options.confirm, (paths) =>
+					removeUnknownSettingsKeys(paths),
+				)
+			: [];
 	const projectRow = "project settings.yaml unknown keys";
 	const project = listUnknownSettingsKeys(projectSettingsPath(workspaceRoot));
-	const projectFindings = await repairUnknownKeysInFile(projectRow, project, options.confirm, (paths) =>
+	const confirm = options.fix === true ? options.confirm : undefined;
+	const projectFindings = await repairUnknownKeysInFile(projectRow, project, confirm, (paths) =>
 		removeUnknownProjectSettingsKeys(workspaceRoot, paths, { renameSuggested: true }),
 	);
-	// The user file's own row names its unknown safety keys, since they keep that file refused.
+	// The user file's own row names its version and its unknown safety keys, since they keep that file refused.
+	if (project.version !== undefined)
+		projectFindings.push({
+			ok: true,
+			level: "warn",
+			name: "project settings.yaml",
+			detail: `${project.file}:${project.version.line}: version: ${project.version.message}`,
+		});
 	if (project.safetyKeys.length > 0)
 		projectFindings.push({
 			ok: true,

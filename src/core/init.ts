@@ -269,7 +269,9 @@ export function initializePancodeHome(options: { force?: boolean } = {}): InitRe
 		}
 	}
 
-	const nestedReadOnly = (root: string): boolean => startedUnderPancodeAgent() && isDirectoryReadOnly(root);
+	// A config root may be read-only for good: a mounted secret in CI, a managed dotfiles store. PanCode only reads it.
+	const nestedReadOnly = (root: string): boolean =>
+		(root === configDir || startedUnderPancodeAgent()) && isDirectoryReadOnly(root);
 	const subdirSets: ReadonlyArray<[string, ReadonlyArray<string>]> = [
 		[configDir, CONFIG_SUBDIRS],
 		[dataDir, DATA_SUBDIRS],

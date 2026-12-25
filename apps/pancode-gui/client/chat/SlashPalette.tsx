@@ -11,6 +11,7 @@ import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import type { Client } from "../api/client.js";
 import { Dialog } from "../interaction/Dialog.js";
 import { FOCUSABLE_SELECTOR } from "../interaction/use-focus-trap.js";
+import { useFitAbove } from "./fit-above.js";
 import { AsidePanel, BranchPanel, ExtensionsPanel, FleetRunPanel, HandoffPanel } from "./on-demand-panels.js";
 import type { SlashAction, SlashEntry } from "./slash-model.js";
 import "./slash-palette.css";
@@ -32,12 +33,14 @@ export function SlashPalette({
 	onActivate: (index: number) => void;
 	onPick: (entry: SlashEntry) => void;
 }) {
+	const palette = useRef<HTMLDivElement>(null);
+	useFitAbove(palette);
 	const activeId = entries[activeIndex] ? slashOptionId(listId, entries[activeIndex]) : null;
 	useEffect(() => {
 		if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
 	}, [activeId]);
 	return (
-		<div className="slash-palette">
+		<div className="slash-palette" ref={palette}>
 			<div className="slash-palette__list" id={listId} role="listbox" aria-label="Slash commands" tabIndex={0}>
 				{entries.map((entry, index) => {
 					const heading = index === 0 || entries[index - 1]?.group !== entry.group ? entry.group : null;

@@ -261,6 +261,14 @@ function pendingProposalLines(collectiveId: string, proposals: ReadonlyArray<Gra
 	];
 }
 
+/** Shell ids live in memory only (#58), so a resumed conversation can name one that ended with the last PanCode. */
+function unknownBackgroundShell(batchId: string): ToolResult {
+	return {
+		kind: "error",
+		message: `monitor: no background command '${batchId}' here. If this conversation started it, it has ended: PanCode stops its background commands when it exits.`,
+	};
+}
+
 /**
  * Wait for a background `bash` command (`sh-<n>`) up to `timeoutMs` and return its stored result (#58).
  * Collecting an already-collected shell returns the stored result again; a still-running shell after the wait
@@ -275,7 +283,7 @@ export async function collectBackgroundShell(
 	waitSliceMs?: number,
 ): Promise<ToolResult> {
 	if (backgroundWork === undefined) {
-		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+		return unknownBackgroundShell(batchId);
 	}
 	const startedAt = performance.now();
 	let mailYielded = false;
@@ -310,7 +318,7 @@ export async function collectBackgroundShell(
 		}
 	}
 	if (shell === null) {
-		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+		return unknownBackgroundShell(batchId);
 	}
 	const waitedMs = Math.round(performance.now() - startedAt);
 	if (shell.state === "running") {
@@ -377,7 +385,7 @@ export async function collectBackgroundShell(
 	}
 	const result = backgroundWork.collect(batchId);
 	if (result === null) {
-		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
+		return unknownBackgroundShell(batchId);
 	}
 	// Bind this completed shell return to its trusted in-process record so registry shaping applies
 	// the shell projection policy rather than monitor's worker-batch cap (#66).

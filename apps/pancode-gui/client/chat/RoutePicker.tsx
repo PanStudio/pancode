@@ -9,6 +9,7 @@ import { Icon } from "../design/icons.js";
 import { TONE_GLYPHS } from "../design/status.js";
 import { useDetailsDismiss } from "../interaction/use-details-dismiss.js";
 import { useMenuShortcut } from "../interaction/use-shortcut.js";
+import { useFitAbove } from "./fit-above.js";
 import type { RouteFacts } from "./route.js";
 
 const RouteForm = lazy(() => import("./RouteForm.js").then((view) => ({ default: view.RouteForm })));
@@ -73,6 +74,7 @@ export function RoutePicker({
 	const panel = useRef<HTMLDetailsElement>(null);
 	const [open, setOpen] = useState(false);
 	useDetailsDismiss(panel);
+	useFitAbove(panel, open);
 	useMenuShortcut("modelPicker", panel, open, setOpen, { enabled: chord && !!route.config?.options.length });
 	useEffect(() => {
 		const reveal = () => {
