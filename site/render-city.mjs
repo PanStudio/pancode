@@ -108,6 +108,9 @@ async function sketch(tall) {
 	return `data:image/svg+xml,${svg.replace(/[^\w.,:/=;+-]/g, (sign) => `%${sign.charCodeAt().toString(16)}`)}`;
 }
 const HEADER = 72;
+// The walls on the turn off the walk, each at a moment that shows what its lights do. It is always night there, so one
+// picture serves both themes.
+const TURN = { verify: 4.6, context: 10, admit: 13, contain: 4, measure: 12 };
 // The opening's picture is wider than any common window, so it always fits by height, as its camera does.
 const sizes = {
 	wide: { stop: [1440, 900], hero: [1920, 800], scale: 1.5 },
@@ -129,15 +132,26 @@ for (const [size, { scale, ...boxes }] of Object.entries(sizes))
 		await page.evaluate(() => scrollTo(0, 9));
 		await page.waitForFunction(() => window.__all);
 		const at = await page.evaluate(() => ({ hero: 0, ...window.__at }));
-		for (const name of values.only?.split(",") ?? Object.keys(at).filter((stop) => stop !== "mark")) {
+		const all = [...Object.keys(at).filter((stop) => stop !== "mark"), ...Object.keys(TURN)];
+		// The turn comes last, because it hangs its own pictures on the walls.
+		for (const name of all.filter((stop) => !values.only || values.only.split(",").includes(stop))) {
+			if (name in TURN && theme === "light") continue;
 			const [width, height] = boxes[name] ?? boxes.stop;
 			await page.setViewportSize({ width, height: height + HEADER });
 			await page.waitForTimeout(300);
-			const picture = await page.evaluate((b) => {
-				window.__seek(b, window.__clock, 0, undefined, true);
-				return document.querySelector("#view").toDataURL("image/webp", 0.74);
-			}, at[name]);
-			const file = `${name}-${size}${theme === "dark" ? "-dark" : ""}.webp`;
+			if (name in TURN) {
+				await page.evaluate(([stop, time]) => window.__turn(stop, time, true), [name, TURN[name]]);
+				await page.waitForTimeout(1200);
+			}
+			const picture = await page.evaluate(
+				async ([b, stop, time]) => {
+					if (time) await window.__turn(stop, time, true);
+					else window.__seek(b, window.__clock, 0, undefined, true);
+					return document.querySelector("#view").toDataURL("image/webp", 0.74);
+				},
+				[at[name], name, TURN[name]],
+			);
+			const file = `${name}-${size}${theme === "dark" && !(name in TURN) ? "-dark" : ""}.webp`;
 			await writeFile(join(site, "assets/city/still", file), Buffer.from(picture.split(",")[1], "base64"));
 			if (name === "hero") {
 				const drawn = await page.evaluate(`(${sketch})(${size === "tall"})`);

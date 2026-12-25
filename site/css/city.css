@@ -21,6 +21,9 @@
 	.live .city {
 		height: 1360vh;
 	}
+	.live .city.off {
+		height: 870vh;
+	}
 	.stage {
 		position: sticky;
 		top: var(--header);
@@ -114,6 +117,41 @@
 	}
 	.txt .small {
 		font-size: 0.9em;
+	}
+	.fork,
+	.turn .source {
+		font-weight: 600;
+	}
+	.source a {
+		margin-right: 1em;
+	}
+	.limit strong {
+		margin-right: 0.3em;
+		color: var(--pancode-amber300);
+	}
+	/* The turn off the walk opens from its link at the wall. Without the scene it opens in place. */
+	.live .turn > summary,
+	html:not(.live) .fork {
+		display: none;
+	}
+	.turn > summary {
+		padding: 1.25rem var(--edge);
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.live .turn .plan > .txt {
+		bottom: 96px;
+	}
+	.turn .stop {
+		--s: 19;
+		--w: 30.4;
+		--hx: -13.6;
+		--hy: 8.3;
+		--hw: 12.4;
+		--hf: 1.5;
+		--px: -13.6;
+		--py: 3.1;
+		--pw: 11.2;
 	}
 	.small code {
 		white-space: nowrap;
@@ -524,6 +562,22 @@
 			--hy: 7.35;
 			--py: -1.95;
 		}
+		.turn .plan h2 {
+			font-size: min(8.4vw, 34px);
+		}
+		.live .turn .plan > .txt {
+			bottom: 84px;
+		}
+		.turn .stop {
+			--s: 21.5;
+			--w: 9.9;
+			--hx: -4.6;
+			--hy: 8.7;
+			--hw: 9;
+			--hf: 1.16;
+			--px: -4.6;
+			--py: 4.95;
+		}
 		.plan h2 {
 			top: 22px;
 			width: auto;
@@ -768,6 +822,21 @@
 		& [data-stop="resume"] {
 			background-image: url(/assets/city/still/resume-wide.webp);
 		}
+		& [data-stop="verify"] {
+			background-image: url(/assets/city/still/verify-wide.webp);
+		}
+		& [data-stop="context"] {
+			background-image: url(/assets/city/still/context-wide.webp);
+		}
+		& [data-stop="admit"] {
+			background-image: url(/assets/city/still/admit-wide.webp);
+		}
+		& [data-stop="contain"] {
+			background-image: url(/assets/city/still/contain-wide.webp);
+		}
+		& [data-stop="measure"] {
+			background-image: url(/assets/city/still/measure-wide.webp);
+		}
 		& .end {
 			background-image: url(/assets/city/still/install-wide.webp);
 		}
@@ -844,6 +913,21 @@
 			}
 			& [data-stop="resume"] {
 				background-image: url(/assets/city/still/resume-tall.webp);
+			}
+			& [data-stop="verify"] {
+				background-image: url(/assets/city/still/verify-tall.webp);
+			}
+			& [data-stop="context"] {
+				background-image: url(/assets/city/still/context-tall.webp);
+			}
+			& [data-stop="admit"] {
+				background-image: url(/assets/city/still/admit-tall.webp);
+			}
+			& [data-stop="contain"] {
+				background-image: url(/assets/city/still/contain-tall.webp);
+			}
+			& [data-stop="measure"] {
+				background-image: url(/assets/city/still/measure-tall.webp);
 			}
 			& .end {
 				background-image: url(/assets/city/still/install-tall.webp);

@@ -42,6 +42,8 @@ Two pages set the standard: the city on the landing page and the glass pieces on
 
 **Notes.** A note, an expected result and a limit look alike: a rule, a name, the text. Only a limit's name takes the warning colour.
 
+**The turn.** The city has one side road, for a reader who asks how a promise is kept. It leaves from the wall "Done counts when the check has run", goes round the outer walls at the water line and comes back to that wall, so the walk is no longer for anyone else. A wall there has a heading, one sentence, the limit and links to the source, its tests and its guide at the release tag. The lights before it act out the mechanism, and no text explains them. `js/city-turn.js` holds it; without the scene it is a closed fold with the same walls as pictures.
+
 **Glass.** Pieces of the mark hang on threads and close into it. They are links or they show where the reader is; they are never decoration over text, and every page works without them.
 
 ## Light and dark

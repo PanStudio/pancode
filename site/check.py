@@ -350,7 +350,7 @@ for path, page in pages.items():
         elif url.fragment and target in pages and unquote(url.fragment) not in pages[target].ids:
             errors.append(f'{path}: missing anchor {ref}')
 # The city page's scripts build the names of their pictures and recordings, and its stylesheet names the stills.
-city_script = (root / 'js/city.js').read_text()
+city_script = (root / 'js/city.js').read_text() + (root / 'js/city-turn.js').read_text()
 films = json.loads(re.search(r'FILMS = (\[.*?\])', (root / 'js/city-page.js').read_text())[1])
 city_files = {f'{name}.webp' for name in ['light', *films, *re.findall(r', [TRFV], "([a-z-]+)"', city_script)]}
 city_files |= {f'{film}{tall}.{kind}' for film in films for tall in ('', '-t') for kind in ('webm', 'mp4')}

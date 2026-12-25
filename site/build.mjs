@@ -1007,6 +1007,7 @@ for (const name of [
 	"gl.js",
 	"city.js",
 	"city-path.js",
+	"city-turn.js",
 	"city-page.js",
 	"research-art.js",
 	"research-covers.js",

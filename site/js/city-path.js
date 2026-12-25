@@ -48,7 +48,7 @@ const TALL_STOPS = {
 	resume: { t: [28, 5.7, 6.5], az: -630 - 4, el: 2, s: 15.2, w: 6.9, fov: 40 },
 };
 export const stopCam = (name, tall) => (tall ? TALL_STOPS : WIDE_STOPS)[name];
-const MARK = { t: [0, 13, 0], az: -360, el: 90, s: 70, fov: 3, fit: 1 };
+export const MARK = { t: [0, 13, 0], az: -360, el: 90, s: 70, fov: 3, fit: 1 };
 function keys(tall) {
 	const S = tall ? TALL_STOPS : WIDE_STOPS,
 		k = [];
