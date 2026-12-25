@@ -248,6 +248,7 @@ async function readJsonLines(
 	child: ClaudeChildProcess,
 	emit: WorkerEventEmit,
 	state: { started: boolean; text: string; model: string; result: Record<string, unknown> | null },
+	onStarted: () => void,
 ): Promise<void> {
 	for await (const bounded of readBoundedLines(child.stdout, {
 		maxLineBytes: CLAUDE_MAX_STREAM_LINE_BYTES,
@@ -266,7 +267,10 @@ async function readJsonLines(
 		}
 		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
 		const record = parsed as Record<string, unknown>;
-		if (record.type === "system" && typeof record.model === "string") state.model = record.model;
+		if (record.type === "system") {
+			onStarted();
+			if (typeof record.model === "string") state.model = record.model;
+		}
 		if (record.type === "result") {
 			state.result = record;
 			continue;
@@ -298,6 +302,10 @@ export function startClaudeCodeWorkerRun(
 	const promptDir = isBatchCommand(binary, cwd, sourceEnv) ? mkdtempSync(join(tmpdir(), "pancode-claude-")) : null;
 	const promptFile = promptDir === null ? null : join(promptDir, "system-prompt.md");
 	if (promptFile !== null) writeFileSync(promptFile, input.systemPrompt.trim());
+	// It has read the file when it prints its first event. A cancelled worker ends before it could clean up.
+	const removePromptFile = (): void => {
+		if (promptDir !== null) rmSync(promptDir, { recursive: true, force: true });
+	};
 	const args = buildClaudeCodeArgs(input, promptFile);
 	const child: ClaudeChildProcess = spawnConfiguredCommand(binary, args, {
 		cwd,
@@ -343,7 +351,7 @@ export function startClaudeCodeWorkerRun(
 		emit({ type: "agent_start" } as AgentEvent);
 		try {
 			const stderrPromise = readStderr(child).catch(() => "");
-			const stdoutPromise = readJsonLines(child, emit, streamState).catch((cause) => {
+			const stdoutPromise = readJsonLines(child, emit, streamState, removePromptFile).catch((cause) => {
 				transportError ||= cause instanceof Error ? cause.message : String(cause);
 				terminator.terminate();
 			});
@@ -379,7 +387,7 @@ export function startClaudeCodeWorkerRun(
 			return { messages, exitCode: finalMessage.stopReason === "stop" ? 0 : 1 };
 		} finally {
 			settled = true;
-			if (promptDir !== null) rmSync(promptDir, { recursive: true, force: true });
+			removePromptFile();
 			stopExpiryWatch();
 			terminator.cleanup();
 			input.signal?.removeEventListener("abort", onAbort);
