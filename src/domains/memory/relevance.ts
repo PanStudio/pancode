@@ -5,12 +5,11 @@ import type { MemoryRecord, MemoryRetrievalOptions } from "./types.js";
 
 /** Versioned, deterministic heuristic; not a semantic applicability or truth check. */
 export const MEMORY_RELEVANCE_VERSION = "lexical-v1";
-const MEMORY_RELEVANCE_WEIGHTS = { taskTerm: 1, path: 8, symbol: 4 } as const;
+const MEMORY_RELEVANCE_WEIGHTS = { taskTerm: 1, path: 8 } as const;
 
 export interface MemoryRelevanceInput {
 	readonly taskText: string;
 	readonly activePaths?: readonly string[];
-	readonly activeSymbols?: readonly string[];
 }
 
 export interface RankedMemoryCandidate {
@@ -19,7 +18,6 @@ export interface RankedMemoryCandidate {
 	readonly matches: {
 		readonly taskTerms: readonly string[];
 		readonly paths: readonly string[];
-		readonly symbols: readonly string[];
 	};
 	readonly fallback: boolean;
 }
@@ -114,15 +112,14 @@ export function memoryGateTerms(value: string): Set<string> {
 }
 
 /**
- * The records a turn carries without asking: those sharing an active path or
- * symbol with it, or at least `MEMORY_GATE_MIN_TERMS` distinctive subject terms
+ * The records a turn carries without asking: those sharing an active path with
+ * it, or at least `MEMORY_GATE_MIN_TERMS` distinctive subject terms
  * of the lesson's own text and conditions. A record with no overlap is never
  * promoted, so an unrelated lesson stays out of the request; `memory_recall`
  * still reaches it. A `demoted` record, one the model kept leaving unused when
  * it was carried, needs `MEMORY_GATE_DEMOTED_MIN_TERMS` shared terms unless an
- * active path or symbol names it. Path fragments (`src`, `json`) are not subject
- * terms. Order is
- * the ranking's, fallback promotion excluded.
+ * active path names it. Path fragments (`src`, `json`) are not subject terms.
+ * Order is the ranking's, fallback promotion excluded.
  */
 export function selectRelevantMemory(
 	records: ReadonlyArray<MemoryRecord>,
@@ -135,8 +132,8 @@ export function selectRelevantMemory(
 		.filter((candidate) => {
 			const own = memoryGateTerms([candidate.record.lesson, ...candidate.record.appliesWhen].join("\n"));
 			const shared = [...task].filter((term) => own.has(term)).length;
-			// An exact active path or symbol is the strongest signal the gate has, so it carries even a demoted record.
-			if (candidate.matches.paths.length + candidate.matches.symbols.length > 0) return true;
+			// An exact active path is the strongest signal the gate has, so it carries even a demoted record.
+			if (candidate.matches.paths.length > 0) return true;
 			// The operator said to remember it: a standing instruction applies whatever the turn is about.
 			if (candidate.record.provenance?.sourceKind === "operator-stated") return true;
 			return shared >= (demoted.has(candidate.record.id) ? MEMORY_GATE_DEMOTED_MIN_TERMS : MEMORY_GATE_MIN_TERMS);
@@ -151,9 +148,9 @@ function pathKey(value: string): string {
 
 /**
  * Gates are identical to default retrieval and run before scoring. Text features
- * use NFKC/lowercase exact Unicode terms; paths/symbols match whole lexical
+ * use NFKC/lowercase exact Unicode terms; paths match whole lexical
  * features, never filesystem ancestry or fuzzy substrings. Task features are
- * bounded to 64 terms, 32 explicit paths, and 32 symbols in supplied order.
+ * bounded to 64 terms and 32 explicit paths in supplied order.
  * Evidence IDs and avoidWhen do not create positive relevance.
  *
  * One default-priority zero-overlap lesson gets an early opportunity after the
@@ -168,27 +165,22 @@ export function rankMemoryByRelevance(
 ): RankedMemoryCandidate[] {
 	const taskTerms = memoryTerms(input.taskText).slice(0, 64);
 	const paths = [...new Set((input.activePaths ?? []).map(pathKey).filter(Boolean))].slice(0, 32);
-	const symbols = [...new Set((input.activeSymbols ?? []).map(normalized).filter(Boolean))].slice(0, 32);
 	const candidates = eligibleMemoryRecords(records, options).map((record): RankedMemoryCandidate => {
 		const text = [record.key, record.lesson, ...record.appliesWhen].join("\n");
 		const textTerms = new Set(memoryTerms(text));
 		const textPaths = new Set(
 			(text.match(/[\p{L}\p{N}_./\\:-]+/gu) ?? []).map((path) => pathKey(path.replace(/[.:]+$/, ""))),
 		);
-		const textSymbols = new Set(normalized(text).match(/[\p{L}\p{N}_$]+/gu) ?? []);
 		const matches = {
 			taskTerms: taskTerms.filter((term) => textTerms.has(term)),
 			paths: paths.filter((path) => textPaths.has(path)),
-			symbols: symbols.filter((symbol) => textSymbols.has(symbol)),
 		};
 		return {
 			record,
 			matches,
 			fallback: false,
 			score:
-				matches.taskTerms.length * MEMORY_RELEVANCE_WEIGHTS.taskTerm +
-				matches.paths.length * MEMORY_RELEVANCE_WEIGHTS.path +
-				matches.symbols.length * MEMORY_RELEVANCE_WEIGHTS.symbol,
+				matches.taskTerms.length * MEMORY_RELEVANCE_WEIGHTS.taskTerm + matches.paths.length * MEMORY_RELEVANCE_WEIGHTS.path,
 		};
 	});
 	// Stable sorting keeps the default priority order among ties.

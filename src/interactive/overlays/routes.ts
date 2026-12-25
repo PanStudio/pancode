@@ -54,7 +54,7 @@ import {
 	summarizeRouteSetDescription,
 } from "../../core/views/route-set-preview.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
-import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
+import { createMeasuredRouteOrderer, createRouteQuotaDenial } from "../../domains/dispatch/index.js";
 import {
 	currentRoutePlan,
 	type ProvidersContract,
@@ -119,6 +119,7 @@ function rowOptionsFor(deps: RouteSources): RowOptions {
 			...(agents !== undefined ? { agents } : {}),
 		},
 		deps.getRouteBreakers?.(),
+		createRouteQuotaDenial(deps.providers),
 	);
 }
 
