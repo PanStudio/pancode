@@ -707,7 +707,7 @@ PanCode keeps the window a route serves apart from the maximum a model declares.
 | `configured` | Set by `connections[].capabilities.contextWindow`. |
 | `discovered` | Reported by the live endpoint for that exact model id. For `openai-codex` it is the window the Codex backend lists for the model. |
 | `catalog` | Taken from `pi-ai`'s catalog row for the model. It is an estimate, not a server report. |
-| `runtime-default` | Nothing answered, so the number is the runtime's placeholder, which the text listing marks `unverified runtime default`. `openai-codex` reports `0` instead until its backend answers. |
+| `runtime-default` | Nothing answered, so the number is the runtime's placeholder. The text listing prints `ctx unknown` and what to do about it instead. `openai-codex` reports `0` instead until its backend answers. |
 
 A session plans against the serving window resolved on each turn by [`runtime-resolution.ts`](../../src/domains/providers/runtime-resolution.ts). `/context` labels its source as follows ([`context-overlay.ts`](../../src/interactive/context-overlay.ts)), and the footer's context page prints the raw source value:
 
