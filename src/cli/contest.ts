@@ -8,14 +8,14 @@
  */
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
-import type { ContestSettings, ContestView } from "../domains/agentives/index.js";
+import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
 import { awaitsVote, listHostLedgerIds, readContest, readContests } from "../domains/agentives/index.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { isGitRepository } from "../tools/compete-worktrees.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "../tools/dispatch-call.js";
 import { resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
 import { ownerIsAlive } from "../tools/process-lease.js";
-import { formatGain } from "../tools/verify/paired-grade.js";
+import { formatGain, type PairedGain } from "../tools/verify/paired-grade.js";
 import { git } from "../tools/worktree-git.js";
 
 type ContestForm = ContestSettings["form"];
@@ -24,7 +24,7 @@ type ContestLimits = { maxTimeMs?: number; maxCostUsd?: number };
 /** One contest command as typed, whichever surface it was typed on. */
 export type ContestRequest = { form: ContestForm; json: boolean } & (
 	| ({ act: "start"; settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks"> } & ContestLimits)
-	| ({ act: "resume"; id: string } & ContestLimits)
+	| ({ act: "resume"; id: string; hint?: string } & ContestLimits)
 	/** `candidate` is 1 for A; null keeps none of them, and `tie` says why. */
 	| { act: "vote"; id: string; round?: number; candidate: number | null; tie: boolean }
 	| { act: "show" | "cancel"; id: string }
@@ -140,7 +140,7 @@ export type ContestFacts = ReturnType<typeof contestFacts>;
 
 export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 	const { id, settings, stop } = view;
-	const { form, task, pick, score, gates, owner, deadlineAt, costCapUsd } = settings;
+	const { form, task, pick, score, holdout, gates, owner, deadlineAt, costCapUsd } = settings;
 	const rounds = view.rounds.map((round) => roundFacts(view, round, runsOf));
 	const branch = form === "climb" ? rounds.find((round) => round.branch !== undefined)?.branch : undefined;
 	const alive = stop === undefined && (running.has(id) || ownerIsAlive(owner));
@@ -163,14 +163,29 @@ export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 		gates,
 		start: settings.start,
 		roundsPlanned: settings.rounds,
+		...(view.hint !== undefined ? { hint: view.hint } : {}),
 		rounds,
 		...(playing ? { playing: roundFacts(view, next, runsOf, true) } : {}),
 		...(branch !== undefined ? { branch } : {}),
 		...(stop?.gain !== undefined ? { gain: stop.gain } : {}),
+		...(holdout !== undefined ? { holdout: { check: holdout, ...heldOutFacts(stop?.holdout) } } : {}),
 		spentUsd: view.spentUsd,
 		...(costCapUsd !== undefined ? { costCapUsd } : {}),
 		...(deadlineAt !== undefined ? { deadlineAt } : {}),
 	};
+}
+
+/** What the held-out check found once a climb stopped with a result. `carried` says whether the gain shows there too. */
+function heldOutFacts(found: ContestStop["holdout"]): { gain?: PairedGain; carried?: boolean; detail?: string } {
+	if (found === undefined) return {};
+	return typeof found === "string" ? { detail: found } : { gain: found, carried: found.low > 0 };
+}
+
+/** The same on one line, or null while there is nothing to say. */
+export function heldOutLine({ gain, carried, detail }: NonNullable<ContestFacts["holdout"]>): string | null {
+	if (gain === undefined) return detail === undefined ? null : `not measured: ${detail}`;
+	const verdict = gain.high < 0 ? "; the result is worse there" : "; the gain did not carry to this check";
+	return `${formatGain(gain)} against the start${carried ? "" : verdict}`;
 }
 
 /** How a round ended, on one line. */
@@ -271,7 +286,9 @@ export function contestText(view: ContestView, words: string): string {
 		...(score !== undefined
 			? [`  number: ${score.metric} from ${score.check}, ${score.direction === "min" ? "lower" : "higher"} is better`]
 			: []),
+		...(facts.holdout !== undefined ? [`  held out: ${facts.holdout.check}, measured only when the climb stops`] : []),
 		...(gates.length > 0 ? [`  gates: ${gates.join(", ")}`] : []),
+		...(facts.hint !== undefined ? [`  your hint to its coders: ${facts.hint}`] : []),
 	];
 	for (const round of rounds) {
 		lines.push(`  round ${round.round} of ${facts.roundsPlanned}: ${roundLine(round, form)}`);
@@ -286,6 +303,8 @@ export function contestText(view: ContestView, words: string): string {
 	if (result !== undefined) {
 		const gain = facts.gain === undefined ? "" : `, ${formatGain(facts.gain)} against the start`;
 		lines.push(`  result: ${resultLine(view.settings.root, result, gain)}`);
+		const heldOut = facts.holdout === undefined ? null : heldOutLine(facts.holdout);
+		if (heldOut !== null) lines.push(`  held-out check ${facts.holdout?.check}: ${heldOut}`);
 	} else if (form === "climb" && facts.state === "finished") lines.push("  result: no change was good enough to keep");
 	return lines.join("\n");
 }
@@ -427,7 +446,8 @@ export async function playContest(
 				throw new Error(
 					`${id} spent its ${renderUsdLimit(settings.costCapUsd)}; raise the cap with --max-cost-usd <amount>`,
 				);
-			return await resumeContest({ ...common, id, limits });
+			const { hint } = request;
+			return await resumeContest({ ...common, id, limits, ...(hint !== undefined ? { hint } : {}) });
 		}
 		return await runContest({ ...common, cwd: process.cwd(), id, settings: { ...request.settings, ...limits } });
 	} finally {

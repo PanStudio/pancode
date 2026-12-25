@@ -6,6 +6,7 @@ export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBo
 export type {
 	ContestBoard,
 	ContestIsolation,
+	ContestRoundView,
 	ContestSettings,
 	ContestStop,
 	ContestView,

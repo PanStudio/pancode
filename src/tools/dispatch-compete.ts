@@ -171,6 +171,8 @@ interface CompeteOutcome {
 	stopped?: true;
 	/** A contest's winner: its commit, and in a climb its measured gain over the round's start. */
 	kept?: { commit: string; gain?: PairedGain };
+	/** What a climb round measured of the changes that lost to the kept one; empty without any. */
+	others?: string;
 }
 
 function formatScoreboard({ check, metric, direction, funnel, entries }: CompeteScoreboard): string {
@@ -339,15 +341,38 @@ async function scoreCompeteCandidates(
 	};
 }
 
-/** What a climb round measured, one clause per candidate. */
+/** What a climb round measured of the candidates it did not keep, one clause each. */
 function formatGains(scoreEval: NonNullable<Awaited<ReturnType<typeof scoreCompeteCandidates>>>): string {
-	return scoreEval.scoreboard.entries
-		.map((entry, position) => {
-			const gain = scoreEval.gains.get(position);
-			const { candidate, reason } = entry;
-			return `candidate ${candidate} ${gain === undefined ? `out: ${reason ?? "ineligible"}` : `${formatGain(gain)}${reason !== undefined ? `, ${reason}` : ""}`}`;
-		})
-		.join("; ");
+	const rank = ({ entry, gain }: { entry: { reason?: string }; gain: PairedGain | undefined }): number =>
+		gain === undefined ? 2 : entry.reason === undefined ? 0 : 1;
+	return (
+		scoreEval.scoreboard.entries
+			.map((entry, position) => ({ entry, gain: scoreEval.gains.get(position) }))
+			.filter(({ entry }) => entry.winner !== true)
+			// The ledger holds these gains nowhere else, so they stand before the first reason, which may quote what a check
+			// printed at any length: the round's entry cuts this text at its end, and `readGains` stops at a reason.
+			.sort((left, right) => rank(left) - rank(right))
+			.map(({ entry: { candidate, reason }, gain }) =>
+				gain === undefined
+					? `candidate ${candidate} out: ${reason ?? "ineligible"}`
+					: `candidate ${candidate} ${formatGain(gain)}${reason !== undefined ? `, ${reason}` : ""}`,
+			)
+			.join("; ")
+	);
+}
+
+/** The gains a round's text starts with, by candidate, and whether a second measurement did not confirm them. */
+export function readGains(text: string): Map<number, { gain: PairedGain; unconfirmed: boolean }> {
+	const clause = /(?:kept |; )?candidate (\d) ([+-][\d.]+)% \(95% ([+-][\d.]+)% to ([+-][\d.]+)%\)(, not confirmed)?/guy;
+	return new Map(
+		[...text.matchAll(clause)].map(([, candidate, median, low, high, unconfirmed]) => [
+			Number(candidate),
+			{
+				gain: { median: Number(median) / 100, low: Number(low) / 100, high: Number(high) / 100 },
+				unconfirmed: unconfirmed !== undefined,
+			},
+		]),
+	);
 }
 
 function formatPathSummary({ count, paths }: NonNullable<ReturnType<typeof leftUncommittedReport>>): string {
@@ -469,8 +494,12 @@ export interface ContestRound {
 	start: string;
 	/** Commit whose check, test and configuration files every gate and score runs with. */
 	tooling: string;
+	/** Files no change may touch, beside the ones the session protects. */
+	protectedPaths: ReadonlyArray<string>;
 	/** `improve` is a score that must beat `start` in paired trials; `vote` ends the round unjudged. */
 	pick: "judge" | "score" | "improve" | "vote";
+	/** What earlier rounds tried, which ends each coder's task. */
+	record?: string | undefined;
 	/** What `improve` asks of a gain, when it is not the usual. */
 	trials?: number | undefined;
 	minGain?: number | undefined;
@@ -624,7 +653,8 @@ function buildCompeteCandidateRequests(input: {
 	contest: ContestRound | undefined;
 }): DispatchRequest[] {
 	const { deps, base, compete, group, root, baseline, teamSize, board, worktrees, contest } = input;
-	const candidateTask = renderCompeteTeamMemberTask(base.task, teamSize);
+	const teamTask = renderCompeteTeamMemberTask(base.task, teamSize);
+	const candidateTask = contest?.record === undefined ? teamTask : `${teamTask}\n\n${contest.record}`;
 	return worktrees.map((worktree, position) => {
 		const pinned = withResolvedPlanTaskPin(
 			withRunRole(
@@ -882,8 +912,19 @@ async function recordRoundSubmissions(
 		const facts = await submissionGitFacts(root, baseline, commit);
 		if (facts === null) continue;
 		const failure = candidateGateFailure(worktree, run, [], root, protectedPaths, false, contest.start);
-		const summary = submissionCheckSummary(run.receipt.hostVerification);
-		const check = failure === null ? summary : { id: summary?.id ?? "candidate", status: "failed" as const };
+		const host = run.receipt.hostVerification;
+		const summary = submissionCheckSummary(host);
+		// A climb's record names a gate to later coders, so only one that failed: not each declared one, and none for a
+		// change ruled out for another reason.
+		const gates =
+			contest.pick === "improve"
+				? host?.checks
+						.filter((each) => each.exitCode !== 0)
+						.map((each) => each.check)
+						.join(",")
+						.slice(0, 128)
+				: summary?.id;
+		const check = failure === null ? summary : { id: gates || "candidate", status: "failed" as const };
 		recordSubmission(
 			{ ledger: board.ledger, collective: board.collective, member: board.seatForSlot(worktree.index) },
 			{
@@ -998,7 +1039,11 @@ async function pickCompeteWinner(
 		if (contest !== undefined) {
 			const gain = scoreEval?.gains.get(worktrees.indexOf(pickedWorktree));
 			const commit = commitsByCandidate.get(competeCandidateTag(pick, member)) ?? git(root, ["rev-parse", branch]);
-			return { ...finishOutcome(round.winner), kept: { commit, ...(gain !== undefined ? { gain } : {}) } };
+			return {
+				...finishOutcome(round.winner),
+				kept: { commit, ...(gain !== undefined ? { gain } : {}) },
+				...(contest.pick === "improve" && scoreEval !== null ? { others: formatGains(scoreEval) } : {}),
+			};
 		}
 		if (input.autonomy !== "yolo") return finishOutcome(round.winner);
 		const winnerRun = candidateRuns[worktrees.indexOf(pickedWorktree)];
@@ -1174,7 +1219,10 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 	if (!isGitRepository(requestedRoot)) {
 		throw new Error(`compete requires a git repository at ${requestedRoot}; scratch worktrees isolate the candidates`);
 	}
-	const protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
+	const protectedPaths = [
+		...(deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? []),
+		...(contest?.protectedPaths ?? []),
+	];
 	// Startup recovery intentionally sweeps only groups that another lifecycle
 	// durably marked cleanup-ready after all of its workers settled. Active groups
 	// (one may hold a judged winner recorded under another root), preserved and

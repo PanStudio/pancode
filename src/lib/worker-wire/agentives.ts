@@ -131,6 +131,8 @@ const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"
 
 /** Characters of task text a contest's settings entry holds; the host refuses a longer task by its encoded bytes. */
 export const CONTEST_TASK_MAX_BYTES = 6000;
+/** Characters of the operator's hint a resume of a climb may carry. */
+export const CONTEST_HINT_MAX_CHARS = 1000;
 const CONTEST_STOPS = ["finished", "canceled", "deadline", "cost-cap", "noisy-measure", "failed"] as const;
 
 /** The process that runs a contest; `birthToken` tells it from a later process with the same pid. */
@@ -164,10 +166,12 @@ const ContestBody = Type.Union([
 		score: Type.Optional(
 			Type.Object({ check: Text(256), metric: Text(200), direction: Type.Enum(["min", "max"] as const) }, Strict),
 		),
+		/** A second check that prints the score's metric, measured only when a climb stops. No coder is told of it. */
+		holdout: Type.Optional(Text(256)),
 		/** Measured pairs per comparison of a climb, and the smallest median gain it keeps, as a fraction. */
 		trials: Type.Optional(Count(1)),
 		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
-		/** Digest of the gates and the score as the catalog declared them, so a resume never runs other ones. */
+		/** Digest of the gates, the score and the held-out check as the catalog declared them, so a resume runs no others. */
 		checks: Digest,
 		writes: Paths,
 		rounds: Count(1),
@@ -175,7 +179,12 @@ const ContestBody = Type.Union([
 		owner: ContestOwner,
 		...ContestLimits,
 	}),
-	contestBody("resume", { owner: ContestOwner, ...ContestLimits }),
+	contestBody("resume", {
+		owner: ContestOwner,
+		...ContestLimits,
+		/** What the operator tells the coders of a climb's later rounds. It stands until another resume names a new one. */
+		hint: Type.Optional(Text(CONTEST_HINT_MAX_CHARS)),
+	}),
 	/** A finished round. `kept` is the commit it added to the results; absent when it kept none or awaits a vote. */
 	contestBody("round", {
 		round: Count(1),
@@ -196,6 +205,8 @@ const ContestBody = Type.Union([
 		spentUsd: Type.Number({ minimum: 0 }),
 		/** A climb's result measured against its first commit. */
 		gain: Type.Optional(Gain),
+		/** The same by the held-out check, or why it was not measured. */
+		holdout: Type.Optional(Type.Union([Gain, Text(400)])),
 	}),
 ]);
 
