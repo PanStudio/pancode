@@ -98,6 +98,12 @@ export interface CustomEntry<T = unknown> extends BaseSessionEntry {
  */
 export const OPERATOR_NOTE_ENTRY = "operatorNote";
 
+/**
+ * An operator command's echo (`/run`, `/oracle`, `/council`), so `/resume` states the command above the card it
+ * started. Display only: the model's context is built from message entries, and this is never one.
+ */
+export const OPERATOR_COMMAND_ENTRY = "operatorCommand";
+
 /** The note a session keeps once an attached client acknowledges a page: `data.text` is the row the transcript shows. */
 export const OPERATOR_PAGE_ENTRY = "operatorPage";
 

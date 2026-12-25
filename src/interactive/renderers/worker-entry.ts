@@ -13,6 +13,7 @@ import {
 } from "../../core/run-row.js";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { freshCachedTokens } from "../../core/telemetry/render.js";
+import { councilWord } from "../../core/views/approval-words.js";
 import { isPartialWorkOutcomeCode } from "../../core/views/run-lifecycle.js";
 import { isCouncilSeatNotRun, parseCouncilReport } from "../../domains/agents/index.js";
 import {
@@ -200,11 +201,13 @@ function workerRoute(entry: WorkerEntryState): string | undefined {
  * one question put to several voices rather than as unrelated cards.
  */
 function councilHeader(entry: WorkerEntryState, width: number, hint: string | null = null): string {
-	const round = entry.council?.round ?? 1;
+	const word = councilWord(entry.council?.group ?? "");
+	// A poll votes once, so it has no round to name.
+	const round = word === "poll" ? [] : [meta(`round ${entry.council?.round ?? 1}`)];
 	return fitUnits(
 		theme,
 		`${originGlyph(entry)} `,
-		[verbText(theme, "dispatch", "council"), meta(`round ${round}`), ...(hint === null ? [] : [meta(hint)])],
+		[verbText(theme, "dispatch", word), ...round, ...(hint === null ? [] : [meta(hint)])],
 		width,
 	);
 }
@@ -557,7 +560,8 @@ function workerName(entry: WorkerEntryState): string {
 /** The council's own row goes by the council's size once its report says how many seats ran. */
 function synthesisName(entry: WorkerEntryState): string {
 	const report = isPending(entry) ? null : parseCouncilReport(entry.text);
-	return report !== null && councilSeatsRan(report) > 0 ? `council of ${councilSeatsRan(report)}` : "council";
+	const word = councilWord(entry.council?.group ?? "");
+	return report !== null && councilSeatsRan(report) > 0 ? `${word} of ${councilSeatsRan(report)}` : word;
 }
 
 /** A council member's name carries the route that answered, since members differ mainly by route. */
@@ -806,7 +810,7 @@ function recordWord(result: WorkerRunResultSummary | undefined): string {
 			? "grounded"
 			: "unverified";
 	if (verdict === "compromised") return "not trusted";
-	// A sealed record that nothing checked is not adverse; the check fact beside it says no check ran.
+	// A sealed record that nothing checked is not adverse; the check fact beside it says so.
 	return verdict === "unverified" ? trustStateWord("artifactIntegrity", "verified") : verdict;
 }
 
@@ -827,7 +831,7 @@ function changeWords(entry: WorkerEntryState): string | null {
 
 /**
  * Whether anything checked the work, in plain words. A worker's own passing check names whose word it is instead
- * of denying it ran; no check ran is a fact, not an adverse verdict.
+ * of denying it ran; no recognized check is a fact, not an adverse verdict.
  */
 function checkWords(entry: WorkerEntryState): string | null {
 	const result = entry.result;
@@ -840,7 +844,7 @@ function checkWords(entry: WorkerEntryState): string | null {
 		if (result.outcome !== "succeeded") return null;
 		if (answersByDesign(entry)) return null;
 		const passing = reportedPassingCheck(entry);
-		return passing !== null ? `${passing} passed on the worker's own report` : "no check ran";
+		return passing !== null ? `${passing} passed on the worker's own report` : "no recognized check ran";
 	}
 	// A failed validation is the row's own reason; the facts row does not say it twice.
 	if (grounding.state === "failed") return null;

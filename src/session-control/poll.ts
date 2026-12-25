@@ -13,6 +13,7 @@
  */
 
 import { formatRouteTarget, parseRouteTarget } from "../core/routes.js";
+import { POLL_TASK_LEAD } from "../core/views/approval-words.js";
 import {
 	COUNCIL_BALLOT_VERDICT_MAX_BYTES,
 	COUNCIL_SEAT_NOT_RUN_WORDS,
@@ -21,8 +22,8 @@ import {
 } from "../domains/agents/index.js";
 
 /** Council member bounds the dispatch tool admits; a poll seats the same. */
-const POLL_MIN_PARTICIPANTS = 2;
-const POLL_MAX_PARTICIPANTS = 5;
+export const POLL_MIN_PARTICIPANTS = 2;
+export const POLL_MAX_PARTICIPANTS = 5;
 
 interface PollSeat {
 	route: string;
@@ -65,7 +66,7 @@ export function pollChoiceProblem(choice: string): string | undefined {
 /** The ask every participant receives, before the council's own vote directive is appended. */
 function renderPollQuestion(options: PollCommandOptions): string {
 	const parts = [
-		"You are one participant in an opinion poll. Answer from your own judgment, independently; do not search the workspace unless the question is about it.",
+		`${POLL_TASK_LEAD} Answer from your own judgment, independently; do not search the workspace unless the question is about it.`,
 		`Question: ${options.question}`,
 	];
 	if (options.options !== undefined && options.options.length > 0) {
@@ -93,7 +94,10 @@ export function buildPollDispatchArgs(
 ): PollDispatchArgs {
 	const n = options.participants;
 	if (!Number.isInteger(n) || n < POLL_MIN_PARTICIPANTS || n > POLL_MAX_PARTICIPANTS) {
-		return { ok: false, reason: `participants must be an integer ${POLL_MIN_PARTICIPANTS}..${POLL_MAX_PARTICIPANTS}` };
+		return {
+			ok: false,
+			reason: `ask ${POLL_MIN_PARTICIPANTS} to ${POLL_MAX_PARTICIPANTS} agents, not ${options.participants}`,
+		};
 	}
 	let seats: PollSeat[];
 	if (options.models !== undefined && options.models.length > 0) {

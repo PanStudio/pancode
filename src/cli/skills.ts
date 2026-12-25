@@ -39,7 +39,8 @@ export function runSkillValidate(skillPath: string, json: boolean): number {
 	if (json) process.stdout.write(`${JSON.stringify({ ok: valid, skills: list.items, diagnostics }, null, 2)}\n`);
 	else {
 		process.stdout.write(formatSkillTable(list.items));
-		for (const diagnostic of diagnostics) process.stderr.write(`${diagnostic.type}: ${diagnostic.message}\n`);
+		for (const diagnostic of diagnostics)
+			process.stderr.write(`${diagnostic.type}: ${diagnostic.message}${diagnostic.path ? ` (${diagnostic.path})` : ""}\n`);
 	}
 	return valid ? 0 : 1;
 }

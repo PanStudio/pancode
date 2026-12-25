@@ -193,7 +193,8 @@ function userSegments(entry: MessageEntry): Segment[] {
 	const operator = stripInjectedPreamble(rest);
 	const skillChars = rest.length - operator.length;
 	// An expansion replaced the typed input: the composed words are the template's body, not the operator's.
-	const body: TokenSource = typeof payload?.displayText === "string" ? "template" : "history";
+	const body: TokenSource =
+		typeof payload?.displayText === "string" && payload.origin === undefined ? "template" : "history";
 	return [
 		{ turnId: entry.turnId, source: "reminders", tokens: ceilChars(reminderChars) },
 		{ turnId: entry.turnId, source: "skills", tokens: ceilChars(skillChars) },

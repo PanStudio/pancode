@@ -64,7 +64,7 @@ function reportLimitations(receipt: RunResult): string[] {
 				declared.length === 0 &&
 				records(data.validations).length === 0 &&
 				receipt.verification.state !== "verified";
-			return unchecked ? [`No check ran after the change to ${changed.join(", ")}`] : declared;
+			return unchecked ? [uncheckedChange(`the change to ${changed.join(", ")}`)] : declared;
 		}
 		case "code-report":
 			// A check that ran and failed is a failure, not a gap; a report sealed before `ran` keeps every failure here.
@@ -118,10 +118,23 @@ function notVerifiedBlock(items: ReadonlyArray<string>): string {
 	return items.length > 0 ? `\nNot verified:\n${items.map((item) => `- ${limitationLine(item)}`).join("\n")}\n` : "";
 }
 
+/**
+ * An unchecked change in words the answer above it cannot contradict: the agent may have run the changed file and read
+ * the right value, so this never says nothing ran. The fact comes before the paths, which `limitationLine` may cut.
+ */
+function uncheckedChange(change: string): string {
+	return `PanCode is missing a passing check for ${change}; a command only the agent judged does not count. Run the project's tests, lint or build, or try the change yourself.`;
+}
+
 /** The host-sealed completion facts that leave a main run's answer unverified, in the order they print. */
 const SEALED_FACT_NOT_VERIFIED: ReadonlyArray<readonly [string, string]> = [
-	["unvalidated_mutation", "No check ran after the last write, so the change is untested."],
+	["unvalidated_mutation", uncheckedChange("the last change")],
+	[
+		"no_checks_declared",
+		"PanCode found no test, lint or build declared in this workspace and did not judge any command the agent ran. Try the change yourself.",
+	],
 	["failed_check", "A check failed. Run it again to see why."],
+	["unavailable_check", "A --verify check could not run, so it judged nothing. Install its program and run it again."],
 	["missing_output", "A file the task named as an output does not exist."],
 	[
 		"observation_budget",

@@ -48,7 +48,10 @@ export function sealCompletion(
 	return {
 		declared: true,
 		claimed: declaration.state,
-		assessed: declaration.state === "done" && unique.length > 0 ? "partly_done" : declaration.state,
+		assessed:
+			declaration.state === "done" && unique.some((fact) => fact !== "no_checks_declared")
+				? "partly_done"
+				: declaration.state,
 		facts: unique,
 		limitations: declaration.limitations,
 		unverified: [...declaration.unverified, ...missing.filter((line) => !declaration.unverified.includes(line))],

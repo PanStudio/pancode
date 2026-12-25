@@ -3,7 +3,7 @@
 import type { SessionListing, SessionMeta } from "./contract.js";
 import type { SessionEntry } from "./entries.js";
 import { listSessionMetasForCwd, sessionListingFor } from "./history.js";
-import { operatorTextOfUserPayload } from "./listing-scan.js";
+import { operatorAsk } from "./listing-scan.js";
 
 const AMBIGUOUS_IDS_SHOWN = 8;
 
@@ -45,8 +45,7 @@ export function openingListing(cwd: string, target: string): { id: string; listi
 /** A bounded title from operator text only; no provider or model is involved (#443). */
 export function suggestSessionName(entries: ReadonlyArray<SessionEntry>): string | null {
 	for (const entry of entries) {
-		if (entry.kind !== "message" || entry.role !== "user") continue;
-		const text = operatorTextOfUserPayload(entry.payload);
+		const text = operatorAsk(entry);
 		if (!text) continue;
 		const words = text
 			.replace(/[^\p{L}\p{N}\s._-]/gu, " ")

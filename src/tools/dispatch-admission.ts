@@ -22,6 +22,7 @@ import { defaultRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import type { DispatchFailoverMode } from "../domains/dispatch/validation.js";
 import { prepareStrippedArguments, type StrippedArgumentScope } from "./dispatch-admission/prepare.js";
 import {
+	type DispatchRejectedTask,
 	dispatchRequestsFromArgs,
 	maxOutputBytesArg,
 	prepareDispatchArguments,
@@ -266,33 +267,37 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 
 	const roleFacts =
 		deps.getAgentRoleFacts ?? agentRoleFactsResolver((id) => deps.getAgentSpecs().find((spec) => spec.id === id) ?? null);
-	const parseRequests = (args: Record<string, unknown>) => {
+	const parseRequests = (args: Record<string, unknown>, refused: ReadonlyArray<DispatchRejectedTask>) => {
 		// A task cwd cannot supply its own approval boundary; only the host chooses the workspace (#433).
 		const sessionWorkspace = deps.getWorkspaceRoot?.() ?? deps.dispatch.owner?.().cwd ?? process.cwd();
 		const turnText = operatorTurnText(deps);
-		return dispatchRequestsFromArgs(args, {
-			workspaceRoot: sessionWorkspace,
-			operatorNamedChecks(cwd) {
-				if (turnText.length === 0) return [];
-				const discovery = runnableChecksAtRoot(sessionWorkspace, cwd);
-				if (!discovery.ok) return [];
-				const declared = discovery.checks;
-				// Sweep checks judge one named run and cannot ride host verification.
-				const ids = new Set(declared.filter((check) => check.runs === undefined).map((check) => check.id));
-				return operatorNamedChecks(turnText, ids);
+		return dispatchRequestsFromArgs(
+			args,
+			{
+				workspaceRoot: sessionWorkspace,
+				operatorNamedChecks(cwd) {
+					if (turnText.length === 0) return [];
+					const discovery = runnableChecksAtRoot(sessionWorkspace, cwd);
+					if (!discovery.ok) return [];
+					const declared = discovery.checks;
+					// Sweep checks judge one named run and cannot ride host verification.
+					const ids = new Set(declared.filter((check) => check.runs === undefined).map((check) => check.id));
+					return operatorNamedChecks(turnText, ids);
+				},
+				isReadOnlyScout: (id) => isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === id)),
+				isReadOnlyShadow: (id) => isReadOnlyShadow(deps.getAgentSpecs().find((spec) => spec.id === id)),
+				resolveFacts: roleFacts,
+				hasAgent: (id) => deps.getAgentSpecs().some((spec) => spec.id === id),
+				...(deps.getRouteLayers ? { routeLayers: deps.getRouteLayers() } : {}),
+				auto: {
+					approvedAuthorities: ["read-only", "verification", "artifact-write", "workspace-edit"],
+					authorityBasis: deps.getAutonomy?.() === "yolo" ? "yolo-policy" : "operator-plan-approval",
+				},
+				resolveIntent: (rawIntent, cwd, externalReadRoot) =>
+					resolveDispatchIntent(deps, rawIntent, { sessionWorkspace, cwd, externalReadRoot }),
 			},
-			isReadOnlyScout: (id) => isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === id)),
-			isReadOnlyShadow: (id) => isReadOnlyShadow(deps.getAgentSpecs().find((spec) => spec.id === id)),
-			resolveFacts: roleFacts,
-			hasAgent: (id) => deps.getAgentSpecs().some((spec) => spec.id === id),
-			...(deps.getRouteLayers ? { routeLayers: deps.getRouteLayers() } : {}),
-			auto: {
-				approvedAuthorities: ["read-only", "verification", "artifact-write", "workspace-edit"],
-				authorityBasis: deps.getAutonomy?.() === "yolo" ? "yolo-policy" : "operator-plan-approval",
-			},
-			resolveIntent: (rawIntent, cwd, externalReadRoot) =>
-				resolveDispatchIntent(deps, rawIntent, { sessionWorkspace, cwd, externalReadRoot }),
-		});
+			refused,
+		);
 	};
 	const trustExecution = (args: Record<string, unknown>, snapshot: DispatchExecutionSnapshot) => {
 		state.trustedExecutionSnapshots.set(args, deepFreeze(structuredClone(snapshot)));
@@ -307,12 +312,18 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			DispatchSnapshotGateInput,
 	): DispatchExecutionSnapshot => {
 		const { review, compete, council, ...rest } = fields;
+		// The plan is the tasks that run, so its size and its write scope never count one admission refused.
+		const refused = new Set(fields.rejectedTasks?.map((task) => task.position));
+		const running =
+			refused.size === 0 || !Array.isArray(args.tasks)
+				? args
+				: { ...args, tasks: args.tasks.filter((_, index) => !refused.has(index + 1)) };
 		return {
 			kind: "dispatch",
 			planView: {
 				// The snapshot is the view admission reads on the prepared path, so the read-only judgement is made
 				// here, on arguments whose resolved artifact this controller sealed (`markPrepared`).
-				...describeDispatchPlan(args, state.trustedResolvedPlans.has(args)),
+				...describeDispatchPlan(running, state.trustedResolvedPlans.has(args)),
 				...(fields.requests.some((request) => request.externalReadRoot !== undefined) &&
 				fields.requests.every((request) =>
 					isReadOnlyExplorer(deps.getAgentSpecs().find((spec) => spec.id === request.agentId)),
