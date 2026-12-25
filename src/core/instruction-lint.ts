@@ -9,7 +9,7 @@ import { fenceTracker } from "./request-prose.js";
 interface InstructionHabit {
 	name: string;
 	why: string;
-	phrases: readonly RegExp[];
+	pattern: RegExp;
 }
 
 const EMPHASIS = "(?:IMPORTANT|MUST|CRITICAL|NEVER|ALWAYS)";
@@ -18,9 +18,12 @@ const REASONING_TAG = "<(?:thinking|thoughts?|reasoning|brainstorm(?:ing)?|scrat
 /** "No need to double-check" forbids the habit; "never finish before you double-check" asks for it. */
 const NEGATED = /(?:\b(?:not|never|avoid|stop|no)\b|n't\b)(?:(?!\b(?:before|until|unless|without)\b)[^.;:\n]){0,40}$/iu;
 
-/** A space in `source` stands for blanks with at most one line break, since prose wraps. */
-function phrase(source: string): RegExp {
-	return new RegExp(source.replaceAll(" ", "(?:[ \\t]+|[ \\t]*\\r?\\n[ \\t]*)"), "giu");
+/**
+ * Any of these phrases, as one pattern so that words two of them share count once. A space stands for blanks with at
+ * most one line break, since prose wraps.
+ */
+function anyOf(...phrases: string[]): RegExp {
+	return new RegExp(phrases.join("|").replaceAll(" ", "(?:[ \\t]+|[ \\t]*\\r?\\n[ \\t]*)"), "gimu");
 }
 
 const HABITS: readonly InstructionHabit[] = [
@@ -28,33 +31,31 @@ const HABITS: readonly InstructionHabit[] = [
 		name: "capitalized emphasis",
 		why: "Current models follow a plain sentence, and capitals make them over-apply the rule at the cost of extra steps; keep the rule in lower case and give its reason.",
 		// Joined to a sign or another word it is a constant, a flag, a path or a GitHub alert.
-		phrases: [new RegExp(`(?<![\\w$./=:!-])${EMPHASIS}(?![\\w=(/-]|\\.\\w)`, "gu")],
+		pattern: new RegExp(`(?<![\\w$./=:!-])${EMPHASIS}(?![\\w=(/-]|\\.\\w)`, "gu"),
 	},
 	{
 		name: "verification ritual",
 		why: "Current models already check their work, so a reminder to check again buys repeated passes; name the command or the fact that settles it instead.",
-		phrases: [
-			phrase("(?<!\\b(?:an?|the|final|quick|ready) (?:[\\w-]+ )?)\\b(?:double|triple)[-\\s]check(?:ing)?\\b"),
-			phrase("\\b(?:verify|check|review) (?:all )?(?:of )?your (?:own )?(?:work|answers?)\\b"),
-			phrase("\\bre-?(?:check|verify|read|validate)\\b[^.;:\\n]{0,40} after (?:every|each)\\b"),
-		],
+		pattern: anyOf(
+			"(?<!\\b(?:an?|the|final|quick|ready) (?:[\\w-]+ )?)\\b(?:double|triple)[-\\s]check(?:ing)?\\b",
+			"\\b(?:verify|check|review) (?:all )?(?:of )?your (?:own )?(?:work|answers?)\\b",
+			"\\bre-?(?:check|verify|read|validate)\\b[^.;:\\n]{0,40} after (?:every|each)\\b",
+		),
 	},
 	{
 		name: "scripted reasoning",
 		why: "Current models plan their own reasoning, so a script adds tokens, and a request to write the reasoning out can be refused; say what the answer must contain.",
-		phrases: [
-			phrase("\\b(?:think|reason)\\b[^.;:\\n]{0,30} step[-\\s]by[-\\s]step\\b"),
-			phrase(
-				`\\b(?:(?:write|spell|lay) out|show|output|print|include) (?:all )?(?:of )?your (?:\\w+ )?${REASONING}(?! (?:level|effort|budget))\\b`,
-			),
-			phrase(`\\b(?:in|inside|within|use|using|wrap|open|write|put|output)\\b[^.;\\n]{0,40}${REASONING_TAG}\`?`),
-			new RegExp(`^[ \\t]*${REASONING_TAG}`, "gimu"),
-		],
+		pattern: anyOf(
+			"\\b(?:think|reason)\\b[^.;:\\n]{0,30} step[-\\s]by[-\\s]step\\b",
+			`\\b(?:(?:write|spell|lay) out|show|output|print|include) (?:all )?(?:of )?your (?:\\w+ )?${REASONING}(?! (?:level|effort|budget))\\b`,
+			`\\b(?:in|inside|within|use|using|wrap|open|write|put|output)\\b[^.;\\n]{0,40}${REASONING_TAG}\`?`,
+			`^[^\\S\\n]*${REASONING_TAG}`,
+		),
 	},
 	{
 		name: "mandatory delegation",
 		why: "A worker starts without this context, so sending it small work costs more tokens than doing the work; say when delegation pays instead.",
-		phrases: [phrase("\\b(?:always|you must(?: always)?) (?:dispatch|delegate|spawn)\\b")],
+		pattern: anyOf("\\b(?:always|you must(?: always)?) (?:dispatch|delegate|spawn)\\b"),
 	},
 ];
 
@@ -90,15 +91,12 @@ export function instructionFindings(text: string): string[] {
 	const prose = runningProse(text);
 	// Beside HIGH, MEDIUM or LOW the word is a grade.
 	const graded = /\b(?:HIGH|MEDIUM|LOW)\b/u.test(text);
-	return HABITS.flatMap(({ name, why, phrases }) => {
-		const hits = phrases
-			.flatMap((pattern) => [...prose.matchAll(pattern)])
-			.filter((hit) =>
-				/[a-z]/u.test(hit[0])
-					? !NEGATED.test(prose.slice(Math.max(0, hit.index - 60), hit.index))
-					: !graded || hit[0] !== "CRITICAL",
-			)
-			.sort((a, b) => a.index - b.index);
+	return HABITS.flatMap(({ name, why, pattern }) => {
+		const hits = [...prose.matchAll(pattern)].filter((hit) =>
+			/[a-z]/u.test(hit[0])
+				? !NEGATED.test(prose.slice(Math.max(0, hit.index - 60), hit.index))
+				: !graded || hit[0] !== "CRITICAL",
+		);
 		if (hits.length === 0) return [];
 		const lines = [...new Set(hits.map((hit) => prose.slice(0, hit.index).split("\n").length))];
 		const more = lines.length - MAX_LINES_SHOWN;
