@@ -489,10 +489,11 @@ export const RG_WALK_BUDGET = 10_000;
  * where it points. A tree larger than the budget, or a directory that cannot
  * be listed, is not proven and asks.
  */
-function directoryHoldsNoProtectedFile(dir: string, { readable, walkBudget }: ReadScopeInputs): boolean {
+function directoryHoldsNoProtectedFile(dir: string, { readable, walkBudget, memo }: ReadScopeInputs): boolean {
 	if (!readable(dir)) return false;
 	const pending = [dir];
 	for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+		const real = memo.realpath.get(current);
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(current, { withFileTypes: true });
@@ -504,6 +505,9 @@ function directoryHoldsNoProtectedFile(dir: string, { readable, walkBudget }: Re
 			walkBudget.remaining -= 1;
 			if (walkBudget.remaining < 0) return false;
 			const full = path.join(current, entry.name);
+			// The listing already says which entries are links, so `readable` need not ask readlink about each of the others.
+			if (typeof real === "string" && !entry.isSymbolicLink())
+				memo.readlink.set(path.join(real, entry.name), { code: "EINVAL" });
 			if (!readable(full)) return false;
 			if (entry.isDirectory()) pending.push(full);
 		}
