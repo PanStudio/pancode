@@ -26,7 +26,7 @@ import {
 	workerSandboxConfinesWrites,
 	workerSandboxWritesNothing,
 } from "../core/sandbox/worker-process.js";
-import { type ToolName, ToolNames } from "../core/tool-names.js";
+import { isHarnessExtensionToolName, type ToolName, ToolNames } from "../core/tool-names.js";
 import { runtimeAttachesGateway } from "../core/tool-surface.js";
 import type { MiddlewareHookRegistration, MiddlewareSnapshot } from "../domains/middleware/index.js";
 import { createMiddlewareHostFromSnapshot } from "../domains/middleware/snapshot.js";
@@ -373,15 +373,12 @@ interface AttestedToolIdentityInput {
  * orchestrator compares the signature against the surface the plan approved, so a worker whose registry resolved a
  * different tool set is refused rather than run.
  */
-export function attestedToolNames(input: AttestedToolIdentityInput, registry?: ToolRegistry): string[] {
+export function attestedToolNames(input: AttestedToolIdentityInput): string[] {
 	if (!input.toolsSupported || input.allowedTools.length === 0) {
 		return input.helperResult === true && input.toolsSupported ? [INTERNAL_HELPER_RESULT_TOOL] : [];
 	}
 	// The envelope's names this build serves, as resolveAgentTools attaches them: no second narrowing (fleet M7).
-	const names = envelopeSurfaceNames(
-		registry ?? createWorkerToolRegistry(undefined, deferredWorkerSafety()),
-		input.allowedTools,
-	);
+	const names = envelopeSurfaceNames(bareWorkerToolRegistry(input.allowedTools), input.allowedTools);
 	// The registry projection attaches `gateway` for any gateway-placed
 	// capability it admits. An external agent loop is never offered it, and
 	// dispatch admission leaves it off that surface, so the worker must too or
@@ -396,24 +393,27 @@ export function attestedToolNames(input: AttestedToolIdentityInput, registry?: T
 	];
 }
 
-let schemaRegistry: ToolRegistry | undefined;
+let bareRegistry: ToolRegistry | undefined;
 
-/** One bare worker registry for the life of the process. A worker builds it before its spec arrives and attests from it. */
-export function bareWorkerToolRegistry(): ToolRegistry {
-	schemaRegistry ??= createWorkerToolRegistry(undefined, deferredWorkerSafety());
-	return schemaRegistry;
+/**
+ * The registry both sides attest `names` from: one per process, which a worker builds before its spec arrives. The
+ * operator can enable or update an extension at any time, so names with an extension tool among them get a fresh one.
+ */
+export function bareWorkerToolRegistry(names: ReadonlyArray<string> = []): ToolRegistry {
+	if (names.some(isHarnessExtensionToolName)) return createWorkerToolRegistry(undefined, deferredWorkerSafety());
+	bareRegistry ??= createWorkerToolRegistry(undefined, deferredWorkerSafety());
+	return bareRegistry;
 }
 
 /**
  * Digest of the model-facing parameter schemas behind a signed name list. The name signature cannot see a tool whose
- * name stayed while its parameters changed (another build on a fleet host), so the worker announces this beside it and
- * the orchestrator computes it from its own build for the names it approved. Only built-in specs from a bare worker
- * registry are read: they are fixed per build, unlike host-local extension and MCP capabilities, which sit behind
- * `gateway`. A name without a registered spec, such as the helper result tool, hashes as null.
+ * name stayed while its parameters changed (another build, or another version of an extension, on a fleet host), so the
+ * worker announces this beside it and the orchestrator computes it for the names it approved. A name a bare registry
+ * does not hold, such as the helper result tool or an MCP capability, hashes as null.
  */
 export function attestedToolSchemaSignature(names: ReadonlyArray<string>): string {
 	if (names.length === 0) return sha256Hex("pancode.toolSchemas:[]");
-	const registry = bareWorkerToolRegistry();
+	const registry = bareWorkerToolRegistry(names);
 	const entries = [...new Set(names)].sort().map((name) => {
 		const spec = registry.get(name as ToolName);
 		return { name, parameters: spec ? wireParameterSchema(spec.modelParameters ?? spec.parameters) : null };

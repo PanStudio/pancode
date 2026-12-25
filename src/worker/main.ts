@@ -171,17 +171,14 @@ function envelopeMcp(
 function announceWorker(spec: WorkerSpec, input: WorkerRunInput): string {
 	assertStaticHead(spec);
 	const specDigest = workerSpecDigest(spec);
-	const toolNames = attestedToolNames(
-		{
-			allowedTools: workerSpecToolNames(spec),
-			toolsSupported: workerProviderSupportsTools(input),
-			...(spec.helperResult === true ? { helperResult: true } : {}),
-			agentId: spec.agentId,
-			task: spec.task,
-			runtime: spec.runtime,
-		},
-		bareWorkerToolRegistry(),
-	);
+	const toolNames = attestedToolNames({
+		allowedTools: workerSpecToolNames(spec),
+		toolsSupported: workerProviderSupportsTools(input),
+		...(spec.helperResult === true ? { helperResult: true } : {}),
+		agentId: spec.agentId,
+		task: spec.task,
+		runtime: spec.runtime,
+	});
 	// Only SSH workers need machine-id attestation (avoids synchronous ioreg on local macOS workers).
 	const machine = process.env.SSH_CONNECTION || process.env.SSH_CLIENT ? observeMachineFingerprintSync() : null;
 	emitControlFrame({
