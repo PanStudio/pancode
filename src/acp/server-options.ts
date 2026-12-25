@@ -175,6 +175,8 @@ export interface AcpServerChat {
 	submit(text: string, options?: unknown): Promise<void>;
 	/** Wait for a command's host-injected turn while the ACP prompt owns its subscription. */
 	whenSettled?(): Promise<void>;
+	/** Resolves when nothing is out: no run, no countdown and no prompt on its way to one. */
+	whenIdle?(): Promise<void>;
 	/**
 	 * A scheduled main turn has no `session/prompt` to own its frames. The chat loop asks the bound
 	 * host for a projection before it prepares such a turn, so the server must be bound before any

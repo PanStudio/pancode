@@ -26,7 +26,7 @@ import {
 	requireSteerText,
 	restorableWhole,
 } from "./server-session-input.js";
-import type { AcpServerSession } from "./server-tool-updates.js";
+import { type AcpServerSession, joinRun } from "./server-tool-updates.js";
 import {
 	ACP_CONTROL_ANSWER_ELICITATION_METHOD,
 	ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
@@ -672,7 +672,8 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 			case "send_now": {
 				const active = session.activePrompt;
 				if (active === null) return answer({ applied: false, reason: "no-active-prompt" });
-				if (active.cancelled || !active.acceptsContinuation) return answer({ applied: false, reason: "prompt-ending" });
+				if (active.cancelled || active.continuation.kind === "closed")
+					return answer({ applied: false, reason: "prompt-ending" });
 				if (!options.chat.isStreaming()) return answer({ applied: false, reason: "not-streaming" });
 				const refusal = options.chat.interruptRefusal?.() ?? null;
 				const taken = queue.remove(id, "sent-now");
@@ -703,8 +704,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 				// reaches its continuation is not reported as unhandled; the handler
 				// still awaits `run` and records the failure on the turn.
 				run.catch(() => {});
-				const previous = active.continuation;
-				active.continuation = previous === null ? run : Promise.all([previous, run]).then(() => {});
+				active.continuation = joinRun(active.continuation, run);
 				return answer({
 					applied: true,
 					delivery: refusal === null ? "interrupt" : "next-slot",

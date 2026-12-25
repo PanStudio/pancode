@@ -89,7 +89,7 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 		}
 		const active = createActivePromptState({ enabled: scope.handshake.toolProgressEnabled, now: scope.now });
 		// A queue send-now would resubmit through this lease and strand the successor with no observer.
-		active.acceptsContinuation = false;
+		active.continuation = { kind: "closed" };
 		const scheduled: NonNullable<ActivePrompt["scheduled"]> = {
 			jobId,
 			opened: false,
@@ -121,7 +121,7 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 			release: () => {
 				if (released) return;
 				released = true;
-				active.acceptsContinuation = false;
+				active.continuation = { kind: "closed" };
 				detach();
 				if (request.signal.aborted) active.cancelled = true;
 				flushChunkCredentials(options.transport, session.id, active, false);

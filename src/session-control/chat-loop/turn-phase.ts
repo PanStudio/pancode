@@ -46,5 +46,17 @@ export function createTurnPhase(state: ChatLoopPhaseState) {
 		state.activeSubmit = Promise.all([prior, run.catch(() => {})]).then(() => {});
 		return run;
 	};
-	return { phaseListeners, moveTurn, holdPrompt, trackSubmit };
+	/** Resolves when nothing is out any more. A caller checks the phase again, since another turn may start at once. */
+	const whenIdle = (): Promise<void> =>
+		state.phase.kind === "idle"
+			? Promise.resolve()
+			: new Promise((resolve) => {
+					const listener: TurnPhaseListener = (next) => {
+						if (next.kind !== "idle") return;
+						phaseListeners.delete(listener);
+						resolve();
+					};
+					phaseListeners.add(listener);
+				});
+	return { phaseListeners, moveTurn, holdPrompt, trackSubmit, whenIdle };
 }

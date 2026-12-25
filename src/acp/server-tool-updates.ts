@@ -94,6 +94,25 @@ export interface AcpServerSession {
 	ceiling?: TurnConstraints;
 }
 
+/**
+ * Whether a request still waits for the runs it leads to, and the ones a queue send-now started that it has not
+ * awaited yet. It must never take a run once it stopped waiting: the client would hear `applied` and never the reply.
+ *
+ * | state        | send-now (`joinRun`)     | runs awaited, nothing out | request over, or a scheduled turn |
+ * | ------------ | ------------------------ | ------------------------- | --------------------------------- |
+ * | open, no run | open with it             | closed                    | closed                            |
+ * | open, a run  | open with both           | refused, that run is next | closed                            |
+ * | closed       | refused, `prompt-ending` | refused                   | refused                           |
+ */
+export type PromptContinuation =
+	| { readonly kind: "open"; readonly run: Promise<void> | null }
+	| { readonly kind: "closed" };
+
+export function joinRun(prev: PromptContinuation, run: Promise<void>): PromptContinuation {
+	if (prev.kind === "closed") return prev;
+	return { kind: "open", run: prev.run === null ? run : Promise.all([prev.run, run]).then(() => {}) };
+}
+
 export interface ActivePrompt {
 	cancelled: boolean;
 	/** The server approval ceiling won; distinct from operator cancellation/denial. */
@@ -191,14 +210,7 @@ export interface ActivePrompt {
 	toolCallSequence: number;
 	/** Opt-in state and per-call counters for the non-terminal progress stream. */
 	toolProgress: AcpToolProgressState;
-	/**
-	 * The run a queue send-now started by interrupting this one. The request
-	 * that opened the turn waits for it, so its events stream on the same
-	 * subscription and its stop reason is the one this prompt returns.
-	 */
-	continuation: Promise<void> | null;
-	/** False once the request stopped waiting on runs; a send-now then has nothing to ride. */
-	acceptsContinuation: boolean;
+	continuation: PromptContinuation;
 	/** Set while the prompt's `@path` attachments expand; session/cancel aborts a slow PDF read through it. */
 	expansionAbort?: AbortController;
 	/**
@@ -549,8 +561,7 @@ export function createActivePromptState(toolProgress?: { enabled: boolean; now: 
 			now: toolProgress?.now ?? Date.now,
 			calls: new Map<string, { frames: number; lastSentAt: number; lastText: string }>(),
 		},
-		continuation: null,
-		acceptsContinuation: true,
+		continuation: { kind: "open", run: null },
 	};
 }
 

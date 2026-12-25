@@ -607,6 +607,11 @@ export interface ChatLoop {
 	moveWaitingRequest?(): RouteMoveResult;
 	/** Fires on every change of the turn phase, its counts included. */
 	onTurnPhase(handler: TurnPhaseListener): () => void;
+	/**
+	 * Resolves when the turn next reads `idle`, at once if it does. Unlike `whenSettled`, it also waits for a run that
+	 * replaced the one in flight while the caller was waiting.
+	 */
+	whenIdle(): Promise<void>;
 	contextUsage(): LiveContextUsage;
 	/**
 	 * Categorized context-window ledger for the `/context` overlay: where every
@@ -1143,6 +1148,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
+		whenIdle: turnPhase.whenIdle,
 		turnInFlight: () => turnInFlight(state.phase),
 		isStreaming: () => state.phase.kind === "streaming",
 		runningToolCalls: () => toolStartTimes.size,
