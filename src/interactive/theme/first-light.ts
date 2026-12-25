@@ -402,14 +402,16 @@ function hintDown(paths: readonly (readonly number[])[], size: number): (v: numb
  * The block characters, each by the part of a cell it inks beside those of the one before it: 0-7 its eighths from the
  * top, 8-15 from the left, 16-19 its quarters. The others are the same cuts with the two colours changed over.
  */
-const BLOCKS: ReadonlyArray<readonly [sign: string, part: number, eighths: number]> = [
-	...[..."▁▂▃▄▅▆▇"].map((sign, i) => [sign, 7 - i, i + 1] as const),
-	...[..."▏▎▍▌▋▊▉"].map((sign, i) => [sign, 8 + i, i + 1] as const),
-	["▝", 17, 2],
-	["▖", 18, 2],
-	["▗", 19, 2],
-	["▘", 16, 2],
-	["▚", 19, 4],
+interface Block {
+	readonly sign: string;
+	readonly part: number;
+	readonly eighths: number;
+}
+const BLOCKS: readonly Block[] = [
+	...[..."▁▂▃▄▅▆▇"].map((sign, i) => ({ sign, part: 7 - i, eighths: i + 1 })),
+	...[..."▏▎▍▌▋▊▉"].map((sign, i) => ({ sign, part: 8 + i, eighths: i + 1 })),
+	...[..."▘▝▖▗"].map((sign, i) => ({ sign, part: 16 + i, eighths: 2 })),
+	{ sign: "▚", part: 16, eighths: 4 },
 ];
 
 interface Written {
@@ -630,7 +632,7 @@ function bestBlock(colours: readonly Rgb[]): Look {
 	let best: Look | null = null;
 	let on: [number, number, number] = [0, 0, 0];
 	for (let i = 0; i < BLOCKS.length && least >= 1; i++) {
-		const [sign, part, eighths] = BLOCKS[i] as (typeof BLOCKS)[number];
+		const { sign, part, eighths } = BLOCKS[i] as Block;
 		if (eighths === 1 || (part > 15 && eighths === 2)) on = [0, 0, 0];
 		added(on, colours, part);
 		const off: Rgb = [all[0] - on[0], all[1] - on[1], all[2] - on[2]];
