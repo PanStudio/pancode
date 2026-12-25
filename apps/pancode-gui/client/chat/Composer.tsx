@@ -164,6 +164,8 @@ export interface ComposerProps {
 	readonly initialFocus: boolean;
 	/** The id of the turn running right now, or null when none is. */
 	readonly runningTurnId: string | null;
+	/** That turn still waits for a slot, so the agent has not read it and takes no message for it. */
+	readonly turnQueued?: boolean;
 	/** Context work holds the session, so nothing goes out. A wiki run in the background does not. */
 	readonly contextRunning?: boolean;
 	/** The session's latest context operation, so a context command does not repeat the card that reports it. */
@@ -179,6 +181,7 @@ export const Composer = memo(function Composer({
 	sessionState,
 	initialFocus,
 	runningTurnId,
+	turnQueued = false,
 	contextRunning = false,
 	contextOperation = null,
 	route,
@@ -261,7 +264,7 @@ export const Composer = memo(function Composer({
 		retry: false,
 	});
 	const steering = steeringAffordances(capabilities.data);
-	const modes = steerModeOffers(steering);
+	const modes = turnQueued ? [] : steerModeOffers(steering);
 
 	// Read only when Actions opens or a draft starts with a slash. The template list changes on a
 	// hub reload, so this observer lets it go stale where the palette does not.
@@ -380,7 +383,7 @@ export const Composer = memo(function Composer({
 	const slash =
 		slashDraft && line === null && !paletteOpen ? slashNotice(draft.text, commandCatalog.data, slashStage) : null;
 
-	const queuePolicy = queueAccess(steering, sessionState, running);
+	const queuePolicy = queueAccess(steering, sessionState, running && !turnQueued);
 	const queue = useQuery({
 		queryKey: ["session-queue", sessionId],
 		queryFn: () => client.call(routes.sessionQueue, params),
@@ -778,7 +781,7 @@ export const Composer = memo(function Composer({
 		setQueueNote(null);
 	}, [runningTurnId]);
 
-	const steeringUnavailable = steeringCheck(capabilities);
+	const steeringUnavailable = turnQueued ? "queued" : steeringCheck(capabilities);
 	const unknownSlash = slashNotice(draft.text, commandCatalog.data, slashStage)?.message;
 	const situation = composerSituation({
 		sessionState,
@@ -1064,7 +1067,14 @@ export const Composer = memo(function Composer({
 						rows={1}
 						// A paused task keeps its draft editable without waking its agent.
 						disabled={sessionState !== "open" && sessionState !== "parked"}
-						placeholder={composerPlaceholder(sessionState, running, steering, initialFocus, narrow, controlBlock)}
+						placeholder={composerPlaceholder(
+							sessionState,
+							running && !turnQueued,
+							steering,
+							initialFocus,
+							narrow,
+							controlBlock,
+						)}
 						onChange={(event) => {
 							store.write(event.target.value);
 							setCaret(event.target.selectionStart);
@@ -1340,7 +1350,7 @@ export const Composer = memo(function Composer({
 							<ComposerOptions
 								options={options}
 								onOpenChange={setOptionsOpen}
-								canInterrupt={running && steering.interrupt}
+								canInterrupt={running && !turnQueued && steering.interrupt}
 								interrupt={interrupt}
 								outputDetail={outputDetail}
 								onOutputDetail={setOutputDetail}
