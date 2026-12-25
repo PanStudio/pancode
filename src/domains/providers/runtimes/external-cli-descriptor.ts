@@ -54,6 +54,7 @@ export function createExternalCliRuntime(recipe: CliRuntimeRecipe): RuntimeDescr
 				workspaceRoot: cwd,
 				timeoutMs: Math.max(1, ctx.httpTimeoutMs),
 				maxOutputBytes: 4096,
+				projectCommand: true,
 				...(ctx.signal ? { signal: ctx.signal } : {}),
 			});
 			if (result.exitCode !== 0) {
