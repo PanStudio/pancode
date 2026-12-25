@@ -31,7 +31,7 @@ import type { BatchVerificationGate } from "./host-verification.js";
 import { requestedWriteNone } from "./obligation.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
 import { releaseDispatchReservationMemberAsync, rollbackDispatchReservation } from "./reservation-store.js";
-import { resolveRunWall, runWallCapMs } from "./run-limits.js";
+import { resolveRunWall, runTimeoutDeadlineAt, runWallCapMs } from "./run-limits.js";
 import { newRunId } from "./state.js";
 import type { RunResult } from "./types.js";
 import { canonicalWriteRoots, joinWriterSet, type WriterSetLease } from "./writer-set.js";
@@ -219,7 +219,8 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		if (req.runIdHint === undefined && req.worktree !== true) req = { ...req, runIdHint: newRunId() };
 		// DESIGN 4.5: the run's wall clock starts when it gets its capacity slot, while queue waits (writer set and
 		// capacity admission) stay bounded from this call. Record any hard deadline the call already carries (explicit
-		// timeout_ms, retry root deadline, preparation deadline or routing deadline) so slot admission never extends it.
+		// timeout_ms, retry root deadline, preparation deadline, routing deadline or the process's `--timeout`) so slot
+		// admission never extends it.
 		const wallRecipe = agents.get(req.agentId);
 		const recipeWallMs = wallRecipe === null ? undefined : normalizeAgentSpec(wallRecipe).budget?.timeoutMs;
 		const calledAt = now();
@@ -232,6 +233,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			req.assignmentDeadlineAt ?? Number.POSITIVE_INFINITY,
 			preparation?.deadlineAt ?? Number.POSITIVE_INFINITY,
 			routingDeadlineAt,
+			runTimeoutDeadlineAt(calledAt, req.ownerSessionId !== null),
 		);
 		const wallClock = resolveRunWall({
 			capMs: runWallCapMs((getEffectiveSettings() ?? DEFAULT_SETTINGS).fleet.limits, req.requestOrigin),
