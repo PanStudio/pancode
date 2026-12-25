@@ -82,7 +82,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		// Session history loads lazily, off the Stage 0 closure. Both reads run once per folder, off the frame.
 		readLastSession: async (cwd, now) => {
-			const prior = (await import("../../domains/session/history.js")).latestPriorSession(cwd, "", now, 1);
+			const prior = (await import("../../domains/session/history.js")).latestPriorSession(cwd, "", now);
 			try {
 				announcePartialPreload(cwd);
 			} catch {

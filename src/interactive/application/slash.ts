@@ -105,6 +105,8 @@ export function createAppSlash(scope: ApplicationScope) {
 			try {
 				sessionTranscript.ensureSessionForLocalEntry();
 				if (!deps.session?.current()) return;
+				// With memory off, a session of commands alone must withhold its words from later prompts too.
+				deps.beforeShellEntryRecorded?.();
 				deps.session.appendEntry({
 					kind: "custom",
 					customType: OPERATOR_COMMAND_ENTRY,
