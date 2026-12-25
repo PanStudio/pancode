@@ -560,7 +560,6 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 					effects: runStats.runEffects.snapshot(),
 					toolCalls: countToolStats(runStats.toolStats),
 					refused: toolTotals(runStats.toolStats).blocked,
-					failed: toolTotals(runStats.toolStats).failed,
 					failedWrites: failedWrites(runStats),
 					writes: writtenPaths(runStats),
 					workspaceRoot: process.cwd(),
