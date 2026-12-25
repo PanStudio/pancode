@@ -28,6 +28,7 @@ import type { ActivePrompt } from "./server-tool-updates.js";
 import {
 	acpTurnEnding,
 	createActivePromptState,
+	ORCHESTRATOR_UPDATE_META,
 	reportConsentAsk,
 	sendTextChunks,
 	settleOpenToolCalls,
@@ -274,6 +275,10 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 						active,
 						"agent_message_chunk",
 						`${active.sentAssistantChars > 0 ? "\n\n" : ""}${unsent.join("\n")}`,
+						// The turn ran and ends normally, so the mark is what says the command failed.
+						result?.level === "error"
+							? { ...ORCHESTRATOR_UPDATE_META, [ACP_NOTICE_META_KEY]: { level: "error" } }
+							: undefined,
 					);
 				active.sawTurnEnd = true;
 			} else if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(plainText))) {

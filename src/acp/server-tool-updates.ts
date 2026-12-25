@@ -967,9 +967,10 @@ export function sendTextChunks(
 	active: ActivePrompt,
 	sessionUpdate: "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk",
 	text: string,
+	meta?: Record<string, unknown>,
 ): void {
 	for (const chunk of chunkText(text, ACP_MAX_CHUNK_BYTES)) {
-		sendUpdate(transport, sessionId, active, { sessionUpdate, content: textContent(chunk) });
+		sendUpdate(transport, sessionId, active, { sessionUpdate, content: textContent(chunk) }, meta);
 	}
 }
 
