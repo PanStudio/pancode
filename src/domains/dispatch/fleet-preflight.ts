@@ -29,6 +29,7 @@ import { resolvePancodeDirs } from "../../core/xdg.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { endpointIdentityHash } from "../../lib/worker-wire/protocol.js";
 import type { FleetProjectVerification } from "./fleet-project-verification.js";
+import { SSH_ANSWER_BOUND_MS } from "./remote-worker-state.js";
 import type { FactState, HostConnectionFact, HostResourceFact } from "./route-facts.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
@@ -515,7 +516,7 @@ async function probeConnections(
 		buildSshArgs(host, `node -e ${shellQuote(CONNECTION_PROBE_SCRIPT)}`),
 		{
 			input: JSON.stringify(connections),
-			timeoutMs: 15_000,
+			timeoutMs: SSH_ANSWER_BOUND_MS,
 			maxOutputBytes: 128_000,
 		},
 	);

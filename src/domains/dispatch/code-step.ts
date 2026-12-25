@@ -62,6 +62,7 @@ export const CODE_STEP_EXCERPT_MAX_BYTES = 8_000;
 
 const CODE_STEP_TIMEOUT_EXIT_CODE = 124;
 const CODE_STEP_SPAWN_FAILURE_EXIT_CODE = 127;
+const CODE_STEP_CANCELED_EXIT_CODE = 130;
 /** What the captured output ends with when the command's cleanup did not finish; its exit is then not the runner's last word. */
 export const CODE_STEP_CLEANUP_FAILURES = [
 	"command process group survived bounded cleanup",
@@ -163,6 +164,8 @@ export interface CodeStepRecord {
 	exitCode: number;
 	signal: string | null;
 	timedOut: boolean;
+	/** The step was canceled, so its exit code is this module's and not the command's. */
+	canceled?: true;
 	/** Bytes the command produced before any cap was applied. */
 	outputBytes: number;
 	outputTruncated: boolean;
@@ -456,10 +459,34 @@ export function newCodeRunId(): string {
 	return `code-${sha256Hex(`${process.pid}:${Date.now()}:${Math.random()}`).slice(0, 12)}`;
 }
 
+/** How one command of a code step ended, or the whole step. */
+type CodeStepEnd =
+	| { readonly kind: "passed" }
+	/** The code a command that never started or left processes behind gets is this module's own. */
+	| { readonly kind: "failed"; readonly code: number }
+	| { readonly kind: "timed-out"; readonly code: number }
+	| { readonly kind: "canceled" };
+
+/**
+ * The worse of two ends, in the order they came. The first one that is not a pass stands: the stop itself ends the
+ * process, so an exit after a cancel or a timeout says nothing. Only a timeout after a failure still shows, with the
+ * failure's exit code.
+ *
+ * Must never: a step passes although a cancel kept one of its commands from starting or finishing.
+ */
+function worseEnd(first: CodeStepEnd, next: CodeStepEnd): CodeStepEnd {
+	if (first.kind === "passed") return next;
+	return first.kind === "failed" && next.kind === "timed-out" ? { kind: "timed-out", code: first.code } : first;
+}
+
+function codeStepExitCode(end: CodeStepEnd): number {
+	if (end.kind === "passed") return 0;
+	return end.kind === "canceled" ? CODE_STEP_CANCELED_EXIT_CODE : end.code;
+}
+
 interface SpawnOutcome {
-	exitCode: number;
+	end: CodeStepEnd;
 	signal: string | null;
-	timedOut: boolean;
 	captured: Buffer;
 	stdout: Buffer;
 	outputBytes: number;
@@ -479,9 +506,8 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 		input.shellSandbox === undefined ? undefined : planMainSandboxSpawn(input.shellSandbox, { argv: [...argv] }, cwd);
 	if (contained?.kind === "refused") {
 		return {
-			exitCode: CODE_STEP_SPAWN_FAILURE_EXIT_CODE,
+			end: { kind: "failed", code: CODE_STEP_SPAWN_FAILURE_EXIT_CODE },
 			signal: null,
-			timedOut: false,
 			captured: Buffer.from(`${contained.message}\n`, "utf8"),
 			stdout: Buffer.alloc(0),
 			outputBytes: 0,
@@ -507,7 +533,10 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 		let outputBytes = 0;
 		let captured = 0;
 		let settled = false;
-		let timedOut = false;
+		let end: CodeStepEnd = { kind: "passed" };
+		const ended = (next: CodeStepEnd): void => {
+			end = worseEnd(end, next);
+		};
 		let spawnError: string | null = null;
 		let leaderExit: { code: number | null; signal: string | null } | null = null;
 		let closed = false;
@@ -568,10 +597,12 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			},
 		});
 		const timer = setTimeout(() => {
-			timedOut = true;
+			ended({ kind: "timed-out", code: CODE_STEP_TIMEOUT_EXIT_CODE });
 			owner.kill();
 		}, command.timeoutMs);
 		const onAbort = (): void => {
+			// After the exit it stops nothing but what the command left behind.
+			if (leaderExit === null) ended({ kind: "canceled" });
 			owner.kill();
 		};
 		input.signal?.addEventListener("abort", onAbort, { once: true });
@@ -597,15 +628,10 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 				: pipeDrainIncomplete
 					? CODE_STEP_CLEANUP_FAILURES[1]
 					: null;
-			const exitCode = timedOut
-				? CODE_STEP_TIMEOUT_EXIT_CODE
-				: spawnError !== null
-					? CODE_STEP_SPAWN_FAILURE_EXIT_CODE
-					: (leaderExit?.code ?? (leaderExit?.signal ? 128 : 1));
+			const clean = cleanupFailure === null && leaderExit !== null;
 			resolvePromise({
-				exitCode: cleanupFailure !== null && exitCode === 0 ? 1 : exitCode,
+				end: clean ? end : worseEnd(end, { kind: "failed", code: 1 }),
 				signal: leaderExit?.signal ?? null,
-				timedOut,
 				captured: Buffer.concat(chunks),
 				stdout: Buffer.concat(stdoutChunks),
 				outputBytes,
@@ -617,13 +643,19 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			// A missing binary lands here. Exit 127 with the real message beats a
 			// preflight probe that guesses.
 			spawnError = error instanceof Error ? error.message : String(error);
+			ended({ kind: "failed", code: CODE_STEP_SPAWN_FAILURE_EXIT_CODE });
 			if (child.pid === undefined) {
 				owner.dispose();
 				cleanupStatus = { descendantsCleaned: false, incomplete: false };
 			} else owner.kill();
 		});
-		child.once("exit", (code, signal) => {
+		const exited = (code: number | null, signal: string | null): void => {
+			if (leaderExit !== null) return;
 			leaderExit = { code, signal };
+			ended(code === 0 ? { kind: "passed" } : { kind: "failed", code: code ?? (signal !== null ? 128 : 1) });
+		};
+		child.once("exit", (code, signal) => {
+			exited(code, signal);
 			clearTimeout(timer);
 			boundDrain();
 			owner.leaderExited();
@@ -631,7 +663,7 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 		});
 		child.on("close", (code, signal) => {
 			closed = true;
-			leaderExit ??= { code, signal };
+			exited(code, signal);
 			if (child.pid !== undefined) owner.leaderExited();
 			finish();
 		});
@@ -693,12 +725,11 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		}
 	}
 	const refusal = stageFailure ?? (emptyWorkspace ? CODE_STEP_EMPTY_DIFF_MESSAGE : null);
-	let spawned =
+	let spawned: SpawnOutcome =
 		refusal !== null
 			? {
-					exitCode: stageFailure !== null ? 1 : CODE_STEP_EMPTY_DIFF_EXIT_CODE,
+					end: { kind: "failed", code: stageFailure !== null ? 1 : CODE_STEP_EMPTY_DIFF_EXIT_CODE },
 					signal: null,
-					timedOut: false,
 					captured: Buffer.from(`${refusal}\n`, "utf8"),
 					stdout: Buffer.alloc(0),
 					outputBytes: 0,
@@ -706,30 +737,33 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 					launched: false,
 				}
 			: await spawnCommand(input, cwd, argv);
-	const launched = spawned.launched;
+	const { launched, end: primary } = spawned;
+	const primaryExitCode = codeStepExitCode(primary);
+	let step = primary;
 	const primaryDurationMs = Number((process.hrtime.bigint() - clock) / 1_000_000n);
 	const primaryEvidence =
 		(refusal ??
-			(spawned.timedOut
-				? `timed out after ${command.timeoutMs}ms (exit ${spawned.exitCode})`
-				: `exit ${spawned.exitCode} in ${primaryDurationMs}ms`)) + (notes.length > 0 ? `; ${notes.join("; ")}` : "");
+			(primary.kind === "timed-out"
+				? `timed out after ${command.timeoutMs}ms (exit ${primaryExitCode})`
+				: `${primary.kind === "canceled" ? "canceled, " : ""}exit ${primaryExitCode} in ${primaryDurationMs}ms`)) +
+		(notes.length > 0 ? `; ${notes.join("; ")}` : "");
 	// `ran` keeps an executed failure apart from a check that never started: a refusal or a spawn failure did not run.
 	const checks: CodeReportCheck[] = [
 		{
 			name: command.id,
-			passed: spawned.exitCode === 0,
+			passed: primary.kind === "passed",
 			evidence: `\`${argv.join(" ")}\` ${primaryEvidence}`,
 			ran: launched,
 		},
 	];
-	const commandRuns = [{ argv: [...argv], cwd, exitCode: spawned.exitCode, durationMs: primaryDurationMs }];
+	const commandRuns = [{ argv: [...argv], cwd, exitCode: primaryExitCode, durationMs: primaryDurationMs }];
 	const testFiles = input.mutatedPaths?.length
 		? (await import("./verify-test-files.js")).resolveTestFileChecks(input.workspaceRoot, input.mutatedPaths)
 		: { checks: [], notes: [], refusals: [], unavailable: [] };
 	// A changed test that cannot be run fails the step so the loop repairs or reports it, never a silent pass.
 	for (const refusal of testFiles.refusals) {
 		checks.push({ name: "changed tests", passed: false, evidence: refusal, ran: false });
-		spawned = { ...spawned, exitCode: spawned.exitCode === 0 ? 1 : spawned.exitCode };
+		step = worseEnd(step, { kind: "failed", code: 1 });
 	}
 	// A known runner that cannot start (DF-10: never provisioned silently) leaves its changed test unrun. The step
 	// fails, and since no edit to the workspace makes the runner start, the loop is told not to repair it.
@@ -744,10 +778,16 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		unavailableLines.push(evidence);
 		unrun.add(check);
 		checks.push(check);
-		spawned = { ...spawned, exitCode: spawned.exitCode === 0 ? 1 : spawned.exitCode };
+		step = worseEnd(step, { kind: "failed", code: 1 });
 	}
-	for (const test of testFiles.checks) {
-		if (input.signal?.aborted || spawned.timedOut) break;
+	for (const [index, test] of testFiles.checks.entries()) {
+		if (step.kind === "timed-out") break;
+		if (input.signal?.aborted) {
+			step = worseEnd(step, { kind: "canceled" });
+			const evidence = `not run: the step was canceled with ${testFiles.checks.length - index} changed test command(s) left`;
+			checks.push({ name: "changed tests", passed: false, evidence, ran: false });
+			break;
+		}
 		const testCommand: PlaybookCommand = {
 			id: `changed tests (${test.check.id})`,
 			argv: test.argv,
@@ -767,26 +807,26 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		const empty = /\bNo test(?:s| files) found, exiting with code [1-9]/u.test(result.captured.toString("utf8"))
 			? "; the runner selected no tests, so the changed test did not run"
 			: "";
+		const exitCode = codeStepExitCode(result.end);
+		step = worseEnd(step, result.end);
 		checks.push({
 			name: testCommand.id,
-			passed: result.exitCode === 0,
-			evidence: `\`${test.argv.join(" ")}\` exit ${result.exitCode} in ${testDurationMs}ms${empty}${test.detail === undefined ? "" : `; ${test.detail}`}`,
+			passed: result.end.kind === "passed",
+			evidence: `\`${test.argv.join(" ")}\` exit ${exitCode} in ${testDurationMs}ms${empty}${test.detail === undefined ? "" : `; ${test.detail}`}`,
 			ran: result.launched,
 		});
-		commandRuns.push({ argv: [...test.argv], cwd: testCwd, exitCode: result.exitCode, durationMs: testDurationMs });
+		commandRuns.push({ argv: [...test.argv], cwd: testCwd, exitCode, durationMs: testDurationMs });
 		const captured = Buffer.concat([
 			spawned.captured,
 			Buffer.from(
-				`\n$ ${test.argv.join(" ")}\ncwd: ${testCwd}\nexit: ${result.exitCode}\n${test.detail === undefined ? "" : `note: ${test.detail}\n`}`,
+				`\n$ ${test.argv.join(" ")}\ncwd: ${testCwd}\nexit: ${exitCode}\n${test.detail === undefined ? "" : `note: ${test.detail}\n`}`,
 			),
 			result.captured,
 			Buffer.from(result.spawnError === null ? "" : `\n${result.spawnError}\n`),
 		]);
 		spawned = {
 			...spawned,
-			exitCode: spawned.exitCode === 0 ? result.exitCode : spawned.exitCode,
 			signal: spawned.signal ?? result.signal,
-			timedOut: spawned.timedOut || result.timedOut,
 			captured: captured.subarray(-Math.min(captured.length, input.maxOutputBytes ?? CODE_STEP_CAPTURE_MAX_BYTES)),
 			outputBytes: spawned.outputBytes + result.outputBytes,
 		};
@@ -803,7 +843,8 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 	const printed = Buffer.from(safeText, "utf8");
 	const excerpt = tailUtf8(printed, CODE_STEP_EXCERPT_MAX_BYTES, CODE_STEP_TRUNCATION_MARKER);
 	const rendered = argv.join(" ");
-	const passed = spawned.exitCode === 0;
+	const passed = step.kind === "passed";
+	const exitCode = codeStepExitCode(step);
 
 	const artifactPaths: string[] = [];
 	if (input.artifactDir !== undefined) {
@@ -815,9 +856,10 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 			[
 				`$ ${rendered}`,
 				`cwd: ${cwd}`,
-				`exit: ${spawned.exitCode}`,
+				`exit: ${exitCode}`,
 				`duration_ms: ${durationMs}`,
-				`timed_out: ${spawned.timedOut}`,
+				`timed_out: ${step.kind === "timed-out"}`,
+				...(step.kind === "canceled" ? ["canceled: true"] : []),
 				...(input.notes ?? []).map((note) => `note: ${note}`),
 				"",
 				safeText,
@@ -830,7 +872,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 
 	const report: CodeReportResult = {
 		passed,
-		exitCode: spawned.exitCode,
+		exitCode,
 		checks,
 		artifactPaths,
 		outputExcerpt: excerpt.text,
@@ -849,9 +891,10 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		startedAt,
 		endedAt,
 		durationMs,
-		exitCode: spawned.exitCode,
+		exitCode,
 		signal: spawned.signal,
-		timedOut: spawned.timedOut,
+		timedOut: step.kind === "timed-out",
+		...(step.kind === "canceled" ? { canceled: true as const } : {}),
 		outputBytes: spawned.outputBytes,
 		outputTruncated: spawned.outputBytes > spawned.captured.length || excerpt.truncated,
 		outputDigest: sha256Hex(safeText),

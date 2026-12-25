@@ -24,6 +24,16 @@ import { RETRYABLE_OUTCOMES, type RunOutcome, type RunResult } from "./types.js"
 import type { DispatchFailoverMode } from "./validation.js";
 import { createWriteRootPark } from "./write-root-requests.js";
 
+/**
+ * True when the attempt's envelope left it nothing to change a file with: it writes nowhere, and an OS sandbox holds
+ * any command it runs to that. Such a worker may go on unseen on its host beside the next attempt.
+ */
+function couldOnlyRead(receipt: RunResult): boolean {
+	const envelope = receipt.safety?.envelope;
+	if (envelope?.write.mode !== "none") return false;
+	return envelope.sandbox.backend !== "none" || (envelope.exec.shell === "none" && envelope.exec.checks === "none");
+}
+
 export function createRetryMachine(rt: DispatchRuntime) {
 	const { context } = rt;
 	const { agents, assignments, getEffectiveSettings, now, providers, connectionCooldownReason } = rt.core;
@@ -251,12 +261,11 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			// that should leak into an embedding command's stderr.
 			return { scheduled: false };
 		}
-		if (run.remoteCleanupIncomplete === true) {
+		if (run.remoteCleanupIncomplete === true && !couldOnlyRead(receipt)) {
 			retryBackoff.delete(controlRoot);
 			return {
 				scheduled: false,
-				settlementDetail:
-					"automatic retry suppressed because remote worker cleanup could not be verified, so the previous remote worker may still be running",
+				settlementDetail: `not started again on another host: the worker on ${run.host?.id ?? "its host"} could write files and may still be running`,
 			};
 		}
 		if (receipt.safety?.grants?.some((grant) => grant.execution === "unknown") === true) {

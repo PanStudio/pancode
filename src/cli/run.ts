@@ -17,7 +17,7 @@ import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js"
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
 import { type LayeredSettings, readStrictLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
-import { getTerminationCoordinator } from "../core/termination.js";
+import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
 import { setRunDeadline } from "../core/termination-phase.js";
 import { pancodeDataDir } from "../core/xdg.js";
 import { autonomyCeilingRefusal, yoloRootRefusal } from "../core/yolo-host.js";
@@ -892,7 +892,6 @@ async function runDispatch(
 	const { audienceRefusalStandIn } = await import("../domains/agents/spec.js");
 	const { agentRoleFactsResolver, withRunRole } = await import("../domains/dispatch/execution-role.js");
 	const { gateVerdict } = await import("../domains/dispatch/gate-verdict.js");
-	const { WORKER_PROCESS_CLEANUP_BOUND_MS } = await import("../domains/dispatch/worker-spawn.js");
 	const { buildDispatchMemorySection } = await import("../domains/memory/index.js");
 	const { resolveEffectivePricing } = await import("../domains/providers/catalog.js");
 	const { bootDispatchHost } = await import("../entry/boot/dispatch-host.js");
@@ -1139,10 +1138,18 @@ async function runDispatch(
 			});
 		}
 		// Every terminating signal aborts the worker and lets the run settle, so the result frame is always written;
-		// the process then exits 128 plus the signal number, as a main-agent run does.
+		// the process then exits 128 plus the signal number, as a main-agent run does. A worker's host may take
+		// seconds to answer the stop, so a second Ctrl-C leaves at once. Any other repeat is ignored: a closing
+		// terminal sends SIGHUP twice within milliseconds, and nobody asked for a run without a recorded end.
 		let signalExit: number | null = null;
+		let interrupted = false;
 		onSignal = (signal: NodeJS.Signals): void => {
 			signalExit ??= signal === "SIGHUP" ? 129 : signal === "SIGINT" ? 130 : 143;
+			if (signal === "SIGINT") {
+				if (interrupted) process.exit(130);
+				interrupted = true;
+				process.stderr.write("pancode run: stopping the worker; a second Ctrl-C exits without recording how it ended\n");
+			}
 			dispatch.abort(handle.runId);
 		};
 		process.on("SIGINT", onSignal);
@@ -1150,7 +1157,7 @@ async function runDispatch(
 		process.on("SIGHUP", onSignal);
 		// Any coordinated shutdown (--timeout expiry, EPIPE on stdout) aborts the
 		// worker and lets it settle so the run is recorded as "canceled" before exit.
-		// The budget covers the worker's own abort bound.
+		// The budget covers the slowest answer a worker's host may give, and the seal after it.
 		getTerminationCoordinator().onDrain(
 			async () => {
 				try {
@@ -1160,7 +1167,7 @@ async function runDispatch(
 				}
 				await handle.finalPromise.catch(() => undefined);
 			},
-			{ timeoutMs: WORKER_PROCESS_CLEANUP_BOUND_MS + 1000 },
+			{ timeoutMs: (dispatch.drainAllowanceMs?.() ?? 0) + resolveShutdownHookBudgetMs() },
 		);
 
 		// Human output is the worker's final answer, settled limits, and result line. Native

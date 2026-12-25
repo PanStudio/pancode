@@ -8,6 +8,7 @@ import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
+import { SSH_ANSWER_BOUND_MS } from "./remote-worker-state.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
 
@@ -83,7 +84,7 @@ export async function verifyFleetProject(
 			`if ${remoteGit(["rev-parse", "--git-dir"])} >/dev/null 2>&1; then echo gitdir=yes; else echo gitdir=no; fi; echo "dirty=$(printf '%s' "$status" | grep -c .)"`,
 		].join("; ");
 		const remote = await runCommandVector("ssh", buildSshArgs(host, command), {
-			timeoutMs: 15_000,
+			timeoutMs: SSH_ANSWER_BOUND_MS,
 			maxOutputBytes: 64_000,
 		});
 		const lines = remote.stdout.split("\n").map((line) => line.trim());

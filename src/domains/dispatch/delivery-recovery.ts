@@ -101,7 +101,7 @@ import { runUsageFromJournal } from "./run-call-usage.js";
 import { type RunSettlement, settleFinishedRun } from "./run-settlement.js";
 import { openRunTelemetry, repairRunJournalSeal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
-import { buildSshArgs, querySshDeliveryStatus, type SshHostEndpoint, sendSshDeliveryReceipt } from "./transport.js";
+import { buildOwnSshArgs, querySshDeliveryStatus, type SshHostEndpoint, sendSshDeliveryReceipt } from "./transport.js";
 import type { RunOutcome, RunResultDraft } from "./types.js";
 
 const ATTACH_EXIT_REFUSED = 2;
@@ -879,7 +879,7 @@ async function completeFromFinalMeta(
 /** Default pinned SSH `--attach` dialer for crash/restart recovery without synthesizing a full WorkerSpec. */
 async function dialPinnedSshAttach(input: DialAttachSessionInput): Promise<DialAttachSessionResult> {
 	const entry = input.host.pancodeEntry?.trim() || "pancode worker";
-	const args = buildSshArgs(input.host, `exec ${entry} --attach`);
+	const args = buildOwnSshArgs(input.host, `exec ${entry} --attach`);
 	const child = spawn(input.sshBinary, args, {
 		stdio: ["pipe", "pipe", "pipe"],
 		env: process.env,
