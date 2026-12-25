@@ -58,7 +58,14 @@ import {
 	INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
 	readOrchTurnToolCallBudget,
 } from "../engine/loop-guard.js";
-import { cwdHash, openSession, readSessionTailTurns, sessionCurrentPath, sessionPaths } from "../engine/session.js";
+import {
+	cwdHash,
+	openSession,
+	readSessionEntriesHolding,
+	readSessionTailTurns,
+	sessionCurrentPath,
+	sessionPaths,
+} from "../engine/session.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import {
 	actionKeyLabel,
@@ -236,15 +243,13 @@ function readSessionEntriesForCompact(sessionId: string): SessionEntry[] {
 
 /** Only flow custom entries need validation here; message payloads never enter this ledger. */
 function readFlowSessionEntries(sessionId: string): ReadonlyArray<unknown> {
-	return openSession(sessionId)
-		.turns()
-		.filter(
-			(entry) =>
-				typeof entry === "object" &&
-				entry !== null &&
-				"customType" in entry &&
-				entry.customType === FLOW_RESTRICTION_ENTRY_TYPE,
-		);
+	return readSessionEntriesHolding(sessionId, FLOW_RESTRICTION_ENTRY_TYPE).filter(
+		(entry) =>
+			typeof entry === "object" &&
+			entry !== null &&
+			"customType" in entry &&
+			entry.customType === FLOW_RESTRICTION_ENTRY_TYPE,
+	);
 }
 
 /**

@@ -433,6 +433,28 @@ export function readSessionFileEntries(path: string, options: SessionJsonlReadOp
 	return readSessionFileEntriesRange(path, 0, 0, options).entries;
 }
 
+/**
+ * The entries of session `id` whose line holds `text`, parsing no other line. Every writer here serializes with
+ * JSON.stringify, which leaves an ASCII name as typed, so a line without it cannot carry it. Throws like `openSession`
+ * when the session or its metadata cannot be read.
+ */
+export function readSessionEntriesHolding(id: string, text: string): unknown[] {
+	const dir = findSessionDir(id);
+	readMetaFile(join(dir, "meta.json"));
+	const readPath = recoverJsonlTargetIfMissing(join(dir, "current.jsonl"));
+	if (readPath === null) return [];
+	const bytes = readFileSync(readPath);
+	const entries: unknown[] = [];
+	let end = 0;
+	for (let at = bytes.indexOf(text); at >= 0; at = bytes.indexOf(text, end)) {
+		const newline = bytes.indexOf(0x0a, at);
+		const start = bytes.lastIndexOf(0x0a, at) + 1;
+		end = newline < 0 ? bytes.length : newline;
+		parseSessionJsonlLine(bytes.toString("utf8", start, end), 0, readPath, entries, defaultSessionJsonlWarning);
+	}
+	return entries;
+}
+
 interface SessionTailReadResult {
 	/** Parsed tail entries in file order (header included only if BOF was reached). */
 	entries: unknown[];
