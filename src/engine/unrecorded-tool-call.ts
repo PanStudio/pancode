@@ -11,7 +11,7 @@
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { AgentMessage, AgentToolCall, EngineAgent } from "./types.js";
 
-const UNRECORDED_TOOL_RESULT =
+export const UNRECORDED_TOOL_RESULT =
 	"PanCode stopped while this tool was running, so it may have partly run. Check its effects before running it again.";
 
 const INTERRUPTED_TURN_NOTICE =

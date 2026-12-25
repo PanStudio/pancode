@@ -34,16 +34,21 @@ export interface TurnOrigin {
 	lastToolCall?: TurnToolCall;
 }
 
+/** The origin of a worker's answer the person passed on (`/share`, `--share`, `/oracle`): they sent it, the worker wrote it. */
+export const WORKER_RESULT_ORIGIN = "worker result";
+
 /** The origin of a turn the mail host starts for a notice of its own. */
 export const MAIL_HOST_ORIGIN = "PanCode mail host";
 
 /**
  * The heading of a user-role message PanCode sent by itself, from the `origin` its ledger entry records; undefined when
- * a person sent it: here (no origin), from an attached terminal, or by handing over an operator task. The GUI and the
- * session export print it, so neither shows such a message as the person's own request; the terminal prints the origin.
+ * a person sent it: here (no origin), from an attached terminal, or by handing over an operator task or a worker's
+ * result. The GUI and the session export print it, so neither shows such a message as the person's own request; the
+ * terminal prints the origin.
  */
 export function selfSentHeading(origin: string | undefined): string | undefined {
-	if (origin === undefined || /^(?:attach|operator task) /u.test(origin)) return undefined;
+	if (origin === undefined || origin === WORKER_RESULT_ORIGIN || /^(?:attach|operator task) /u.test(origin))
+		return undefined;
 	if (origin === MAIL_HOST_ORIGIN) return "Sent by PanCode: mail notice";
 	return `Sent by PanCode: ${origin.startsWith("job ") ? "scheduled loop" : origin.replace(/\s+/gu, " ").trim()}`;
 }
@@ -73,4 +78,17 @@ export function turnOriginFromMetadata(metadata: Readonly<Record<string, unknown
 		...(typeof index === "number" && typeof cap === "number" ? { continuation: { index, cap } } : {}),
 		...(typeof template === "string" && template.length > 0 ? { template } : {}),
 	};
+}
+
+/**
+ * The label over a user-role message in a conversation a model summarizes, so a summary never says the person asked
+ * for what an agent or PanCode wrote. Letters and spaces only, which is what the summarizer's splitter takes, and
+ * never the origin itself: it carries ids that mean nothing to a later reader.
+ */
+export function userRowLabel(row: { origin?: unknown; operatorAuthored?: unknown; synthetic?: unknown }): string {
+	if (row.synthetic === true) return "Sent by PanCode";
+	const origin = typeof row.origin === "string" && row.operatorAuthored !== true ? row.origin : undefined;
+	if (origin === WORKER_RESULT_ORIGIN) return "Worker result";
+	if (selfSentHeading(origin) === undefined) return "User";
+	return origin?.startsWith("mail from ") ? "Mail" : "Sent by PanCode";
 }

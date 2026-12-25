@@ -41,7 +41,7 @@ import {
 } from "../domains/safety/safety-judge.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { SessionEntry } from "../domains/session/entries.js";
-import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "../domains/session/listing-scan.js";
+import { operatorTypedText } from "../domains/session/listing-scan.js";
 import { activePath, extendsSnapshot, findLastEntry } from "../domains/session/tree/active-path.js";
 import type { EngineDestination, SystemOne } from "../domains/system-one/index.js";
 import type { JudgeScreenResult } from "../domains/system-one/points/index.js";
@@ -56,9 +56,9 @@ const SAFETY_JUDGE_NOTE_CUSTOM_TYPE = "pancode.safety-judge";
  * The operator's own words on the session's active path, oldest first, so the
  * last one is truly the newest thing the operator said. Two kinds count, in
  * ledger order. What the operator typed in a user turn
- * (`isOperatorTypedUserPayload`): a continuation nudge PanCode synthesized, a job's
- * prompt, follow-up and observation, and a yolo continuation are skipped, and
- * injected reminders and expansions are stripped by `operatorTextOfUserPayload`.
+ * (`operatorTypedText`): a continuation nudge PanCode synthesized, a job's
+ * prompt, follow-up and observation, a yolo continuation and a worker's result
+ * they passed on are skipped, and injected reminders and expansions are stripped.
  * And what the operator answered on an ask_user round, a gateway call or chain
  * step included, read as the agent's question and options with only what the
  * operator typed as their words (`operatorAnswersOfToolResult`). Assistant messages, thinking and
@@ -123,8 +123,8 @@ function operatorTextsOf(
 			texts.push(...operatorAnswersOfToolResult(entry.payload, asked));
 			continue;
 		}
-		if (entry.role !== "user" || !isOperatorTypedUserPayload(entry.payload)) continue;
-		const text = operatorTextOfUserPayload(entry.payload);
+		if (entry.role !== "user") continue;
+		const text = operatorTypedText(entry.payload);
 		if (text !== null && text.trim().length > 0) texts.push(text);
 	}
 	return { texts, asked };

@@ -63,22 +63,22 @@
 .contests__standings h2 {
 	font-size: var(--text-body);
 }
-.contests__standings table {
+:is(.contests__standings, .contest-answer) table {
 	width: 100%;
 	border-collapse: collapse;
 	font-size: var(--text-instrument);
 }
-.contests__standings :is(th, td) {
+:is(.contests__standings, .contest-answer) :is(th, td) {
 	padding: var(--space-1) var(--space-2) var(--space-1) 0;
 	border-bottom: 1px solid var(--line);
 	text-align: end;
 	font-weight: 400;
 }
-.contests__standings th:first-child {
+:is(.contests__standings, .contest-answer) th:first-child {
 	text-align: start;
 	overflow-wrap: anywhere;
 }
-.contests__standings thead th {
+:is(.contests__standings, .contest-answer) thead th {
 	color: var(--ink-muted);
 }
 

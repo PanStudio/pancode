@@ -27,6 +27,7 @@ import type {
 } from "./contract.js";
 import { hostSkillReceiptDigest, type SessionEntry, type SkillActivationEntry } from "./entries.js";
 import { listFolderSessions, listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
+import { userRowOrigin } from "./listing-scan.js";
 import {
 	downgradeLookbackForEntry,
 	downgradeLookbackForUserTurn,
@@ -223,8 +224,8 @@ function snapshotForSession(
 		previews,
 		origins: new Map(
 			bundle.entries.flatMap((entry) => {
-				const origin = entry.kind === "message" ? (entry.payload as { origin?: unknown } | null)?.origin : undefined;
-				return typeof origin === "string" ? [[entry.turnId, origin] as const] : [];
+				const origin = entry.kind === "message" ? userRowOrigin(entry.payload) : undefined;
+				return origin !== undefined ? [[entry.turnId, origin] as const] : [];
 			}),
 		),
 		// The leaf is the next append point, so it is computed over turn nodes

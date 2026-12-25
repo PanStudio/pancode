@@ -52,6 +52,7 @@ import {
 import type { HostInserts } from "./host-inserts.js";
 import { newReasoningDrops, type ReasoningDrops, reasoningDropNotice } from "./reasoning-drops.js";
 import { retireActiveUserContextForNextOperator } from "./session-replay-messages.js";
+import { frameOrigin } from "./turn-queues/batch.js";
 import type { QueuedMessageKind } from "./turn-queues.js";
 import type { RetryStatusPayload } from "./turn-recovery.js";
 import type { AgentRuntime, ChatLoopConnection, TurnPersistenceState } from "./turn-state.js";
@@ -403,13 +404,14 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 				main?.thinkingLevel ?? "off",
 				state.runtime?.runtimeResolution.effectiveThinkingLevel,
 			);
+			const rowOrigin = origin ?? frameOrigin(queued?.queuedMembers);
 			// `queued` names the queue that carried the message into the running run, so a replay keeps it inside the
 			// prompt that run answered (ACP-5).
 			const userTurn = appendTurn(deps.session, {
 				kind: "user",
 				payload: {
 					text,
-					...(origin !== undefined ? { origin } : {}),
+					...(rowOrigin !== undefined ? { origin: rowOrigin } : {}),
 					...(operatorAuthored ? { operatorAuthored: true } : {}),
 					...(queued !== undefined ? { queued: queued.kind } : {}),
 					...(queued?.displayText !== undefined ? { displayText: queued.displayText } : {}),
@@ -560,7 +562,8 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (queuedMembers !== undefined && queuedMembers.length > 0) {
 				payload.queuedMembers = queuedMembers.map((member) => ({ ...member }));
 			}
-			if (origin !== undefined) payload.origin = origin;
+			const rowOrigin = origin ?? frameOrigin(queuedMembers);
+			if (rowOrigin !== undefined) payload.origin = rowOrigin;
 			if (origin !== undefined && operatorAuthored === true) payload.operatorAuthored = true;
 			if (collection) payload.collection = collection;
 			if (synthetic) {

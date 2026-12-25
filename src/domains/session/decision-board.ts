@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import type { AskUserToolPolicy } from "../../tools/registry/contract.js";
 import { type DecisionLedgerEntry, type DecisionRecord, type DecisionSource, decisionRef } from "./entries.js";
-import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "./listing-scan.js";
+import { operatorTypedText } from "./listing-scan.js";
 
 export interface DecisionLedgerEntryFields {
 	kind: "decisionLedger";
@@ -61,8 +61,8 @@ function operatorSaid(entries: ReadonlyArray<unknown>, quote: string): boolean {
 	for (const entry of entries) {
 		if (!entry || typeof entry !== "object") continue;
 		const row = entry as { kind?: unknown; role?: unknown; payload?: unknown };
-		if (row.kind !== "message" || row.role !== "user" || !isOperatorTypedUserPayload(row.payload)) continue;
-		const text = operatorTextOfUserPayload(row.payload);
+		if (row.kind !== "message" || row.role !== "user") continue;
+		const text = operatorTypedText(row.payload);
 		if (text !== null && collapse(text).includes(quote)) return true;
 	}
 	return false;
