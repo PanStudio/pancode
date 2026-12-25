@@ -53,6 +53,8 @@ export interface ReplayedRunFacts {
 	workersOutlived?: ReadonlySet<string>;
 	/** What the host's seal lowered a declared `done` to, as the live settle journaled it; absent if the claim stood. */
 	assessed?: LoweredCompletion;
+	/** The run's background commands that were still running at its end, as the live settle journaled them. */
+	commandsLeft?: number;
 }
 
 export interface ChatPanelRenderMetrics {
@@ -165,6 +167,8 @@ export interface ChatPanelOptions {
 	fleetOwnsLiveProgress?: () => boolean;
 	/** The host's seal of the turn that just ended: what `finish` claimed beside what the turn's facts assessed. */
 	getTurnCompletion?: () => SealedCompletion | null;
+	/** Whether a command that went to the background, by its `sh-<n>` id, is still running. */
+	isCommandRunning?: (id: string) => boolean;
 	/** The telemetry read model's live view, whose turn quantities each turn's receipt reads (#434 §11.3). */
 	getTelemetry?: () => TelemetryView | null;
 	/** Live transcript detail mode. Settings changes take effect on the next frame. */

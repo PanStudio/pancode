@@ -72,6 +72,8 @@ export interface ChatPanelTurnUsage {
 	workers?: TurnWorkerCounts;
 	/** When `workers` last changed on the panel's clock. */
 	workersChangedAt?: number;
+	/** Commands the run put in the background that were still running at its end; the receipt states them. */
+	commandsLeft?: number;
 }
 
 /** What one Markdown layout of the open reply cost and how long the reply was then. */
