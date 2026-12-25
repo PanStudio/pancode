@@ -146,11 +146,10 @@ export function listSessionListing(cwd: string): SessionListing {
 }
 
 /**
- * Every readable session of any workspace that `accept` takes, enriched as a listing row. Only a `meta.json` whose text
- * holds one of `ids` is parsed and only an accepted session costs its transcript, so the walk stays flat as sessions
- * and their transcripts grow.
+ * Every readable session of any workspace that `accept` takes, enriched as a listing row. Each `meta.json` is read once
+ * and only an accepted session costs its transcript, so the walk stays flat as transcripts grow.
  */
-export function listSessionsNaming(ids: readonly string[], accept: (meta: SessionMeta) => boolean): SessionMeta[] {
+export function listSessionsWhere(accept: (meta: SessionMeta) => boolean): SessionMeta[] {
 	const root = join(pancodeStateDir(), "sessions");
 	const found: SessionMeta[] = [];
 	const folders = (dir: string): string[] =>
@@ -161,19 +160,17 @@ export function listSessionsNaming(ids: readonly string[], accept: (meta: Sessio
 		let cache: ListingCache | undefined;
 		for (const name of folders(join(root, bucket))) {
 			const sessionDir = join(root, bucket, name);
-			const metaPath = join(sessionDir, "meta.json");
-			try {
-				const text = readFileSync(metaPath, "utf8");
-				if (!ids.some((id) => text.includes(id))) continue;
-			} catch {
-				// A directory without a readable meta.json is not a recorded session.
-				continue;
-			}
-			const read = readSessionMetaFile(metaPath, name);
-			if (!read.ok || !accept(read.meta as SessionMeta)) continue;
+			const read = readSessionMetaFile(join(sessionDir, "meta.json"), name);
+			if (!read.ok) continue;
+			const meta = read.meta as SessionMeta;
+			if (!accept(meta)) continue;
 			cache ??= openListingCache(bucket);
-			const item = readListingEntry(read.meta.cwd, sessionDir, name, cache);
-			if (item.kind === "session") found.push(item.meta);
+			try {
+				enrichMetaForListing(meta, join(sessionDir, "current.jsonl"), cache, false);
+				found.push(meta);
+			} catch {
+				// A session whose transcript cannot be read is not listed.
+			}
 		}
 		cache?.save();
 	}
