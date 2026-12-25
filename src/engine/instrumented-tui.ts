@@ -412,6 +412,16 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		if (process.platform === "win32" && this.capturesMouse) this.trackMouse();
 	}
 
+	protected override afterTerminalStop(options: TuiStopOptions): void {
+		// The conhost of Windows dies, and the user's shell with it, when PanCode leaves the alternate screen after raw
+		// mode has ended, which is pi-tui's order. Left in raw mode it lives.
+		const { stdin } = process;
+		const leaveRaw = process.platform === "win32" && stdin.isTTY && !stdin.isRaw;
+		if (leaveRaw) stdin.setRawMode(true);
+		super.afterTerminalStop(options);
+		if (leaveRaw) stdin.setRawMode(false);
+	}
+
 	protected override doRender(): void {
 		if (!this.directRender && this.deferredAdmission.request(false)) return;
 		this.deferredAdmission.settled();
