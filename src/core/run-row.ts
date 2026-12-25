@@ -224,7 +224,7 @@ function runState(facts: RunFacts): RunState {
 		case "running":
 			return waitsOnOperator(facts.approval) ? state("waiting", "needs approval") : state("running", "working");
 		case "cancelled":
-			return state("cancelled", "cancelled");
+			return state("cancelled", "canceled");
 		case "partial":
 			return state("partial", PARTIAL_WORK_LABEL);
 		case "failed":

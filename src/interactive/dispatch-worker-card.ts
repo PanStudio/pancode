@@ -205,7 +205,7 @@ export function trustCardLines(
 			"annotation",
 			!isTerminalStatus(row.status)
 				? "not sealed yet"
-				: row.status === "aborted" && row.progress === undefined
+				: row.status === "canceled" && row.progress === undefined
 					? "nothing to judge: it never started"
 					: "run record not read back",
 		);

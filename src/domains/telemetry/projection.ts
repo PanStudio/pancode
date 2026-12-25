@@ -19,7 +19,6 @@ import { normalizeTokenUsage } from "../../core/token-split.js";
  * - Terminal history is bounded; active runs remain until settlement.
  */
 
-import { resolveDispatchFailureStatus } from "../../core/dispatch-outcome.js";
 import { cloneRunToolBudgetEnvelope, type RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
@@ -32,6 +31,7 @@ import {
 	type RunLifecycle,
 	type RunLifecycleEvent,
 	reduceRunLifecycle,
+	runEndStatus,
 	runLifecycleEvent,
 	runLifecycleLive,
 } from "../../core/views/run-lifecycle.js";
@@ -81,13 +81,13 @@ function asRunId(value: unknown): string | null {
 }
 
 function isTerminal(status: TelemetryRunSummary["status"]): boolean {
-	return status === "completed" || status === "failed" || status === "aborted" || status === "dead";
+	return status === "completed" || status === "failed" || status === "canceled" || status === "stalled";
 }
 
 function resolveHeartbeat(status: unknown): TelemetryRunSummary["status"] | null {
 	if (status === "alive") return "running";
 	if (status === "stale") return "stale";
-	if (status === "dead") return "dead";
+	if (status === "dead") return "stalled";
 	return null;
 }
 
@@ -331,7 +331,11 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			// A dead heartbeat is provisional until dispatch finalization. A failed
 			// retry parent restored from the queue is terminal even when its finish
 			// time was evicted; only its pending retry keeps it outside the cap.
-			if (isTerminal(summary.status) && (summary.status !== "dead" || summary.finishedAtMs !== null) && !summary.retry) {
+			if (
+				isTerminal(summary.status) &&
+				(summary.status !== "stalled" || summary.finishedAtMs !== null) &&
+				!summary.retry
+			) {
 				terminalHistory.add(runId);
 			} else {
 				terminalHistory.delete(runId);
@@ -446,7 +450,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		for (const [runId, retry] of retrying) {
 			if (blindRuns.has(runId)) continue;
 			const existing = runs.get(runId);
-			if (existing && existing.status !== "failed" && existing.status !== "dead") continue;
+			if (existing && existing.status !== "failed" && existing.status !== "stalled") continue;
 			const entry = existing ?? emptyRun(runId, now);
 			if (!existing) {
 				entry.agentId = retry.agentId;
@@ -466,7 +470,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			// Only a queued run waits on a limit; the snapshot drops the fact once the run is admitted (B4).
 			if (live.capacityWait !== undefined && entry.status === "enqueued") entry.capacityWait = live.capacityWait;
 			else delete entry.capacityWait;
-			if (live.outcomePhase === "aborting" && entry.status !== "completed" && entry.status !== "aborted") {
+			if (live.outcomePhase === "aborting" && entry.status !== "completed" && entry.status !== "canceled") {
 				entry.status = "cancelling";
 				leaveQueue(entry);
 				delete entry.retry;
@@ -477,19 +481,13 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 	}
 
 	/**
-	 * End a run's entry from its terminal event or its run.settled. The settled record's outcome stands over any live
-	 * word; `reason` refines a failure's status only while it describes the outcome the lifecycle holds.
+	 * End a run's entry from its terminal event or its run.settled, whose outcome stands over any live word.
 	 */
-	function endRun(summary: RunEntry, event: RunLifecycleEvent | null, reason: unknown): void {
+	function endRun(summary: RunEntry, event: RunLifecycleEvent | null): void {
 		if (event === null) return;
 		leaveQueue(summary);
-		const lifecycle = reduceRunLifecycle(summary.lifecycle, event);
-		summary.lifecycle = lifecycle;
-		if (lifecycle.view === "done") summary.status = "completed";
-		else
-			summary.status = resolveDispatchFailureStatus(
-				lifecycle.outcome === event.outcome ? (reason ?? event.outcome) : lifecycle.outcome,
-			);
+		summary.lifecycle = reduceRunLifecycle(summary.lifecycle, event);
+		summary.status = runEndStatus(summary.lifecycle.outcome ?? "failed");
 	}
 	/** A run's settled record, heard once it is on disk and before the run's live terminal event. */
 	function onSettled(payload: EventPayload<"run.settled">, context?: TelemetryContext): void {
@@ -498,7 +496,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		if (event === null || summary === undefined) return;
 		const sessionId = parseNonEmptyString(context?.sessionId);
 		if (sessionId !== undefined && summary.sessionId === undefined) summary.sessionId = sessionId;
-		endRun(summary, event, undefined);
+		endRun(summary, event);
 		summary.finishedAtMs ??= Date.now();
 		summary.runRecordId ??= summary.runId;
 		settleFromRunResult(summary, false);
@@ -578,12 +576,12 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 				status &&
 				!isTerminal(summary.status) &&
 				summary.status !== "cancelling" &&
-				!(hostVerifying && (status === "dead" || status === "stale"))
+				!(hostVerifying && (status === "stalled" || status === "stale"))
 			)
 				summary.status = status;
 			// The fold keeps when the worker went quiet, so its last phase is not read as what it is doing now.
 			summary.progressFold.observe(event);
-			if (status === "dead" && !hostVerifying) summary.progressFold.settle(undefined, false);
+			if (status === "stalled" && !hostVerifying) summary.progressFold.settle(undefined, false);
 			markChanged();
 			return;
 		}
@@ -632,7 +630,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
 		const alreadySettled = summary.lifecycle?.phase === "settled";
 		const event = runLifecycleEvent(kind, payload);
-		endRun(summary, event, kind === "run.failed" ? payload.reason : undefined);
+		endRun(summary, event);
 		if (alreadySettled && event !== null && summary.lifecycle?.outcome !== event.outcome) {
 			putRun(runId, summary);
 			markChanged();
@@ -710,7 +708,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 					runId: summary.runId,
 					outcome: "canceled",
 				});
-				summary.status = "aborted";
+				summary.status = "canceled";
 				summary.finishedAtMs = Date.now();
 				summary.progressFold.settle(undefined, false);
 			} else {

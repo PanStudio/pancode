@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import type { Static } from "typebox";
+import { runRecordWord } from "../../../../src/core/views/run-lifecycle.js";
 import type { Councils, FleetGates } from "../../contracts/fleet.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import { type Client, emptyInput } from "../api/client.js";
@@ -66,7 +67,7 @@ function Topologies({
 								{member.turns.map((turn) => (
 									<li key={turn.runId}>
 										Round {turn.round}: <Link to={`/fleet/dispatches/${turn.runId}`}>{turn.runId}</Link> ·{" "}
-										{turn.outcome ?? turn.status}
+										{runRecordWord({ ...turn, id: turn.runId, endedAt: turn.terminal ? "ended" : null })}
 									</li>
 								))}
 							</ul>
@@ -406,7 +407,7 @@ export function FleetPage({ client }: { client: Client }) {
 				{matchingRuns.map((run) => (
 					<article className="trace-panel" key={run.id}>
 						<p className="panel-marks">
-							<StatusMark tone={toneForOutcome(run.outcome ?? run.status)} label={run.outcome ?? run.status} />
+							<StatusMark tone={toneForOutcome(runRecordWord(run))} label={runRecordWord(run)} />
 							<span className="panel-note">{run.agentId}</span>
 						</p>
 						<h3 className="inspection-card-title">
@@ -556,7 +557,7 @@ export function FleetDetail({ client, dispatch = false }: { client: Client; disp
 			{run.data && (
 				<>
 					<h2>
-						{run.data.agentId} · {run.data.outcome ?? run.data.status}
+						{run.data.agentId} · {runRecordWord(run.data)}
 					</h2>
 					<div className="panel-note">
 						{run.data.connectionId} / {run.data.wireModelId} ·{" "}

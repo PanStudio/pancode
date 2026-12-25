@@ -4,6 +4,7 @@
 import { readSettings } from "../core/config.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
+import { runRecordWord } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type LedgerBoardRef, renderAgentLedgerSection } from "../domains/dispatch/agent-ledger.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
@@ -395,7 +396,7 @@ export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}
 		model: run.wireModelId,
 		connection: run.connectionId,
 		host: run.host?.id ?? "local",
-		phase: run.outcome ?? run.status,
+		phase: runRecordWord(run),
 		startedAt: run.startedAt,
 		task: task.length > 0 ? task : undefined,
 		transcript,

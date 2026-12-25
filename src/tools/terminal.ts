@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { runRecordEnded, runRecordLifecycle } from "../core/views/run-lifecycle.js";
 import { runSurfaceState, type SurfaceState } from "../core/views/surface-state.js";
 import { feedNeedsInput, readRunFeed } from "../domains/dispatch/run-feed.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
@@ -41,12 +42,10 @@ function ledgerRunState(): (runId: string) => SurfaceState | null {
 		ledger = readLedgerSnapshot(ledger);
 		const run = ledger.runs.find((candidate) => candidate.id === runId);
 		if (run === undefined) return null;
-		const ended = run.status !== "queued" && run.status !== "running" && run.status !== "stale";
-		return runSurfaceState({
-			ended,
-			clean: run.status === "completed" && (!run.outcome || run.outcome === "succeeded"),
-			needsInput: !ended && feedNeedsInput(readRunFeed(runId).lines),
-		});
+		return runSurfaceState(
+			runRecordLifecycle(run).view,
+			!runRecordEnded(run) && feedNeedsInput(readRunFeed(runId).lines),
+		);
 	};
 }
 

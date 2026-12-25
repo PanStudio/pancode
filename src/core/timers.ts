@@ -12,6 +12,20 @@ export function clampTimerDelayMs(value: number): number {
 	return value >= MAX_TIMER_DELAY_MS ? MAX_TIMER_DELAY_MS : Math.floor(value);
 }
 
+/**
+ * Call `run` once `clock` reaches `at`; the returned function cancels it. A timer stands still while the machine
+ * sleeps, so this looks at the clock every second. It never keeps a finished process alive.
+ */
+export function onceClockReaches(clock: () => number, at: number, run: () => void): () => void {
+	let timer: ReturnType<typeof setTimeout>;
+	const arm = (): void => {
+		timer = setTimeout(() => (clock() >= at ? run() : arm()), Math.min(Math.max(0, at - clock()), 1_000));
+		timer.unref?.();
+	};
+	arm();
+	return () => clearTimeout(timer);
+}
+
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
