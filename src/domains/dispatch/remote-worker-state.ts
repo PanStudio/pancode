@@ -46,8 +46,11 @@ export type RemoteWorkerEvent =
 	| { readonly type: "settle" };
 
 const MAX_HELD_FRAMES = 64;
-/** How long a host may take to answer a stop; an unreachable one is given up at this bound. */
-export const REMOTE_STOP_BOUND_MS = 15_000;
+/**
+ * How long a host may take to answer one ssh call, a stop included. Above ssh's own 10 s connect timeout, so ssh
+ * itself reports a host that does not answer.
+ */
+export const SSH_ANSWER_BOUND_MS = 15_000;
 
 /** The next state, or `state` itself when the event is refused, so a caller reads a refusal by identity. */
 export function nextRemoteWorkerState(state: RemoteWorkerState, event: RemoteWorkerEvent): RemoteWorkerState {

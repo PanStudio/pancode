@@ -8,6 +8,7 @@ import { gitVia } from "../../core/internal-git-run.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { pancodeCacheDir } from "../../core/xdg.js";
+import { SSH_ANSWER_BOUND_MS } from "./remote-worker-state.js";
 import { buildSshArgs } from "./transport.js";
 
 interface FleetHostCheckoutPlan {
@@ -188,7 +189,7 @@ export async function prepareFleetHostSync(
 				`echo "dirty=$(${REMOTE_GIT} status --porcelain --untracked-files=all 2>/dev/null | grep -c .)"`,
 			].join("; "),
 		),
-		{ timeoutMs: 15_000, maxOutputBytes: 16_000 },
+		{ timeoutMs: SSH_ANSWER_BOUND_MS, maxOutputBytes: 16_000 },
 	);
 	const value = (prefix: string): string | null =>
 		probe.stdout

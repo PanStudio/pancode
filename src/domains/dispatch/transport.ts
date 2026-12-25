@@ -83,10 +83,10 @@ import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import type { RemoteOrphanTarget } from "./orphan-recovery.js";
 import {
 	nextRemoteWorkerState,
-	REMOTE_STOP_BOUND_MS,
 	type RemoteWorkerEvent,
 	type RemoteWorkerState,
 	remoteEndFacts,
+	SSH_ANSWER_BOUND_MS,
 } from "./remote-worker-state.js";
 import type { RunLimits } from "./run-limits.js";
 import type { RunHostIdentity } from "./types.js";
@@ -187,8 +187,6 @@ const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
 const DEFAULT_RECONNECT_BUDGET_MS = 5 * 60_000;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 1_000;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30_000;
-const ATTACH_CONNECT_TIMEOUT_MS = 15_000;
-const ATTACH_CONTROL_TIMEOUT_MS = 15_000;
 const ATTACH_EXIT_REFUSED = 2;
 const ATTACH_EXIT_CONFLICT = 3;
 const ATTACH_EXIT_STALE = 75;
@@ -297,7 +295,7 @@ function runSshControl(
 	input?: string,
 ): Promise<string | null> {
 	return runCommandVector(sshBinary, buildSshArgs(host, remoteCommand), {
-		timeoutMs: REMOTE_STOP_BOUND_MS,
+		timeoutMs: SSH_ANSWER_BOUND_MS,
 		maxOutputBytes: 4096,
 		killGraceMs: 200,
 		baseEnv: process.env,
@@ -385,7 +383,7 @@ async function invokeSshAttachSingleResponse(
 ): Promise<Record<string, unknown>> {
 	const result = await runCommandVector(sshBinary, buildSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`), {
 		input: `${canonicalDeliveryJson(request)}\n`,
-		timeoutMs: ATTACH_CONTROL_TIMEOUT_MS,
+		timeoutMs: SSH_ANSWER_BOUND_MS,
 		maxOutputBytes: 16 * 1024,
 		killGraceMs: 200,
 		baseEnv: process.env,
@@ -1288,7 +1286,7 @@ async function runDetachableReconnectLoop(input: {
 			ctx.sshSpec,
 			{
 				...baseSpawnOpts,
-				announceDeadlineMs: Math.min(ATTACH_CONNECT_TIMEOUT_MS, reconnectBudgetMs),
+				announceDeadlineMs: Math.min(SSH_ANSWER_BOUND_MS, reconnectBudgetMs),
 				attachHandshake: {
 					initialFrame: {
 						type: "attach",
