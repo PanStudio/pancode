@@ -74,6 +74,7 @@ function yoloAcceptanceQuestion(settings: PancodeSettings | undefined): AskUserQ
 	const risky = "risky calls (leaving the sandbox, writes outside the workspace, destructive git, pushes and publishes)";
 	return {
 		header: "YOLO",
+		fixedChoices: true,
 		question: [
 			"Turn on YOLO? It runs long jobs without approval stops:",
 			"- No approval cards: a call that would need your approval is refused back to PanCode instead. PanCode still asks you questions (interviews, plan closes, choices only you can make); one nobody answers in time closes with no answer and no option picked.",
@@ -115,6 +116,7 @@ export function reviewAutonomyRaise(
 function yoloUnconfinedAcceptanceQuestion(): AskUserQuestion {
 	return {
 		header: "Unconfined YOLO",
+		fixedChoices: true,
 		question: [
 			"Run YOLO unconfined? It is the skip-permissions mode:",
 			"- No approval stops and no safety judge. Edits, commands, scripts, git history changes and outward actions run as called.",
@@ -123,9 +125,10 @@ function yoloUnconfinedAcceptanceQuestion(): AskUserQuestion {
 			"Contained YOLO already runs without approval stops; choose unconfined only when your work needs what the sandbox hides.",
 			"You accept once; safety.yoloUnconfinedAccepted in your user settings records it.",
 		].join("\n"),
+		// Declining comes first here too: one Enter must not drop the sandbox.
 		options: [
-			{ label: YOLO_UNCONFINED_ACCEPT_LABEL, description: "Record the acceptance and run YOLO unconfined." },
 			{ label: YOLO_UNCONFINED_DECLINE_LABEL, description: "YOLO stays contained; nothing is saved." },
+			{ label: YOLO_UNCONFINED_ACCEPT_LABEL, description: "Record the acceptance and run YOLO unconfined." },
 		],
 	};
 }
