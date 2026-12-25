@@ -280,21 +280,21 @@ function liveInvalidLease(value: unknown, nowMs: number): boolean {
 type CapacityStateScan = { state: CapacityStateFile; invalid: InvalidAdmissionRecord[] } | { problem: string };
 
 function scanCapacityState(nowMs: number): CapacityStateScan {
-	let raw: string;
+	let parsed: CapacityStateFile;
 	try {
-		raw = readFileSync(capacityStatePath(), "utf8");
+		parsed = JSON.parse(readFileSync(capacityStatePath(), "utf8")) as CapacityStateFile;
 	} catch (error) {
+		// Writers rename a whole file into place without fsync, so text that is not JSON is a write a power cut lost, and
+		// refusing it stops every start (#112). Owners on that machine died with it; a live one on another host that shares
+		// the state directory finds its lease gone at its next renewal and reports the capacity lost.
+		if (error instanceof SyntaxError)
+			return {
+				state: { version: 2, draining: null, leases: [], reservations: [] },
+				invalid: [{ kind: "capacity lease", label: "whole file, not JSON", live: false }],
+			};
 		return {
 			problem: `dispatch capacity store is unreadable: ${error instanceof Error ? error.message : String(error)}`,
 		};
-	}
-	let parsed: CapacityStateFile;
-	try {
-		parsed = JSON.parse(raw) as CapacityStateFile;
-	} catch {
-		// Writers rename a whole file into place without fsync, so text that is not JSON is a write a power cut lost.
-		// The processes whose records it held died with the machine, and refusing here stops every start (#112).
-		return { state: { version: 2, draining: null, leases: [], reservations: [] }, invalid: [] };
 	}
 	if (
 		parsed?.version !== 2 ||
