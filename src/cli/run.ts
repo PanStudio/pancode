@@ -241,10 +241,8 @@ async function assemblePrompt(parsed: RunCliArgs): Promise<
 		writeRunDiagnostic("pancode run: interrupted while reading file attachments; nothing was sent\n");
 		return RUN_INTERRUPTED_EXIT;
 	}
-	for (const diagnostic of fileRefs.diagnostics) {
-		writeRunDiagnostic(`${diagnostic.type}: ${diagnostic.message}\n`);
-	}
-	if (fileRefs.diagnostics.some((diagnostic) => diagnostic.type === "error")) return 2;
+	for (const { type, message } of fileRefs.diagnostics) writeRunDiagnostic(`${type}: ${message}\n`);
+	if (fileRefs.diagnostics.some(({ type }) => type === "error")) return 2;
 	const fileText =
 		parsed.agentId === undefined
 			? fileRefs.text
