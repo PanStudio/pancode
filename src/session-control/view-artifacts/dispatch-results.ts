@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { renderCompactCount, renderPricing } from "../../core/telemetry/render.js";
 import { isRecord } from "../../core/type-guards.js";
+import { runRecordWord } from "../../core/views/run-lifecycle.js";
 import { BLIND_RUNS_NOTE } from "../../domains/agentives/index.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { readRunRecordAsync, telemetryJournalPath, telemetryRunDirectory } from "../../domains/telemetry/index.js";
@@ -90,8 +91,7 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 						`Dispatch run ${env.id}`,
 						`agent: ${env.agentId}`,
 						`task: ${env.task}`,
-						`status: ${env.status}`,
-						`outcome: ${env.outcome ?? "unknown"}`,
+						`status: ${runRecordWord(env)}`,
 						// Primary rows say this in words, so the exact code stays readable here.
 						...(run?.settled.outcomeCode ? [`outcome code: ${run.settled.outcomeCode}`] : []),
 						`exit: ${env.exitCode ?? "?"}`,

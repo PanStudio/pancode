@@ -15,6 +15,7 @@ import {
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import type { RunningDelegation } from "./acp-attempt-state.js";
+import { moveActiveRun, stopEvidence } from "./active-run-state.js";
 import { acpToolActionClass } from "./admission-scope.js";
 import { endAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -282,6 +283,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 	(async (): Promise<RunResult> => {
 		try {
 			const result = await acp.promise;
+			moveActiveRun(activeRun, { type: "exited" });
 			// The peer session is what a later continue_run reopens, so the ledger row keeps it with the peer's verdict.
 			if (result.delegation.acpSessionId !== null)
 				runRegistryRef.update(envelope.id, {
@@ -304,10 +306,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			const endedAt = recordFinalRunTimingAndDrops(envelope.id, eventPump, timing, runRegistryRef);
 			const evidence: RunTerminationEvidence = {
 				exitCode: result.exitCode,
-				abortedByOperator: activeRun.aborted,
-				abortDetail: activeRun.abortDetail,
-				abortCause: activeRun.abortCause,
-				stallKilled: activeRun.stallKilled,
+				...stopEvidence(activeRun.state),
 				timedOut: result.timedOut === true,
 				permissionFailure: false,
 				policyDenied: null,
@@ -476,7 +475,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				dynamicHash: receiptDraft.dynamicHash ?? null,
 				heartbeatAt: rt.heartbeat.heartbeatIso(acp.heartbeatAt),
 			};
-			activeRun.sealing = true;
+			moveActiveRun(activeRun, { type: "seal" });
 			if (runJournal === undefined) throw new Error(`run ${envelope.id} has no run journal to settle in`);
 			const receipt = await settleRunResult(
 				runRegistryRef,

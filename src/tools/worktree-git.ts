@@ -87,6 +87,44 @@ export async function gitAsync(root: string, args: string[], options: GitOptions
 	return (await gitBytesAsync(root, args, options)).toString("utf8").trim();
 }
 
+/**
+ * A check that asks git several questions, written once: it yields each call's arguments and receives its trimmed
+ * output, or has the call's failure thrown into it.
+ */
+export type GitSteps<T> = Generator<[root: string, args: string[]], T, string>;
+
+/** Answer a check with nothing able to run between its calls, for a caller that acts on the verdict at once. */
+export function runGitSteps<T>(steps: GitSteps<T>): T {
+	let step = steps.next();
+	while (!step.done) {
+		let output: string;
+		try {
+			output = git(...step.value);
+		} catch (error) {
+			step = steps.throw(error);
+			continue;
+		}
+		step = steps.next(output);
+	}
+	return step.value;
+}
+
+/** {@link runGitSteps} off the event loop. */
+export async function runGitStepsAsync<T>(steps: GitSteps<T>): Promise<T> {
+	let step = steps.next();
+	while (!step.done) {
+		let output: string;
+		try {
+			output = await gitAsync(...step.value);
+		} catch (error) {
+			step = steps.throw(error);
+			continue;
+		}
+		step = steps.next(output);
+	}
+	return step.value;
+}
+
 export function gitErrorOutput(error: unknown, stream: "stdout" | "stderr"): string {
 	if (error === null || typeof error !== "object") return "";
 	const output = (error as { stdout?: unknown; stderr?: unknown })[stream];

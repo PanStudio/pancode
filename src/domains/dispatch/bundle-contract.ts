@@ -6,6 +6,8 @@ import { isAbsolute } from "node:path";
 import { ownerIdentity, ownerIsThisProcess } from "../../core/process-identity.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { warmWorkspaceLedgers } from "../agentives/index.js";
+
+import { activeRunPhase, moveActiveRun } from "./active-run-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchContract } from "./contract.js";
 import { sealCouncilSynthesis } from "./council-synthesis.js";
@@ -219,7 +221,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		},
 		abort(runId, reason) {
 			const run = rt.control.currentAssignmentRun(runId);
-			if (run?.sealing) {
+			if (run?.state.at === "sealing") {
 				const rootRunId = rt.control.controlRootFor(runId);
 				// Stop any subsequent retry of this control root even though the sealing attempt itself can no longer cancel.
 				rt.control.recordCancellation(rootRunId, reason);
@@ -255,16 +257,11 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			if (assignment?.status === "running") assignments.cancel(assignment.id);
 			rt.retry.cancelQueuedRetriesForRoot(rootRunId);
 			if (!run) return;
+			// A run that is already stopping keeps its first cause; this call still ended its retries above.
+			if (!moveActiveRun(run, { type: "abort", reason: reason ?? null })) return;
 			rt.runs.emitRunAborted(run, "dispatch_abort");
-			run.aborted = true;
 			rt.grants.grantBroker.revokeRun(run.runId, "the run was cancelled");
-			// A timeout kill rides the abort path but must not launder into an
-			// operator abort: record the cause so the receipt names the timeout.
-			if (reason) {
-				run.abortDetail = reason.detail;
-				run.abortCause = reason.cause;
-			}
-			if (run.workerExited) return;
+			if (run.state.at !== "working") return;
 			try {
 				run.abort();
 			} catch {
@@ -287,8 +284,8 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			if (!run) {
 				throw new Error(`steer: run or assignment '${runId}' is not active; only running HTTP/SDK workers accept guidance`);
 			}
-			if (run.aborted || run.stallKilled) {
-				throw new Error(`steer: run '${runId}' is ${run.aborted ? "aborting" : "terminating"} and cannot be steered`);
+			if (run.state.stop !== null) {
+				throw new Error(`steer: run '${runId}' is ${activeRunPhase(run.state)} and cannot be steered`);
 			}
 			if (!run.steer) {
 				if (runKindSupportsLiveSteering(run.runtimeKind)) {
@@ -337,9 +334,9 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 					`resolveWorkerPermission: run or assignment '${runId}' is not active; only running native workers accept permission decisions`,
 				);
 			}
-			if (run.aborted || run.stallKilled) {
+			if (run.state.stop !== null) {
 				throw new Error(
-					`resolveWorkerPermission: run '${runId}' is ${run.aborted ? "aborting" : "terminating"} and cannot resolve permissions`,
+					`resolveWorkerPermission: run '${runId}' is ${activeRunPhase(run.state)} and cannot resolve permissions`,
 				);
 			}
 			if (!run.resolvePermission) {

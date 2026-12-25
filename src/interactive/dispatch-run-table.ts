@@ -220,12 +220,12 @@ export function runActivityCell(theme: PancodeTheme, row: DispatchBoardRow, now:
 			};
 		}
 		case "failed":
-		case "dead":
+		case "stalled":
 			return {
 				text: workerFailureHeadline(terminalDetail(row)) ?? task ?? "",
 				tone: isPartialWorkRow(row) ? "warning" : "error",
 			};
-		case "aborted":
+		case "canceled":
 			return { text: workerFailureHeadline(terminalDetail(row)) ?? task ?? "", tone: "muted" };
 		case "completed":
 			return { text: task ?? "", tone: "muted" };
@@ -392,7 +392,7 @@ function itemCells(theme: PancodeTheme, item: DispatchBoardItem, context: BoardC
 		row.phase === undefined || row.plan !== undefined
 			? ""
 			: theme.fg("info", ` ${GLYPH.sep} ${sanitizeCallTargetText(row.phase.stepId)}`);
-	const recovered = (row.status === "failed" || row.status === "dead") && !context.unresolved.has(row);
+	const recovered = (row.status === "failed" || row.status === "stalled") && !context.unresolved.has(row);
 	const text = runTextCell(theme, row, context);
 	const cells: BoardCells = {
 		state: `${cursorLead(theme, context, selected)}${runStatusCell(theme, row, context.tick, context.width, context.glyphOnly, recovered)}`,

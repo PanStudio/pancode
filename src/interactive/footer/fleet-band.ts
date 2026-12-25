@@ -137,7 +137,7 @@ function validationOf(row: DispatchBoardRow): RunValidation {
 }
 
 function settledFailure(row: DispatchBoardRow): boolean {
-	if (row.status === "failed" || row.status === "dead") return true;
+	if (row.status === "failed" || row.status === "stalled") return true;
 	return (
 		row.status === "completed" &&
 		(validationOf(row) === "failed" || runIntegrityOf(row.trust?.axes.artifactIntegrity) === "compromised")
@@ -366,10 +366,10 @@ function runFactsOf(row: DispatchBoardRow, now: number, precomputedApproval?: Ru
 			return { ...base, outcome: "queued", phase: livePhase(row) };
 		case "cancelling":
 			return { ...base, outcome: "running", phase: "canceling" };
-		case "aborted":
+		case "canceled":
 			return { ...base, outcome: "cancelled", ...(reason === undefined ? {} : { reason }) };
 		case "failed":
-		case "dead":
+		case "stalled":
 			return {
 				...base,
 				outcome: isPartialWorkRow(row) ? "partial" : "failed",
@@ -736,9 +736,9 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 			if (
 				row.status === "enqueued" ||
 				row.status === "cancelling" ||
-				row.status === "aborted" ||
+				row.status === "canceled" ||
 				row.status === "failed" ||
-				row.status === "dead" ||
+				row.status === "stalled" ||
 				row.status === "completed"
 			) {
 				continue;
