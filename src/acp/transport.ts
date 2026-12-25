@@ -11,8 +11,10 @@ import {
 } from "../core/git-commit-attribution.js";
 import { incompleteInstallationAcpAdvice } from "../core/incomplete-installation.js";
 import { buildSafeToolEnv } from "../core/safe-exec.js";
+import { configuredCommandLaunch } from "../core/self-update.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { isRecord } from "../core/type-guards.js";
+import { killWin32ProcessTree, win32TreeAlive } from "../core/win32-taskkill.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import {
 	ACP_INTERNAL_ERROR_MESSAGE,
@@ -95,7 +97,8 @@ export interface AcpJsonRpcTransport {
 	 * Scope owned by this transport's force-termination path. POSIX transports
 	 * own a dedicated process group and cover descendants that remain in that
 	 * group. Descendants that create a new session/process group are outside the
-	 * owned scope. Windows can signal only the direct child.
+	 * owned scope. On Windows a signal ends the direct child and all it started,
+	 * because an `npx` agent runs below a cmd.exe.
 	 */
 	readonly terminationScope: AcpTerminationScope;
 	request<T>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
@@ -555,14 +558,22 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 			author: "human",
 		});
 		reportCommitAttributionDiagnostic(attribution.diagnostic);
-		this.child = spawn(command, args, {
+		const {
+			file,
+			args: argv,
+			...verbatim
+		} = configuredCommandLaunch(command, args, {
+			cwd: options.cwd,
+			env: attribution.env,
+		});
+		this.child = spawn(file, argv, {
+			...verbatim,
 			cwd: options.cwd,
 			env: attribution.env,
 			stdio: ["pipe", "pipe", "pipe"],
 			// POSIX detached children lead a new session/process group whose id is
 			// the child pid. That makes negative-pid signaling safe for this owned
-			// group. Windows detached semantics do not provide an equivalent
-			// killable tree, so the explicit fallback there is the direct child.
+			// group. Windows has no such group; taskkill walks the tree there.
 			detached: process.platform !== "win32",
 			windowsHide: true,
 		});
@@ -871,7 +882,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 	}
 
 	private processGroupAlive(): boolean {
-		if (this.terminationScope !== "process-group") return this.directChildAlive();
+		if (this.terminationScope !== "process-group") return win32TreeAlive(this.child);
 		const pid = this.pid;
 		if (pid === null) return this.directChildAlive();
 		try {
@@ -903,6 +914,10 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 			}
 		}
 		if (!this.directChildAlive()) return false;
+		if (process.platform === "win32") {
+			void killWin32ProcessTree(this.child, signal);
+			return true;
+		}
 		try {
 			return this.child.kill(signal);
 		} catch {

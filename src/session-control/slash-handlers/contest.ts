@@ -30,7 +30,11 @@ const LETTERS = "ABCD";
 /** Every resample of the pairs is taken, and past seven pairs there are too many (`pairedGain`). */
 const MAX_TRIALS = 7;
 
-function contestArgs(own: ReadonlyArray<CommandFlagSpec>, acts: Record<string, CommandArgsSpec>): CommandArgsSpec {
+function contestArgs(
+	own: ReadonlyArray<CommandFlagSpec>,
+	acts: Record<string, CommandArgsSpec>,
+	resumeFlags: ReadonlyArray<CommandFlagSpec> = [],
+): CommandArgsSpec {
 	return {
 		strictFlags: true,
 		parseFlagsInRest: true,
@@ -51,7 +55,7 @@ function contestArgs(own: ReadonlyArray<CommandFlagSpec>, acts: Record<string, C
 			...acts,
 			list: { strictFlags: true, flags: [JSON_FLAG] },
 			show: { strictFlags: true, flags: [JSON_FLAG], positionals: [ID] },
-			resume: { strictFlags: true, flags: [...LIMIT_FLAGS, JSON_FLAG], positionals: [ID] },
+			resume: { strictFlags: true, flags: [...resumeFlags, ...LIMIT_FLAGS, JSON_FLAG], positionals: [ID] },
 			cancel: { strictFlags: true, flags: [JSON_FLAG], positionals: [ID] },
 		},
 	};
@@ -101,8 +105,10 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 		case "show":
 		case "cancel":
 			return { ...base, act: parsed.subcommand, id };
-		case "resume":
-			return { ...base, act: "resume", id, ...limits() };
+		case "resume": {
+			const hint = value("--hint")?.trim();
+			return { ...base, act: "resume", id, ...limits(), ...(hint !== undefined ? { hint } : {}) };
+		}
 		case "vote": {
 			const round = count("--round", 1, 100);
 			const letter = choice.length === 1 ? LETTERS.indexOf(choice.toUpperCase()) : -1;
@@ -155,6 +161,9 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 		throw new Error("an arena compares different coders; name each --coder once");
 	const gates = [...new Set(parsed.flagValues.get("--gate") ?? [])];
 	if (gates.length > 8) throw new Error(`at most 8 --gate checks; got ${gates.length}`);
+	const holdout = value("--holdout");
+	if (holdout !== undefined && (holdout === check || gates.includes(holdout)))
+		throw new Error(`--holdout takes a check the climb does not already run, and ${holdout} is its --check or a --gate`);
 	const trials = count("--trials", 3, MAX_TRIALS);
 	return {
 		...base,
@@ -167,6 +176,7 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 			pick: form === "climb" || pick === "check" ? "score" : pick === "judge" ? "judge" : "vote",
 			gates,
 			...(score !== undefined ? { score } : {}),
+			...(holdout !== undefined ? { holdout } : {}),
 			writes: [],
 			rounds: rounds ?? 1,
 			...(trials !== undefined ? { trials } : {}),
@@ -305,8 +315,10 @@ export const CONTEST_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			[
 				{ name: "--trials", takesValue: true, valueName: "5" },
 				{ name: "--min-gain", takesValue: true, valueName: "5%" },
+				{ name: "--holdout", takesValue: true, valueName: "id" },
 			],
 			{},
+			[{ name: "--hint", takesValue: true, valueName: "text" }],
 		),
 	),
 ];

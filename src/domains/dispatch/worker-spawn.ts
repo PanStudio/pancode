@@ -59,6 +59,7 @@ import {
 	planIsolatedWorkerLaunch,
 	serveIsolatedWorker,
 } from "../../core/sandbox/worker-isolation.js";
+import { killWin32ProcessTree, win32TreeAlive } from "../../core/win32-taskkill.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import {
@@ -150,8 +151,8 @@ export interface SpawnedWorkerResult {
 	processCleanup?: WorkerProcessCleanup;
 	/**
 	 * The signals this host delivered to the worker's process group after its abort started, in order: SIGTERM, then
-	 * SIGKILL when the grace ran out. `signal` is the child's own exit, which names none when the worker traps SIGTERM
-	 * and exits 1. Absent when the host never signalled.
+	 * SIGKILL when the grace ran out. Windows has no SIGTERM, so SIGKILL is the only one there. `signal` is the child's
+	 * own exit, which names none when the worker traps SIGTERM and exits 1. Absent when the host never signalled.
 	 */
 	hostSignals?: NodeJS.Signals[];
 	/** What became of a worker on another host that this side stopped or lost, in the run detail's words. */
@@ -921,7 +922,7 @@ function attachWorkerChannel(
 
 	function hasOwnedProcesses(): boolean {
 		if (pid === null) return false;
-		if (process.platform === "win32") return isAlive();
+		if (process.platform === "win32") return win32TreeAlive(child);
 		try {
 			process.kill(-pid, 0);
 			return true;
@@ -931,23 +932,25 @@ function attachWorkerChannel(
 	}
 
 	function signalOwnedProcesses(signal: NodeJS.Signals): boolean {
-		let delivered: boolean;
-		if (pid !== null && process.platform !== "win32") {
+		if (pid === null) return false;
+		if (process.platform === "win32") {
+			// Windows has no SIGTERM: a kill ends the worker at once and leaves the commands it runs. So none is sent, and
+			// the stdin that `abort` closed asks the worker to end them and exit. SIGKILL ends what is left of the tree.
+			if (signal !== "SIGKILL" || !isAlive()) return hasOwnedProcesses();
+			void killWin32ProcessTree(child, signal);
+		} else {
 			const outcome = signalWorkerGroups(pid, signal, sandboxed);
 			if (outcome !== "delivered") return outcome === "unreachable";
-			delivered = true;
-		} else {
-			delivered = isAlive() && child.kill(signal);
 		}
-		if (delivered && scope.abortStarted && hostSignals.at(-1) !== signal) hostSignals.push(signal);
-		if (delivered && signal === "SIGKILL" && scope.abortStarted) {
+		if (scope.abortStarted && hostSignals.at(-1) !== signal) hostSignals.push(signal);
+		if (signal === "SIGKILL" && scope.abortStarted) {
 			try {
 				opts?.onForcedKill?.();
 			} catch {
 				// Remote fallback remains best-effort; local cleanup proves nothing remote.
 			}
 		}
-		return delivered;
+		return true;
 	}
 
 	function finish(): void {

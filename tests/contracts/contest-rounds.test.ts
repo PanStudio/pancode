@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ async function withContest(
 	costOf: (model: string, turn: number) => number,
 	body: (contest: {
 		deps: RegisteredDispatchToolDeps;
-		runs: ReadonlyArray<{ gate: DispatchRequest["gate"] }>;
+		runs: ReadonlyArray<{ gate: DispatchRequest["gate"]; task: string }>;
 		git: (...args: string[]) => string;
 		root: string;
 		quiet: { warn: () => void; changed: () => void };
@@ -51,7 +51,7 @@ async function withContest(
 	git("commit", "-qm", "start");
 	// The operator is in the middle of something.
 	writeFileSync(join(root, "bench.mjs"), "edited, not committed\n");
-	const runs: Array<{ gate: DispatchRequest["gate"] } & ReturnType<typeof measuredRunSpend>> = [];
+	const runs: Array<{ gate: DispatchRequest["gate"]; task: string } & ReturnType<typeof measuredRunSpend>> = [];
 	const dispatch = {
 		getRun: () => null,
 		abort: () => {},
@@ -65,7 +65,7 @@ async function withContest(
 			request: DispatchRequest,
 			observer: { onAdmitted: (run: { runId: string; pid: null; runtimeKind: "http" }) => void },
 		) => {
-			runs.push({ gate: request.gate, ...measuredRunSpend({ input: 1, output: 1 }, 1) });
+			runs.push({ gate: request.gate, task: request.task, ...measuredRunSpend({ input: 1, output: 1 }, 1) });
 			const runId = `run-${runs.length}`;
 			observer.onAdmitted({ runId, pid: null, runtimeKind: "http" });
 			const [connectionId, wireModelId] = String(request.route).split("/") as [string, string];
@@ -114,7 +114,7 @@ describe("contest rounds", () => {
 		const costs = [80, 10, 60];
 		await withContest(
 			(_model, turn) => costs[turn - 1] as number,
-			async ({ deps, git, root, quiet }) => {
+			async ({ deps, runs, git, root, quiet }) => {
 				const capped = await runContest({
 					deps,
 					cwd: root,
@@ -136,6 +136,7 @@ describe("contest rounds", () => {
 				ok(Math.abs((first?.kept?.gain?.median ?? 0) - 0.2) < 1e-9, first?.detail);
 				strictEqual(second?.kept, undefined, "a cost of 10 fails the gate");
 				match(second?.detail ?? "", /did not pass/);
+				match(runs[1]?.task ?? "", /^- round 1: 1 file changed, .*; \+20\.0% \(95% .*\); kept$/mu);
 				match(contestText(capped, "pancode climb"), /reached its cost cap; go on with: pancode climb resume/);
 
 				const done = await resumeContest({ deps, ...quiet, id: capped.id, limits: { costCapUsd: 10 } });
@@ -146,6 +147,11 @@ describe("contest rounds", () => {
 				strictEqual(git("show", `pancode/climb/${done.id}:work.mjs`), "export const cost = 60;");
 				ok(Math.abs((done.stop?.gain?.median ?? 0) - 0.4) < 1e-9, "the gain is over the first commit");
 				match(contestText(done, "pancode climb"), new RegExp(`git merge pancode/climb/${done.id}`));
+
+				const settings = { ...capped.settings, gates: [], holdout: "gate" };
+				const held = await runContest({ deps, cwd: root, ...quiet, signal: AbortSignal.abort(), settings });
+				writeFileSync(join(root, ".pancode/verifiers.yaml"), CHECKS.replace("gate.mjs]", "gate.mjs, more]"));
+				await rejects(resumeContest({ deps, ...quiet, id: held.id }), /the checks .* started with changed since/);
 			},
 		);
 	});
