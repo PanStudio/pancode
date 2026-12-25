@@ -36,7 +36,7 @@ export interface InteractiveRestartDeps {
 }
 
 export function interactiveRestartBusyReason(deps: {
-	chat: Pick<ChatLoop, "isStreaming" | "turnPreparation" | "queuedMessages">;
+	chat: Pick<ChatLoop, "turnPhase" | "queuedMessages">;
 	dispatch: Pick<DispatchContract, "snapshot">;
 	jobs?: Pick<JobOperations, "list">;
 	operator: Pick<OperatorExtensions, "busy"> | undefined;
@@ -45,7 +45,7 @@ export function interactiveRestartBusyReason(deps: {
 	shuttingDown: boolean;
 }): string | null {
 	if (deps.shuttingDown) return "shutdown is already in progress";
-	if (deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle") return "a turn is running";
+	if (deps.chat.turnPhase().kind !== "idle") return "a turn is running";
 	if (deps.dispatch.snapshot().running.length > 0) return "a dispatch is running";
 	// Scheduled jobs die with the process, so refuse while any job is still active or paused (#31).
 	const runningJobs = deps.jobs ? deps.jobs.list().filter((job) => job.state !== "terminal").length : 0;

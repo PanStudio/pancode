@@ -418,7 +418,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.transitions.state = "queue-navigator";
 		deps.transitions.handle = openQueueNavigatorOverlay(deps.tui, {
 			entries: () => queue.chat.queueEntries(),
-			isHeld: () => !queue.chat.isStreaming() && queue.chat.turnPreparation().phase === "idle",
+			isHeld: () => queue.chat.turnPhase().kind === "idle",
 			isRunning: () => queue.chat.isStreaming(),
 			interruptRefusal: () => queue.chat.interruptRefusal(),
 			remove: (id) => void queue.chat.removeQueuedEntry(id),

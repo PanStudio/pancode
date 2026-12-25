@@ -30,7 +30,7 @@ import {
 } from "../engine/tui.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { createEditorMouseClipboardHooks, createProcessInteractiveShell } from "./interactive-shell.js";
-import { APPLICATION_DOUBLE_TAP_MS } from "./interrupt-window.js";
+import { EXIT_IDLE, type ExitArm, nextExitArm } from "./interrupt-window.js";
 import { createKeybindingManager, formatKeyLabel, type PancodeKeybindingManager } from "./keybinding-manager.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
@@ -311,13 +311,12 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const editorChromeProxy: Required<Omit<EditorChrome, "getBesideCard">> = {
 		getApprovalActor: () => editorChrome.getApprovalActor?.() ?? "",
 		getAutonomy: () => editorChrome.getAutonomy?.() ?? settings.safety.autonomy,
-		isStreaming: () => editorChrome.isStreaming?.() ?? false,
 		isAwaitingApproval: () => editorChrome.isAwaitingApproval?.() ?? false,
 		isApprovalSteerFocused: () => editorChrome.isApprovalSteerFocused?.() ?? false,
 		getApprovalSteerTarget: () => editorChrome.getApprovalSteerTarget?.() ?? null,
 		getPermissionInspection: () => editorChrome.getPermissionInspection?.() ?? "none",
 		getPermissionTerms: () => editorChrome.getPermissionTerms?.() ?? "closed",
-		getTurnPreparation: () => editorChrome.getTurnPreparation?.() ?? "idle",
+		getTurnPhase: () => editorChrome.getTurnPhase?.() ?? null,
 		getDraftOperator: (text) => editorChrome.getDraftOperator?.(text) ?? null,
 		getSteerRecipient: (token) => editorChrome.getSteerRecipient?.(token) ?? null,
 		getQueuedFollowUpCount: () => editorChrome.getQueuedFollowUpCount?.() ?? 0,
@@ -343,14 +342,14 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	editor.setMouseClipboardHooks(createEditorMouseClipboardHooks(tui));
 	editor.focused = true;
 	const pendingPanel = new BootSubmissionPanel();
-	let shutdownArmed = false;
+	let exitArm: ExitArm = EXIT_IDLE;
 	const submitKey = keybindings.isDisabled("tui.input.submit") ? undefined : keybindings.getKeys("tui.input.submit")[0];
 	const stage0 = stageZeroRoot(
 		settings,
 		submitKey ? formatKeyLabel(submitKey, "") : null,
 		editor,
 		pendingPanel,
-		() => shutdownArmed,
+		() => exitArm.kind === "armed",
 	);
 	const host: RootHost =
 		settings.interface.mode === "fullscreen" ? new FlexRootHost(stage0) : new DirectRootHost(stage0);
@@ -367,7 +366,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	let inputDelegate: TuiInputDelegate;
 	let applicationInput: TuiInputDelegate | null = null;
 	let applicationSignal: (() => void) | null = null;
-	let lastCtrlCAt = 0;
 	let closePromise: Promise<void> | null = null;
 	let inputDisposed = false;
 	let signalDisposed = false;
@@ -446,27 +444,15 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		});
 	};
 
-	const disarmShutdown = (): void => {
-		if (!shutdownArmed) return;
-		shutdownArmed = false;
-		lastCtrlCAt = 0;
-		tui.requestRender();
+	const moveExitArm = (event: Parameters<typeof nextExitArm>[1]): void => {
+		const was = exitArm;
+		exitArm = nextExitArm(was, event);
+		if (exitArm === was) return;
+		if (exitArm.kind === "leaving") requestShutdown();
+		else tui.requestRender();
 	};
-	const handleStage0CtrlC = (): void => {
-		if (submissions.length > 0) {
-			disarmShutdown();
-			return;
-		}
-		const pressedAt = now();
-		if (shutdownArmed && pressedAt - lastCtrlCAt <= APPLICATION_DOUBLE_TAP_MS) {
-			lastCtrlCAt = 0;
-			requestShutdown();
-			return;
-		}
-		lastCtrlCAt = pressedAt;
-		shutdownArmed = true;
-		tui.requestRender();
-	};
+	// A queued prompt does not hold a start that may hang: closing prints it with the draft.
+	const handleStage0CtrlC = (): void => moveExitArm({ kind: "press", at: now() });
 
 	inputDelegate = (data) => {
 		if (isKeyRelease(data)) return { consume: true };
@@ -486,9 +472,11 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			if (terminalFocusState(data) === false) editor.cancelMouseInteractions?.();
 			return undefined;
 		}
-		disarmShutdown();
-		if (keybindings.matches(data, "pancode.exit") && editor.getText().length === 0 && submissions.length === 0) {
-			requestShutdown();
+		moveExitArm({ kind: "clear" });
+		if (keybindings.matches(data, "pancode.exit") && editor.getText().length === 0) {
+			// With a prompt queued one key does not leave; it shows the Ctrl+C that does.
+			if (submissions.length > 0) handleStage0CtrlC();
+			else requestShutdown();
 			return { consume: true };
 		}
 		return undefined;
@@ -703,7 +691,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			const tickAt = performance.now();
 			longestTurnGap = Math.max(longestTurnGap, tickAt - lastTurnAt);
 			lastTurnAt = tickAt;
-			if (shutdownArmed && now() - lastCtrlCAt > APPLICATION_DOUBLE_TAP_MS) disarmShutdown();
+			moveExitArm({ kind: "tick", at: now() });
 		}, 10);
 		turnProbe.unref();
 	} catch (error) {

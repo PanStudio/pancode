@@ -17,7 +17,7 @@ import type { KeybindingDefinitions, KeyId } from "../../engine/tui.js";
  * application controller's `CLOSED_ACTION_ORDER` or `GLOBAL_ACTION_ORDER`.
  * Ctrl+C is intentionally absent because its semantics (cancel stream, close
  * overlay, protect the queue, double-tap exit) live in the
- * controller's `resolveApplicationCtrlCAction` and are not a simple keybinding.
+ * controller's `handleCtrlC` and are not a simple keybinding.
  */
 export interface PancodeAppKeybindings {
 	"pancode.output.cycle": true;

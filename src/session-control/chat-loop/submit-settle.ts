@@ -179,10 +179,7 @@ export async function settleSubmittedTurn(
 	// submit still owns the stream and its lease: a resubmit below can take ownership and return before its turn_start.
 	if (turn.promptStarted && ownsLiveState()) outcomeCollector.endTurn();
 	if (ownsLiveState()) {
-		state.streaming = false;
-		// The run is over, so its last request is no prefix anything will extend; a capture-only submit that outlives it keeps
-		// the loop's turn active, and must not keep this run's keepalive refreshing.
-		loop.keepalive.cancel();
+		loop.moveTurn("run_ended");
 		// A run that ended without reaching its tool boundary has nothing left to stop.
 		state.boundaryStop = null;
 		if (state.activeInterruptReason !== null) {

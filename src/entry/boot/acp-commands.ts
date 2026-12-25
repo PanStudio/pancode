@@ -121,15 +121,16 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 			currentSessionId: () => chat.getSessionId(),
 		},
 		getDecisionBoard: () => decisionBoard.snapshot(),
-		isTurnInFlight: () => chat.isStreaming(),
+		isTurnInFlight: () => chat.turnInFlight(),
 		standingTurnConstraints: () => chat.toolLimits?.(),
 		seedTaskMemory: seedCurrentTaskMemoryFromHandoff,
 		// Recovery continues the engine without new input. It runs inside the
 		// prompt turn that asked for it, so its output streams there, and the
-		// reply waits for it so the next prompt cannot race it.
+		// reply waits for it, and for a message queued behind it, so the next
+		// prompt cannot race either.
 		runHandoffRecovery: async (handoffId: string, action: "reduce" | "deliver"): Promise<AcpHostReport> => {
 			if (chat.isStreaming()) return { level: "error", text: "Wait for the current turn to settle before recovery." };
-			await chat.recoverHandoff(handoffId, action);
+			await chat.recoverHandoff(handoffId, action).finally(() => chat.whenSettled());
 			return {
 				level: "success",
 				text: action === "deliver" ? "Handoff delivered." : "Handoff reduced; the paused turn continued.",

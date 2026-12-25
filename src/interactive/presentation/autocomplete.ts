@@ -72,7 +72,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				description: `${row.agentId} ${GLYPH.sep} ${row.status}${runAge(row.settledAtMs)}`,
 			}));
 	const autocomplete: AutocompleteProvider = factories.createAutocomplete({
-		isTurnInFlight: () => deps.chat.isStreaming(),
+		isTurnInFlight: () => deps.chat.turnInFlight(),
 		commandCounts: () => peekHarnessProfile().profile.features,
 		// Completion runs per keystroke and only names templates, so it reads the
 		// committed plugin snapshot with the same short memo as skills and playbooks;

@@ -832,19 +832,26 @@ export function createAppInput(scope: ApplicationScope) {
 		backgroundActiveDispatch,
 	} = scope.appOverlays;
 	const { userTasksInbox, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } = scope.appTurnSources;
+	const installing = (): string | null => scope.upgradeFlow?.installing() ?? null;
+	const queuedCount = (): number => {
+		const { steer, followUp } = deps.chat.queuedMessages();
+		return steer.length + followUp.length;
+	};
+	const explainExit = (pressed?: string): void =>
+		explainProtectedExit(deps, editorSubmit, operatorExtensions, notify, installing(), pressed);
 	const exitBlocker = (): "editor" | "work" | "settling" | null => {
 		if (editor.getText().length > 0) return "editor";
-		const queue = deps.chat.queuedMessages();
 		if (
-			deps.chat.turnPreparation().phase !== "idle" ||
 			deps.dispatch.snapshot().running.length > 0 ||
 			editorSubmit.hasActiveEditorBash() ||
 			operatorExtensions?.busy ||
-			queue.steer.length + queue.followUp.length > 0
+			installing() !== null ||
+			queuedCount() > 0
 		)
 			return "work";
-		if (deps.chat.isStreaming()) return scope.agentRunEnded ? "settling" : "work";
-		return null;
+		const { kind } = deps.chat.turnPhase();
+		if (kind === "idle") return null;
+		return kind === "settling" || (kind === "streaming" && scope.agentRunEnded) ? "settling" : "work";
 	};
 	// A Ctrl+D in the settle tail exits once the turn settles instead of being
 	// refused with nothing visible left. The bound keeps a stuck settle from
@@ -866,7 +873,7 @@ export function createAppInput(scope: ApplicationScope) {
 			exitAwaitingSettle = false;
 			const blocker = exitBlocker();
 			if (blocker === null) void scope.applicationController.shutdown();
-			else if (blocker !== "editor") explainProtectedExit(deps, editorSubmit, operatorExtensions, notify);
+			else if (blocker !== "editor") explainExit();
 		});
 	};
 
@@ -972,11 +979,9 @@ export function createAppInput(scope: ApplicationScope) {
 			void scope.refreshLiveWorkspaceGit(true);
 		},
 		...extensionKeys.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
-		hasQueuedMessages: () => {
-			const queue = deps.chat.queuedMessages();
-			return queue.steer.length + queue.followUp.length > 0;
-		},
-		explainProtectedExit: () => explainProtectedExit(deps, editorSubmit, operatorExtensions, notify, "Ctrl+C"),
+		// A held queue sends Ctrl+C to /quit, but no command runs during an install, and a hung one must still be left.
+		hasQueuedMessages: () => installing() === null && queuedCount() > 0,
+		explainProtectedExit: () => explainExit("Ctrl+C"),
 		explainEscapeGuard: () =>
 			notifications.add({
 				level: "info",
@@ -1013,7 +1018,7 @@ export function createAppInput(scope: ApplicationScope) {
 			canExit: () => {
 				const blocker = exitBlocker();
 				if (blocker === "settling") exitAfterSettle();
-				else if (blocker === "work") explainProtectedExit(deps, editorSubmit, operatorExtensions, notify);
+				else if (blocker === "work") explainExit();
 				return blocker === null;
 			},
 			recordFeature,
@@ -1068,6 +1073,7 @@ export function createAppInput(scope: ApplicationScope) {
 		},
 		onShutdownArmedChange: (armed, detail) => {
 			const workers = armed ? deps.dispatch.snapshot().running.length : 0;
+			const queued = armed ? queuedCount() : 0;
 			scope.shutdownArmed = !armed
 				? false
 				: [
@@ -1075,6 +1081,8 @@ export function createAppInput(scope: ApplicationScope) {
 						...(detail?.draftKept === true ? ["draft kept, printed on quit"] : []),
 						// Quitting drains the fleet, which is not obvious from a composer with nothing in it.
 						...(workers > 0 ? [`${workers} worker${workers === 1 ? "" : "s"} will stop`] : []),
+						...(queued > 0 ? [`${queued} queued message${queued === 1 ? "" : "s"} will not be sent`] : []),
+						...(installing() !== null ? ["the install stops halfway and can break this copy"] : []),
 						`Ctrl+C again to quit${detail ? ` (${detail.secondsLeft}s)` : ""}`,
 					].join(` ${GLYPH.sep} `);
 			// The footer caches its composed text, and arming only requested a frame.
@@ -1090,11 +1098,8 @@ export function createAppInput(scope: ApplicationScope) {
 		handleInlineSteerInput,
 		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
 		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
-		isStreaming: () =>
-			deps.chat.isStreaming() ||
-			deps.chat.turnPreparation().phase !== "idle" ||
-			(operatorExtensions?.busy ?? false) ||
-			(scope.upgradeFlow?.isRunning() ?? false),
+		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
+		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,
 		editor,
 		editorSubmit,

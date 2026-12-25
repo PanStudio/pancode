@@ -24,6 +24,7 @@ import type { EditorSubmitScope } from "./editor-submit/scope.js";
 import type { ShellSettlement } from "./footer/widgets.js";
 import type { ChatDraft } from "./interactive-slash-runtime.js";
 import type { PancodeEditor } from "./pancode-editor.js";
+import { nextIdleTurn } from "./session-switch-settlement.js";
 
 export const RESTORED_DRAFT_NOTICE = "Back in the composer, not sent. A / or ! command first keeps it aside.";
 
@@ -96,6 +97,8 @@ type EditorSubmitChat = Pick<
 	| "clearQueuedFollowUps"
 	| "interruptRefusal"
 	| "isStreaming"
+	| "onTurnPhase"
+	| "turnPhase"
 	| "queueEntries"
 	| "removeQueuedEntry"
 	| "runningToolCalls"
@@ -340,7 +343,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		// An @ mention of a path, not an @agent steer: the token has a / or a dot.
 		if (/(?:^|\s)@[\w~-]*[./][\w./-]+/u.test(literalText)) deps.recordFeature?.("@");
 		if (parseEditorBashCommand(text)) {
-			if (!deps.chat.isStreaming() && !scope.activeEditorBash) {
+			if (deps.chat.turnPhase().kind === "idle" && !scope.activeEditorBash) {
 				deps.editor.addToHistory(literalText);
 				deps.editor.setText("");
 			} else {
@@ -448,7 +451,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		signal?.throwIfAborted();
 		deps.collapseLaunchpadBeforeSubmit?.();
 		if (parseEditorBashCommand(text)) {
-			while (deps.chat.isStreaming()) await awaitWithAbort(deps.chat.whenSettled(), signal);
+			while (deps.chat.turnPhase().kind !== "idle") await awaitWithAbort(nextIdleTurn(deps.chat), signal);
 			while (scope.activeEditorBashSettlement) await awaitWithAbort(scope.activeEditorBashSettlement, signal);
 			signal?.throwIfAborted();
 			if (scope.shuttingDown) throw new Error("editor is shutting down");
