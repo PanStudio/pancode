@@ -19,12 +19,14 @@ import type { PickerFunding, PickerMark, PickerRow } from "../../core/views/mode
 import { orderPickerRows } from "../../core/views/model-picker.js";
 import { supportsAgentRoleTools } from "./capabilities.js";
 import { resolveEffectivePricing } from "./catalog.js";
+import { connectionCatalogRevision } from "./connection-catalog-rows.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { isOrchestratorEligibleRuntime } from "./eligibility.js";
 import { connectionFundingEvidence } from "./funding-evidence.js";
 import type { ProviderModelSource } from "./model-discovery.js";
 import { chatModelCandidatesForStatus, modelListNoteForStatus } from "./model-discovery.js";
 import { thinkingEffectNote } from "./model-runtime-capabilities.js";
+import { reasoningProbeCacheStamp } from "./probe/reasoning-cache.js";
 import { currentRoutePlan, modelFitFor } from "./route-defaults.js";
 import type { RuntimeCapabilityDecision, RuntimeResolutionDiagnostic } from "./runtime-resolution.js";
 import { resolveRuntimeConnection } from "./runtime-resolution.js";
@@ -40,6 +42,7 @@ export interface PickerRowsInput {
 
 export interface PickerEntry {
 	row: PickerRow;
+	/** The connection's status as of the last `pickerEntries` call; a new check time alone does not rebuild the row. */
 	status: ConnectionStatus;
 	source: ProviderModelSource | "missing";
 	sourceNote?: string;
@@ -254,8 +257,8 @@ function eligibleStatuses(input: PickerRowsInput): ConnectionStatus[] {
 	});
 }
 
-/** Build every entry now, ordered by orderPickerRows. */
-export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
+/** Build every entry, ordered by orderPickerRows, pausing after each so a caller can spread the work. */
+function* pickerEntrySteps(input: PickerRowsInput): Generator<undefined, PickerEntry[]> {
 	const activeMain = input.activeTarget !== undefined ? input.activeTarget : mainRoute(input.settings);
 	const activeConnection = activeMain?.connection.trim() ?? "";
 	const activeModel = activeMain?.model?.trim() ?? "";
@@ -345,6 +348,7 @@ export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 				scoped: scopeSet.has(connection.id),
 				freeHosted: pricing.freeHosted,
 			});
+			yield;
 			continue;
 		}
 
@@ -426,6 +430,7 @@ export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 				...(recRank !== undefined ? { recent: true } : {}),
 				...(focusPinned ? { focusPinned: true } : {}),
 			});
+			yield;
 		}
 	}
 
@@ -438,14 +443,26 @@ export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
 	});
 }
 
+/** Build every entry now. */
+export function buildPickerEntries(input: PickerRowsInput): PickerEntry[] {
+	const steps = pickerEntrySteps(input);
+	for (;;) {
+		const step = steps.next();
+		if (step.done) return step.value;
+	}
+}
+
+/** Everything a row is built from: what the picker shows is stale exactly when this changes. */
 function pickerCacheKey(input: PickerRowsInput): string {
 	const activeMain = input.activeTarget !== undefined ? input.activeTarget : mainRoute(input.settings);
 	const modelPicker = input.settings.chat.modelPicker;
 	const recentLimit = modelPicker?.recentLimit ?? 12;
 	const recents = listRecentModels({ limit: recentLimit });
-	const authStates = eligibleStatuses(input).map(
-		(status) => [status.connection.id, authLabel(input.providers, status)] as const,
-	);
+	const credentials = eligibleStatuses(input).map((status) => [
+		status.connection.id,
+		authLabel(input.providers, status),
+		isConnectionSubscriptionFunded(status, input.settings.funding),
+	]);
 	return JSON.stringify([
 		activeMain?.connection.trim() ?? "",
 		activeMain?.model?.trim() ?? "",
@@ -456,23 +473,47 @@ function pickerCacheKey(input: PickerRowsInput): string {
 		modelPicker?.cycleSet ?? [],
 		recentLimit,
 		recents,
-		input.settings.funding ?? null,
 		input.providers.catalogRevision(),
-		authStates,
+		connectionCatalogRevision(),
+		reasoningProbeCacheStamp(),
+		credentials,
 	]);
 }
 
-let cachedMemo: { providers: ProvidersContract; key: string; entries: ReadonlyArray<PickerEntry> } | null = null;
+interface PickerMemo {
+	providers: ProvidersContract;
+	key: string;
+	steps: ReturnType<typeof pickerEntrySteps>;
+	/** Null until `steps` has run to its end. */
+	entries: ReadonlyArray<PickerEntry> | null;
+}
 
-/** The memo when its key is unchanged, else build synchronously and remember. */
-export function pickerEntries(input: PickerRowsInput): ReadonlyArray<PickerEntry> {
+let memo: PickerMemo | null = null;
+
+/** The entries for this input, or null when `until` passes first; the next call for the same input goes on from there. */
+function advancePickerEntries(input: PickerRowsInput, until: number): ReadonlyArray<PickerEntry> | null {
+	const { providers } = input;
 	const key = pickerCacheKey(input);
-	if (cachedMemo !== null && cachedMemo.providers === input.providers && cachedMemo.key === key) {
-		return cachedMemo.entries;
+	const build: PickerMemo =
+		memo?.providers === providers && memo.key === key
+			? memo
+			: { providers, key, steps: pickerEntrySteps(input), entries: null };
+	memo = null; // A build that throws is not picked up again.
+	while (build.entries === null) {
+		const step = build.steps.next();
+		if (step.done) build.entries = step.value;
+		else if (performance.now() >= until) break;
 	}
-	const entries = buildPickerEntries(input);
-	cachedMemo = { providers: input.providers, key, entries };
-	return entries;
+	memo = build;
+	if (build.entries === null) return null;
+	const statuses = new Map(providers.list().map((status) => [status.connection.id, status]));
+	for (const entry of build.entries) entry.status = statuses.get(entry.row.connection) ?? entry.status;
+	return build.entries;
+}
+
+/** The memo when its key is unchanged, else build synchronously, from where a warm-up stopped, and remember. */
+export function pickerEntries(input: PickerRowsInput): ReadonlyArray<PickerEntry> {
+	return advancePickerEntries(input, Number.POSITIVE_INFINITY) ?? [];
 }
 
 /** pickerEntries(input).map((entry) => entry.row): what ACP and the web app read. */
@@ -481,19 +522,21 @@ export function pickerRows(input: PickerRowsInput): PickerRow[] {
 }
 
 const WARM_DEBOUNCE_MS = 250;
+/** How long a warm-up holds the main thread at a time, and how long it then leaves it to keys and frames. */
+const WARM_SLICE_MS = 8;
 let warmTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Rebuild the memo on a 250 ms debounce (unref'd timer), so the next open finds it ready. */
-export function warmPickerRows(input: () => PickerRowsInput): void {
+/** Rebuild the memo in slices after a 250 ms debounce (unref'd timers), so the next open finds it ready. */
+export function warmPickerRows(input: () => PickerRowsInput, delayMs = WARM_DEBOUNCE_MS): void {
 	if (warmTimer !== null) clearTimeout(warmTimer);
 	warmTimer = setTimeout(() => {
 		warmTimer = null;
 		try {
-			pickerEntries(input());
+			if (advancePickerEntries(input(), performance.now() + WARM_SLICE_MS) === null) warmPickerRows(input, WARM_SLICE_MS);
 		} catch {
 			// Background warming is opportunistic (#61): a torn-down or mid-reload input must not fail the session.
 		}
-	}, WARM_DEBOUNCE_MS);
+	}, delayMs);
 	warmTimer.unref();
 }
 
