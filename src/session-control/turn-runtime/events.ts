@@ -17,6 +17,7 @@ import { factKnownValue } from "../../core/telemetry/known.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
+import { turnAllowsTool } from "../../core/turn-constraints.js";
 import { isRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, recordEndpointThroughput } from "../../domains/providers/index.js";
 import { callSettlementFromMessage } from "../../domains/telemetry/call-facts.js";
@@ -445,6 +446,12 @@ export function createAgentEventHandler(
 				const content = assistantEvent.partial?.content;
 				const call = Array.isArray(content) ? content[assistantEvent.contentIndex ?? 0] : undefined;
 				if (call?.type === "toolCall" && call.name === ToolNames.Bash) renewRepositoryProbe();
+				if (
+					call?.type === "toolCall" &&
+					call.name === ToolNames.Dispatch &&
+					turnAllowsTool(state.currentTurnConstraints, call.name)
+				)
+					deps.warmWorker?.();
 			}
 			// Some adapters end every call block only when the stream ends, so the calls before a starting one are judged
 			// at its start: their arguments are complete by then, and the stop lands while the flood is still streaming.

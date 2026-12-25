@@ -84,6 +84,7 @@ export function fleetStepFailureReason(step: FleetRunStepOutcome): string | null
 	if (step.run !== undefined) return step.run.failureMessage ?? step.run.outcomeDetail ?? `run ${step.run.outcome}`;
 	const code = step.codeStep;
 	if (code !== undefined) {
+		if (code.canceled) return "the step was canceled";
 		if (code.timedOut) return "the command timed out";
 		return code.signal !== null ? `the command ended on ${code.signal}` : `the command exited ${code.exitCode}`;
 	}

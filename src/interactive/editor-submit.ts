@@ -24,7 +24,6 @@ import type { EditorSubmitScope } from "./editor-submit/scope.js";
 import type { ShellSettlement } from "./footer/widgets.js";
 import type { ChatDraft } from "./interactive-slash-runtime.js";
 import type { PancodeEditor } from "./pancode-editor.js";
-import { nextIdleTurn } from "./session-switch-settlement.js";
 
 export const RESTORED_DRAFT_NOTICE = "Back in the composer, not sent. A / or ! command first keeps it aside.";
 
@@ -97,7 +96,7 @@ type EditorSubmitChat = Pick<
 	| "clearQueuedFollowUps"
 	| "interruptRefusal"
 	| "isStreaming"
-	| "onTurnPhase"
+	| "whenIdle"
 	| "turnPhase"
 	| "queueEntries"
 	| "removeQueuedEntry"
@@ -451,7 +450,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		signal?.throwIfAborted();
 		deps.collapseLaunchpadBeforeSubmit?.();
 		if (parseEditorBashCommand(text)) {
-			while (deps.chat.turnPhase().kind !== "idle") await awaitWithAbort(nextIdleTurn(deps.chat), signal);
+			while (deps.chat.turnPhase().kind !== "idle") await awaitWithAbort(deps.chat.whenIdle(), signal);
 			while (scope.activeEditorBashSettlement) await awaitWithAbort(scope.activeEditorBashSettlement, signal);
 			signal?.throwIfAborted();
 			if (scope.shuttingDown) throw new Error("editor is shutting down");

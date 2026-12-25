@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AI_AGENT_NAME } from "../../core/agent-environment.js";
-import { runCommandVector } from "../../core/safe-exec.js";
+import { type RunCommandVectorOptions, runCommandVector } from "../../core/safe-exec.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
@@ -81,6 +81,13 @@ import {
 } from "./delivery-state.js";
 import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import type { RemoteOrphanTarget } from "./orphan-recovery.js";
+import {
+	nextRemoteWorkerState,
+	type RemoteWorkerEvent,
+	type RemoteWorkerState,
+	remoteEndFacts,
+	SSH_ANSWER_BOUND_MS,
+} from "./remote-worker-state.js";
 import type { RunLimits } from "./run-limits.js";
 import type { RunHostIdentity } from "./types.js";
 import {
@@ -169,13 +176,19 @@ export function localHostIdentity(): RunHostIdentity {
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
 const DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
 const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;
+/**
+ * Goes before the other arguments, since ssh keeps the first value of an option. ssh ends a silent link after
+ * interval * (count + 1), 9 s here: a detachable worker's link must end before the heartbeat watchdog
+ * (`DEFAULT_HEARTBEAT_SPEC`, 15 s) takes the silence for a dead worker, because a lost link reconnects and a dead
+ * worker is stopped.
+ */
+const DETACHABLE_LINK_ALIVE = ["-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2"];
+/** Well above the time a silent link takes to end, so a frame sent before that had arrived. */
+const RESEND_WINDOW_MS = 30_000;
 const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
 const DEFAULT_RECONNECT_BUDGET_MS = 5 * 60_000;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 1_000;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30_000;
-const ATTACH_CONNECT_TIMEOUT_MS = 15_000;
-const ATTACH_CONTROL_TIMEOUT_MS = 15_000;
-const MAX_QUEUED_SENDS = 64;
 const ATTACH_EXIT_REFUSED = 2;
 const ATTACH_EXIT_CONFLICT = 3;
 const ATTACH_EXIT_STALE = 75;
@@ -276,6 +289,73 @@ export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string, tty =
 	return args;
 }
 
+/**
+ * For a link that must notice its own loss, and for a call that may follow one. With `ControlMaster` in the person's
+ * ssh config, ssh is a client of a shared connection: it ignores its own ServerAlive settings, and a call made after
+ * the loss waits on the lost connection. Every other short call has its own time limit and may share.
+ */
+export function buildOwnSshArgs(host: SshHostEndpoint, remoteCommand: string): string[] {
+	const args = buildSshArgs(host, remoteCommand);
+	// A silent loss of a shared connection is noticed late, as it was before PanCode had a connection of its own.
+	return sharedLoginHosts.has(loginKey(host)) ? args : ["-o", "ControlPath=none", ...args];
+}
+
+/** Hosts that refused PanCode a login, as one behind a second factor does, but serve it over the person's connection. */
+const sharedLoginHosts = new Set<string>();
+
+function loginKey(host: SshHostEndpoint): string {
+	return JSON.stringify([host.user, host.host, host.port, host.identityFile]);
+}
+
+/** ssh's own words before it runs anything on the host, so the refused call can be repeated. */
+export function isRefusedLogin(exitCode: number | null, stderr = ""): boolean {
+	return exitCode === 255 && stderr.includes(": Permission denied (");
+}
+
+/**
+ * After a refused login: whether the person has a shared connection to this host open, which then serves it for the
+ * life of this process. ssh answers that on this machine, so asking logs in nowhere.
+ */
+export async function sharedLoginOpen(host: SshHostEndpoint, sshBinary = "ssh"): Promise<boolean> {
+	const open = await runCommandVector(sshBinary, ["-O", "check", ...buildSshArgs(host, "")], {
+		timeoutMs: SSH_ANSWER_BOUND_MS,
+		baseEnv: process.env,
+	}).then(
+		(check) => check.exitCode === 0,
+		() => false,
+	);
+	if (open) sharedLoginHosts.add(loginKey(host));
+	return open;
+}
+
+/** Make a call that builds its arguments with {@link buildOwnSshArgs}, once more if only the shared login serves it. */
+export async function withSharedLogin<T extends { exitCode: number | null; stderr?: string; stderrTail?: string }>(
+	host: SshHostEndpoint,
+	sshBinary: string,
+	call: () => Promise<T>,
+): Promise<T> {
+	const own = !sharedLoginHosts.has(loginKey(host));
+	const result = await call();
+	const refused = own && isRefusedLogin(result.exitCode, result.stderr ?? result.stderrTail);
+	return refused && (await sharedLoginOpen(host, sshBinary)) ? call() : result;
+}
+
+/** One bounded call on a login of its own, with the person's environment, so that their ssh agent answers for it. */
+export function runOwnSsh(
+	host: SshHostEndpoint,
+	sshBinary: string,
+	remoteCommand: string,
+	options: RunCommandVectorOptions,
+) {
+	return withSharedLogin(host, sshBinary, () =>
+		runCommandVector(sshBinary, buildOwnSshArgs(host, remoteCommand), {
+			timeoutMs: SSH_ANSWER_BOUND_MS,
+			baseEnv: process.env,
+			...options,
+		}),
+	);
+}
+
 function runSshControl(
 	sshBinary: string,
 	host: SshHostEndpoint,
@@ -283,11 +363,9 @@ function runSshControl(
 	label: string,
 	input?: string,
 ): Promise<string | null> {
-	return runCommandVector(sshBinary, buildSshArgs(host, remoteCommand), {
-		timeoutMs: ATTACH_CONTROL_TIMEOUT_MS,
+	return runOwnSsh(host, sshBinary, remoteCommand, {
 		maxOutputBytes: 4096,
 		killGraceMs: 200,
-		baseEnv: process.env,
 		...(input !== undefined ? { input } : {}),
 	}).then(
 		(result) =>
@@ -312,7 +390,7 @@ function workerIdentityCheck(entry: string): string {
 			checks.push(`case "\${cmd%% *}" in node|/*/node) [ "\${cmd#* }" = ${shellQuote(absEntry)} ] && ok=1 ;; esac`);
 		}
 	}
-	return `ok=0; ${checks.join("; ")}; [ "$ok" -eq 1 ] || exit 1`;
+	return `ok=0; ${checks.join("; ")}; [ "$ok" -eq 1 ] || refuse`;
 }
 
 /** Terminate a remote worker process group over SSH (TERM with bounded grace, then KILL). Returns null on verified exit. */
@@ -321,6 +399,7 @@ export function killRemoteWorkerGroup(
 	pid: number | null,
 	processGroupId: number | null,
 	sshBinary = "ssh",
+	attestedHost?: string,
 ): Promise<string | null> {
 	if (
 		(processGroupId !== null && validWorkerProcessId(processGroupId) === null) ||
@@ -331,17 +410,26 @@ export function killRemoteWorkerGroup(
 	const target = processGroupId !== null ? -processGroupId : pid;
 	if (target === null) return Promise.resolve(null);
 	const checkPid = pid ?? processGroupId;
-	const command = [
+	const script = [
+		// A worker that ends by itself while this runs is gone, not refused; the pause lets its parent reap it.
+		`refuse() { sleep 1; kill -0 ${target} 2>/dev/null || exit 0; exit 1; }`,
+		// An address may lead to another machine than the worker's, and there the process is always missing.
+		...(attestedHost === undefined ? [] : [`[ "$(uname -n)" = ${shellQuote(attestedHost)} ] || exit 1`]),
 		`kill -0 ${target} 2>/dev/null || exit 0`,
-		`cmd=$(tr '\\0' ' ' 2>/dev/null </proc/${checkPid}/cmdline || ps -ww -p ${checkPid} -o args= 2>/dev/null) || exit 1`,
+		`cmd=$(tr '\\0' ' ' 2>/dev/null </proc/${checkPid}/cmdline || ps -ww -p ${checkPid} -o args= 2>/dev/null) || refuse`,
 		`cmd=\${cmd#"\${cmd%%[! ]*}"}; cmd=\${cmd%"\${cmd##*[! ]}"}`,
 		workerIdentityCheck(remoteWorkerEntry(host)),
-		`kill -TERM ${target} 2>/dev/null || exit 1`,
+		// pgrep answers 1 for no commands; any other failure leaves them unknown.
+		`kids=$(pgrep -P ${checkPid} 2>/dev/null); [ $? -le 1 ] || kids=unknown`,
+		`kill -TERM ${target} 2>/dev/null || refuse`,
 		`for attempt in 1 2 3; do kill -0 ${target} 2>/dev/null || exit 0; sleep 1; done`,
-		`kill -KILL ${target} 2>/dev/null || { kill -0 ${target} 2>/dev/null && exit 1; exit 0; }`,
-		`sleep 1; kill -0 ${target} 2>/dev/null && exit 1; exit 0`,
+		// A worker that ignored TERM did not end its commands either, and each of them leads its own group.
+		`kill -KILL ${target} 2>/dev/null; [ "$kids" != unknown ] || exit 1`,
+		`for kid in $kids; do kill -KILL -$kid 2>/dev/null; done; sleep 1`,
+		`for kid in $kids; do kill -0 -$kid 2>/dev/null && exit 1; done; kill -0 ${target} 2>/dev/null && exit 1; exit 0`,
 	].join("; ");
-	return runSshControl(sshBinary, host, command, "remote worker cleanup");
+	// sshd hands the command to the login shell, and zsh does not split `$kids`.
+	return runSshControl(sshBinary, host, `exec sh -c ${shellQuote(script)}`, "remote worker cleanup");
 }
 
 /** Reap an abandoned legacy remote SSH worker through `pancode worker --reap` (refuses v1 deliveries). */
@@ -360,12 +448,10 @@ async function invokeSshAttachSingleResponse(
 	sshBinary: string,
 	label: string,
 ): Promise<Record<string, unknown>> {
-	const result = await runCommandVector(sshBinary, buildSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`), {
+	const result = await runOwnSsh(host, sshBinary, `exec ${remoteWorkerEntry(host)} --attach`, {
 		input: `${canonicalDeliveryJson(request)}\n`,
-		timeoutMs: ATTACH_CONTROL_TIMEOUT_MS,
 		maxOutputBytes: 16 * 1024,
 		killGraceMs: 200,
-		baseEnv: process.env,
 	});
 	if (result.timedOut) {
 		throw new Error(`${label} timed out contacting pinned host '${host.id}'`);
@@ -818,13 +904,17 @@ function buildDeliveryHandle(input: {
 }
 
 interface DetachableRuntimeState {
-	remoteAttestation: WorkerAttestation | null;
-	admittingPersisted: boolean;
-	abortedByHost: boolean;
-	settled: boolean;
-	detachedReconnecting: boolean;
-	attachReady: boolean;
-	activeAttachWorker: SpawnedWorker | null;
+	/** Persisted before the admit frame, so a worker that may work can always be stopped. */
+	attestation: WorkerAttestation | null;
+	remote: RemoteWorkerState;
+	/** Moves `remote`; false when the event is refused. */
+	move(event: RemoteWorkerEvent): boolean;
+	/** Ends the worker on its host, not only the link to it; false when it is already ending. */
+	stopRemote(by: "request" | "stale"): boolean;
+	/** Settles once the host answered the stop. */
+	hostAnswer: Promise<void> | null;
+	/** What the current link may take along when it is lost. The next link sends it again; the worker drops repeats. */
+	recentFrames: Array<{ readonly frame: unknown; readonly at: number }>;
 	observedFinalMeta: FinalSpoolMeta | null;
 	verifiedSnapshot: VerifiedDeliverySnapshot | null;
 	stageConflictReason: string | null;
@@ -833,7 +923,6 @@ interface DetachableRuntimeState {
 	inboxSeq: number;
 	workSeq: number;
 	receivedBytes: number;
-	readonly pendingSends: unknown[];
 	readonly sleepAbort: AbortController;
 	readonly controlLogCtx: {
 		stateDir: string;
@@ -847,6 +936,19 @@ interface DetachableRuntimeState {
 		faultPrefix?: string,
 	): HomeDeliveryRecord | null;
 	releaseClaimOnce(): void;
+}
+
+/** The home record's phase once this side stops receiving, with the reason its status shows. */
+function closeDeliveryRecord(
+	state: DetachableRuntimeState,
+	phase: "conflict" | "expired" | "incomplete",
+	reasonCode: string,
+): void {
+	state.safeUpdateRecord((current) => {
+		const next: HomeDeliveryRecord = { ...current, phase };
+		const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode });
+		return { ...next, status: snapshot };
+	});
 }
 
 function createDeliveryRecordStager(
@@ -874,11 +976,7 @@ function createDeliveryRecordStager(
 			});
 			if (staged.status === "conflict") {
 				state.stageConflictReason = staged.reason;
-				state.safeUpdateRecord((current) => {
-					const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-					const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-					return { ...next, status: snapshot };
-				});
+				closeDeliveryRecord(state, "conflict", "conflict");
 				return { ok: false, reason: staged.reason, conflict: true };
 			}
 			if (staged.status === "staged") {
@@ -922,11 +1020,7 @@ function verifyAndPersistFinalMeta(
 	if (!result.ok) {
 		if (result.conflict) {
 			state.stageConflictReason = result.reason;
-			state.safeUpdateRecord((record) => {
-				const next: HomeDeliveryRecord = { ...record, phase: "conflict" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-				return { ...next, status: snapshot };
-			});
+			closeDeliveryRecord(state, "conflict", "conflict");
 		}
 		return { verified: false, conflict: result.conflict, reason: result.reason };
 	}
@@ -1039,6 +1133,7 @@ function createPreAdmitBarrier(
 	ctx: ActiveDeliveryContext,
 	state: DetachableRuntimeState,
 	callerOnBeforeAdmit: WorkerProcessOptions["onBeforeAdmit"],
+	getPrimaryWorker: () => SpawnedWorker,
 ): NonNullable<WorkerProcessOptions["onBeforeAdmit"]> {
 	return async (attestation) => {
 		if (!verifyDeliveryClaim(ctx.claim)) {
@@ -1058,6 +1153,7 @@ function createPreAdmitBarrier(
 				return callerVerdict;
 			}
 		}
+		if (state.remote.phase !== "launching") return { ok: false as const, reason: "the run was stopped" };
 		// Durably persist attested identity and `phase: "admitting"` STRICTLY BEFORE sending `admit`.
 		try {
 			updateHomeDeliveryRecord(
@@ -1095,11 +1191,18 @@ function createPreAdmitBarrier(
 				reason: maskDeliveryDiagnostics(error instanceof Error ? error.message : String(error), ctx.secretsToMask),
 			};
 		}
-		state.admittingPersisted = true;
-		state.remoteAttestation = attestation;
+		state.attestation = attestation;
+		state.move({ type: "admitted", channel: getPrimaryWorker() });
 		ctx.deliveryOpts?.fault?.("announce.validated", { runId: ctx.runId, deliveryId: ctx.deliveryId });
 		return { ok: true as const, deliveryId: ctx.deliveryId, attempt: ctx.attempt };
 	};
+}
+
+function sendRemembered(state: DetachableRuntimeState, link: SpawnedWorker, frame: unknown): boolean {
+	if (link.send?.(frame) !== true) return false;
+	const at = performance.now();
+	state.recentFrames = [...state.recentFrames.filter((sent) => at - sent.at < RESEND_WINDOW_MS), { frame, at }];
+	return true;
 }
 
 function createDetachableSendFn(
@@ -1107,7 +1210,8 @@ function createDetachableSendFn(
 	getPrimaryWorker: () => SpawnedWorker,
 ): (value: unknown) => boolean {
 	return (value: unknown): boolean => {
-		if (state.settled) return false;
+		const { remote } = state;
+		if (remote.phase === "stopping" || remote.phase === "settled") return false;
 		let controlKind: "grant_request" | "hook_request" | null = null;
 		let controlRequestId: string | null = null;
 		if (typeof value === "object" && value !== null) {
@@ -1132,18 +1236,8 @@ function createDetachableSendFn(
 				}
 			}
 		}
-		let sent = false;
-		if (state.activeAttachWorker !== null && state.attachReady) {
-			sent = state.activeAttachWorker.send?.(value) ?? false;
-		} else if (state.detachedReconnecting || state.activeAttachWorker !== null) {
-			if (state.pendingSends.length < MAX_QUEUED_SENDS) {
-				state.pendingSends.push(value);
-				return true;
-			}
-			return false;
-		} else {
-			sent = getPrimaryWorker().send?.(value) ?? false;
-		}
+		if (remote.phase === "reconnecting") return state.move({ type: "hold", frame: value });
+		const sent = sendRemembered(state, remote.phase === "live" ? remote.channel : getPrimaryWorker(), value);
 		if (sent && controlKind !== null && controlRequestId !== null) {
 			try {
 				markDeliveryControlConsumed({
@@ -1164,7 +1258,6 @@ interface ReconnectLoopResult {
 	lastAttachErr: string;
 	failedAttach: SpawnedWorkerResult | undefined;
 	terminalPhaseReason: string | null;
-	staleWorker: boolean;
 }
 
 async function runDetachableReconnectLoop(input: {
@@ -1206,14 +1299,13 @@ async function runDetachableReconnectLoop(input: {
 	let lastAttachErr = "";
 	let failedAttach: SpawnedWorkerResult | undefined;
 	let terminalPhaseReason: string | null = state.stageConflictReason;
-	let staleWorker = false;
+	const pinnedAttestation = state.attestation;
+	const reconnecting = (): boolean => state.remote.phase === "reconnecting";
 
-	if (state.stageConflictReason !== null || state.abortedByHost || state.remoteAttestation === null) {
-		return { confirmedResult, lastAttachErr, failedAttach, terminalPhaseReason, staleWorker };
+	if (state.stageConflictReason !== null || pinnedAttestation === null || !state.move({ type: "link-lost" })) {
+		return { confirmedResult, lastAttachErr, failedAttach, terminalPhaseReason };
 	}
 
-	const pinnedAttestation = state.remoteAttestation;
-	state.detachedReconnecting = true;
 	state.safeUpdateRecord((current) => {
 		const next: HomeDeliveryRecord = {
 			...current,
@@ -1233,7 +1325,7 @@ async function runDetachableReconnectLoop(input: {
 	let budgetDeadline: number | null = null;
 	let delayMs = reconnectInitialDelayMs;
 
-	for (let attemptIdx = 0; !state.abortedByHost && state.stageConflictReason === null; attemptIdx += 1) {
+	for (let attemptIdx = 0; reconnecting() && state.stageConflictReason === null; attemptIdx += 1) {
 		if (attemptIdx > 0) {
 			if (budgetDeadline !== null && monotonicNow() >= budgetDeadline) break;
 			const waitMs =
@@ -1246,17 +1338,13 @@ async function runDetachableReconnectLoop(input: {
 			if (waitMs > 0) {
 				await sleep(waitMs, undefined, { signal: state.sleepAbort.signal }).catch(() => undefined);
 			}
-			if (state.abortedByHost) break;
+			if (!reconnecting()) break;
 		}
 
 		const before = reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
 		if (before.corrupt !== null) {
 			state.stageConflictReason = `corrupt local stage (${before.corrupt.lane}#${before.corrupt.seq}): ${before.corrupt.reason}`;
-			state.safeUpdateRecord((current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-				return { ...next, status: snapshot };
-			});
+			closeDeliveryRecord(state, "conflict", "conflict");
 			break;
 		}
 
@@ -1265,15 +1353,14 @@ async function runDetachableReconnectLoop(input: {
 		state.inboxSeq = before.inboxSeq;
 		state.workSeq = before.workSeq;
 		state.receivedBytes = before.totalStagedBytes;
-		state.attachReady = false;
 
 		const attachWorker = spawnWorkerProcess(
 			sshBinary,
-			buildSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`),
+			[...DETACHABLE_LINK_ALIVE, ...buildOwnSshArgs(host, `exec ${remoteWorkerEntry(host)} --attach`)],
 			ctx.sshSpec,
 			{
 				...baseSpawnOpts,
-				announceDeadlineMs: Math.min(ATTACH_CONNECT_TIMEOUT_MS, reconnectBudgetMs),
+				announceDeadlineMs: Math.min(SSH_ANSWER_BOUND_MS, reconnectBudgetMs),
 				attachHandshake: {
 					initialFrame: {
 						type: "attach",
@@ -1291,37 +1378,37 @@ async function runDetachableReconnectLoop(input: {
 				},
 				...(onChannelFailure !== undefined ? { onChannelFailure } : {}),
 				onFrame: () => {
-					state.detachedReconnecting = false;
-					if (!state.attachReady) {
-						state.attachReady = true;
-						try {
-							const pendingControls = readPendingDeliveryControls(state.controlLogCtx);
-							for (const entry of pendingControls.answered) {
-								if (entry.decision !== null && attachWorker.send?.(entry.decision) === true) {
-									markDeliveryControlConsumed({
-										...state.controlLogCtx,
-										kind: entry.kind,
-										requestId: entry.requestId,
-									});
-								}
+					const held = state.remote.phase === "reconnecting" ? state.remote.held : [];
+					if (!state.move({ type: "attached" })) return;
+					try {
+						const pendingControls = readPendingDeliveryControls(state.controlLogCtx);
+						for (const entry of pendingControls.answered) {
+							if (entry.decision !== null && attachWorker.send?.(entry.decision) === true) {
+								markDeliveryControlConsumed({
+									...state.controlLogCtx,
+									kind: entry.kind,
+									requestId: entry.requestId,
+								});
 							}
-						} catch {
-							// Best-effort control replay; live pending queue still drains.
 						}
-						for (const queued of state.pendingSends.splice(0)) attachWorker.send?.(queued);
+					} catch {
+						// Best-effort control replay; the held frames still go out.
 					}
+					const lost = state.recentFrames.map((sent) => sent.frame);
+					state.recentFrames = [];
+					for (const frame of [...lost, ...held]) sendRemembered(state, attachWorker, frame);
 				},
 			},
 		);
-		state.activeAttachWorker = attachWorker;
+		state.move({ type: "dialing", channel: attachWorker });
 		handoffEvents(attachWorker.events);
 		const reattached = await attachWorker.promise;
-		state.activeAttachWorker = null;
+		state.move({ type: "link-lost" });
 		if (reattached.stderrTail) {
 			lastAttachErr = maskDeliveryDiagnostics(reattached.stderrTail, ctx.secretsToMask);
 		}
-		if (state.abortedByHost) break;
 
+		// Read before the stop check: a result that arrived in full stands, whatever was asked since.
 		if (state.observedFinalMeta !== null && state.stageConflictReason === null) {
 			const check = verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (check.verified && state.verifiedSnapshot !== null) {
@@ -1336,47 +1423,35 @@ async function runDetachableReconnectLoop(input: {
 				break;
 			}
 			if (check.conflict) {
+				state.move({ type: "ended", fate: "finished" });
 				terminalPhaseReason = check.reason ?? "staged delivery conflict";
 				break;
 			}
 		}
+		if (!reconnecting()) break;
 
 		failedAttach = reattached;
 		if (reattached.exitCode === ATTACH_EXIT_STALE) {
-			staleWorker = true;
+			state.stopRemote("stale");
 			terminalPhaseReason = "detached remote worker heartbeat stale";
-			state.safeUpdateRecord((current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "stale_worker" });
-				return { ...next, status: snapshot };
-			});
+			closeDeliveryRecord(state, "incomplete", "stale_worker");
 			break;
 		}
 		if (reattached.exitCode === ATTACH_EXIT_UNEXPECTED) {
+			state.move({ type: "ended", fate: "dead" });
 			terminalPhaseReason = "detached remote worker exited unexpectedly before finalization";
-			state.safeUpdateRecord((current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "worker_exited_unexpectedly" });
-				return { ...next, status: snapshot };
-			});
+			closeDeliveryRecord(state, "incomplete", "worker_exited_unexpectedly");
 			break;
 		}
 		if (reattached.exitCode === ATTACH_EXIT_EXPIRED) {
+			state.move({ type: "ended", fate: "dead" });
 			terminalPhaseReason = "remote delivery retention expired";
-			state.safeUpdateRecord((current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "expired" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "ttl_elapsed" });
-				return { ...next, status: snapshot };
-			});
+			closeDeliveryRecord(state, "expired", "ttl_elapsed");
 			break;
 		}
 		if (reattached.exitCode === ATTACH_EXIT_CONFLICT) {
 			terminalPhaseReason = "remote delivery quarantined due to conflict";
-			state.safeUpdateRecord((current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "conflict" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "conflict" });
-				return { ...next, status: snapshot };
-			});
+			closeDeliveryRecord(state, "conflict", "conflict");
 			break;
 		}
 		if (reattached.exitCode === ATTACH_EXIT_REFUSED || reattached.exitCode === ATTACH_EXIT_SPOOL_GONE) {
@@ -1391,31 +1466,22 @@ async function runDetachableReconnectLoop(input: {
 				remoteState = null;
 			}
 			if (remoteState?.state === "expired") {
+				state.move({ type: "ended", fate: "dead" });
 				terminalPhaseReason = "remote delivery retention expired";
-				state.safeUpdateRecord((current) => {
-					const next: HomeDeliveryRecord = { ...current, phase: "expired" };
-					const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "ttl_elapsed" });
-					return { ...next, status: snapshot };
-				});
+				closeDeliveryRecord(state, "expired", "ttl_elapsed");
 				break;
 			}
 			if (remoteState === null && before.totalStagedBytes === 0 && attemptIdx < 2) {
-				state.detachedReconnecting = true;
 				delayMs = Math.min(reconnectMaxDelayMs, delayMs * 2);
 				continue;
 			}
 			terminalPhaseReason = "remote spool refused or unavailable";
-			state.safeUpdateRecord((current) => {
-				const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
-				const { snapshot } = syncDeliveryStatusSnapshot(next, { reasonCode: "remote_spool_unavailable" });
-				return { ...next, status: snapshot };
-			});
+			closeDeliveryRecord(state, "incomplete", "remote_spool_unavailable");
 			break;
 		}
 
 		const after = reconstructContiguousCursors(ctx.stateDir, ctx.runId, ctx.deliveryId, ctx.keys);
 		const madeProgress = after.totalStagedBytes > before.totalStagedBytes;
-		state.detachedReconnecting = true;
 		if (madeProgress) {
 			budgetDeadline = null;
 			delayMs = reconnectInitialDelayMs;
@@ -1446,8 +1512,7 @@ async function runDetachableReconnectLoop(input: {
 		});
 	}
 
-	state.detachedReconnecting = false;
-	return { confirmedResult, lastAttachErr, failedAttach, terminalPhaseReason, staleWorker };
+	return { confirmedResult, lastAttachErr, failedAttach, terminalPhaseReason };
 }
 
 function spawnDetachableSshWorker(
@@ -1483,13 +1548,25 @@ function spawnDetachableSshWorker(
 	};
 
 	const state: DetachableRuntimeState = {
-		remoteAttestation: null,
-		admittingPersisted: false,
-		abortedByHost: false,
-		settled: false,
-		detachedReconnecting: false,
-		attachReady: false,
-		activeAttachWorker: null,
+		attestation: null,
+		remote: { phase: "launching" },
+		move(event) {
+			const previous = state.remote;
+			state.remote = nextRemoteWorkerState(previous, event);
+			return state.remote !== previous;
+		},
+		stopRemote(by) {
+			if (!state.move({ type: "stop", by })) return false;
+			if (state.attestation !== null) {
+				const { pid, processGroupId, host: attestedHost } = state.attestation;
+				state.hostAnswer = killRemoteWorkerGroup(host, pid, processGroupId, sshBinary, attestedHost).then((failure) => {
+					state.move({ type: "host-answered", gone: failure === null });
+				});
+			}
+			return true;
+		},
+		hostAnswer: null,
+		recentFrames: [],
 		observedFinalMeta: null,
 		verifiedSnapshot: null,
 		stageConflictReason: null,
@@ -1498,7 +1575,6 @@ function spawnDetachableSshWorker(
 		inboxSeq: 0,
 		workSeq: 0,
 		receivedBytes: 0,
-		pendingSends: [],
 		sleepAbort: new AbortController(),
 		controlLogCtx: {
 			stateDir: ctx.stateDir,
@@ -1546,16 +1622,16 @@ function spawnDetachableSshWorker(
 		env: process.env,
 	};
 
-	const worker = spawnWorkerProcess(sshBinary, buildSshArgs(host, buildRemoteWorkerCommand(host, cwd)), ctx.sshSpec, {
+	const launchArgs = [...DETACHABLE_LINK_ALIVE, ...buildOwnSshArgs(host, buildRemoteWorkerCommand(host, cwd))];
+	const worker = spawnWorkerProcess(sshBinary, launchArgs, ctx.sshSpec, {
 		...baseSpawnOpts,
 		admitClock: nowFn,
 		onDeliveryRecord: stageIncomingRecord,
 		onDetachFinalMeta: (meta) => {
 			state.observedFinalMeta = meta;
 		},
-		onBeforeAdmit: createPreAdmitBarrier(ctx, state, callerOnBeforeAdmit),
+		onBeforeAdmit: createPreAdmitBarrier(ctx, state, callerOnBeforeAdmit, () => worker),
 		onAnnounce: (attestation) => {
-			state.remoteAttestation = attestation;
 			state.safeUpdateRecord((current) => {
 				if (current.phase !== "admitting" && current.phase !== "prepared") return current;
 				const next: HomeDeliveryRecord = { ...current, phase: "live" };
@@ -1565,7 +1641,7 @@ function spawnDetachableSshWorker(
 			onAnnounce?.(attestation);
 		},
 		onForcedKill: () => {
-			state.abortedByHost = true;
+			state.stopRemote("request");
 		},
 		onChannelFailure: (fact) => {
 			onChannelFailure?.(fact);
@@ -1590,11 +1666,16 @@ function spawnDetachableSshWorker(
 		}
 	})();
 
+	const settle = (event: RemoteWorkerEvent) => {
+		state.move(event);
+		handoffEvents(null);
+		return remoteEndFacts(state.remote, host.id);
+	};
+
 	const promise = worker.promise.then(async (result): Promise<SpawnedWorkerResult> => {
-		if (!state.admittingPersisted && state.remoteAttestation === null) {
-			state.settled = true;
-			state.pendingSends.length = 0;
-			handoffEvents(null);
+		if (state.attestation === null) {
+			const stopped = state.remote.phase === "stopping";
+			const remoteEnd = settle({ type: "settle" });
 			state.safeUpdateRecord((current) => {
 				const next: HomeDeliveryRecord = { ...current, phase: "incomplete" };
 				const { snapshot } = syncDeliveryStatusSnapshot(next, {
@@ -1604,8 +1685,8 @@ function spawnDetachableSshWorker(
 				return { ...next, status: snapshot };
 			});
 			state.releaseClaimOnce();
-			const preStartFailure = !state.abortedByHost && (result.exitCode === 255 || result.signal !== null);
-			if (!preStartFailure) return result;
+			const preStartFailure = !stopped && (result.exitCode === 255 || result.signal !== null);
+			if (!preStartFailure) return { ...result, ...remoteEnd };
 			const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
 			const note = `[worker] SSH connection to host '${host.id}' (${host.host}) failed before worker started (${cause})`;
 			return {
@@ -1619,19 +1700,15 @@ function spawnDetachableSshWorker(
 		if (state.observedFinalMeta !== null && state.stageConflictReason === null) {
 			const liveCheck = verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (liveCheck.verified && state.verifiedSnapshot !== null) {
-				state.settled = true;
-				state.pendingSends.length = 0;
-				handoffEvents(null);
 				const { evidenceIncomplete: _ei, ...kept } = result;
-				return { ...kept, exitCode: state.verifiedSnapshot.meta.exitCode, signal: null };
+				const remoteEnd = settle({ type: "ended", fate: "finished" });
+				return { ...kept, ...remoteEnd, exitCode: state.verifiedSnapshot.meta.exitCode, signal: null };
 			}
 			if (liveCheck.conflict) {
-				state.settled = true;
-				state.pendingSends.length = 0;
-				handoffEvents(null);
 				state.releaseClaimOnce();
 				return {
 					...result,
+					...settle({ type: "ended", fate: "finished" }),
 					exitCode: result.exitCode === 0 ? 1 : result.exitCode,
 					evidenceIncomplete: state.stageConflictReason ?? liveCheck.reason ?? "staged delivery conflict",
 				};
@@ -1656,48 +1733,30 @@ function spawnDetachableSshWorker(
 			runDeadlineAt: spec.limits?.time?.deadlineAt ?? Number.POSITIVE_INFINITY,
 		});
 
-		state.settled = true;
-		state.pendingSends.length = 0;
-		handoffEvents(null);
-		if (reconnect.confirmedResult !== null) return reconnect.confirmedResult;
-
-		let remoteCleanupIncomplete = false;
-		let cleanupNote = "";
-		if (reconnect.staleWorker && !state.abortedByHost && state.remoteAttestation !== null) {
-			const killFailure = await killRemoteWorkerGroup(
-				host,
-				state.remoteAttestation.pid,
-				state.remoteAttestation.processGroupId,
-				sshBinary,
-			);
-			if (killFailure !== null) {
-				remoteCleanupIncomplete = true;
-				cleanupNote = `[worker] ${killFailure} (remote worker may still be running)`;
-			} else {
-				await reapRemoteOrphan(
-					host,
-					{
-						runId: ctx.runId,
-						hostId: host.id,
-						pid: state.remoteAttestation.pid,
-						processGroupId: state.remoteAttestation.processGroupId,
-					},
-					sshBinary,
-				);
-			}
+		// A stop is reported with the host's answer, never before it.
+		await state.hostAnswer;
+		const by = state.remote.phase === "stopping" ? state.remote.by : null;
+		const remoteEnd = settle(
+			reconnect.confirmedResult === null ? { type: "settle" } : { type: "ended", fate: "finished" },
+		);
+		if (reconnect.confirmedResult !== null) return { ...reconnect.confirmedResult, ...remoteEnd };
+		if (by === "stale" && remoteEnd.remoteCleanupIncomplete !== true && state.attestation !== null) {
+			const { pid, processGroupId } = state.attestation;
+			await reapRemoteOrphan(host, { runId: ctx.runId, hostId: host.id, pid, processGroupId }, sshBinary);
 		}
 
 		state.releaseClaimOnce();
 
 		const detail =
 			reconnect.terminalPhaseReason ??
-			(state.abortedByHost
+			(by === "request"
 				? "host aborted SSH channel; remote spool retained for recovery"
 				: `SSH link to host '${host.id}' (${host.host}) lost before full delivery verification; remote spool retained`);
 		const note = `[worker] ${maskDeliveryDiagnostics(detail, ctx.secretsToMask)}`;
-		const channelFailure = state.abortedByHost
-			? result.channelFailure
-			: (reconnect.failedAttach?.channelFailure ?? result.channelFailure ?? "ssh_link");
+		const channelFailure =
+			by === "request"
+				? result.channelFailure
+				: (reconnect.failedAttach?.channelFailure ?? result.channelFailure ?? "ssh_link");
 		return {
 			...result,
 			exitCode: result.exitCode === 0 ? 1 : result.exitCode,
@@ -1707,17 +1766,21 @@ function spawnDetachableSshWorker(
 					? { evidenceIncomplete: state.stageConflictReason }
 					: {}),
 			...(channelFailure !== undefined ? { channelFailure } : {}),
-			...(remoteCleanupIncomplete ? { remoteCleanupIncomplete: true } : {}),
-			stderrTail: [result.stderrTail, reconnect.lastAttachErr, note, cleanupNote].filter(Boolean).join("\n"),
+			...remoteEnd,
+			stderrTail: [result.stderrTail, reconnect.lastAttachErr, note].filter(Boolean).join("\n"),
 		};
 	});
 
+	const channel = (): SpawnedWorker => {
+		const { remote } = state;
+		return (remote.phase === "live" ? remote.channel : remote.phase === "reconnecting" ? remote.dialing : null) ?? worker;
+	};
 	const heartbeatAt = {
 		get current() {
-			return (state.activeAttachWorker ?? worker).heartbeatAt.current;
+			return channel().heartbeatAt.current;
 		},
 		get monotonic() {
-			const stamp = (state.activeAttachWorker ?? worker).heartbeatAt;
+			const stamp = channel().heartbeatAt;
 			return stamp.monotonic ?? stamp.current;
 		},
 	};
@@ -1734,15 +1797,15 @@ function spawnDetachableSshWorker(
 		...worker,
 		heartbeatAt,
 		events: splicedEvents,
-		isDetached: () => state.detachedReconnecting,
+		isDetached: () => state.remote.phase === "reconnecting",
 		send: sendFrame,
 		delivery: deliveryHandle,
 		abort() {
-			if (state.settled) return;
-			state.abortedByHost = true;
+			const link = channel();
+			if (!state.stopRemote("request")) return;
 			state.sleepAbort.abort();
 			state.safeUpdateRecord((current) => ({ ...current, cancelRequested: true }));
-			state.activeAttachWorker?.abort();
+			link.abort();
 			worker.abort();
 		},
 		promise,

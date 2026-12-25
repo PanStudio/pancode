@@ -55,12 +55,6 @@ export interface TurnMiddlewareDeps {
 	middlewareToolChoice: MiddlewareToolChoiceControl;
 	emitNotice: (text: string, level?: "info" | "warning" | "error", source?: NoticeSource) => void;
 	emitFooterNotice: (level: NotificationLevel, text: string, key: string) => void;
-	/**
-	 * Show an operator-only message from a `notify_operator` effect, such as a
-	 * capability tip. Absent, it becomes an info notice. Either way it never
-	 * joins the reminder buffer, so the model does not see it.
-	 */
-	emitOperatorTip?: (message: string, key: string) => void;
 	/** Journals a middleware failure that escaped the runtime, as `middleware.hook_failed`. */
 	bus?: TelemetryHub | undefined;
 	/**

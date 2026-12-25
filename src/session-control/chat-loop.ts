@@ -607,6 +607,8 @@ export interface ChatLoop {
 	moveWaitingRequest?(): RouteMoveResult;
 	/** Fires on every change of the turn phase, its counts included. */
 	onTurnPhase(handler: TurnPhaseListener): () => void;
+	/** Resolves once the turn read `idle`, after every submit's own promise; another turn may have started since. */
+	whenIdle(): Promise<void>;
 	contextUsage(): LiveContextUsage;
 	/**
 	 * Categorized context-window ledger for the `/context` overlay: where every
@@ -734,7 +736,7 @@ export interface CreateChatLoopDeps {
 	/** The registration capability the loop's own outcome collector needs; only its constructor holds it. */
 	middlewareRegistrar?: Pick<MiddlewareRegistrar, "registerHook">;
 	getTaskEstablished?: () => boolean;
-	outcomeDispatch?: Pick<DispatchContract, "getRun">;
+	outcomeDispatch?: Pick<DispatchContract, "getRun" | "warmWorker">;
 	memoryCommitBridge?: MemoryInterventionRegistration | undefined;
 	interactiveGuidance?: boolean;
 	/** An ACP client that advertised interviews: the prompt offers ask_user without the TUI-only guidance. */
@@ -1143,6 +1145,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
+		whenIdle: turnPhase.whenIdle,
 		turnInFlight: () => turnInFlight(state.phase),
 		isStreaming: () => state.phase.kind === "streaming",
 		runningToolCalls: () => toolStartTimes.size,
