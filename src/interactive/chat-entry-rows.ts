@@ -19,6 +19,7 @@ import {
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
+import { isWorkerShareNote } from "../session-control/worker-share.js";
 import {
 	dimLine,
 	dimText,
@@ -514,6 +515,15 @@ export function renderQueuedUserCompactRow(options: QueuedUserRenderOptions): st
 	return marks && gutterWidth > 0 ? `${copyMark("row", gutterWidth)}${line}` : line;
 }
 
+/**
+ * Whose words a user-role row carries. Every origin names a turn PanCode started (a settled background job, agent
+ * mail, a handed task), except an attached terminal, where a person typed. A shared worker result is PanCode's text too.
+ */
+export function userRowSpeaker(text: string, origin: string | undefined): "You" | "PanCode" {
+	const typed = origin === undefined ? !isWorkerShareNote(text) : origin.startsWith("attach ");
+	return typed ? "You" : "PanCode";
+}
+
 export function renderUserLines(
 	text: string,
 	width: number,
@@ -545,17 +555,19 @@ export function renderUserLines(
 			...(label === flat ? [] : hangProseLines(wrapTextWithAnsi(ink(task), contentWidth))),
 		];
 	}
+	const speaker = userRowSpeaker(text, origin);
 	const committed = status === "committed";
-	const prefix = committed ? USER_PREFIX() : USER_PREFIX_PENDING();
+	const typed = committed && speaker === "You";
+	const prefix = typed ? USER_PREFIX() : USER_PREFIX_PENDING();
 	const rendered: string[] = [
 		speakerHeaderRow(
 			prefix,
-			"You",
-			(label) => (committed ? pancodeTheme().style("guidance", label, { bold: true }) : dimText(label)),
+			speaker,
+			(label) => (typed ? pancodeTheme().style("guidance", label, { bold: true }) : dimText(label)),
 			width,
 			marks,
 		),
-		...renderUserPromptBodyLines(text, prefix, PROSE_GUTTER_WIDTH, contentWidth, committed, marks),
+		...renderUserPromptBodyLines(text, prefix, PROSE_GUTTER_WIDTH, contentWidth, typed, marks),
 	];
 	if (rendered[0] !== undefined) rendered[0] = `${OSC133_PROMPT_START}${rendered[0]}`;
 	if (!committed) {
@@ -567,7 +579,8 @@ export function renderUserLines(
 					: USER_REFUSED_TAIL;
 		appendUserRowTail(rendered, tail, width, marks);
 	}
-	if (origin) rendered.push(...wrapTextWithAnsi(`  ${sanitizeCallTargetText(origin)}`, width));
+	if (origin)
+		rendered.push(...wrapTextWithAnsi(`  ${pancodeTheme().fg("annotation", sanitizeCallTargetText(origin))}`, width));
 	return rendered;
 }
 

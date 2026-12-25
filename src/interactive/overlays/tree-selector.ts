@@ -15,6 +15,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
+import { userRowSpeaker } from "../chat-entry-rows.js";
 import { localKey } from "../keyboard-owner.js";
 import {
 	centeredWindow,
@@ -260,6 +261,11 @@ const TREE_ROLE_WORDS: Readonly<Record<string, string>> = {
 };
 const TREE_ROLE_WIDTH = 11;
 
+function treeSpeaker(node: TreeSnapshotNode): string {
+	if (node.kind === "user") return userRowSpeaker(node.preview ?? "", node.origin);
+	return TREE_ROLE_WORDS[node.kind] ?? node.kind.replace(/_/gu, " ");
+}
+
 /** Width budget for the inline preview cell. With no turn id in the row, a wide overlay shows most of a turn;
  * the row still clips to the overlay width below this. */
 const ROW_PREVIEW_BUDGET = 96;
@@ -281,7 +287,7 @@ function formatTreeRow(
 	// node reading the same as every other (issue #94). Other leaves still get
 	// a leaf glyph, just not the one that claims to be current.
 	const glyph = row.isActiveTip ? GLYPH.active : isLeaf(row.node) ? GLYPH.running : GLYPH.hollow;
-	const who = TREE_ROLE_WORDS[row.node.kind] ?? row.node.kind.replace(/_/gu, " ");
+	const who = treeSpeaker(row.node);
 	const rawPreview = row.node.preview && row.node.preview.length > 0 ? row.node.preview : fallbackPreview(row.node);
 	const labelText = row.node.label ? ` ${GLYPH.sep} label:"${row.node.label}"` : "";
 	// Folded tool turns at compact: the count rides on the turn that made them.
@@ -343,7 +349,7 @@ function turnStamp(at: string): string {
 function selectionDetail(theme: PancodeTheme, row: TreeRow, width: number): string[] {
 	const detail = tierPolicy().pickerDetail;
 	const sep = ` ${GLYPH.sep} `;
-	const who = TREE_ROLE_WORDS[row.node.kind] ?? row.node.kind.replace(/_/gu, " ");
+	const who = treeSpeaker(row.node);
 	if (detail === "status") {
 		const units = [who, turnStamp(row.node.at), `turn ${shortTurnId(row.node.id)}`, turnPlace(row)];
 		return [truncateToWidth(theme.fg("annotation", units.join(sep)), width, GLYPH.ellipsis, false)];

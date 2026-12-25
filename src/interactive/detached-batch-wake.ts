@@ -46,7 +46,7 @@ const DETACHED_BATCH_WAKE_POLL_MS = 2_000;
 /** How long the first refused wake leaves the session alone; each further refusal doubles it. */
 const REFUSED_WAKE_RETRY_MS = 30_000;
 const WAKES_PER_DECISION = 4;
-export const DETACHED_BATCH_WAKE_ORIGIN = "detached batch update";
+export const DETACHED_BATCH_WAKE_ORIGIN = "background work";
 
 /** A request from a worker in an open batch that waits on the main agent. */
 export interface DetachedBatchDecision {
@@ -145,7 +145,8 @@ function buildDetachedBatchWakeMessage(
 	decisions: ReadonlyArray<DetachedBatchDecision> = [],
 	unsaved: ReadonlyArray<DetachedBatchNudgeView> = [],
 ): string {
-	const parts = ["[PanCode] Background work changed while this session was idle."];
+	const jobs = new Set([...ready, ...unsaved].map((view) => view.id).concat(decisions.map(({ batchId }) => batchId)));
+	const parts = [`[PanCode] Background work ${[...jobs].join(", ")} changed while this session was idle.`];
 	if (ready.length > 0)
 		parts.push(
 			`${ready.length} background item(s) settled:\n` +
