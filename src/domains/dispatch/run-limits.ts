@@ -6,7 +6,7 @@ import {
 	type RunToolBudgetEnvelope,
 	workerBudgetFromEnvelope,
 } from "../../core/run-budget-envelope.js";
-import { runStopLine } from "../../core/run-stop-line.js";
+import { clockStop, runStopLine } from "../../core/run-stop-line.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
 import { renderUsdEstimate } from "../../core/telemetry/render.js";
 import { runDeadlineAt } from "../../core/termination-phase.js";
@@ -127,9 +127,9 @@ export function workerLimitsLine(
 		run.turnTimeoutMs || Number.POSITIVE_INFINITY,
 	);
 	// Whole seconds, rounded up: the milliseconds admission took do not cost the run one.
-	const clock = `${formatLimit(Math.ceil(wallMs / 1_000) * 1_000)} from dispatch`;
+	const clock = clockStop(Math.ceil(wallMs / 1_000) * 1_000, "from dispatch");
 	const line = run.native
-		? `Wall clock: this run has ${clock}, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`
+		? `Wall clock: this run has ${clock.at}, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`
 		: runStopLine([clock]);
 	if (run.budget?.enforcement.classification !== "native-per-tool") return line;
 	const { ceiling, hardCap, synthesis } = workerBudgetFromEnvelope(run.budget);
