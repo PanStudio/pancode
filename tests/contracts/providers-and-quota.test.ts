@@ -1729,9 +1729,7 @@ describe("quota tui", () => {
 		deepStrictEqual([reads, updates], [2, 2]);
 	});
 
-	test("welcome usage row and footer dashboard meter accounts, fold cleanly, and follow selected runtime", () => {
-		let quota: string | null = "Claude 5h 6%/wk 9% · Codex wk 76% · Copilot wk 73% · Local $0.00";
-		let quotaReads = 0;
+	test("the welcome names no account and the footer warns of the selected runtime's weekly quota alone", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		const banner = createWelcomeDashboard({ providers: { list: () => [] }, getSettings: () => settings });
 		try {
