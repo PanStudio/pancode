@@ -15,7 +15,7 @@ export const MOVE_KEY = "Tab/Shift+Tab";
 const OPTION_MOVE_KEY = `${GLYPH.up}${GLYPH.down}`;
 
 /** With no legend row at all, the Other row is the last place the option keys can be named. */
-export const OTHER_POINTER_ALL_KEYS = `[t]${SEP}[n] note${SEP}[?] details`;
+export const OTHER_POINTER_ALL_KEYS = `[t]${SEP}[+] note${SEP}[?] details`;
 export const OTHER_ROW_ALL_KEYS_MIN_WIDTH = 38;
 
 interface AskUserHintState {
@@ -129,7 +129,7 @@ function hintEntries(ctx: AskUserHintState): { entries: HintEntry[]; esc: HintEn
 	if (ledgerEntries(ctx).length > 0)
 		entries.push(ctx.ledgerExpanded ? { key: "a", verb: "hide answers", short: "hide" } : { key: "a", verb: "answers" });
 	if (question.fixedChoices !== true) {
-		entries.push({ key: "n", verb: "note on option", short: "note" });
+		entries.push({ key: "+", verb: "note on option", short: "note" });
 		entries.push({ key: "t", verb: "other answer", short: "other" });
 	}
 	entries.push(...scroll);

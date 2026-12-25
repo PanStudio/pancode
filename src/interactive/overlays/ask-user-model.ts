@@ -6,7 +6,7 @@
  */
 
 import { escapeTerminalControls } from "../../core/terminal-controls.js";
-import { type SelectItem, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { type SelectItem, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import type { AskUserQuestion } from "../../tools/ask-user.js";
 import { fitRow } from "../overlay-frame.js";
 import { GLYPH, pancodeTheme, positionRow } from "../theme/index.js";
@@ -15,6 +15,8 @@ import { GLYPH, pancodeTheme, positionRow } from "../theme/index.js";
 export const SEP = ` ${GLYPH.sep} `;
 
 const CONTINUATION_INDENT = "    ";
+/** What the Other row shows of a kept draft: enough to recognize it, and never the rows the choices need. */
+const DRAFT_CELLS = 160;
 const TEXT_ASKING_DESCRIPTION = "opens a text field for your answer";
 
 export const OTHER_POINTER = "[t] type an answer";
@@ -156,7 +158,7 @@ export function optionItems(question: AskUserQuestion, selected: ReadonlySet<num
 			// A draft left with Esc waits here, and the row says so, so backing out of the field reads as keeping it.
 			description:
 				draft.trim().length > 0
-					? `your draft, kept: ${escapeTerminalControls(draft.trim().replace(/\s+/gu, " "))}`
+					? `your draft, kept: ${truncateToWidth(escapeTerminalControls(draft.trim().replace(/\s+/gu, " ")), DRAFT_CELLS, GLYPH.ellipsis)}`
 					: "type your answer",
 		});
 	}

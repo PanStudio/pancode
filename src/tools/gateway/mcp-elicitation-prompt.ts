@@ -279,6 +279,8 @@ async function askUrl(
 				{
 					question: `MCP server '${serverId}' asks you to open a page in your browser:\n${request.message}\n\n${where.join("\n")}`,
 					header: "Open link",
+					// Opens on Decline: an Enter that lands as the server's card appears must not open its page.
+					defaultOption: 1,
 					options: [
 						{ label: "Open in browser", description: `Open ${request.domain} in your browser` },
 						{ label: "Decline", description: "Do not open it; the server is told you declined" },
