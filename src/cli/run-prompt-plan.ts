@@ -3,8 +3,7 @@
 /**
  * The system prompt part of `pancode run --dry-run` (#115): the text the run would send, cut into the units it is made
  * of. It composes what the run's own compile reads (settings, tools, route, handbook, rules, catalogs) and nothing that
- * connects or reads a credential. It leaves only the skill header cache and the marker of a fresh PanCode folder on
- * disk. Loaded only when the flag is given.
+ * connects or reads a credential. It writes nothing. Loaded only when the flag is given.
  */
 
 import type { PancodeSettings } from "../core/config.js";
@@ -12,7 +11,8 @@ import { type DomainModule, loadDomains } from "../core/domain-loader.js";
 import { mainRoute } from "../core/route-layers.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { narrowTurnConstraints, snapshotTurnConstraints, templateTurnConstraints } from "../core/turn-constraints.js";
-import { pancodeDataDir, pancodeStateDir } from "../core/xdg.js";
+import { pancodeDataPath, pancodeStatePath } from "../core/xdg.js";
+import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { createConfigDomainModule } from "../domains/config/module.js";
 import { createContextDomainModule } from "../domains/context/module.js";
@@ -89,7 +89,14 @@ function withoutStart<M extends DomainModule>(module: M): M {
 /** Stands for a service only a tool call would reach. The plan calls no tool; the tool is listed because its owner is there. */
 const uncalled = <T>(): T => ({}) as T;
 
-export async function planSystemPrompt(
+export function planSystemPrompt(
+	parsed: RunCliArgs,
+	options: PromptPlanOptions,
+): Promise<PromptPlan | { unavailable: string }> {
+	return withFrontmatterCacheReadOnly(() => composePlan(parsed, options));
+}
+
+async function composePlan(
 	parsed: RunCliArgs,
 	options: PromptPlanOptions,
 ): Promise<PromptPlan | { unavailable: string }> {
@@ -201,8 +208,8 @@ export async function planSystemPrompt(
 		});
 		const memorySection = memory.enabled
 			? createMemoryPromptReader({
-					getDataDir: pancodeDataDir,
-					relevanceGate: { demoted: () => readDemotedMemoryIds(pancodeStateDir()) },
+					getDataDir: pancodeDataPath,
+					relevanceGate: { demoted: () => readDemotedMemoryIds(pancodeStatePath()) },
 					delivery: { mode: () => memory.surfaces.delivery, admit: () => true },
 				})({
 					turnId: null,

@@ -24,7 +24,7 @@ import type { HomeMapSettings } from "../../core/defaults.js";
 import { expandHome } from "../../core/expand-home.js";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { pancodeStateDir } from "../../core/xdg.js";
+import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { collectRecentProjects } from "../session/index.js";
 
 interface HomeMapEntry {
@@ -217,8 +217,8 @@ function canonicalHomeDir(): string {
 	}
 }
 
-function homeMapFilePath(): string {
-	return path.join(pancodeStateDir(), HOME_MAP_FILE);
+function homeMapFilePath(create: boolean): string {
+	return path.join(create ? pancodeStateDir() : pancodeStatePath(), HOME_MAP_FILE);
 }
 
 function displayPath(targetPath: string, canonicalHome: string): string {
@@ -1066,7 +1066,7 @@ function filterMapByIgnore(map: PersistedHomeMap, matcher: IgnoreMatcher): Persi
  */
 function readHomeMap(settings: HomeMapSettings): PersistedHomeMap | null {
 	if (!settings.enabled) return null;
-	const filePath = homeMapFilePath();
+	const filePath = homeMapFilePath(false);
 	const persisted = readRawPersistedHomeMap(filePath);
 	if (!persisted) return null;
 	const canonicalHome = canonicalHomeDir();
@@ -1079,7 +1079,7 @@ function refreshHomeMapSync(settings: HomeMapSettings, persist: boolean): Persis
 	const canonicalHome = canonicalHomeDir();
 	const matcher = buildIgnoreMatcher(settings.ignore, canonicalHome);
 	const specs = resolveScanSpecs(settings, canonicalHome, matcher);
-	const filePath = homeMapFilePath();
+	const filePath = homeMapFilePath(persist);
 	const persisted = readRawPersistedHomeMap(filePath);
 
 	const persistedByRoot = new Map<string, HomeMapRootRecord>();
@@ -1207,7 +1207,7 @@ function refreshHomeMapSync(settings: HomeMapSettings, persist: boolean): Persis
  */
 export async function ensureHomeMapFresh(settings: HomeMapSettings, persist = true): Promise<PersistedHomeMap | null> {
 	if (!settings.enabled) return null;
-	const key = JSON.stringify([homedir(), homeMapFilePath(), settings.ignore, settings.extraRoots, persist]);
+	const key = JSON.stringify([homedir(), homeMapFilePath(persist), settings.ignore, settings.extraRoots, persist]);
 	if (inFlightRefresh?.key === key) {
 		return inFlightRefresh.promise;
 	}
