@@ -26,8 +26,13 @@ export function createEditorBash(scope: EditorSubmitScope) {
 		const parsed = parseEditorBashCommand(text);
 		if (!parsed) return false;
 		if (scope.shuttingDown) return true;
-		if (deps.chat.turnPhase().kind !== "idle") {
-			deps.io.stderr("[bash] response in progress. Press Esc to cancel the active run before running a local command.\n");
+		const { kind } = deps.chat.turnPhase();
+		if (kind !== "idle") {
+			deps.io.stderr(
+				kind === "settling"
+					? "[bash] the last turn is still settling. Press Enter again in a moment.\n"
+					: "[bash] response in progress. Press Esc to cancel the active run before running a local command.\n",
+			);
 			return true;
 		}
 		if (scope.activeEditorBash) {

@@ -30,7 +30,10 @@ export function draftKeyContext(
 ): ComposerKeyContext {
 	const empty = submitted.length === 0;
 	const streaming = turn === "streaming";
-	if (parseEditorBashCommand(submitted)) return turn !== "idle" || localShell ? "shell-refused" : "send-shell";
+	if (parseEditorBashCommand(submitted)) {
+		if (turn === "settling" && !localShell) return "shell-settling";
+		return turn !== "idle" || localShell ? "shell-refused" : "send-shell";
+	}
 	if (submitted.startsWith("/")) {
 		const parsed = parseSlashCommand(submitted);
 		if (parsed.kind !== "unknown" && parsed.kind !== "empty") {

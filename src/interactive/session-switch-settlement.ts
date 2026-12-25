@@ -14,9 +14,14 @@ export const nextIdleTurn = (chat: Pick<ChatLoop, "onTurnPhase">): Promise<void>
 		});
 	});
 
-/** Settle an active turn before its owning session writer can be replaced. */
-export function settleChatBeforeSessionSwitch(chat: SessionSwitchChat): Promise<void> | null {
+/** Settle an active turn before its owning session writer can be replaced, and say what the wait is for. */
+export function settleChatBeforeSessionSwitch(
+	chat: SessionSwitchChat,
+	notify: (level: "info", text: string, key: string) => void,
+	command: "fork" | "new" | "resume" | "tree",
+): Promise<void> | null {
 	if (chat.turnPhase().kind === "idle") return null;
+	notify("info", `/${command}: canceling the active run first`, `session:${command}`);
 	chat.cancel();
 	return chat.whenSettled();
 }

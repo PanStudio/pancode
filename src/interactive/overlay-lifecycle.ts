@@ -870,7 +870,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		composer: editor,
 		...(deps.app.agents ? { agents: deps.app.agents } : {}),
 		...(scheduling ? { getBudgetPreflight: () => scheduling.preflight() } : {}),
-		isTurnInFlight: () => deps.app.chat.turnPhase().kind !== "idle",
+		isTurnInFlight: () => deps.app.chat.turnInFlight(),
 		standingTurnConstraints: () => deps.app.chat.toolLimits?.(),
 		...(deps.setFleetRunPhase ? { setFleetRunPhase: deps.setFleetRunPhase } : {}),
 		...(deps.fleetPlans ? { fleetPlans: deps.fleetPlans } : {}),

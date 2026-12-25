@@ -121,7 +121,7 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 			currentSessionId: () => chat.getSessionId(),
 		},
 		getDecisionBoard: () => decisionBoard.snapshot(),
-		isTurnInFlight: () => chat.isStreaming(),
+		isTurnInFlight: () => chat.turnInFlight(),
 		standingTurnConstraints: () => chat.toolLimits?.(),
 		seedTaskMemory: seedCurrentTaskMemoryFromHandoff,
 		// Recovery continues the engine without new input. It runs inside the

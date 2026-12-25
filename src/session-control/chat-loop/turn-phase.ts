@@ -4,6 +4,12 @@ import { type ChatLoopPhaseState, nextTurnPhase, type TurnPhase, type TurnPhaseE
 
 export type TurnPhaseListener = (next: TurnPhase, prev: TurnPhase) => void;
 
+/** The words a command that needs the session at rest opens its refusal with, or false when it may run. */
+export function turnInFlight({ kind }: TurnPhase): string | false {
+	if (kind === "idle") return false;
+	return kind === "waiting" ? "a continuation is counting down and Esc ends it" : "a turn is in flight";
+}
+
 /** The one writer of the turn phase, with the two brackets that keep its counts and the observers that render it. */
 export function createTurnPhase(state: ChatLoopPhaseState) {
 	const phaseListeners = new Set<TurnPhaseListener>();

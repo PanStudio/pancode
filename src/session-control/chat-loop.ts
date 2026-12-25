@@ -85,7 +85,7 @@ import { createChatLoopStateMachine } from "./chat-loop/state-machine.js";
 import { createChatLoopSteering } from "./chat-loop/steering.js";
 import { createChatLoopSubmit } from "./chat-loop/submit.js";
 import { createChatLoopToolOptions, toolInvokeOptions } from "./chat-loop/tool-options.js";
-import { createTurnPhase, type TurnPhaseListener } from "./chat-loop/turn-phase.js";
+import { createTurnPhase, type TurnPhaseListener, turnInFlight } from "./chat-loop/turn-phase.js";
 import type { HandoffRepairInput } from "./handoff-round.js";
 import type { TeamRouteSeat } from "./mail-delivery.js";
 import type { NoticeSource } from "./notice-source.js";
@@ -582,6 +582,8 @@ export interface ChatLoop {
 	stepPipeline?(): StepPipelineEnd | null;
 	/** What the conversation is doing. Whether PanCode is busy is `kind !== "idle"`, and nothing else. */
 	turnPhase(): TurnPhase;
+	/** Why a command that needs the session at rest is refused now, in words, or false when it may run. */
+	turnInFlight(): string | false;
 	/** Whether a run owns the stream, so text sent now steers it. Not whether PanCode is busy. */
 	isStreaming(): boolean;
 	/** Tool calls the run has started and not yet finished. */
@@ -1136,6 +1138,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		lastTurnCompletion: () => (state.turnSealedCompletion ? structuredClone(state.turnSealedCompletion) : null),
 		stepPipeline: () => (state.lastStepPipeline === null ? null : { ...state.lastStepPipeline }),
 		turnPhase: () => state.phase,
+		turnInFlight: () => turnInFlight(state.phase),
 		isStreaming: () => state.phase.kind === "streaming",
 		runningToolCalls: () => toolStartTimes.size,
 

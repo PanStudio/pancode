@@ -81,6 +81,7 @@ type SlashChat = Pick<
 	| "clearSkillSurface"
 	| "getSessionId"
 	| "isStreaming"
+	| "turnInFlight"
 	| "turnPhase"
 	| "refuseSkillRequests"
 	| "submit"

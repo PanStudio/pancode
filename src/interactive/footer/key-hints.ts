@@ -27,6 +27,7 @@ export type ComposerKeyContext =
 	| "hold-empty"
 	| "shell"
 	| "shell-refused"
+	| "shell-settling"
 	| "stopping"
 	/** A rail holds the keyboard; `KeyHintFacts.focus` says what its keys do. */
 	| "focus"
@@ -143,6 +144,9 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts, narr
 			return escOrCtrlC("stops the command");
 		case "shell-refused":
 			return [...esc(narrow ? "stops" : "stops what is running"), ...clearEntry(), ...undoEntry()];
+		case "shell-settling":
+			// Nothing is left to stop, so the row offers no Esc.
+			return ["Turn settling, run it in a moment", ...clearEntry(), ...undoEntry()];
 		case "stopping":
 			// Esc already went in; offering it again read as if the first press had not landed (HS18).
 			return ["Stop sent, waiting for exit"];

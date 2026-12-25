@@ -51,8 +51,9 @@ import { detailWithHead, type ListOverlayItem } from "./list-overlay-model.js";
 const REWIND_EMPTY =
 	"No workspace snapshots in this session yet. PanCode takes one before it first changes files in a turn and before every destructive command, in a Git work tree with safety.snapshots on.";
 
-export const REWIND_TURN_RUNNING =
-	"Panos is working, so nothing restores now. Wait for the turn to finish, or close this and stop it.";
+/** Why nothing restores while the session is busy; `inFlight` is what keeps it busy. */
+export const rewindRefusal = (inFlight: string): string =>
+	`${inFlight}, so nothing restores now. Wait for it to finish, or close this and stop it.`;
 
 /** Differences from the work tree: still counting, counted, or not countable. */
 export type RewindCounts = "pending" | SnapshotDifferences;
@@ -123,7 +124,7 @@ function snapshotWhat(record: Pick<WorkspaceSnapshotRecord, "reason" | "tool">):
 function rewindListItems(
 	raw: ReadonlyArray<WorkspaceSnapshotRecord>,
 	counts: RewindCounts,
-	turnRunning: () => boolean,
+	turnInFlight: () => string | false,
 ): ListOverlayItem[] {
 	// Reasons, tool names, skipped paths and stash messages are text from the
 	// work tree; they are neutralized once here.
@@ -184,7 +185,7 @@ function rewindListItems(
 					head: [
 						titleRow(theme, `Snapshot #${record.n}`, width, { meta: `${dateLocal(record.at)} ${clockLocal(record.at)}` }),
 						...chipRows(theme, [differenceChip(record.n, counts), chip(theme, what, "muted")], width),
-						...(turnRunning()
+						...(turnInFlight()
 							? []
 							: choiceRows(
 									theme,
@@ -209,7 +210,7 @@ function rewindListItems(
 export interface OpenRewindListOptions {
 	records: ReadonlyArray<WorkspaceSnapshotRecord>;
 	/** A turn may still change these files, so the list reads but offers no restore while it runs. */
-	turnRunning?: () => boolean;
+	turnInFlight?: () => string | false;
 	onSelect: (n: number) => void;
 	onClose: () => void;
 }
@@ -219,21 +220,22 @@ export interface RewindListHandle extends ListOverlayHandle {
 }
 
 export function openRewindListOverlay(tui: TUI, options: OpenRewindListOptions): RewindListHandle {
-	const turnRunning = options.turnRunning ?? ((): boolean => false);
+	const turnInFlight = options.turnInFlight ?? ((): false => false);
 	const handle = openListOverlay(tui, {
 		markerId: "rewind",
 		size: "half",
 		title: "Rewind workspace files",
-		items: rewindListItems(options.records, "pending", turnRunning),
+		items: rewindListItems(options.records, "pending", turnInFlight),
 		layout: "split",
 		unit: "snapshots",
 		emptyMessage: REWIND_EMPTY,
-		hints: () => (turnRunning() ? [] : [{ key: "Enter", verb: "preview rewind", short: "preview", critical: true }]),
+		hints: () => (turnInFlight() ? [] : [{ key: "Enter", verb: "preview rewind", short: "preview", critical: true }]),
 		leadWithHints: true,
 		status: (width) => {
-			if (!turnRunning() || options.records.length === 0) return undefined;
-			const text = `${GLYPH.warn} ${REWIND_TURN_RUNNING}`;
-			const fitted = visibleWidth(text) <= width ? text : `${GLYPH.warn} Panos is working, so nothing restores now.`;
+			const inFlight = turnInFlight();
+			if (!inFlight || options.records.length === 0) return undefined;
+			const text = `${GLYPH.warn} ${rewindRefusal(inFlight)}`;
+			const fitted = visibleWidth(text) <= width ? text : `${GLYPH.warn} ${inFlight}, so nothing restores now.`;
 			return pancodeTheme().fg("warning", truncateToWidth(fitted, width, GLYPH.ellipsis));
 		},
 		onSelect: (item) => options.onSelect(Number(item.id)),
@@ -241,7 +243,7 @@ export function openRewindListOverlay(tui: TUI, options: OpenRewindListOptions):
 	});
 	return Object.assign(handle, {
 		setCounts(counts: RewindCounts): void {
-			handle.setItems(rewindListItems(options.records, counts, turnRunning));
+			handle.setItems(rewindListItems(options.records, counts, turnInFlight));
 		},
 	});
 }
