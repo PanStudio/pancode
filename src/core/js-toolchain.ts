@@ -33,6 +33,11 @@ function isJsPackageManager(name: string): name is JsPackageManager {
 	return name === "npm" || name === "pnpm" || name === "yarn" || name === "bun";
 }
 
+/** Why a program not on PATH kept a check from running, and the remedy, as one clause. */
+export function notOnPath(program: string): string {
+	return `${program} was not found on PATH; ${isJsPackageManager(program) || program === "node" ? INSTALL[program] : "install it and put it on PATH"}`;
+}
+
 /** The package manager `argv` starts, or null when it starts something else. */
 export function jsPackageManagerOf(argv: ReadonlyArray<string>): JsPackageManager | null {
 	const name = path.basename(argv[0] ?? "");

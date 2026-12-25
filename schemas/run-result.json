@@ -58,10 +58,12 @@
 					"items": {
 						"enum": [
 							"unvalidated_mutation",
+							"no_checks_declared",
 							"failed_check",
 							"uncollected_run",
 							"open_task",
 							"observation_budget",
+							"missing_output",
 							"refused_check",
 							"unavailable_check"
 						]
@@ -339,7 +341,7 @@
 			"properties": {
 				"id": { "type": "string" },
 				"command": { "type": "string" },
-				"status": { "enum": ["passed", "failed", "timed_out", "skipped"] },
+				"status": { "enum": ["passed", "failed", "not_implicated", "timed_out", "unavailable", "skipped"] },
 				"reason": { "enum": ["interrupted", "deadline", "turn_failed"] },
 				"exitCode": { "type": "integer" },
 				"durationMs": { "type": "number" },

@@ -5,6 +5,7 @@ import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.
 import { callVerdict } from "./check-classifier.js";
 import type { FinishContractEvidence } from "./finish-contract.js";
 import { detectValidationCommand } from "./protected-artifacts.js";
+import { packageScriptRun } from "./validation-check-match.js";
 
 /**
  * The recent-window cap (entries since the last user message). Exported so a
@@ -175,12 +176,18 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 	return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
+/** The root package script a command runs bare, through npm, pnpm, yarn, bun or `node --run`; plain words only, so no shell syntax hides in one. */
+export function packageScriptId(command: string): string | undefined {
+	const [executable = "", ...args] = /^[\w .:=-]+$/u.test(command) ? command.split(" ") : [];
+	const run = packageScriptRun(executable, args);
+	return run?.selectors.length === 0 && run.forwarded.length === 0
+		? /^[a-z0-9][a-z0-9._:-]*$/u.exec(run.script)?.[0]
+		: undefined;
+}
+
 /** Exact check ids, never substring matches against rendered evidence summaries. */
 export function validationCheckId(command: string): string | undefined {
-	return (
-		/^(?:npm|pnpm|yarn|bun) (?:run )?([a-z0-9][a-z0-9._:-]*)$/.exec(command)?.[1] ??
-		/^verify ([a-z0-9][a-z0-9._:-]*)$/.exec(command)?.[1]
-	);
+	return packageScriptId(command) ?? /^verify ([a-z0-9][a-z0-9._:-]*)$/.exec(command)?.[1];
 }
 
 export function validationCheckFields(command: string): { check?: string } {
@@ -194,8 +201,8 @@ export function acceptanceValidationCommand(
 	checks: ReadonlySet<string>,
 ): ReturnType<typeof detectValidationCommand> {
 	const exact = command.trim();
-	const check = /^npm run ([a-z0-9][a-z0-9._:-]*)$/.exec(exact)?.[1];
-	if (check && checks.has(check)) return { kind: "validation", matched: exact };
+	const script = packageScriptId(exact);
+	if (script !== undefined && checks.has(script)) return { kind: "validation", matched: exact };
 	// The call classifier alone says whether the command ran a check; the finish vocabulary only names it.
 	if (callVerdict(ToolNames.Bash, { command }) !== "check") return { kind: "none" };
 	return detectValidationCommand(command);

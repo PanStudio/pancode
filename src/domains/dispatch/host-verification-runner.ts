@@ -168,13 +168,16 @@ async function runSealedReproduce(
 	const base = { check: resolvedCheck.check, argv, cwd: resolvedCheck.cwd, memo: false };
 	switch (outcome.kind) {
 		case "refused":
-			return {
-				...base,
-				exitCode: 1,
-				durationMs: 0,
-				notRun: "refused",
-				outputTail: outputTail(`reproduce refused: ${outcome.refusal.message}`),
-			};
+			// A missing toolchain seals as it does for a command check: not run, never a failure, and withheld (#102).
+			return outcome.refusal.reason === "interpreter-unavailable"
+				? { ...base, exitCode: 0, durationMs: 0, notRun: "unavailable", outputTail: outputTail(outcome.refusal.message) }
+				: {
+						...base,
+						exitCode: 1,
+						durationMs: 0,
+						notRun: "refused",
+						outputTail: outputTail(`reproduce refused: ${outcome.refusal.message}`),
+					};
 		case "run-failed":
 			return {
 				...base,

@@ -7,8 +7,10 @@ import { performance } from "node:perf_hooks";
 import { runBashCommand } from "../../core/bash-exec.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { notOnPath } from "../../core/js-toolchain.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import type { RunHostVerification, RunHostVerificationCheck } from "../../domains/dispatch/types.js";
+import { SHELL_ASSIGNMENT, shellAndSegments } from "../../domains/safety/declared-checks.js";
 import type { SessionVerifier } from "../../domains/safety/finish-contract.js";
 import type { RunJsonVerifyResult } from "./run-json-schema.js";
 import { verifyNotImplicated } from "./run-json-schema-v2.js";
@@ -64,6 +66,20 @@ function acceptanceArgv(command: string): string[] {
 	return ["bash", "-o", "pipefail", "-c", command];
 }
 
+/**
+ * The program this machine lacks, when that alone kept a check from running: bash's own last word names the program one
+ * of the chain's steps starts from PATH. A missing file of the project, or a program a script failed to find, is the
+ * check's own failure.
+ */
+function missingProgram(command: string, exitCode: number | null, stderr: string): string | null {
+	const last = exitCode === 127 ? (stderr.trimEnd().split("\n").at(-1) ?? "") : "";
+	const programs = (shellAndSegments(command) ?? []).flatMap((words) => {
+		const program = words.find((word) => !SHELL_ASSIGNMENT.test(word));
+		return program === undefined || program.includes("/") ? [] : [program];
+	});
+	return programs.find((program) => /^\S*bash: \S+ \d+: /u.test(last) && last.includes(`: ${program}: `)) ?? null;
+}
+
 function tailBytes(text: string, max: number): string {
 	const buffer = Buffer.from(text, "utf8");
 	if (buffer.byteLength <= max) return text;
@@ -87,7 +103,7 @@ async function compareFailuresWithBase(
 	signal: AbortSignal,
 	scratchDir: string,
 ): Promise<void> {
-	const failed = results.filter((result) => !result.passed);
+	const failed = results.filter((result) => !result.passed && result.unavailable === undefined);
 	if (failed.length === 0) return;
 	if (base === null) {
 		for (const result of failed)
@@ -217,6 +233,7 @@ export async function runHeadlessVerifyChecks(
 			activeRun = null;
 			if (run.aborted) break;
 			outputs.set(check.id, `${run.stdout}\n${run.stderr}`);
+			const missing = missingProgram(check.command, run.exitCode, run.stderr);
 			results.push({
 				id: check.id,
 				command: check.command,
@@ -224,6 +241,7 @@ export async function runHeadlessVerifyChecks(
 				passed: run.exitCode === 0 && run.error === null && !run.timedOut && !run.outputCapped,
 				durationMs: Math.round(performance.now() - started),
 				timedOut: run.timedOut,
+				...(missing !== null ? { unavailable: notOnPath(missing) } : {}),
 				ranAfterLastEdit: credited.has(check.id),
 				confinement: "host",
 			});
@@ -253,6 +271,8 @@ export async function runHeadlessVerifyChecks(
 }
 
 export function formatHeadlessVerifyResult(result: RunJsonVerifyResult): string {
+	if (result.unavailable !== undefined)
+		return `pancode run: verify ${result.id} could not run: ${result.command} (${result.unavailable})`;
 	const verdict = result.passed
 		? "passed"
 		: result.timedOut
@@ -268,7 +288,7 @@ export function formatHeadlessVerifyResult(result: RunJsonVerifyResult): string 
  * The acceptance checks as the run's host verdict, sealed the way dispatch seals its declared checks, so the receipt
  * and `evidence inspect` judge the run by the same checks its output reported (x1-4). Null when no check ran.
  * `stopped` are the checks a shutdown cut off: they seal as not run, so the run is never `verified` without them and
- * never `rejected` for them alone.
+ * never `rejected` for them alone. A check whose program is not installed seals `unavailable`, as dispatch seals it.
  */
 export function acceptanceHostVerification(
 	results: ReadonlyArray<RunJsonVerifyResult>,
@@ -276,26 +296,37 @@ export function acceptanceHostVerification(
 	stopped: ReadonlyArray<{ id: string; command: string }> = [],
 ): RunHostVerification | null {
 	if (results.length === 0 && stopped.length === 0) return null;
-	const failed = results.some((result) => !result.passed);
+	const unavailable = results.some((result) => result.unavailable !== undefined);
+	const failed = results.some((result) => !result.passed && result.unavailable === undefined);
 	// CLI-4: every failure also present on the base reads not_implicated, as dispatch seals a task's checks.
 	const notImplicated = failed && results.every((result) => result.passed || verifyNotImplicated(result));
+	const verdict: Pick<RunHostVerification, "status" | "reason"> = notImplicated
+		? { status: "not_implicated", reason: "failures_present_on_base" }
+		: failed
+			? { status: "rejected" }
+			: unavailable
+				? { status: "unavailable", reason: "toolchain_unavailable" }
+				: stopped.length > 0
+					? { status: "skipped", reason: "shutdown" }
+					: { status: "verified" };
 	return {
-		status: notImplicated ? "not_implicated" : failed ? "rejected" : stopped.length > 0 ? "skipped" : "verified",
-		...(notImplicated
-			? { reason: "failures_present_on_base" }
-			: !failed && stopped.length > 0
-				? { reason: "shutdown" }
-				: {}),
+		...verdict,
 		checks: [
 			...results.map((result) => ({
 				check: result.id,
 				argv: acceptanceArgv(result.command),
 				cwd,
 				// A check that did not pass never seals exit 0, whether it timed out, was capped or ended by a signal.
-				exitCode: result.passed ? 0 : result.exitCode !== null && result.exitCode !== 0 ? result.exitCode : 1,
+				exitCode:
+					result.passed || result.unavailable !== undefined
+						? 0
+						: result.exitCode !== null && result.exitCode !== 0
+							? result.exitCode
+							: 1,
 				durationMs: result.durationMs,
 				memo: false,
-				outputTail: "",
+				...(result.unavailable !== undefined ? { notRun: "unavailable" as const } : {}),
+				outputTail: result.unavailable ?? "",
 				...(result.base !== undefined ? { baseComparison: { ...result.base } } : {}),
 			})),
 			...stopped.map((check) => ({

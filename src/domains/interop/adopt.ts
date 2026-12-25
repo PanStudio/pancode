@@ -82,6 +82,8 @@ export interface InteropAdoptionEntry extends Partial<Omit<PreparedAdoption, "no
 	installed?: true;
 	destination?: string;
 	digest?: string;
+	/** Wording in an instruction file that costs tokens on current models; shown for review and never acted on. */
+	wording?: string[];
 	/** Raw source-tree or file fingerprint captured at plan time so apply refuses any source drift. */
 	reviewFingerprint?: string;
 	/** Immutable bytes reviewed by the operator. Never serialized by the CLI. */
@@ -546,6 +548,7 @@ export function planInteropAdoption(input: {
 					? "Replaces the section adopted earlier from this file in your user handbook."
 					: "PanCode will add this section to your user handbook and load it every session.",
 				...(adoption.notes.length ? { unsupported: adoption.notes } : {}),
+				...(adoption.wording.length ? { wording: adoption.wording } : {}),
 			});
 			continue;
 		}
@@ -837,6 +840,7 @@ export function renderInteropAdoptionPlan(plan: InteropAdoptionPlan, options: { 
 						.map((line) => `  | ${line}`),
 				);
 		lines.push(`  Source: ${safeDisplayLine(item.path)}`);
+		for (const finding of entry.wording ?? []) lines.push(`  Wording in ${safeDisplayLine(item.name)} ${finding}`);
 		if (entry.destination)
 			lines.push(`  Destination: ${safeDisplayLine(entry.destination)}`, `  SHA-256: ${entry.digest}`);
 		if (entry.format && entry.format !== "portable")

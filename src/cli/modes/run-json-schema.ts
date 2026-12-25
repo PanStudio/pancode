@@ -251,6 +251,8 @@ export interface RunJsonVerifyResult {
 	passed: boolean;
 	durationMs: number;
 	timedOut: boolean;
+	/** Why the check could not run and the remedy, when a program it names is not installed: it judged nothing. */
+	unavailable?: string;
 	/** The agent itself ran this check after its last edit, so the finish gate counted it. */
 	ranAfterLastEdit: boolean;
 	/** The operator's own command runs on the host, outside PanCode's sandbox (P8). */

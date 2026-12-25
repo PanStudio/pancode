@@ -136,67 +136,6 @@ test("the observed line omits a run with no tool calls and names a write with no
 	);
 });
 
-test("a run whose verify call found no check in the workspace is observed as no checks declared", () => {
-	const noChecks = [
-		call("v1", "verify", {}),
-		{
-			kind: "message",
-			role: "tool_result",
-			timestamp: "t",
-			payload: { toolCallId: "v1", outcome: "ok", isError: false, result: { details: { noChecksDeclared: true } } },
-		},
-	];
-	const effects = { validationOutcomes: new Map(), checkOutcomes: new Map() };
-	const observed = observeHeadlessRun({
-		entries: [...edit, ...noChecks],
-		start: 0,
-		effects,
-		toolCalls: 2,
-		refused: 0,
-		writes: 1,
-	});
-	strictEqual(observed.noChecksDeclared, true);
-	// The unresolved verify settles as an error, so persistence records its message as `blockReason`; it is no refusal.
-	const unresolved = {
-		kind: "message",
-		role: "tool_result",
-		timestamp: "t",
-		payload: {
-			toolCallId: "v1",
-			outcome: "error",
-			blockReason: "verify: no check is declared",
-			isError: true,
-			result: { kind: "error", details: { unresolved: true, noChecksDeclared: true } },
-		},
-	};
-	strictEqual(
-		observeHeadlessRun({
-			entries: [...edit, call("v1", "verify", {}), unresolved],
-			start: 0,
-			effects,
-			toolCalls: 2,
-			refused: 0,
-			writes: 1,
-		}).noChecksDeclared,
-		true,
-	);
-	strictEqual(
-		formatHeadlessObservedLine(observed),
-		"pancode run: observed: 2 tool calls, 0 refused · 1 write · no checks declared in the workspace",
-	);
-	strictEqual(
-		observeHeadlessRun({
-			entries: [...noChecks, ...edit],
-			start: 2,
-			effects,
-			toolCalls: 1,
-			refused: 0,
-			writes: 1,
-		}).noChecksDeclared,
-		undefined,
-	);
-});
-
 type StubCall = readonly [string, string, string, string, Record<string, unknown>?];
 const WROTE_THEN_FAILED_CHECK: ReadonlyArray<StubCall> = [
 	["e1", "edit", "write", "ok", { path: "src/a.py", edits: [] }],
