@@ -194,7 +194,7 @@ function boundHandoffString(value: string): { text: string; truncated: boolean }
 
 function boundList<T>(items: ReadonlyArray<T>, limit: number, label: string, truncations: string[]): ReadonlyArray<T> {
 	if (items.length <= limit) return items;
-	truncations.push(`${label}: kept ${limit} of ${items.length}; the rest were dropped by the ${label} bound`);
+	truncations.push(`${label}: kept the first ${limit} of ${items.length}`);
 	return items.slice(0, limit);
 }
 
@@ -511,9 +511,6 @@ export function mergeHandoffDecisions(
 // Document
 // ---------------------------------------------------------------------------
 
-/** Exact heading the dropped paths appear under. */
-const HANDOFF_DROPPED_HEADING = "dropped (not in this session's read ledger)";
-
 interface HandoffDocumentInput {
 	goal: string;
 	fromSessionId: string;
@@ -559,11 +556,12 @@ export function renderHandoffDocument(input: HandoffDocumentInput): string {
 		"Files",
 		input.files.map((file) => `- \`${file.path}\`: ${file.why}`),
 	);
-	if (input.droppedFiles.length > 0) {
-		lines.push(`### ${HANDOFF_DROPPED_HEADING}`, "");
-		for (const file of input.droppedFiles) lines.push(`- \`${file.path}\`: ${file.why}`);
-		lines.push("");
-	}
+	if (input.droppedFiles.length > 0)
+		section(lines, "Unconfirmed files", [
+			"The original session's file tools never opened these. Check that each path exists before you rely on it.",
+			"",
+			...input.droppedFiles.map((file) => `- \`${file.path}\`: ${file.why}`),
+		]);
 	section(
 		lines,
 		"Commands",
@@ -576,7 +574,7 @@ export function renderHandoffDocument(input: HandoffDocumentInput): string {
 	);
 	section(
 		lines,
-		"Bounds applied",
+		"Left out for length",
 		input.truncations.map((note) => `- ${note}`),
 	);
 

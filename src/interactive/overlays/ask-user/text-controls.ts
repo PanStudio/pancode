@@ -17,6 +17,11 @@ export class AnswerEditor extends Editor {
 		this.focused = true;
 	}
 
+	/** A long paste reads as a marker in the field; the answer and a kept draft are the text itself. */
+	override getText(): string {
+		return this.getExpandedText();
+	}
+
 	protected override renderTopBorder(width: number): string {
 		const theme = pancodeTheme();
 		return fitRow(theme.fg("annotation", this.caption), width);

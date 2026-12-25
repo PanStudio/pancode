@@ -100,6 +100,7 @@ export function createConversationEggs(deps: {
 					[
 						{
 							header: egg.label,
+							fixedChoices: true,
 							question: "You found her. Want a little duck beside our conversation for this session?",
 							options: [
 								{ label: "Leave her sleeping" },

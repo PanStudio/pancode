@@ -21,7 +21,7 @@ import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../card.js";
 import { type IslandClock, islandVerdict, timerFill } from "../decision-island.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
-import type { OwnerMenuRow } from "../keyboard-owner.js";
+import { isTypedText, localKey, type OwnerMenuRow } from "../keyboard-owner.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { motionClockFor } from "../motion.js";
 import { DEFAULT_SELECT_THEME, pageVerb, showPancodeOverlayFrame } from "../overlay-frame.js";
@@ -343,7 +343,7 @@ class AskUserOverlayView implements Component {
 			this.openOtherField(question, state);
 			return;
 		}
-		if (matchesKey(data, "n") && question.fixedChoices !== true) {
+		if (localKey(data) === "+" && question.fixedChoices !== true) {
 			this.openNoteField(question, state);
 			return;
 		}
@@ -357,9 +357,20 @@ class AskUserOverlayView implements Component {
 			this.deps.requestRender();
 			return;
 		}
-		if (this.list && (verb === "first" || verb === "last")) {
-			// Home and End jump on the page grammar; the list reads arrows only and its jump does not report the move.
-			this.list.setSelectedIndex(verb === "first" ? 0 : Number.MAX_SAFE_INTEGER);
+		// Words are an answer of their own: whatever types and has no meaning above opens Other with it already in the
+		// field, so prose never lands on the highlighted option. j, k and Space stay with the list.
+		const listKey = verb === "up" || verb === "down" || verb === "toggle";
+		if (!listKey && question.fixedChoices !== true && isTypedText(data)) {
+			this.openOtherField(question, state);
+			// A kept draft goes on with a new word, never glued to its last one.
+			if (/\S$/u.test(this.text?.getText() ?? "")) this.text?.handleInput(" ");
+			this.text?.handleInput(data);
+			return;
+		}
+		const home = matchesKey(data, "home");
+		if (this.list && (home || matchesKey(data, "end"))) {
+			// The list reads arrows only and its jump does not report the move.
+			this.list.setSelectedIndex(home ? 0 : Number.MAX_SAFE_INTEGER);
 			const item = this.list.getSelectedItem();
 			if (item) this.list.onSelectionChange?.(item);
 			this.deps.requestRender();
@@ -592,7 +603,7 @@ class AskUserOverlayView implements Component {
 	}
 
 	/**
-	 * `n`, or Enter on an option whose label says the operator will type: the
+	 * `+`, or Enter on an option whose label says the operator will type: the
 	 * focused option and the text are recorded together, and the field shows the
 	 * composed answer before Enter. Choosing an option used to be the whole answer,
 	 * so a model that offered "Exact number - I'll type it" gave the operator a

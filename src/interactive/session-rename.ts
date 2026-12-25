@@ -52,6 +52,7 @@ export async function renameCurrentSession(deps: SessionRenameDeps, explicitName
 				{
 					question: `Name this session ${GLYPH.quoteOpen}${suggestion}${GLYPH.quoteClose}?`,
 					header: "Rename",
+					fixedChoices: true,
 					options: [{ label: "Confirm" }, { label: "Cancel" }],
 				},
 			]);

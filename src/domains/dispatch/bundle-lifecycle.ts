@@ -319,6 +319,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 										{
 											question,
 											header: "Claude SDK",
+											fixedChoices: true,
 											options: [{ label: "Install now" }, { label: "Not now" }],
 											defaultOption: 1,
 										},

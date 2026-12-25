@@ -101,3 +101,12 @@ export function focusedComponent(tui: TUI): Component | null {
 export function localKey(data: string): string {
 	return data.includes("\x1b[200~") ? data : (decodePrintableKey(data) ?? data);
 }
+
+/** A paste, or a key that types a character. */
+export function isTypedText(data: string): boolean {
+	return (
+		data.includes("\x1b[200~") ||
+		decodePrintableKey(data) !== undefined ||
+		(data.length > 0 && [...data].every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127))
+	);
+}

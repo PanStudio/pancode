@@ -105,12 +105,10 @@ export function buildBootSettings(input: BootSettingsInput) {
 			yoloHeldAtBoot = true;
 		}
 	}
-	// Yolo is contained (ob-yolo D1): the install domain says so once per home (interactive after accepting yolo,
-	// headless on a yolo run), remembered in its own state and never in the operator's settings.
-	const yoloNotice =
-		yoloRefusal === null && (interactive ? savedSafety.yoloAccepted === true : startupAutonomy === "yolo")
-			? takeContainedYoloNotice(savedSafety)
-			: null;
+	// Yolo is contained (ob-yolo D1): the install domain says so once per home, on the first start that runs at yolo,
+	// remembered in its own state and never in the operator's settings.
+	const runsYolo = (interactive ? (bootAutonomy ?? savedSafety.autonomy) : startupAutonomy) === "yolo";
+	const yoloNotice = yoloRefusal === null && runsYolo ? takeContainedYoloNotice(savedSafety) : null;
 	if (yoloNotice !== null) {
 		if (interactive) initialNotices.push(yoloNotice);
 		else process.stderr.write(`pancode: ${yoloNotice}\n`);

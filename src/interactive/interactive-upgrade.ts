@@ -153,6 +153,7 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 					const approval = await deps.openAskUser([
 						{
 							header: "Upgrade",
+							fixedChoices: true,
 							question:
 								`Upgrade PanCode ${plan.current} ${GLYPH.next} ${plan.available}? ` +
 								`${manager} replaces this install in place, so it runs only after this session and every other session of this install quit. ` +
@@ -192,6 +193,7 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 				const approval = await deps.openAskUser([
 					{
 						header: "Upgrade",
+						fixedChoices: true,
 						question:
 							`Upgrade PanCode ${plan.current} ${GLYPH.next} ${plan.available}? ` +
 							replacement +
@@ -235,6 +237,7 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 				const restart = await deps.openAskUser([
 					{
 						header: "Restart",
+						fixedChoices: true,
 						question: `PanCode ${result.to} installed successfully. Exit now so you can restart on the new version?`,
 						options: [
 							{ label: EXIT_NOW, description: "Save and exit; run pancode --continue to pick it up." },

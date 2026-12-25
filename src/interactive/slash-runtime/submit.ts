@@ -286,6 +286,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 						[
 							{
 								question: `Skill "${uninstalled.name}" is not installed. Would you like to install it?`,
+								fixedChoices: true,
 								options: [
 									{ label: "Install and run", description: "Install in the active user profile and run." },
 									{ label: "Install for this project and run", description: "Install in this workspace only and run." },

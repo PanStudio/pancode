@@ -159,6 +159,7 @@ function mergeCardQuestion(input: MergeCardInput): AskUserQuestion {
 	];
 	return {
 		header: "Land task branch?",
+		fixedChoices: true,
 		// Opens on Keep branch: an Enter that lands as the card appears must not merge.
 		defaultOption: options.findIndex((option) => option.label === KEEP),
 		question: [
@@ -198,6 +199,7 @@ function keepDescription(branch: string): string {
 function discardConfirmQuestion(branch: string): AskUserQuestion {
 	return {
 		header: "Discard",
+		fixedChoices: true,
 		// Opens on Back: an Enter that lands as the confirm appears must not delete.
 		defaultOption: 1,
 		question: `Delete branch ${branch} and its worktree? This cannot be undone.`,
@@ -209,8 +211,7 @@ function discardConfirmQuestion(branch: string): AskUserQuestion {
 }
 
 function chose(result: AskUserResult, label: string): boolean {
-	// Only a labelled pick counts. Text typed into the implicit Other choice is
-	// not consent to merge or delete, whatever it says.
+	// Only a labelled pick counts: typed text is not consent to merge or delete, whatever it says.
 	return result.answers[0]?.options?.includes(label) === true;
 }
 
@@ -310,7 +311,7 @@ async function askBinaryCard<T extends string>(
 ): Promise<{ choice: T; cause: MergeCardCause }> {
 	const session = openCardSession(deps);
 	try {
-		const picked = await session.put(question, presentation);
+		const picked = await session.put({ ...question, fixedChoices: true }, presentation);
 		if (picked === null) return { choice: no[1], cause: "aborted" };
 		if (picked.cancelled === true) return { choice: no[1], cause: "escaped" };
 		return chose(picked, yes[0])

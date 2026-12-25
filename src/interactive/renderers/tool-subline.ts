@@ -612,21 +612,21 @@ export function sublineParts(
 	// the row must not read "edited" or "completed" beside its error glyph.
 	const failedChange = !notRun && status === "error" && row.spec.class === "mutate";
 	const usePastVerb = settled && (status !== "error" || row.spec.class === "execute" || tallied);
-	const verb =
-		status === "forming" || status === "ready"
-			? sanitizeCallTargetText(row.toolName)
-			: notRun
-				? finished?.outcome === "blocked"
-					? sanitizeCallTargetText(row.toolName)
-					: "not run"
-				: failedChange
-					? "edit failed"
-					: usePastVerb
-						? row.spec.verbs[1]
-						: !settled && stoppingCall(call)
-							? "stopping"
-							: row.spec.verbs[0];
+	const namesTool = status === "forming" || status === "ready" || (notRun && finished?.outcome === "blocked");
+	const verb = namesTool
+		? sanitizeCallTargetText(row.toolName)
+		: notRun
+			? "not run"
+			: failedChange
+				? "edit failed"
+				: usePastVerb
+					? row.spec.verbs[1]
+					: !settled && stoppingCall(call)
+						? "stopping"
+						: row.spec.verbs[0];
 	const target = rowObject(row, finished, width, objectBudget);
+	// A target that starts with its own tool's name stands alone: the row reads `git log`, never `git git log`.
+	const namedTwice = namesTool && `${stripTerminalSequences(target)} `.startsWith(`${verb} `);
 	// A call cut off before its arguments named a target still says which tool it was.
 	// Nothing twice: the docked card states a single waiting question whole, so its row keeps only its head.
 	const cardStatesQuestion =
@@ -634,12 +634,11 @@ export function sublineParts(
 		row.toolName === ToolNames.AskUser &&
 		Array.isArray(row.args.questions) &&
 		row.args.questions.length === 1;
-	const object =
-		cardStatesQuestion || ((status === "forming" || status === "ready") && stripTerminalSequences(target) === verb)
-			? ""
-			: target.length === 0 && finished?.notRun === true
-				? sanitizeCallTargetText(row.toolName)
-				: target;
+	const object = cardStatesQuestion
+		? ""
+		: target.length === 0 && finished?.notRun === true
+			? sanitizeCallTargetText(row.toolName)
+			: target;
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
 	const scope = scopeText === null ? "" : ` in ${truncate(sanitizeCallTargetText(scopeText), ARG_PREVIEW_LIMIT)}`;
 	const inline = inlinePair(row, resolvedPairs(row, finished));
@@ -668,7 +667,7 @@ export function sublineParts(
 	const useOutcomeLead =
 		!preserveClassMark &&
 		!(status === "ok" && (row.context.cardAttached === true || tallied || row.toolName === ToolNames.Finish));
-	const head = `${settledLeadMark(row.spec.class, status, category, row.toolName, useOutcomeLead)}${actor}${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, category, verb)}${object.length > 0 ? ` ${object}` : ""}${requestedBy}${scope}${answer}${resource}`;
+	const head = `${settledLeadMark(row.spec.class, status, category, row.toolName, useOutcomeLead)}${actor}${namedTwice ? "" : `${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, category, verb)}${object.length > 0 ? " " : ""}`}${object}${requestedBy}${scope}${answer}${resource}`;
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";

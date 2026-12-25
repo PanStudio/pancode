@@ -152,6 +152,7 @@ export function createExtensionDevSession(deps: ExtensionDevSessionDeps): Extens
 			const result = await deps.ask([
 				{
 					header: "Dev extension",
+					fixedChoices: true,
 					question: consentQuestion(request),
 					options: [
 						{ label: APPROVE, description: "Run its code now and reload it on each save that stays within this envelope." },

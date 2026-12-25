@@ -194,9 +194,8 @@ export function createAppProjection(scope: ApplicationScope) {
 		...(platformWarnings.length > 0 ? [formatPlatformKeybindingNotice(platformWarnings)] : []),
 	];
 	const rawEventProjection = createInteractiveEventProjection({
-		heldQueueNotice: (count) =>
-			// One transcript row at 80 columns: the keys are why it is there.
-			`${count} queued message${count === 1 ? "" : "s"} held, not sent ${GLYPH.sep} ${keybindings.actionLabel("pancode.message.interrupt")} sends ${GLYPH.sep} ${keybindings.actionLabel("pancode.queue.open")} then a restores`,
+		// The row stays after the queue is gone, so it names no key: the strip above the composer does while one is held.
+		heldQueueNotice: (count) => `${count} queued message${count === 1 ? " was" : "s were"} held, not sent`,
 		restoreDroppedQueue: (texts) => {
 			const current = editor.getExpandedText();
 			editor.setLiteralText([texts.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));
