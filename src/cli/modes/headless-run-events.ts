@@ -236,6 +236,8 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 			callsNotRun: ending?.kind === "call_not_run" ? turnCallsNotRunSentence(ending) : null,
 		};
 	}
+	// A stop ends the run it cut short. One that starts after it, such as yolo's continuation, answers in its place.
+	if (event.type === "agent_start") return current.abortReason === null ? current : { ...current, abortReason: null };
 	if (event.type !== "message_end") return current;
 	const message = event.message;
 	// The operator's prompt, a steer, a redirect or a repair starts the user turn whose replies are the answer
