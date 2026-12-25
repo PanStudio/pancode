@@ -9,8 +9,9 @@
 import { readPancodeVersion } from "../../core/package-root.js";
 import { renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
 import { extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
+import { OPERATOR_COMMAND_ENTRY } from "../../domains/session/entries.js";
 import { describePricedSpend } from "../../domains/telemetry/index.js";
-import { appendNotice, OPERATOR_COMMAND_ENTRY } from "../command-output.js";
+import { appendNotice } from "../command-output.js";
 import { toggleContextBoard } from "../context-board.js";
 import { dispatchCouncilThroughRegistry } from "../council-dispatch.js";
 import { appendReloadReport, createInteractiveReload } from "../interactive-reload.js";

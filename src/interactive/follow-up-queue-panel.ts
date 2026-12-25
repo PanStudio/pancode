@@ -6,7 +6,7 @@ import type { Component } from "../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import type { QueuedChatMessage } from "../session-control/chat-loop.js";
-import { queueEntryMarks, queueSlotWord } from "./overlays/queue-navigator.js";
+import { HELD_WORDS, queueEntryMarks, queueSlotWord } from "./overlays/queue-navigator.js";
 import { dotSep, GLYPH, type PancodeTheme, pancodeTheme, rule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
@@ -14,7 +14,6 @@ import { skinEpoch } from "./theme/tokens.js";
 const RIGHT_GAP = 2;
 /** A row's text keeps at least this many cells; keys that would leave it less drop first. */
 const MIN_TEXT_CELLS = 12;
-const HELD_WORDS = "held, nothing sent";
 
 export interface FollowUpQueuePanel extends Component {
 	setMessages(messages: ReadonlyArray<QueuedChatMessage>): void;
