@@ -288,6 +288,7 @@ export function contestDetail(
 		vote: "your vote, before you know who built what",
 		judge: "a judge model",
 		score: `the ${best} ${score?.metric} from ${score?.check}`,
+		none: "nobody; it compares how the coders did",
 	}[facts.pick];
 	const played = playing === undefined ? `${facts.rounds.length} of ${roundsPlanned} played` : undefined;
 	const task = wrapPaths(flat(facts.task), width);

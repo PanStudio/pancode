@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
@@ -68,7 +68,14 @@ export async function captureCommitSnapshot(
 			.split("\0")
 			.filter((key) => /^filter\..*\.(?:clean|process|required)$/.test(key));
 		for (const key of filterKeys) config.push("-c", `${key}=${key.endsWith(".required") ? "false" : ""}`);
-		await git(head === null ? ["read-tree", "--empty"] : ["read-tree", head]);
+		if (head === null) await git(["read-tree", "--empty"]);
+		else {
+			// The copy's index knows which files a run was made to see otherwise (skip-worktree): a checkpoint of a run
+			// that died keeps those as committed, never as the run saw them (#114).
+			const gitDir = await git(["rev-parse", "--absolute-git-dir"]);
+			await copyFile(join(gitDir, "index"), join(directory, "index")).catch(() => undefined);
+			await git(["read-tree", "--reset", head]);
+		}
 		await git(["add", "-A", "--", "."]);
 		const tree = await git(["write-tree"]);
 		const commit = await git([

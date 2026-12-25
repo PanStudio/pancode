@@ -160,7 +160,8 @@ const ContestBody = Type.Union([
 		agent: Text(200),
 		root: Text(1000),
 		routes: Type.Array(Text(400), { minItems: 1, maxItems: 4 }),
-		pick: Type.Enum(["judge", "score", "vote"] as const),
+		/** `none` picks no winner: the rounds are there to compare how the coders did. */
+		pick: Type.Enum(["judge", "score", "vote", "none"] as const),
 		judge: Type.Optional(Text(400)),
 		gates: Type.Array(Text(256), { maxItems: 8 }),
 		score: Type.Optional(
@@ -171,6 +172,13 @@ const ContestBody = Type.Union([
 		/** Measured pairs per comparison of a climb, and the smallest median gain it keeps, as a fraction. */
 		trials: Type.Optional(Count(1)),
 		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+		/**
+		 * What one of a round's two coders does without, and when the other one has it: `always` in its prompt, once it
+		 * reads a file the rules are for, or as a skill it may load.
+		 */
+		without: Type.Optional(
+			Type.Object({ unit: Text(400), given: Type.Enum(["always", "on-read", "offered"] as const) }, Strict),
+		),
 		/** Digest of the gates, the score and the held-out check as the catalog declared them, so a resume runs no others. */
 		checks: Digest,
 		writes: Paths,

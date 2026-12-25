@@ -13,7 +13,7 @@ import { awaitsVote, listHostLedgerIds, readContest, readContests } from "../dom
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { isGitRepository } from "../tools/compete-worktrees.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "../tools/dispatch-call.js";
-import { resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
+import { type ContestInput, resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
 import { ownerIsAlive } from "../tools/process-lease.js";
 import { formatGain, type PairedGain } from "../tools/verify/paired-grade.js";
 import { git } from "../tools/worktree-git.js";
@@ -23,7 +23,7 @@ type ContestLimits = { maxTimeMs?: number; maxCostUsd?: number };
 
 /** One contest command as typed, whichever surface it was typed on. */
 export type ContestRequest = { form: ContestForm; json: boolean } & (
-	| ({ act: "start"; settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks"> } & ContestLimits)
+	| ({ act: "start"; settings: ContestInput["settings"]; without?: string } & ContestLimits)
 	| ({ act: "resume"; id: string; hint?: string } & ContestLimits)
 	/** `candidate` is 1 for A; null keeps none of them, and `tie` says why. */
 	| { act: "vote"; id: string; round?: number; candidate: number | null; tie: boolean }
@@ -120,9 +120,12 @@ function roundFacts(view: ContestView, round: ContestView["rounds"][number], run
 			? "no coder left a change that can win"
 			: round.detail.replace(/\bcandidate (\d)\b/gu, (_match, n: string) => routeOf(letterOf(`m${n}`)));
 	const best = settings.score?.direction === "min" ? "lowest" : "highest";
-	const by = { vote: "your vote", judge: "the judge's pick", score: `on the ${best} ${settings.score?.metric}` }[
-		settings.pick
-	];
+	const by = {
+		vote: "your vote",
+		judge: "the judge's pick",
+		score: `on the ${best} ${settings.score?.metric}`,
+		none: "",
+	}[settings.pick];
 	return {
 		round: round.round,
 		state: live ? "running" : waiting ? "vote" : winner !== undefined ? "kept" : vote?.tie === true ? "tie" : "none",
@@ -449,7 +452,14 @@ export async function playContest(
 			const { hint } = request;
 			return await resumeContest({ ...common, id, limits, ...(hint !== undefined ? { hint } : {}) });
 		}
-		return await runContest({ ...common, cwd: process.cwd(), id, settings: { ...request.settings, ...limits } });
+		const { settings, without } = request;
+		return await runContest({
+			...common,
+			cwd: process.cwd(),
+			id,
+			settings: { ...settings, ...limits },
+			...(without !== undefined ? { without } : {}),
+		});
 	} finally {
 		running.delete(id);
 	}

@@ -82,6 +82,7 @@ import {
 	sisterProjectPrompt,
 	WORKER_HANDBOOK_MAX_CHARS,
 	type WorkerDynamicContext,
+	withoutBoundSkill,
 	workerPersonaBody,
 	workerProjectPrompt,
 } from "./worker-dynamic-prompt.js";
@@ -254,12 +255,13 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		reads?: RouteReads,
 		live?: LiveRouteContext,
 	): Promise<DispatchLifecycleStage> {
-		const recipe = agents.get(req.agentId);
-		if (!recipe) {
+		const declared = agents.get(req.agentId);
+		if (!declared) {
 			throw new Error(
 				`dispatch: unknown agent recipe: ${req.agentId}; run 'pancode agents' to list available agent recipes`,
 			);
 		}
+		const recipe = req.withoutSkill === undefined ? declared : withoutBoundSkill(declared, req.withoutSkill);
 		const { spec, capabilityMismatch } = rt.preview.assertRecipeAdmissible(req, recipe, settings);
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 		publishDispatchPathScope(req, pathScope);

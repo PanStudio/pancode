@@ -153,6 +153,8 @@ export interface DispatchRequest extends JobSpec {
 	 * model-authored.
 	 */
 	candidateWorktree?: { root: string; path: string; base: string };
+	/** A skill of the recipe this run is not offered (`arena --without skill:<name>`). Set by a contest only. */
+	withoutSkill?: string;
 	/**
 	 * The task worktree a `worktree` playbook runs every step in, and the checkout it was cut from. The step does not
 	 * own it, so nothing lands through this: a sandboxed step borrows that checkout's installed dependencies, as a

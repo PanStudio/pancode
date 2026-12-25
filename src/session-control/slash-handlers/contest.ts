@@ -143,8 +143,9 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 			? { check, metric, direction: direction as "min" | "max" }
 			: undefined;
 	const wantsScore = check !== undefined || metric !== undefined || direction !== undefined;
-	const pick = value("--pick") ?? (wantsScore ? "check" : "vote");
-	const rounds = count("--rounds", 1, 100);
+	const pick = value("--pick") ?? (wantsScore ? "check" : value("--without") !== undefined ? "none" : "vote");
+	const without = value("--without");
+	const rounds = count("--rounds", 1, without === undefined ? 100 : 20);
 	const minGain = value("--min-gain");
 	const gain = minGain === undefined ? undefined : Number(/^(\d+(?:\.\d+)?)%$/u.exec(minGain)?.[1]) / 100;
 	if (form === "climb" || pick === "check") {
@@ -153,7 +154,13 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 	} else if (wantsScore) throw new Error("--check, --metric and --direction need --pick check");
 	if (form === "climb" && rounds === undefined) throw new Error("say how many rounds to try with --rounds <n>");
 	if (gain !== undefined && !(gain > 0)) throw new Error(`--min-gain takes a percentage such as 5%, not ${minGain}`);
-	if (form === "climb" ? routes.length > LETTERS.length : routes.length < 2 || routes.length > LETTERS.length)
+	if (without !== undefined) {
+		if (pick !== "none") throw new Error("--without compares how often each coder passes and picks no winner");
+		if (!parsed.flagValues.has("--gate"))
+			throw new Error("--without needs a --gate <id>: the check that decides whether a coder passed");
+		if (routes.length > 1)
+			throw new Error(`--without runs one coder with it and without it; got ${routes.length} --coder`);
+	} else if (form === "climb" ? routes.length > LETTERS.length : routes.length < 2 || routes.length > LETTERS.length)
 		throw new Error(
 			`${form === "climb" ? "a climb takes at most" : "an arena needs 2 to"} ${LETTERS.length} coders, each as --coder <connection>/<model>; got ${routes.length}`,
 		);
@@ -173,15 +180,16 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 			task,
 			agent: "coder",
 			routes,
-			pick: form === "climb" || pick === "check" ? "score" : pick === "judge" ? "judge" : "vote",
+			pick: form === "climb" || pick === "check" ? "score" : (pick as "vote" | "judge" | "none"),
 			gates,
 			...(score !== undefined ? { score } : {}),
 			...(holdout !== undefined ? { holdout } : {}),
 			writes: [],
-			rounds: rounds ?? 1,
+			rounds: rounds ?? (without === undefined ? 1 : 8),
 			...(trials !== undefined ? { trials } : {}),
 			...(gain !== undefined ? { minGain: gain } : {}),
 		},
+		...(without !== undefined ? { without } : {}),
 		...limits(),
 	};
 }
@@ -299,14 +307,20 @@ export const CONTEST_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				standings: "Rank the coders by the rounds they won here",
 			},
 		},
-		contestArgs([{ name: "--pick", takesValue: true, values: ["vote", "judge", "check"] }], {
-			vote: {
-				strictFlags: true,
-				flags: [{ name: "--round", takesValue: true, valueName: "n" }, JSON_FLAG],
-				positionals: [ID, { name: "choice", required: true, values: [...LETTERS, "tie", "none"] }],
+		contestArgs(
+			[
+				{ name: "--pick", takesValue: true, values: ["vote", "judge", "check"] },
+				{ name: "--without", takesValue: true, valueName: "file#section" },
+			],
+			{
+				vote: {
+					strictFlags: true,
+					flags: [{ name: "--round", takesValue: true, valueName: "n" }, JSON_FLAG],
+					positionals: [ID, { name: "choice", required: true, values: [...LETTERS, "tie", "none"] }],
+				},
+				standings: { strictFlags: true, flags: [JSON_FLAG] },
 			},
-			standings: { strictFlags: true, flags: [JSON_FLAG] },
-		}),
+		),
 	),
 	contestCommand(
 		"climb",

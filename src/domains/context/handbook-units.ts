@@ -151,6 +151,26 @@ function slug(title: string): string {
 	);
 }
 
+/** A handbook's `##` sections as {@link compileHandbook} splits it: `from` and `to` bound its lines, counted from 0. */
+export function handbookSections(source: string): { title: string; slug: string; from: number; to: number }[] {
+	const sections: { title: string; slug: string; from: number; to: number }[] = [];
+	let fence: string | null = null;
+	const lines = source.split(/\r\n?|\n/u);
+	for (const [index, line] of lines.entries()) {
+		if (fence !== null) {
+			if (line.trim().startsWith(fence)) fence = null;
+			continue;
+		}
+		fence = FENCE_RE.exec(line)?.[1] ?? null;
+		const title = /^##\s+(.+?)\s*#*\s*$/.exec(line)?.[1]?.trim();
+		if (title === undefined) continue;
+		const last = sections.at(-1);
+		if (last !== undefined) last.to = index;
+		sections.push({ title, slug: slug(title), from: index, to: lines.length });
+	}
+	return sections;
+}
+
 /**
  * Split a handbook into rule units. Returns null when no H2 section holds a
  * rule, so a prose handbook keeps its verbatim delivery.

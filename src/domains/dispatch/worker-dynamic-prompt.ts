@@ -141,6 +141,23 @@ function renderBoundSkillBlock(recipe: AgentRecipe, readOnly = false): string {
 	].join("\n");
 }
 
+/** A recipe that never bound `skill`: neither its prompt nor its `context` tool offers it. */
+export function withoutBoundSkill(recipe: AgentRecipe, skill: string): AgentRecipe {
+	const mcp = recipe.boundMcpSkills ?? [];
+	const kept = (name: string): boolean => name !== skill;
+	// Only a skill in a file has a path, and the paths are in the order of the skills.
+	const local = recipe.skills.filter((name) => !mcp.includes(name));
+	return {
+		...recipe,
+		skills: recipe.skills.filter(kept),
+		boundSkillPaths: recipe.boundSkillPaths.filter((_path, index) => local[index] !== skill),
+		boundSkillDescriptions: (recipe.boundSkillDescriptions ?? []).filter(
+			(_text, index) => recipe.skills[index] !== skill,
+		),
+		...(mcp.length > 0 ? { boundMcpSkills: mcp.filter(kept) } : {}),
+	};
+}
+
 /**
  * Whether PanCode's canonical `context` tool is attached to this worker. A
  * subprocess runtime runs its own tool loop and never receives PanCode's tool
@@ -873,6 +890,21 @@ export function buildDynamicPromptMessages(
 	return buildDynamicPromptWithHandbook(req, dynamicContext).messages;
 }
 
+/** The handbook rules a worker is sent, or null when one of the handbooks is prose, which goes out as a bounded prefix. */
+export function selectHandbookForWorker(
+	sources: ProjectPromptContext["handbookSources"],
+	worker: Pick<WorkerDynamicContext, "handbook" | "capabilityClass" | "workingContextPaths"> & { cwd: string },
+): ReturnType<typeof selectWorkerHandbook> | null {
+	const handbooks = sources.map(({ source, path }) => compileHandbook(source, path)).filter((each) => each !== null);
+	if (handbooks.length === 0 || handbooks.length < sources.length) return null;
+	return selectWorkerHandbook(handbooks, {
+		audience: workerHandbookAudience(worker.handbook, worker.capabilityClass),
+		cwd: worker.cwd,
+		workingPaths: worker.workingContextPaths ?? [],
+		maxChars: WORKER_HANDBOOK_MAX_CHARS,
+	});
+}
+
 export function buildDynamicPromptWithHandbook(
 	req: DispatchRequest,
 	dynamicContext: WorkerDynamicContext = {},
@@ -917,15 +949,11 @@ export function buildDynamicPromptWithHandbook(
 		if (dynamicContext.peerHandbook !== undefined) {
 			body = dynamicContext.peerHandbook;
 		} else if (authored) {
-			const compiled = authored.handbookSources.map(({ source, path }) => compileHandbook(source, path));
-			const handbooks = compiled.filter((handbook) => handbook !== null);
-			if (handbooks.length > 0 && handbooks.length === compiled.length) {
-				const selection = selectWorkerHandbook(handbooks, {
-					audience: workerHandbookAudience(dynamicContext.handbook, dynamicContext.capabilityClass),
-					cwd: dynamicContext.cwd ?? req.cwd ?? process.cwd(),
-					workingPaths: dynamicContext.workingContextPaths ?? [],
-					maxChars: WORKER_HANDBOOK_MAX_CHARS,
-				});
+			const selection = selectHandbookForWorker(authored.handbookSources, {
+				...dynamicContext,
+				cwd: dynamicContext.cwd ?? req.cwd ?? process.cwd(),
+			});
+			if (selection !== null) {
 				body = selection.text;
 				omittedHandbookUnits = selection.omittedScopedUnits;
 			} else if (authored.handbookSources.length > 0) {

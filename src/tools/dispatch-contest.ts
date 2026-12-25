@@ -25,6 +25,7 @@ import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
+import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { type BodyOf, CONTEST_HINT_MAX_CHARS, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
 import { climbRecord } from "./climb-record.js";
 import {
@@ -34,6 +35,7 @@ import {
 	markCompeteGroupCleanupReady,
 	settleRecoveredCompeteDecision,
 } from "./compete-worktrees.js";
+import { type ContestUnit, resolveContestUnit, withoutSeat } from "./contest-unit.js";
 import { competeSelectFromArgs } from "./dispatch-admission/settings.js";
 import { resolveDispatchIntent } from "./dispatch-admission.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
@@ -71,7 +73,9 @@ export interface ContestInput extends ContestRun {
 	/** Defaults to a new one. */
 	id?: string;
 	/** `start` defaults to the checkout's HEAD, and no `routes` means the one model the agent runs on here. */
-	settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks"> & { start?: string };
+	settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks" | "without"> & { start?: string };
+	/** The unit, as the operator named it, that the second coder of each round does without. It takes one route. */
+	without?: string;
 }
 
 type ContestEntry = BodyOf<"contest"> extends infer Body ? (Body extends unknown ? Omit<Body, "kind"> : never) : never;
@@ -152,7 +156,7 @@ function resolveContest({ deps, turnConstraints }: ContestRun, settings: Contest
 			settings.costCapUsd !== undefined,
 		);
 	const routes = (settings.routes.length > 0 ? settings.routes : [undefined]).map((route) => plan(base, route));
-	if (settings.form === "arena" && settings.pick !== "vote") {
+	if (settings.form === "arena" && settings.pick !== "vote" && settings.pick !== "none") {
 		const judge = { agentId: gateDeciderAgentId(undefined), executionRole: "judge", readOnly: true, cwd: root } as const;
 		// A judge only reads; the coders' task would have it refused as an agent that cannot write.
 		plan({ ...judge, task: "Judge the candidates." }, settings.judge);
@@ -184,6 +188,22 @@ function plannedRoute(
 	return route ?? target;
 }
 
+/** What one coder of a round does without, or a refusal; no model has run by then. */
+function resolveWithout(
+	{ deps }: ContestRun,
+	{ root, start, routes }: Pick<ContestSettings, "root" | "start" | "routes">,
+	base: DispatchRequest,
+	name: string,
+): Promise<ContestUnit> {
+	const [route = ""] = routes;
+	const runtimeId = deps.dispatch.preview?.({ ...base, route }).runtimeId ?? "";
+	const kind = getRuntimeRegistry().get(runtimeId)?.kind;
+	if (kind !== "http" && kind !== "sdk")
+		throw new Error(`${route} runs in a harness that reads these files its own way; name a coder PanCode runs itself`);
+	const spec = deps.getAgentSpecs?.().find(({ id }) => id === base.agentId);
+	return resolveContestUnit({ name, root, start, base, spec });
+}
+
 /** Start a contest and run it to its end; every way it can end is in the returned view's `stop`. */
 export async function runContest(input: ContestInput): Promise<ContestView> {
 	const { cwd } = input;
@@ -200,11 +220,18 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	if (chosen.pick === "score" && chosen.score === undefined)
 		throw new Error(`${chosen.form} by score needs a check, a metric and a direction`);
 	const { checks, routes, ...resolved } = resolveContest(input, { ...chosen, root });
+	const from = git(root, ["rev-parse", "--verify", `${start ?? "HEAD"}^{commit}`]);
+	const unit =
+		input.without === undefined
+			? undefined
+			: await resolveWithout(input, { root, start: from, routes }, resolved.base, input.without);
 	const settings: ContestSettings = {
 		...chosen,
-		routes,
+		// Both coders of a round run on the one route.
+		routes: unit === undefined ? routes : routes.flatMap((route) => [route, route]),
+		...(unit !== undefined ? { without: { unit: unit.unit, given: unit.given } } : {}),
 		root,
-		start: git(root, ["rev-parse", "--verify", `${start ?? "HEAD"}^{commit}`]),
+		start: from,
 		checks,
 		owner: currentProcessLease(),
 	};
@@ -216,7 +243,8 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		if (settings.form === "climb" && settings.gates.length === 0) {
 			input.warn("this climb has no gate, so a change that breaks the code is kept when its number improves");
 		}
-		await runRounds(input, { id, settings, rounds: [], collectives: [], spentUsd: 0 }, resolved);
+		for (const note of unit?.notes ?? []) input.warn(note);
+		await runRounds(input, { id, settings, rounds: [], collectives: [], spentUsd: 0 }, resolved, unit);
 	});
 }
 
@@ -241,6 +269,7 @@ export async function resumeContest(
 		const { checks, ...resolved } = resolveContest(input, settings);
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
+		const unit = settings.without && (await resolveWithout(input, settings, resolved.base, settings.without.unit));
 		await append(ledger, {
 			act: "resume",
 			owner: settings.owner,
@@ -248,7 +277,7 @@ export async function resumeContest(
 			...(hint !== undefined ? { hint } : {}),
 		});
 		input.changed();
-		await runRounds(input, { ...contest, settings }, resolved);
+		await runRounds(input, { ...contest, settings }, resolved, unit);
 	});
 }
 
@@ -326,6 +355,7 @@ async function runRounds(
 	run: ContestRun,
 	contest: ContestView,
 	{ base, select, holdout }: Pick<ReturnType<typeof resolveContest>, "base" | "select" | "holdout">,
+	unit?: ContestUnit,
 ): Promise<void> {
 	const { deps, signal, warn, changed } = run;
 	const { id, settings } = contest;
@@ -410,6 +440,7 @@ async function runRounds(
 				tooling: start,
 				protectedPaths: heldOutPaths.map((path) => join(root, path)),
 				pick: climb ? "improve" : settings.pick,
+				without: unit === undefined ? undefined : { ...unit, candidate: withoutSeat(round) },
 				record: soFar === null ? undefined : climbRecord(soFar, secrets),
 				trials: settings.trials,
 				minGain: settings.minGain,
@@ -425,7 +456,7 @@ async function runRounds(
 		const picked =
 			kept !== undefined
 				? `kept candidate ${winner?.index}${kept.gain !== undefined ? ` ${formatGain(kept.gain)}` : ""}`
-				: (outcome.needsDecision ?? "awaits the operator's vote");
+				: (outcome.needsDecision ?? (settings.pick === "none" ? "picks no winner" : "awaits the operator's vote"));
 		const detail = [picked, ...(others ? [others] : []), ...refused].join("; ");
 		await note({
 			act: "round",
