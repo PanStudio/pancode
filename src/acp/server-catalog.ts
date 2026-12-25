@@ -5,7 +5,8 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { isRecord } from "../core/type-guards.js";
-import { sessionRemovalRefusal } from "../domains/session/index.js";
+import { pancodeStateDir } from "../core/xdg.js";
+import { recordedSessionIds, sessionRemovalRefusal } from "../domains/session/index.js";
 import { SessionLiveError } from "../lib/heartbeat/live-owner.js";
 import { AcpRequestError, unknownSession } from "./errors.js";
 import { requireBoundedClientString, safeIso, safeStoredString } from "./server-bounds.js";
@@ -215,7 +216,10 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			"session is still open; close it first (session/close, or the close action in the client that has it open), then delete it";
 		const entry = scope.guards.workspaceSession(id);
 		if (entry === null) {
-			throw unknownSession(id);
+			// ACP: deleting a session that does not exist succeeds. One open here, saved by another folder or kept where
+			// nothing can be read may exist, so it is refused.
+			if (scope.sessions.has(id) || recordedSessionIds(pancodeStateDir())?.has(id) !== false) throw unknownSession(id);
+			return {};
 		}
 		const readable = entry.kind === "session" ? entry.meta : null;
 		const unreadable = entry.kind === "unreadable" ? entry.session : null;
@@ -247,6 +251,8 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			if (error instanceof Error && error.message.includes("may still be open")) {
 				throw new AcpRequestError(-32602, stillOpen, { code: "session_open" });
 			}
+			// Another client deleted it since the list was read.
+			if (error instanceof Error && error.message.startsWith("session not found:")) return {};
 			throw new AcpRequestError(-32603, "session could not be deleted", { code: "internal_error" });
 		}
 		return {};
