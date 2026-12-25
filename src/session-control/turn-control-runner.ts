@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TurnConstraints } from "../core/turn-constraints.js";
+import { countNoun } from "../core/views/count-words.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { DetachedBatchRecord } from "../domains/dispatch/detached-batches.js";
 import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
@@ -22,6 +23,8 @@ import { truncateUtf8 } from "../tools/truncate-utf8.js";
 
 interface TurnControlInput {
 	userTurnId: string;
+	/** Ended work this turn's own text already names. */
+	announced?: ReadonlyArray<string>;
 	signal: AbortSignal;
 }
 export interface TurnControlResult {
@@ -44,8 +47,11 @@ export interface TurnControlRunnerDeps {
 	finishedDetachedBatchIds(snapshot: ReadonlyArray<DetachedBatchRecord>): ReadonlyArray<string>;
 	/** The session's fleet launcher, told when the controller collects a root. */
 	fleetRuns?: Pick<FleetRunLauncher, "markCollected">;
-	emitNotice(text: string): void;
+	emitNotice(text: string, level?: "info"): void;
 }
+
+const retriedNotice = (failure: string): string =>
+	`a background result could not be read, and PanCode tries again at the next turn: ${failure}`;
 
 /**
  * Collect detached batches that finished between turns. It is the one thing the harness does before an answer.
@@ -56,8 +62,11 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 	const empty = { block: null, runIds: [] };
 	/** Repeated identical collection failures (e.g. a fork blocked by a live original owner) are reported once. */
 	const noticedFailures = new Map<string, string>();
+	/** Work a turn's own text named; one past the byte budget is collected at a later turn and stays unannounced. */
+	const announced = new Set<string>();
 	return {
 		async run(input) {
+			for (const id of input.announced ?? []) announced.add(id);
 			const dispatch = deps.dispatch;
 			const backgroundShells = deps.backgroundShells;
 			if (input.signal.aborted || (!dispatch && !backgroundShells)) return empty;
@@ -92,7 +101,7 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 							throw new Error("the batch remains open");
 					} catch (error) {
 						deps.emitNotice(
-							`[Collected] acknowledgement pending for ${id}: ${error instanceof Error ? error.message : String(error)}`,
+							`background run ${id} could not be marked as read, and PanCode tries again at the next turn: ${error instanceof Error ? error.message : String(error)}`,
 						);
 					}
 				};
@@ -111,6 +120,7 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 				const delivery: TurnCollection = { batchIds: [], notices: notices.map((view) => view.id) };
 				const ownership = owner !== null ? dispatchOwnership(owner) : null;
 				const runIds: string[] = [];
+				let unannouncedRuns = 0;
 				const rendered: string[] = [];
 				let resultBytes = 0;
 				const failures: string[] = [];
@@ -134,11 +144,13 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 								: await collectRuns({ dispatch }, batchId, [], ownership, input.signal);
 							if (outcome.kind !== "ok") throw new Error(outcome.message);
 							if (outcome.details?.complete !== true) throw new Error(`batch ${batchId} has not finished`);
+							const known = runIds.length;
 							if (fleet) runIds.push(batchId);
 							else if (Array.isArray(outcome.details.runs))
 								for (const run of outcome.details.runs) {
 									if (run !== null && typeof run === "object" && typeof run.runId === "string") runIds.push(run.runId);
 								}
+							if (!announced.has(batchId)) unannouncedRuns += runIds.length - known;
 							rendered.push(outcome.output);
 							noticedFailures.delete(batchId);
 							delivery.batchIds.push(batchId);
@@ -195,29 +207,32 @@ export function createTurnControlRunner(deps: TurnControlRunnerDeps): TurnContro
 					for (const failure of failures) rendered.push(`Collection unavailable for ${failure}`);
 					if (left > 0) rendered.push(`${left} more finished batch(es) follow at the next turn boundary.`);
 					blocks.push(renderCollectedBlock(rendered.join("\n\n")));
-				} else if (failures.length) deps.emitNotice(`[Collected] unavailable: ${failures.join("; ")}`);
+				} else if (failures.length) deps.emitNotice(retriedNotice(failures.join("; ")));
 				if (notices.length) {
 					const { block, count } = renderCollectedElsewhereBlock(notices.map(collectedElsewhereLine));
 					delivery.notices.length = count;
 					if (count) blocks.push(block);
 				}
 				if (!blocks.length) return empty;
-				const totalCollected = delivery.batchIds.length + collectedShellIds.length;
+				const commands = collectedShellIds.filter((id) => !announced.has(id)).length;
+				const collected = [
+					...(unannouncedRuns > 0 ? [countNoun(unannouncedRuns, "background run")] : []),
+					...(commands > 0 ? [countNoun(commands, "background command")] : []),
+				].join(" and ");
 				const hasDelivery = delivery.batchIds.length > 0 || delivery.notices.length > 0;
 				return {
 					block: blocks.join("\n\n"),
 					runIds,
 					...(hasDelivery ? { delivery } : {}),
 					async acknowledge() {
-						if (totalCollected > 0) deps.emitNotice(`[Collected] ${totalCollected} batch(es)`);
+						if (collected.length > 0) deps.emitNotice(`${collected} finished, and Panos has the results`, "info");
 						for (const id of delivery.batchIds) await acknowledge(id, false);
 						for (const id of delivery.notices) await acknowledge(id, true);
 						for (const id of collectedShellIds) backgroundShells?.collect(id);
 					},
 				};
 			} catch (error) {
-				if (!input.signal.aborted)
-					deps.emitNotice(`[Collected] unavailable: ${error instanceof Error ? error.message : String(error)}`);
+				if (!input.signal.aborted) deps.emitNotice(retriedNotice(error instanceof Error ? error.message : String(error)));
 				return empty;
 			}
 		},

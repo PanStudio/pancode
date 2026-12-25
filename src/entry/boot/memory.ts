@@ -44,6 +44,7 @@ import type { SessionContract } from "../../domains/session/contract.js";
 import { sessionLedgersForRoots } from "../../domains/session/related-ledgers.js";
 import type { TelemetryContract } from "../../domains/telemetry/contract.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
+import type { HostNoticeSink } from "../../session-control/notice-source.js";
 import type { BootOptions } from "../boot-options.js";
 import { closedSessionLessonSource, type createFlowLedger } from "../flow-ledger.js";
 import { bindTaskMemoryLifecycle } from "../task-memory-lifecycle.js";
@@ -103,7 +104,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 	// The watchdog's findings are for the operator, not the model, so they take
 	// the transcript-notice path rather than the reminder buffer. Bound late for
 	// the same reason: the chat loop that owns the transcript is composed later in boot/chat.ts.
-	let deferredWatchdogNoticeSink: ((text: string) => void) | null = null;
+	let deferredWatchdogNoticeSink: HostNoticeSink | null = null;
 	// Content-bearing, so it records only under research capture with consent.
 	// The telemetry row says which silence
 	// happened; this says what the model wrote (#434).
@@ -130,7 +131,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 	// Lesson gate decisions reach the operator through the transcript notice
 	// path once the chat loop has bound it; before that, a diagnostic line.
 	const memoryNotice = (line: string): void => {
-		if (deferredWatchdogNoticeSink) deferredWatchdogNoticeSink(line);
+		if (deferredWatchdogNoticeSink) deferredWatchdogNoticeSink(line, "warning", "memory");
 		else writeDiagnostic(`[pancode:memory] ${line}\n`);
 	};
 	const memoryDiagnostic = (line: string): void => writeDiagnostic(`[pancode:memory] ${line}\n`);

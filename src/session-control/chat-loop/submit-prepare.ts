@@ -454,6 +454,7 @@ export async function prepareSubmittedTurn(
 		try {
 			turnControl = await deps.turnControl.run({
 				userTurnId: reservedUserTurnId,
+				...(options.announcedWork !== undefined ? { announced: options.announcedWork } : {}),
 				signal: AbortSignal.any([controllerAbort.signal, turn.collection.signal]),
 			});
 		} finally {
