@@ -139,6 +139,10 @@ export const ACP_PERMISSION_ASK_META_KEY = "pancode/permissionAsk";
 export const ACP_ERROR_META_KEY = "pancode/error";
 export const ACP_REPLAY_META_KEY = "pancode/replay";
 export const ACP_NOTICE_META_KEY = "pancode/notice";
+/** The heading of a `user_message_chunk` PanCode sent by itself (a loop, mail, ended background work), live and replayed. */
+export const ACP_SELF_SENT_META_KEY = "pancode/selfSent";
+/** `{ open }` on `session_info_update`: brackets a turn PanCode started with no job record to carry `turn`, such as mail. */
+export const ACP_SELF_TURN_META_KEY = "pancode/selfTurn";
 export const ACP_EGGS_META_KEY = "pancode/eggs";
 /** `{ state }` of the always-on memory guardian, pushed on `session_info_update` when it changes. */
 export const ACP_MEMORY_META_KEY = "pancode/memory";
@@ -630,7 +634,7 @@ const attachId = Type.String({ minLength: 1, maxLength: 128 });
 const attachNonNegInt = Type.Integer({ minimum: 0 });
 
 const AcpAttachBlockSchema = Type.Union([
-	Type.Object({ kind: Type.Literal("request"), text: Type.String() }, closed),
+	Type.Object({ kind: Type.Literal("request"), text: Type.String(), heading: Type.Optional(Type.String()) }, closed),
 	Type.Object(
 		{
 			kind: Type.Literal("response"),
