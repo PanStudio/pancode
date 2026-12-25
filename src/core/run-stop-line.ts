@@ -11,5 +11,5 @@ export function runStopLine(stops: ReadonlyArray<string>): string {
 	if (stops.length === 0) return "";
 	const at =
 		stops.length === 1 ? stops[0] : `${stops.slice(0, -1).join(", ")} or ${stops.at(-1)}, whichever comes first`;
-	return `Run limits: the host stops the run this message belongs to at ${at}, and it does not ask for a report before that. Work at your normal pace and skip no step because of a limit. When little of one is left, stop exploring and give your final report: what is done and what is not.`;
+	return `Run limits: the host stops the run this message belongs to at ${at}, without asking for a report. Work at your normal pace and skip no step because of a limit. When little of one is left, stop exploring and give your final report: what is done and what is not.`;
 }
