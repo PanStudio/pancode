@@ -36,22 +36,7 @@ export type SettleRuntime = Pick<
 >;
 
 export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, result: JobRunResult): void {
-	const {
-		current,
-		now,
-		terminal,
-		spanNow,
-		abortLive,
-		commit,
-		dropDelivery,
-		failAdmission,
-		blockUnresolvedCleanup,
-		options,
-		retryAt,
-		schedule,
-		report,
-	} = rt;
-	let job = current(id);
+	let job = rt.current(id);
 	if (result.cleanupUnresolved === true) rt.cleanupBlocked = true;
 	if (job.persistenceError !== null) return;
 	// A completion microtask may run before an already-due timer callback (#411).
@@ -59,23 +44,23 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 		!execution.abort.signal.aborted &&
 		execution.kind === "run" &&
 		job.spec.deadlineAt !== null &&
-		now() >= job.spec.deadlineAt
+		rt.now() >= job.spec.deadlineAt
 	) {
-		job = terminal(id, "deadline");
-	} else if (!execution.abort.signal.aborted && spanNow() >= execution.timeoutAt) {
-		abortLive(id, executionTimeoutReason(job, execution.kind), "timed_out");
+		job = rt.terminal(id, "deadline");
+	} else if (!execution.abort.signal.aborted && rt.spanNow() >= execution.timeoutAt) {
+		rt.abortLive(id, executionTimeoutReason(job, execution.kind), "timed_out");
 	}
 	if (!execution.started) {
 		if (execution.abort.signal.aborted || job.generation !== execution.generation) {
-			commit(job, (draft) => {
+			rt.commit(job, (draft) => {
 				draft.cancelRequested = false;
 				if (execution.kind === "delivery" && draft.delivery?.state === "pending")
-					dropDelivery(draft, errorText(execution.abort.signal.reason ?? "scope changed"));
+					rt.dropDelivery(draft, errorText(execution.abort.signal.reason ?? "scope changed"));
 			});
 		} else if (result.outcome === "deferred") {
-			failAdmission(id, { status: "wait", reason: result.summary ?? "host unavailable" }, execution.kind);
+			rt.failAdmission(id, { status: "wait", reason: result.summary ?? "host unavailable" }, execution.kind);
 		} else {
-			failAdmission(
+			rt.failAdmission(
 				id,
 				{ status: "denied", reason: result.summary ?? "runner did not acknowledge execution start" },
 				execution.kind,
@@ -109,16 +94,17 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 	)
 		evidence.outcome = "noop";
 	const resuming = continuationCause(rt, job, execution, evidence, result);
-	const rawDurationMs = execution.startedMono !== undefined ? Math.round(spanNow() - execution.startedMono) : undefined;
+	const rawDurationMs =
+		execution.startedMono !== undefined ? Math.round(rt.spanNow() - execution.startedMono) : undefined;
 	const durationMs =
 		rawDurationMs !== undefined && Number.isSafeInteger(rawDurationMs) ? Math.max(0, rawDurationMs) : undefined;
-	commit(job, (draft) => {
+	rt.commit(job, (draft) => {
 		if (!evidence.cleanupUnresolved) draft.cancelRequested = false;
 		draft.costUsd = draft.costUsd === null || evidence.costUsd === null ? null : draft.costUsd + evidence.costUsd;
 		if (execution.kind === "delivery") {
 			if (!draft.delivery || draft.delivery.id !== execution.id) throw new Error("job: mismatched delivery settlement");
 			draft.delivery.evidence = evidence;
-			draft.delivery.endedAt = now();
+			draft.delivery.endedAt = rt.now();
 			if (durationMs !== undefined) draft.delivery.durationMs = durationMs;
 			draft.delivery.state = evidence.cleanupUnresolved
 				? "failed"
@@ -130,7 +116,7 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 			draft.delivery.reason = evidence.summary || execution.forced;
 			if (draft.reason === "condition") draft.state = "terminal";
 			draft.pendingReason = null;
-			if (evidence.cleanupUnresolved) blockUnresolvedCleanup(draft);
+			if (evidence.cleanupUnresolved) rt.blockUnresolvedCleanup(draft);
 			else if (resuming !== null) queueContinuation(rt, draft, draft.delivery.occurrenceId, resuming, evidence);
 			return;
 		}
@@ -138,7 +124,7 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 		const occurrence = {
 			...draft.active,
 			state: "terminal" as const,
-			endedAt: now(),
+			endedAt: rt.now(),
 			...(durationMs !== undefined ? { durationMs } : {}),
 			evidence,
 		};
@@ -152,7 +138,7 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 			if (result.eventIds !== undefined) draft.eventIds = result.eventIds.slice(-JOB_EVENT_IDS_LIMIT);
 		}
 		if (evidence.cleanupUnresolved) {
-			blockUnresolvedCleanup(draft);
+			rt.blockUnresolvedCleanup(draft);
 			return;
 		}
 		if (draft.state === "active") draft.pendingReason = null;
@@ -171,7 +157,7 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 				occurrenceId: occurrence.id,
 				kind: draft.spec.onMatch.kind,
 				state: "pending",
-				createdAt: now(),
+				createdAt: rt.now(),
 				startedAt: null,
 				endedAt: null,
 				reason: null,
@@ -206,7 +192,7 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 			if (
 				draft.consecutiveFailures >= 3 &&
 				draft.spec.untilStopped !== true &&
-				options.continuation?.allowed(draft) !== true
+				rt.options.continuation?.allowed(draft) !== true
 			) {
 				draft.state = "paused";
 				draft.nextDueAt = null;
@@ -222,7 +208,7 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 						? Math.max(0, result.retryAfterMs)
 						: 0;
 				draft.nextDueAt =
-					now() +
+					rt.now() +
 					Math.max(draft.spec.intervalMs, Math.min(300_000, 1000 * 2 ** (draft.consecutiveFailures - 1)), retryAfter);
 			}
 		} else draft.consecutiveFailures = 0;
@@ -233,25 +219,25 @@ export function settle(rt: SettleRuntime, id: string, execution: LiveExecution, 
 		}
 	});
 	// The commit is the authority: a branch that returned early queued nothing to announce.
-	const queued = current(id).delivery;
+	const queued = rt.current(id).delivery;
 	if (resuming !== null && queued?.continuation !== undefined && queued.id !== job.delivery?.id) {
-		const attempt = current(id).clockResumes ?? 1;
+		const attempt = rt.current(id).clockResumes ?? 1;
 		if (resuming === "failure") {
-			retryAt.set(id, spanNow() + turnContinuationDelayMs(attempt, result.retryAfterMs));
-			schedule();
+			rt.retryAt.set(id, rt.spanNow() + turnContinuationDelayMs(attempt, result.retryAfterMs));
+			rt.schedule();
 		} else if (
 			job.spec.untilStopped === true &&
 			continuationCountsAgainstCap(resuming) &&
 			attempt > TURN_CONTINUATION_CAP
 		) {
 			// Past the cap only the cost ceiling bounds a job that runs until stopped, and a free route has none.
-			retryAt.set(id, spanNow() + turnContinuationDelayMs(attempt - TURN_CONTINUATION_CAP, result.retryAfterMs));
-			schedule();
+			rt.retryAt.set(id, rt.spanNow() + turnContinuationDelayMs(attempt - TURN_CONTINUATION_CAP, result.retryAfterMs));
+			rt.schedule();
 		}
 		try {
-			options.continuation?.resumed(current(id), jobExecutionTimeoutMs(job.spec, execution.kind), resuming);
+			rt.options.continuation?.resumed(rt.current(id), jobExecutionTimeoutMs(job.spec, execution.kind), resuming);
 		} catch (error) {
-			report(error);
+			rt.report(error);
 		}
 	}
 }
