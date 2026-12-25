@@ -916,6 +916,16 @@ export function installPermissionBridge(input: {
 					...(reason !== undefined ? { reason } : {}),
 				},
 			);
+		// Deny-and-stop is the TUI's `s` action on the wire: it denies every parked request from this turn and ends
+		// the run. As in the TUI, the calls take the reason before the abort, which would settle them as undecided;
+		// both happen in one tick, so no released call reaches the model before the run is aborted.
+		const stopAtAsk = (reason: string, decidedBy: string): void => {
+			void resolve({ status: "denied", decidedBy, reason }, "stop", () => {
+				queuedRequestIds.clear();
+				queuedRequestDetails.clear();
+			});
+			input.cancelActivePrompt(reason);
+		};
 		const run = async (): Promise<void> => {
 			if (!queuedRequestIds.has(meta.requestId)) return;
 			const sessionId = input.activeSessionId();
@@ -1117,12 +1127,7 @@ export function installPermissionBridge(input: {
 					const decidedBy = outcome.decidedBy ?? answerer.decidedBy;
 					const status = opt === "allow-once" || opt === "allow-session-scope" ? "granted" : "denied";
 					if (opt === "reject-and-stop") {
-						const reason = `${outcome.decidedBy ?? answerer.name} denied this tool call and stopped the run`;
-						input.cancelActivePrompt(reason);
-						await resolve({ status: "denied", decidedBy, reason }, "stop", () => {
-							queuedRequestIds.clear();
-							queuedRequestDetails.clear();
-						});
+						stopAtAsk(`${outcome.decidedBy ?? answerer.name} denied this tool call and stopped the run`, decidedBy);
 					} else if (status === "granted") {
 						await resolve(
 							{ status: "granted", decidedBy },
@@ -1180,19 +1185,8 @@ export function installPermissionBridge(input: {
 						});
 						return;
 					}
-					// Deny-and-stop is the TUI's `s` action on the wire: it denies
-					// every parked request from this turn and ends the run, not just
-					// the one the operator is looking at. It orders like the client
-					// cancellation above rather than like a plain denial, because a
-					// parked call released before the prompt aborts can start another
-					// model request while the abort is in flight.
 					if (answer.outcome === "selected" && answer.optionId === "reject-and-stop") {
-						const reason = `${answerer.name} denied this tool call and stopped the run`;
-						input.cancelActivePrompt(reason);
-						void resolve({ status: "denied", decidedBy: answerer.decidedBy, reason }, "stop", () => {
-							queuedRequestIds.clear();
-							queuedRequestDetails.clear();
-						});
+						stopAtAsk(`${answerer.name} denied this tool call and stopped the run`, answerer.decidedBy);
 						return;
 					}
 					if (answer.outcome === "selected" && answer.optionId === "allow-once") {
