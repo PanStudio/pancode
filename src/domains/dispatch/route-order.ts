@@ -28,7 +28,7 @@ import {
 	resolveEndpointCapacities,
 	resolveModelCapabilities,
 } from "../providers/index.js";
-import { isQuotaExhausted } from "../quota/exhausted.js";
+import { isQuotaExhausted } from "../quota/index.js";
 import { createLiveQuotaLookup, createSharedPollReader, streamedRouteQuotaFor } from "./bundle-quota.js";
 import { budgetExemptRoute, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD } from "./bundle-support.js";
 import { endpointCapacityUsage } from "./capacity-lease.js";
