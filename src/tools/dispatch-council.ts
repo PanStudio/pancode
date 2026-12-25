@@ -500,6 +500,8 @@ export async function runCouncil(
 			memberRuns.push(...liveRuns);
 			runs.push(...liveRuns);
 		}
+		// A stop settles the seats it cuts off instead of rejecting them, so it is read here and again after the judge.
+		signal?.throwIfAborted();
 
 		const members: CouncilReportMember[] = seats.map(({ label, round, run }) => {
 			if (run === null)
@@ -603,6 +605,7 @@ export async function runCouncil(
 				judgeRunId: judgeRun.receipt.runId,
 			};
 		}
+		signal?.throwIfAborted();
 		if (prior.size > 0 && deps.dispatch.sealCouncilSynthesis !== undefined) {
 			const finalRuns = [...prior.values()];
 			const template = finalRuns[0];
@@ -654,6 +657,9 @@ export async function runCouncil(
 			isolation: effectiveIsolation,
 			board: board?.renderBoard(effectiveIsolation) ?? null,
 		};
+	} catch (error) {
+		if (signal?.aborted) boardCloseOutcome = "canceled";
+		throw error;
 	} finally {
 		await board?.close(boardCloseOutcome, group);
 	}

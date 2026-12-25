@@ -188,8 +188,7 @@ async function decideGrantRecordAsMain(
 	const verdict =
 		record.tool === WRITE_ROOTS_GRANT_TOOL
 			? evaluateWriteRootGrant({
-					autonomy: input.autonomy,
-					...(input.operatorAutonomy !== undefined ? { operatorAutonomy: input.operatorAutonomy } : {}),
+					operatorAutonomy: input.operatorAutonomy ?? input.autonomy,
 					attended: grantAttended(),
 				})
 			: evaluateMainGrant({

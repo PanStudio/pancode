@@ -108,6 +108,8 @@ export function routeValidationProjection(
 		// Stamped by the dispatch tool from its own topology (Phase D); a model
 		// must not be able to claim its caller can yield for a live grant.
 		mainGrantRoute,
+		// Set by an approved write-root request.
+		writeRootsWidened,
 		// Set by the argument parser from the caller's own pins; a model must
 		// not be able to free a sealed route.
 		routeFree,
@@ -175,6 +177,7 @@ export function routeValidationProjection(
 			...(permitNarrowing !== undefined ? { permitNarrowing: { ...permitNarrowing } } : {}),
 			...(inheritedPermitAllowance !== undefined ? { inheritedPermitAllowance: { ...inheritedPermitAllowance } } : {}),
 			...(mainGrantRoute !== undefined ? { mainGrantRoute: { ...mainGrantRoute } } : {}),
+			...(writeRootsWidened !== undefined ? { writeRootsWidened } : {}),
 			...(routeFree !== undefined ? { routeFree } : {}),
 			...(routeTried !== undefined ? { routeTried } : {}),
 			...(awaitingEnvelope ? { failover: "approved" as const } : {}),

@@ -58,7 +58,7 @@ export function renderToolSegmentLines(
 		notRunCause: seg.notRunCause,
 		blockReason: seg.blockReason,
 		evictedReason: seg.evictedReason,
-		...(seg.cardsCancelled === true ? { cardsCancelled: true } : {}),
+		cardsSettled: seg.cardsSettled,
 		operatorGrant: seg.operatorGrant,
 		grantedBy: seg.grantedBy,
 		autoApproved: seg.autoApproved,
@@ -162,7 +162,7 @@ export function finishedCall(seg: ToolSegment, nameRequester = true): ToolExecut
 		resultSummary: seg.resultSummary,
 		actionClass: seg.actionClass,
 		cardAttached: seg.cardAttached,
-		...(seg.cardsCancelled === true ? { cardsCancelled: true } : {}),
+		cardsSettled: seg.cardsSettled,
 		operatorGrant: seg.operatorGrant,
 		grantedBy: seg.grantedBy,
 		autoApproved: seg.autoApproved,
@@ -217,7 +217,7 @@ const ONE_RUN_PER_TASK: ReadonlySet<unknown> = new Set([undefined, "parallel", "
 const NESTED_INDENT = "  ";
 
 /** The tasks a dispatch call's arguments name, in order, or none when their shape says nothing certain. */
-function dispatchTasks(seg: ToolSegment): DispatchTask[] {
+export function dispatchTasks(seg: ToolSegment): DispatchTask[] {
 	const args = seg.args;
 	if (seg.name !== "dispatch" || args === null || typeof args !== "object") return [];
 	const record = args as Record<string, unknown>;

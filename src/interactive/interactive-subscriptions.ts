@@ -122,7 +122,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 	const approvalPainted = new Set<string>();
 	const helperNotice = (
 		payload: DispatchRunIdentity & { assignmentId?: string; attempt?: number; lineage?: { attempt: number } },
-		status: "working" | "completed" | "failed",
+		status: "working" | "completed" | "failed" | "stopped",
 	): void => {
 		if (isContextOperationRun(payload, deps.agentTraits)) return;
 		const carded = deps.applyWorkerState !== undefined && cardedRuns.has(payload.runId);
@@ -156,8 +156,8 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 		if (!helper) return;
 		// An info notice that restates the helper's own card says nothing new: the card is the transcript's live tail
 		// while it works and states the outcome when it settles. A failure still warns, and the card's next attempt
-		// retires the warning its last one raised.
-		if (carded && status !== "failed") {
+		// retires the warning its last one raised. A stop is the operator's own doing, so it is no failure to report.
+		if (status === "stopped" || (carded && status !== "failed")) {
 			deps.dismissNotice?.(`helper:${assignment}`);
 			return;
 		}
@@ -361,7 +361,7 @@ export function createInteractiveSubscriptions(deps: InteractiveSubscriptionsDep
 				workers.failed(payload);
 				repaint();
 			} else {
-				helperNotice(payload, "failed");
+				helperNotice(payload, payload.outcome === "canceled" ? "stopped" : "failed");
 				folded(workers.failed, (change) => {
 					recordSettled(change);
 					runFailureNotice(payload, change.entry);

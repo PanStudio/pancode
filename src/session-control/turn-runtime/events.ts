@@ -154,6 +154,8 @@ export function createAgentEventHandler(
 	// Per streamed assistant message: how far each block was last checked for repetition. The prose filter
 	// hands every delta a fresh partial object, so the counters reset on the message lifecycle, not identity.
 	const repetitionCheck = { text: 0, thinking: 0 };
+	/** Whether this message's first call was announced as a file write. */
+	let writeExpected = false;
 	let text = streamedBlocks("text");
 	let thinkingText = streamedBlocks("thinking");
 	let warmed = false;
@@ -425,6 +427,7 @@ export function createAgentEventHandler(
 		}
 		if (publicEvent) deps.emit(publicEvent);
 		if (enrichedEvent.type === "message_start") {
+			writeExpected = false;
 			text = streamedBlocks("text");
 			thinkingText = streamedBlocks("thinking");
 			repetitionCheck.text = 0;
@@ -448,6 +451,16 @@ export function createAgentEventHandler(
 					: undefined;
 			if (extractedDelta !== undefined)
 				assessStreamGrowth(scope, repetitionCheck, assistantEvent.partial, extractedDelta, isThinkingDelta);
+			if (!writeExpected && assistantEvent.type === "toolcall_delta") {
+				const content = assistantEvent.partial?.content;
+				const call = Array.isArray(content) ? content.find((block) => block.type === "toolCall") : undefined;
+				const [first, next] = isRecord(call?.arguments) ? Object.entries(call.arguments) : [];
+				// The path stands once the argument after it begins.
+				if (call !== undefined && first?.[0] === "path" && next !== undefined) {
+					writeExpected = true;
+					deps.expectWrite?.({ tool: call.name, args: { path: first[1] } });
+				}
+			}
 			if (assistantEvent.type === "toolcall_start" || assistantEvent.type === "toolcall_delta") {
 				const { partial } = assistantEvent;
 				const content = partial?.content;

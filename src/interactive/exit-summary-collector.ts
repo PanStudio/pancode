@@ -405,6 +405,19 @@ function settledWords(worker: ExitSummarySnapshot["workers"][number]): string {
 	return worker.against ?? worker.outcome;
 }
 
+/** How often each tool failed this visit and whether its latest settled call did. */
+function createToolOutcomes() {
+	const failures = new Map<string, number>();
+	const lastFailed = new Map<string, boolean>();
+	/** An `unresolved` check could not run or was cut short by a stop, so it neither failed nor passed. */
+	const noteOutcome = (tool: string, failed: boolean, unresolved: boolean): void => {
+		if (unresolved) return;
+		if (failed) failures.set(tool, (failures.get(tool) ?? 0) + 1);
+		lastFailed.set(tool, failed);
+	};
+	return { failures, lastFailed, noteOutcome };
+}
+
 /** This visit's account. All ledger folds and record reads happen while events arrive. */
 const BLOCK_REASON_MAX_CHARS = 120;
 
@@ -544,7 +557,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 	const workersWithReceiptPaths = new Set<string>();
 	/** Runs whose partial write record still named paths their own calls wrote. */
 	const workersWithRecordedPaths = new Set<string>();
-	const failures = new Map<string, number>();
+	const { failures, lastFailed, noteOutcome } = createToolOutcomes();
 	/**
 	 * Tool calls each parked session made this visit, by session. The footer's tally restarts with every session, so a
 	 * session resumed back keeps the calls it made before it was parked (bt-11), and the card counts only the current
@@ -562,10 +575,6 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			timeline.shift();
 			timelineOmitted += 1;
 		}
-	};
-	const lastFailed = new Map<string, boolean>();
-	const noteFailure = (tool: string): void => {
-		failures.set(tool, (failures.get(tool) ?? 0) + 1);
 	};
 	const calls = new Map<string, { entry: unknown; cwd: string; tool: string }>();
 	const workers = new Map<string, ExitSummarySnapshot["workers"][number]>();
@@ -778,6 +787,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 					tool?: string;
 					toolCallId?: string;
 					outcome?: string;
+					unresolved?: boolean;
 					decision?: string;
 					reason?: string;
 					ruleId?: string;
@@ -802,8 +812,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 					runId,
 					[...stats].map(([tool, count]) => ({ tool, count })),
 				);
-				if (frame.payload.outcome === "error") noteFailure(tool);
-				lastFailed.set(tool, frame.payload.outcome === "error");
+				noteOutcome(tool, frame.payload.outcome === "error", frame.payload.unresolved === true);
 				if (frame.payload.outcome === "blocked" || frame.payload.decision === "blocked") {
 					const blocked = workerBlockWords(tool, frame.payload);
 					// A guard holding back a repeated call is no approval or refusal, so it stays out of that tally.
@@ -876,8 +885,8 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 					(event as { notRun?: unknown }).notRun === undefined &&
 					(event as { protocolRetry?: unknown }).protocolRetry !== true
 				) {
-					if (event.isError) noteFailure(call?.tool ?? event.toolName);
-					lastFailed.set(call?.tool ?? event.toolName, event.isError === true);
+					const unresolved = (event as { unresolved?: unknown }).unresolved === true;
+					noteOutcome(call?.tool ?? event.toolName, event.isError === true, unresolved);
 				}
 				const answeredAlone = event.isError ? 0 : autoResolvedQuestions(event.toolName, event.result);
 				if (answeredAlone > 0) {

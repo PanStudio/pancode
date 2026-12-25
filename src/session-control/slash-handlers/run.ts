@@ -374,6 +374,12 @@ function refusedDuringTurn(command: string, ctx: SlashCommandContext): boolean {
 	return true;
 }
 
+/** What a worker-backed command that ended early says: that the operator stopped it, or why it failed. */
+function reportUnfinished(command: string, stopped: boolean, reason: string, ctx: SlashCommandContext): void {
+	if (stopped) ctx.notice("info", `/${command} stopped; run it again for an answer`);
+	else ctx.notice("error", `/${command} failed: ${reason}`);
+}
+
 export async function handleOracle(question: string, ctx: SlashCommandContext): Promise<void> {
 	if (!ctx.submitOperatorNote) {
 		ctx.notice("error", "/oracle is not wired in this session; there is nowhere to put the answer");
@@ -415,26 +421,33 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 		...(turnConstraints !== undefined ? { turnConstraints } : {}),
 	};
 	const progressBus = ctx.dispatch.ownsProgressBus?.(ctx.bus) === true ? undefined : ctx.bus;
+	const stop = ctx.beginStoppable?.();
+	const preparation = stop && { signal: stop.signal };
 	try {
 		let handle: Awaited<ReturnType<typeof ctx.dispatch.dispatch>>;
 		try {
-			handle = await ctx.dispatch.dispatch(request);
+			handle = await ctx.dispatch.dispatch(request, undefined, preparation);
 		} catch (err) {
-			if (crossLineage === null) throw err;
+			if (crossLineage === null || stop?.signal.aborted) throw err;
 			// The pin is a preference: a route admission refuses must not cost the answer.
 			ctx.notice(
 				"warn",
 				`/oracle could not use ${crossLineage} for an independent opinion (${err instanceof Error ? err.message : String(err)}); asking the default route`,
 			);
 			const { route: _route, ...unpinned } = request;
-			handle = await ctx.dispatch.dispatch(unpinned);
+			handle = await ctx.dispatch.dispatch(unpinned, undefined, preparation);
 		}
+		const abortRun = (): void => void ctx.dispatch.abort(handle.runId);
+		if (stop?.signal.aborted) abortRun();
+		else stop?.signal.addEventListener("abort", abortRun, { once: true });
 		for await (const event of handle.events) {
 			const typed = event as { type?: string };
 			if (!typed.type || typed.type === "heartbeat") continue;
 			progressBus?.emit("run.progressed", { runId: handle.runId, agentId: ORACLE_AGENT_ID, event });
 		}
 		const receipt = await handle.finalPromise;
+		// A stopped oracle hands nothing on, even when its answer beat the stop, so no turn follows it.
+		stop?.signal.throwIfAborted();
 		const parsed = parseOracleResult(receipt.output?.text ?? null);
 		if (parsed === null) {
 			ctx.notice(
@@ -459,7 +472,9 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 		}
 		ctx.submitOperatorNote(note);
 	} catch (err) {
-		ctx.notice("error", `/oracle failed: ${err instanceof Error ? err.message : String(err)}`);
+		reportUnfinished("oracle", stop?.signal.aborted === true, err instanceof Error ? err.message : String(err), ctx);
+	} finally {
+		stop?.end();
 	}
 }
 
@@ -622,15 +637,21 @@ export async function handleCouncil(
 		ctx.notice("error", resolved.reason);
 		return;
 	}
+	const stop = ctx.beginStoppable?.();
 	try {
 		const outcome = await ctx.runCouncilDispatch(
 			buildCouncilDispatchArgs(task, resolved.roster, options),
 			ctx.standingTurnConstraints?.(),
+			stop?.signal,
 		);
+		stop?.signal.throwIfAborted();
 		if (outcome.status === "blocked") ctx.notice("warn", councilRefusalWords(outcome.reason));
 		else reportCouncilSeats("/council", outcome, ctx);
 	} catch (err) {
-		ctx.notice("error", `/council failed: ${councilFailureWords(err instanceof Error ? err.message : String(err))}`);
+		const reason = councilFailureWords(err instanceof Error ? err.message : String(err));
+		reportUnfinished("council", stop?.signal.aborted === true, reason, ctx);
+	} finally {
+		stop?.end();
 	}
 }
 
@@ -650,8 +671,10 @@ export async function handlePoll(options: PollCommandOptions, ctx: SlashCommandC
 		ctx.notice("error", `/poll: ${built.reason}`);
 		return;
 	}
+	const stop = ctx.beginStoppable?.();
 	try {
-		const outcome = await ctx.runCouncilDispatch(built.args, ctx.standingTurnConstraints?.());
+		const outcome = await ctx.runCouncilDispatch(built.args, ctx.standingTurnConstraints?.(), stop?.signal);
+		stop?.signal.throwIfAborted();
 		if (outcome.status === "blocked") {
 			ctx.notice("warn", councilRefusalWords(outcome.reason).replace("/council", "/poll"));
 			return;
@@ -659,7 +682,10 @@ export async function handlePoll(options: PollCommandOptions, ctx: SlashCommandC
 		if (outcome.tally !== undefined) ctx.notice("info", formatPollTally(outcome.tally, options.participants));
 		reportCouncilSeats("/poll", outcome, ctx);
 	} catch (err) {
-		ctx.notice("error", `/poll failed: ${councilFailureWords(err instanceof Error ? err.message : String(err))}`);
+		const reason = councilFailureWords(err instanceof Error ? err.message : String(err));
+		reportUnfinished("poll", stop?.signal.aborted === true, reason, ctx);
+	} finally {
+		stop?.end();
 	}
 }
 

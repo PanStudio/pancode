@@ -253,7 +253,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 
 	const { outboundFlowViolation, fileTargetFlowViolation, sourceAdmissionRefusal } = createFlowGates(reg);
 
-	const { snapshotBeforeBody } = createSnapshotGate(reg);
+	const { snapshotBeforeBody, prepareSnapshot } = createSnapshotGate(reg);
 
 	const { runSpec, invokeAdmitted } = createRegistryRun(reg);
 
@@ -298,6 +298,16 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 				const { admission } = evaluateCallAdmission(call, spec, undefined, options);
 				if (admission.kind !== "deny" || admission.code !== "read_only") return null;
 				return deniedVerdict(call, admission, options?.turnConstraints);
+			});
+		},
+		expectWrite(call, options) {
+			const spec = tools.get(call.tool as ToolName);
+			const { foresee } = deps.safety;
+			if (spec?.baseActionClass !== "write" || foresee === undefined) return;
+			withRegistryScope(options, () => {
+				const safety = { ...deps.safety, evaluate: foresee };
+				const { admission } = evaluateCallAdmission(call, spec, undefined, options, safety);
+				if (admission.kind === "allow") prepareSnapshot(call, admission.decision, options);
 			});
 		},
 		async invoke(call, options) {

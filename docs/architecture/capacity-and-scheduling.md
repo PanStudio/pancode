@@ -147,26 +147,18 @@ A singular dispatch acquires its lease through the capacity admission controller
 A multi-worker plan (`parallel`, `detached`, `sequential`, `pipeline`, `review`, `compete`, or `council` topology) reserves its capacity before any worker starts. [reservation-store.ts](../../src/domains/dispatch/reservation-store.ts) keeps the reservation records inside `dispatch-admission.json`, under the same lock.
 
 - A reservation holds the global, per-host, and per-endpoint peak of its widest wave. Its members are `held`, then `consumed` when a worker takes the slot as a lease, or `released`. Each fleet step consumes its own member, and so does a loop's repair node, which starts at a later attempt but still finds its member held. Cost upper bounds are recorded as advisory accounting and never deny work.
-- Preflight sums the active leases, the foreground streams, and every other active reservation's outstanding members against each limit. An endpoint breach produces the `capacity exceeded` denial above, and a council names its two-member floor.
+- Preflight sums the active leases, the foreground streams, and every other active reservation's outstanding members against each limit. An endpoint breach produces the `capacity exceeded` denial above.
 - A retry rebinds its member to the host and endpoint it actually resolved, atomically under the lock, and fails closed with a named reason when the new route has no room.
 - The store keeps at most 500 records. A reservation expires once `DEFAULT_RESERVATION_TTL_MS` (15 minutes) has passed and its owning process is gone. A live owner keeps a long-running plan past the TTL. A host sharing the state directory cannot probe an owner on another host, so it expires that plan only once its own clock is `LEASE_CLOCK_SKEW_MS` (60 seconds) past the expiry, and the owner pushes the expiry out to 15 minutes ahead each time it consumes a member and on every admission heartbeat while it owns the plan, whether or not a member holds a lease then, so a member that runs longer than the TTL, or a next member that waits in the writer-set queue, does not lose its place. Cleanup at dispatch startup reclaims reservations whose owner is gone without waiting for the TTL and preserves those of live sibling processes.
 - A denied or unexecuted plan is rolled back. A plan that has consumed a member is released when the scheduler finishes.
 
 ### What `/council` Needs on a Single-GPU Setup
 
-A council seats two to five members and runs the whole roster in one wave, so it needs at least two endpoint slots at once, plus a third if the orchestrator's own turn is streaming to the same server. It cannot answer a capacity denial by dispatching fewer members, which is why its denial says so instead of offering that move:
-
-```text
-dispatch: admission denied: endpoint 'one-slot-local:8080' capacity exceeded (2/1 slots): no active lease, held reservation, or foreground stream currently holds a slot; a council runs its whole roster in one wave and cannot go below 2 members, so set this connection's maxConcurrentRequests to the slot count the server was started with, collect in-flight runs, or point workers at a second server
-```
-
-On a single-GPU box there are three ways to make `/council` work, in order of preference:
+A council seats two to five members. Like every multi-worker plan, a round wider than the worker or endpoint slots runs as consecutive waves: the members beyond the slots queue and start as earlier ones settle, so a server with one slot answers one member at a time. More slots only make the round faster, in order of preference:
 
 1. Start the server with enough slots and let discovery find them. `llama-server --parallel 4` is discovered as four slots and persisted, so every later process sees four without re-probing.
 2. Set `maxConcurrentRequests` on the connection when the server's real concurrency is higher than what it advertises. It overrides every discovered value.
 3. Point some roster members at a second server. Members on different endpoints do not compete for the same slots.
-
-A server genuinely started with one slot cannot run a council, and admitting one anyway would put two workers plus the orchestrator through a scheduler with room for one. The denial is the correct outcome; the fix is on the server or in the roster.
 
 ### Constants & Operational Bounds
 

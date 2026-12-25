@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { isDirectorySync } from "../make-directory.js";
+import { canonicalizeExistingPath } from "../path-canonical.js";
 import { isSameOrDescendant } from "../path-containment.js";
 import { sandboxUsable } from "./availability.js";
 import type { SandboxLaunchTally } from "./launch-record.js";
@@ -60,6 +61,19 @@ export function protectedInside(root: string): string[] {
 }
 
 /**
+ * The control tree a write root is, or lies in, once links resolve: any `.git`, or a `.pancode` outside its artifacts.
+ * It is read from `cwd`, because a task worktree itself sits under `.pancode/worktrees/`.
+ */
+export function controlTreeOf(cwd: string, root: string): ".git" | ".pancode" | null {
+	const base = canonicalizeExistingPath(cwd);
+	const real = canonicalizeExistingPath(root);
+	// A case-insensitive file system opens `.GIT/config` as git's own.
+	const parts = (isSameOrDescendant(real, base) ? path.relative(base, real) : real).toLowerCase().split(path.sep);
+	if (parts.includes(".git")) return ".git";
+	return parts.some((part, index) => part === ".pancode" && parts[index + 1] !== "artifacts") ? ".pancode" : null;
+}
+
+/**
  * Whether a task's declared write boundaries explicitly name `distDir` (or a
  * path inside it). An enclosing ancestor such as the workspace root does not
  * qualify; a dispatched worker writes `dist/` only when its declared write
@@ -99,25 +113,27 @@ function protectedDistInside(root: string, writeBoundaries: ReadonlyArray<string
  * worktree itself is bound writable so build/test tools can write scratch output
  * (e.g. `node_modules/.tmp`, `test-results`) while native edit/write and landing
  * keep enforcing `writeBoundaries` and `<worktree>/.git` + `<worktree>/.pancode`
- * stay read-only.
+ * stay read-only. A boundary in a control tree binds no writable root, so only the
+ * typed tools, under their own policy, write there.
  */
 export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): WorkerSandboxSpec | undefined {
 	if (input.mode === "off") return undefined;
 	const isolatedWorktree = input.taskWorktree?.path ?? input.competeWorktree?.path;
+	const boundaries = input.writeBoundaries.filter((boundary) => controlTreeOf(input.cwd, boundary) === null);
 	const writableRoots = input.readOnly
 		? []
 		: isolatedWorktree !== undefined
 			? [
 					...new Set([
 						isolatedWorktree,
-						...input.writeBoundaries.filter(
+						...boundaries.filter(
 							(boundary) =>
 								!isSameOrDescendant(boundary.length > 1 ? boundary.replace(/\/+$/u, "") : boundary, isolatedWorktree),
 						),
 					]),
 				]
 			: input.writeBoundaries.length > 0
-				? [...input.writeBoundaries]
+				? boundaries
 				: [...new Set([input.cwd, ...(input.threadRoots ?? [])])];
 	const layout = readTaskWorktreeGitLayout(isolatedWorktree ?? input.cwd);
 	const passEnv = input.env?.passEnv ?? [];

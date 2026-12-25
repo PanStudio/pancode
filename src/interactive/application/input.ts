@@ -820,7 +820,7 @@ export function createAppInput(scope: ApplicationScope) {
 		stopLivePromptsCache,
 		commandClipboard,
 	} = scope.appPresentation;
-	const { eventProjection, recordFeature, cancelSubmitExpansions } = scope.appProjection;
+	const { eventProjection, recordFeature, openOperatorWaits, cancelOperatorWaits } = scope.appProjection;
 	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = scope.appEditor;
 	const {
 		cancelSelectedDispatch,
@@ -973,6 +973,7 @@ export function createAppInput(scope: ApplicationScope) {
 	// An external SIGTSTP (kill -TSTP, a job-control stop) suspends as Ctrl+Z does, so the terminal leaves raw,
 	// mouse and keyboard-protocol modes first and gets them back on fg. Pi listens only while the TUI owns the terminal.
 	if (process.platform !== "win32") tui.setSuspendSignalHandler(suspendProcess);
+	const hasStoppableCommand = () => editorSubmit.hasActiveEditorBash() || openOperatorWaits().length > 0;
 	scope.applicationController = createInteractiveInputRuntime({
 		tui,
 		onFocusIn: () => {
@@ -986,14 +987,14 @@ export function createAppInput(scope: ApplicationScope) {
 			notifications.add({
 				level: "info",
 				key: "keyboard:escape",
-				text: editorSubmit.hasActiveEditorBash()
+				text: hasStoppableCommand()
 					? `Command still going ${GLYPH.sep} Esc again stops it`
 					: `Run still going ${GLYPH.sep} Esc again cancels`,
 				ttlMs: 2_500,
 			}),
 		explainSlashUnderApproval: (command) =>
 			notify("info", `${command} runs after you answer the card.`, "permission:slash-steer"),
-		hasActiveEditorBash: () => editorSubmit.hasActiveEditorBash(),
+		hasStoppableCommand,
 		noteDraftCleared: () =>
 			notifications.add({ level: "info", key: "keyboard:draft-cleared", text: draftClearedNoticeText(), ttlMs: 4_000 }),
 		cancelSteerDraft: () => {
@@ -1096,8 +1097,8 @@ export function createAppInput(scope: ApplicationScope) {
 		cancelSelectedDispatch,
 		openInlineSteer,
 		handleInlineSteerInput,
-		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
-		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
+		// The same Esc and Ctrl+C that stop a local command stop an attachment read and a command waiting on its workers.
+		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelOperatorWaits(),
 		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
 		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,

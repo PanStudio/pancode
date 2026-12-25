@@ -39,8 +39,10 @@ export function createAppSlash(scope: ApplicationScope) {
 	} = scope.appPresentation;
 	const { toolRegistry, interopSurface, recordFeature, expandSubmitCancellable, openArcadeEgg, interactiveRestart } =
 		scope.appProjection;
+	const { beginStoppable } = scope.appProjection;
 	const slashRuntime = createInteractiveSlashRuntime({
 		recordFeature,
+		beginStoppable,
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
 		frameClock: tui.frameClock,
 		keyboardActions: {
@@ -234,7 +236,8 @@ export function createAppSlash(scope: ApplicationScope) {
 		openContests: (form, play) => scope.overlayLifecycle.openContestsOverlayState(form, play),
 		...(toolRegistry
 			? {
-					runCouncilDispatch: (args, turnConstraints) => dispatchCouncilThroughRegistry(toolRegistry, args, turnConstraints),
+					runCouncilDispatch: (args, turnConstraints, signal) =>
+						dispatchCouncilThroughRegistry(toolRegistry, args, turnConstraints, signal),
 				}
 			: {}),
 		openContextView: () => scope.overlayLifecycle.openContextViewOverlayState(),

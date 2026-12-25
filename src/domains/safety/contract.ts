@@ -83,6 +83,8 @@ export interface SafetyContract {
 	 * contained call's command text hides.
 	 */
 	evaluate(call: ClassifierCall, posture?: string, scope?: OperatorScope): SafetyDecision;
+	/** What `evaluate` would answer, for a call nobody has made yet: emits nothing. */
+	foresee?(call: ClassifierCall, posture?: string, scope?: OperatorScope): SafetyDecision;
 
 	/** Observe a call for loop detection. Returns the updated verdict. */
 	observeLoop(key: string, now?: number): LoopVerdict;

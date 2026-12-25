@@ -24,7 +24,8 @@ import type { GrantRecord } from "./grant-broker.js";
  *   call under its unchanged permit before it runs.
  * - Main at any other level, attended: the approval becomes the main agent's
  *   ask to the operator, who decides with the main request as provenance.
- * - Headless (no operator surface) below yolo: denied at once.
+ * - Headless (no operator surface) below yolo, and contained yolo always:
+ *   denied at once.
  * - Operator-authority asks, hard blocks, and effects the parent cannot
  *   evaluate are never main-grantable.
  */
@@ -34,7 +35,7 @@ interface MainGrantInput {
 	record: GrantRecord;
 	/** The level admission runs at, where contained yolo reads as default; it decides. */
 	autonomy: AutonomyLevel;
-	/** The operator's own level, which only words a refusal: yolo here over a default `autonomy` is contained yolo. */
+	/** The operator's own level: yolo here over a default `autonomy` is contained yolo, which never asks the operator. */
 	operatorAutonomy?: AutonomyLevel;
 	/** True when an operator surface in this process answers forwarded worker asks. */
 	attended: boolean;
@@ -68,30 +69,10 @@ function inPermit(record: GrantRecord, tool: string): boolean {
 	return record.permitTools.includes(tool);
 }
 
-/**
- * The main agent cannot grant a worker's ask itself below yolo: an attended operator decides, and with nobody to ask it
- * is refused. Contained yolo grants as default does, so it is worded as itself rather than as the default it decides at.
- */
-export function mainGrantBelowYolo(input: {
-	autonomy: AutonomyLevel;
-	operatorAutonomy?: AutonomyLevel;
-	attended: boolean;
-}): { kind: "ask-operator"; reason: string } | { kind: "deny"; reason: string } {
-	const contained = input.operatorAutonomy === "yolo" && input.autonomy === "default";
-	const level = contained
-		? "contained yolo, which grants a worker's ask as default does"
-		: `at autonomy ${input.autonomy}`;
-	if (input.attended) return { kind: "ask-operator", reason: `the main agent runs ${level}, so the operator decides` };
-	return {
-		kind: "deny",
-		reason: contained
-			? `the main agent runs ${level}; with no operator to ask it is refused (an attended operator, or unconfined yolo, can grant it)`
-			: `the main agent runs ${level} with no operator to ask; an attended operator, or --autonomy yolo with safety.yoloConfinement: unconfined, can grant it`,
-	};
-}
-
 export function evaluateMainGrant(input: MainGrantInput): MainGrantVerdict {
-	const { record, autonomy, attended } = input;
+	const { record, autonomy } = input;
+	// Contained yolo never waits for the operator, so nobody is there to ask.
+	const attended = input.attended && (autonomy === "yolo" || input.operatorAutonomy !== "yolo");
 	const refuse = (reason: string): MainGrantVerdict =>
 		attended ? { kind: "ask-operator", reason } : { kind: "deny", reason };
 	if (record.approvalAuthority !== "main") {
@@ -112,7 +93,13 @@ export function evaluateMainGrant(input: MainGrantInput): MainGrantVerdict {
 	if (effect.tool === ToolNames.Verify && !mainResolvesVerify(record.cwd, effect.args)) {
 		return { kind: "deny", reason: "the main agent cannot see the command this verify call runs, so it grants nothing" };
 	}
-	if (autonomy !== "yolo") return mainGrantBelowYolo(input);
+	if (autonomy !== "yolo") {
+		return refuse(
+			attended
+				? `the main agent runs at autonomy ${autonomy}, so the operator decides`
+				: "below unconfined yolo the main agent grants no worker call itself, and no operator is asked here; an attended operator at autonomy default, or --autonomy yolo with safety.yoloConfinement: unconfined, can grant it",
+		);
+	}
 	const admission = evaluateAdmission({
 		principal: "main",
 		effects: [{ tool: effect.tool, args: effect.args }],
