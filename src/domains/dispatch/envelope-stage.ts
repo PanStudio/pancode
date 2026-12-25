@@ -122,6 +122,7 @@ export function writeModeInput(input: {
 		// Only a run that writes can be placed in a worktree, so only it asks git.
 		gitCheckout: !writeNone && (input.checkoutRoot ?? gitCheckoutRoot)(resolvePath(req.cwd ?? process.cwd())) !== null,
 		scopeEnforcement: runtimeEnforcement(input.connection.runtime).scopeEnforcement,
+		rootsInPlace: req.rootsInPlace === true,
 	};
 }
 
@@ -177,14 +178,7 @@ export function resolveDispatchEnvelopeStage(input: {
 			...(isolationNet !== null ? { networkIsolation: isolationNet } : {}),
 		},
 	});
-	const facts: Parameters<typeof resolveWriteMode>[0] = {
-		writeNone,
-		roots: writeNone ? [] : pathScope.writeBoundaries,
-		worktree: req.taskWorktree !== undefined || req.worktree === true,
-		confinesWrites,
-		gitCheckout: !writeNone && (input.checkoutRoot ?? gitCheckoutRoot)(resolvePath(req.cwd ?? process.cwd())) !== null,
-		scopeEnforcement: runtimeEnforcement(connection.runtime).scopeEnforcement,
-	};
+	const facts = writeModeInput(input);
 	const mode = resolveWriteMode(facts);
 	const cwd = req.cwd ?? process.cwd();
 	const ownLoop = runtimeAttachesGateway(connection.runtime);
