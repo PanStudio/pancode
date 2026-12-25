@@ -21,7 +21,6 @@ import { createCommandClipboard, createTerminalClipboardCopy } from "../command-
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
 import { isTerminalStatus } from "../dispatch-row-model.js";
 import { createFolderReport } from "../folder-report.js";
-import { workspaceFactsFrom } from "../footer/chrome-projection.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
 import { focusedComponent, keyboardOwner } from "../keyboard-owner.js";
@@ -167,7 +166,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		? createThreadHeader({
 				read: (rescan) => scope.goalProjection?.readCurrent(rescan) ?? null,
 				current: () => deps.session?.current() ?? null,
-				place: () => workspaceFactsFrom(workspaceFacts.getLiveWorkspaceSnapshot(), null),
 				settings: () => {
 					const settings = deps.getSettings?.();
 					return settings
@@ -240,7 +238,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getActiveExtensionHookCount: () => operatorExtensions?.activeHookCount() ?? 0,
 		...(workspaceSurfaces ? { workspaceSurfaces } : {}),
 		...(scope.contextBoard ? { transcriptSide: scope.contextBoard } : {}),
-		...(threadHeader ? { threadHeader: threadHeader.component, getThreadTitle: () => threadHeader.title() } : {}),
+		...(threadHeader ? { getThreadTitle: () => threadHeader.title() } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
 		getShutdownArmed: () => scope.shutdownArmed,

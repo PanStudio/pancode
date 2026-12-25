@@ -34,7 +34,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 		isScrolledBack: () => deps.tui instanceof TuiAltScreen && !deps.tui.isFollowingOutput,
 		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		getWelcomeVisible: () => banner.isLaunchpadVisible?.() === true,
+		getWelcomeVisible: () => banner.isLaunchpadVisible(),
 		...(deps.workspaceSurfaces
 			? {
 					getExtensionFacts: () => deps.workspaceSurfaces?.statusFacts() ?? [],

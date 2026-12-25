@@ -179,7 +179,7 @@ function welcomeWords(
 		centred(last + index, said, [[said, index === 0 ? ink.strong : ink.quiet]]);
 	}
 }
-const TAGLINE = "Systems software for coding agents";
+export const TAGLINE = "Systems software for coding agents";
 
 /** On the wings: the folder and its branch left, the session's title right where there is room for it. */
 function restWords(cells: Cells, words: FirstLightWords, ink: FirstLightInk, shown: number): void {
