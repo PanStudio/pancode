@@ -3,6 +3,7 @@
 import { constants } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import path from "node:path";
+import { quotedFileArg } from "../core/quoted-file-arg.js";
 import { expandConfigPath } from "../core/resolve-config-value.js";
 import type { ImageContent } from "../engine/types.js";
 import { formatDimensionNote, resizeImage } from "../lib/image/image-resize.js";
@@ -60,26 +61,6 @@ interface InlineFileReference {
 	quoted: boolean;
 }
 
-function decodeQuotedFileArg(input: string, start: number, quote: '"' | "'"): { value: string; end: number } | null {
-	let value = "";
-	let escaped = false;
-	for (let index = start; index < input.length; index += 1) {
-		const character = input[index] ?? "";
-		if (escaped) {
-			value += character;
-			escaped = false;
-			continue;
-		}
-		if (character === "\\") {
-			escaped = true;
-			continue;
-		}
-		if (character === quote) return { value, end: index + 1 };
-		value += character;
-	}
-	return null;
-}
-
 /** Scanner shared by sync and async expansion; quoted references may contain spaces. */
 function inlineFileReferences(input: string): InlineFileReference[] {
 	const references: InlineFileReference[] = [];
@@ -87,8 +68,8 @@ function inlineFileReferences(input: string): InlineFileReference[] {
 		if (input[start] !== "@" || (start > 0 && !/\s/u.test(input[start - 1] ?? ""))) continue;
 		const next = input[start + 1];
 		if (next === '"' || next === "'") {
-			const decoded = decodeQuotedFileArg(input, start + 2, next);
-			if (!decoded || decoded.value.length === 0) continue;
+			const decoded = quotedFileArg(input, start + 2, next);
+			if (!decoded.closed || decoded.value.length === 0) continue;
 			references.push({
 				start,
 				end: decoded.end,

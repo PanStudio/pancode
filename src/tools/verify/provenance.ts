@@ -89,6 +89,7 @@ export async function runProvenanceProbes(
 				workspaceRoot: options.workspaceRoot,
 				timeoutMs: PROBE_TIMEOUT_MS,
 				maxOutputBytes: PROBE_MAX_OUTPUT_BYTES,
+				projectCommand: true,
 				...(options.signal !== undefined ? { signal: options.signal } : {}),
 				...(options.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
 				...(options.resourceLimits !== undefined ? { resourceLimits: options.resourceLimits } : {}),
