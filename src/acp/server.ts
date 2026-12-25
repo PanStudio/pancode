@@ -36,6 +36,7 @@ import {
 	sendUpdate,
 	textContent,
 } from "./server-tool-updates.js";
+import { createAcpServerWake } from "./server-wake.js";
 import { ACP_TELEMETRY_UPDATE_NOTIFICATION, subscribeTelemetryUpdates } from "./telemetry-methods.js";
 import {
 	ACP_COMMANDS_INVOKE_METHOD,
@@ -279,6 +280,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	const control = createAcpServerControl(scope, attachObserver);
 	registerAcpServerShell(scope);
 	const machine = createAcpServerMachine(scope);
+	const wake = createAcpServerWake(scope);
 	const runPairTurn = registerAcpServerPrompt(scope);
 	const questions = options.interviews?.questions;
 	const unbindScreen = options.chat.bindAttachScreen?.({
@@ -377,6 +379,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 			unsubscribeTelemetryUpdates?.();
 			detachInterviews?.();
 			detachElicitation?.();
+			wake?.dispose();
 			// Unbound first: a scheduled turn or job notice must be refused, never delivered where no client can see it.
 			machine.unbindMachineTurns?.();
 			events.unbindJobNotices();

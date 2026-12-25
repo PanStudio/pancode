@@ -49,6 +49,7 @@ import {
 	sanitizeCallTargetText,
 } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
+import { hideEchoedSecrets } from "./diff-engine/keyed-secrets.js";
 import { OBSERVATION_BUDGET_NOT_EXECUTED } from "./observation.js";
 import { applyToolProfile, type ToolProfileName } from "./profiles.js";
 import { prepareToolArgs } from "./registry/call-prep.js";
@@ -568,7 +569,10 @@ function emitFinish(
 	if (extra?.toolCallId !== undefined) event.toolCallId = extra.toolCallId;
 	// A refusal limit names every refused command, so a blocked call keeps more of its reason (fleet finding 6).
 	if (extra?.reason !== undefined)
-		event.reason = sanitizeCallTargetText(redactSecretString(extra.reason)).slice(0, outcome === "blocked" ? 2048 : 350);
+		event.reason = sanitizeCallTargetText(redactSecretString(hideEchoedSecrets(extra.reason))).slice(
+			0,
+			outcome === "blocked" ? 2048 : 350,
+		);
 	if (extra?.callFacts !== undefined) event.callFacts = extra.callFacts;
 	if (extra?.terminate === true) event.terminate = true;
 	if (extra?.deniedPark === true) event.deniedPark = true;
