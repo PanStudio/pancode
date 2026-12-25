@@ -218,6 +218,7 @@ export interface InteractiveSlashRuntimeDeps {
 	 * tool registry, in which case `/council` says so.
 	 */
 	runCouncilDispatch?: SlashCommandContext["runCouncilDispatch"];
+	beginStoppable?: SlashCommandContext["beginStoppable"];
 	openContextView: () => void;
 	toggleContextBoard: () => string | null;
 	openTasks: () => void;

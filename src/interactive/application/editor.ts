@@ -29,7 +29,7 @@ export function createAppEditor(scope: ApplicationScope) {
 		footer,
 		terminalColors,
 	} = scope.appPresentation;
-	const { recordFeature, expandSubmitCancellable, cancelSubmitExpansions, openArcadeEgg, interactiveRestart } =
+	const { recordFeature, expandSubmitCancellable, cancelOperatorWaits, openArcadeEgg, interactiveRestart } =
 		scope.appProjection;
 	const steerReceipts = createSteerReceipts({
 		bus: deps.bus,
@@ -97,7 +97,7 @@ export function createAppEditor(scope: ApplicationScope) {
 	// surface and must settle before the session domain stops, on every exit.
 	getTerminationCoordinator().onDrain(() => editorSubmit.shutdownEditorBash(), { timeoutMs: EDITOR_BASH_SHUTDOWN_MS });
 	getTerminationCoordinator().onDrain(() => {
-		cancelSubmitExpansions();
+		cancelOperatorWaits();
 	});
 	editor.onSubmit = (submitted) => {
 		const text = editor.addressSubmission(submitted);

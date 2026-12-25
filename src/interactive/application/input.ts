@@ -820,7 +820,7 @@ export function createAppInput(scope: ApplicationScope) {
 		stopLivePromptsCache,
 		commandClipboard,
 	} = scope.appPresentation;
-	const { eventProjection, recordFeature, cancelSubmitExpansions } = scope.appProjection;
+	const { eventProjection, recordFeature, cancelOperatorWaits } = scope.appProjection;
 	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = scope.appEditor;
 	const {
 		cancelSelectedDispatch,
@@ -1096,8 +1096,8 @@ export function createAppInput(scope: ApplicationScope) {
 		cancelSelectedDispatch,
 		openInlineSteer,
 		handleInlineSteerInput,
-		// The same Esc and Ctrl+C that stop a local command stop an attachment read.
-		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelSubmitExpansions(),
+		// The same Esc and Ctrl+C that stop a local command stop an attachment read and a command waiting on its workers.
+		cancelActiveEditorBash: () => editorSubmit.cancelActiveEditorBash() || cancelOperatorWaits(),
 		// A settling turn has nothing left to stop, so Esc and Ctrl+C go back to the draft and the exit.
 		isStreaming: () => !["idle", "settling"].includes(deps.chat.turnPhase().kind) || (operatorExtensions?.busy ?? false),
 		cancelActiveRun,
