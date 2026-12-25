@@ -37,6 +37,28 @@ export function realpathOrNull(entry: string): string | null {
 }
 
 /**
+ * An existing folder spelled as it is on disk. Windows finds `c:\repo` and `C:\Repo` to be one folder and a process keeps
+ * whichever it was started with: VS Code writes a small drive letter, PowerShell the name as typed. Sessions and trust go
+ * by the text of the path. A link or a mapped drive keeps its own path and only gets the capital letter.
+ */
+export function folderAsOnDisk(folder: string): string {
+	if (process.platform !== "win32") return folder;
+	let spelled = folder;
+	try {
+		const real = realpathSync.native(folder);
+		if (real.toLowerCase() === folder.toLowerCase()) spelled = real;
+	} catch {
+		// Some drives do not answer the native call; the path as given still works.
+	}
+	return spelled.charAt(0).toUpperCase() + spelled.slice(1);
+}
+
+/** The real path of an existing folder, spelled as on disk, so two names of one folder compare equal. Throws as realpathSync does. */
+export function realFolder(folder: string): string {
+	return folderAsOnDisk(realpathSync(folder));
+}
+
+/**
  * Resolve an absolute path to where a read or write through it would land.
  * Existing targets return their real path. Otherwise the walk starts at the
  * deepest ancestor realpath resolves and takes the rest one component at a

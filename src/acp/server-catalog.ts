@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's session catalog methods: list, label, delete, and close. */
 
-import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { realFolder } from "../core/path-canonical.js";
 import { isRecord } from "../core/type-guards.js";
 import { sessionRemovalRefusal } from "../domains/session/index.js";
 import { SessionLiveError } from "../lib/heartbeat/live-owner.js";
@@ -88,7 +88,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 				throw new AcpRequestError(-32602, "cwd must be an absolute path", { code: "invalid_params" });
 			let filterCwd: string;
 			try {
-				filterCwd = realpathSync(request.cwd);
+				filterCwd = realFolder(request.cwd);
 			} catch {
 				return { sessions: [] };
 			}

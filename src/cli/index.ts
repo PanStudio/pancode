@@ -51,6 +51,7 @@ function installHumanStdoutHandler(command: string, subArgs: ReadonlyArray<strin
 import { dropInheritedTerminalHandles, markPancodeAgentProcess } from "../core/agent-environment.js";
 import { redirectNestedAgentScratchDirs } from "../core/agent-scratch-dirs.js";
 import { pancodeProcessTitle } from "../core/build-info.js";
+import { folderAsOnDisk } from "../core/path-canonical.js";
 
 // Pi and other agent-aware developer tools use this generic marker to
 // attribute subprocess activity without knowing PanCode-specific variables.
@@ -61,6 +62,7 @@ markPancodeAgentProcess();
 redirectNestedAgentScratchDirs();
 // Before anything spawns: no child may sign a terminal resume record for this tab.
 dropInheritedTerminalHandles();
+if (process.platform === "win32") process.chdir(folderAsOnDisk(process.cwd()));
 
 // Only argument parsing, boot tracing and the compile cache switch load statically. Every subcommand is
 // imported dynamically through the command registry (see `dispatch`), so a bare `pancode`
