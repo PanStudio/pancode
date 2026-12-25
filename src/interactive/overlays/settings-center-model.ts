@@ -121,7 +121,6 @@ export interface SettingsCenterItem extends SettingItem {
 		latency: string;
 		url: string;
 		defaultModel: string;
-		lastProbe: string;
 		failureReason: string;
 	};
 	help?: string;

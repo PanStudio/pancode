@@ -115,7 +115,6 @@ export function connectionRows(
 			latency,
 			url: connection.url ?? "(none)",
 			defaultModel: connection.defaultModel ?? "(none)",
-			lastProbe,
 			failureReason: failureReason ?? "none",
 		};
 		return item;
