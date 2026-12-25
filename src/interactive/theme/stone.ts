@@ -90,7 +90,14 @@ const tonesOf = (light: boolean) => {
 		Ink
 	>;
 };
-export const TONES = { light: tonesOf(true), dark: tonesOf(false) };
+const TONES = { light: tonesOf(true), dark: tonesOf(false) };
+type Tones = (typeof TONES)["dark"];
+
+/** Without the shape nothing lights the ground under the dark words, so they take the ink of the others. */
+export function tonesOn({ light, shape }: StoneColours): Tones {
+	const k = light ? TONES.light : TONES.dark;
+	return shape ? k : { ...k, dark: k.ink };
+}
 
 export function mixInk(from: Ink, to: Ink, share: number): Ink {
 	const t = Math.max(0, Math.min(1, share));
@@ -209,7 +216,7 @@ export const fitting = (forms: ReadonlyArray<readonly Run[]>, room: number): rea
 export function noticeRuns(
 	{ forms, alarm }: NonNullable<StoneFacts["notice"]>,
 	room: number,
-	k: (typeof TONES)["dark"],
+	k: Tones,
 ): readonly Run[] {
 	const says = (text: string): Run[] => [[text, alarm ? k.hot : k.ink, alarm]];
 	const form = fitting(forms.map(says), room);
@@ -218,7 +225,7 @@ export function noticeRuns(
 
 /** The three rows. `glint` is where the light stands on the finished part, 0 at its left end and 1 at its right. */
 export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours, glint = STILL): string[] {
-	const k = colours.light ? TONES.light : TONES.dark;
+	const k = tonesOn(colours);
 	const sheet = new Sheet(cols, 3, colours);
 	const { ask, yolo, clock, tasks, notice } = facts;
 	const name = facts.model.at(-1) ?? "";

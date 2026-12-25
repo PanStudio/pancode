@@ -18,7 +18,7 @@ import {
 	Sheet,
 	type StoneColours,
 	type StoneFacts,
-	TONES,
+	tonesOn,
 	wide,
 } from "./stone.js";
 
@@ -81,7 +81,7 @@ const FIGURES: Readonly<Record<string, string>> = {
 
 /** `rows` is what the screen can give; the stone takes what its form needs. */
 export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number, colours: StoneColours): string[] {
-	const k = colours.light ? TONES.light : TONES.dark;
+	const k = tonesOn(colours);
 	const { ask, clock, tasks, things, yolo, notice, foot, used, week } = facts;
 	const busy = clock !== null;
 	const small = cols < LARGE.cols || rows < LARGE.rows;
