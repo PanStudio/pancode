@@ -330,8 +330,6 @@ interface WorkspaceReading {
 	log: SnapshotLog | null;
 	/** The number the snapshot gets. */
 	n: number;
-	/** `performance.now()` before the stamp, the refs and the files were read. */
-	at: number;
 	/** The refs, index and config files from before anything was read. */
 	stamp: string;
 	staged: StagedWorkspace;
@@ -455,13 +453,12 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		const log = readLog(dir);
 		if (log !== null && log.workspace !== repo.root)
 			throw new SnapshotUnavailableError(`this session's snapshots belong to ${log.workspace}`);
-		const at = performance.now();
 		const stamp = repositoryStamp(repo);
 		// Refs are read beside staging: neither touches the other's state, and a
 		// failed read costs only the pins, never the snapshot or the call.
 		const [staged, refs] = await Promise.all([
 			stageWorkspace(context, repo, deadline),
-			readRefState(repo.root, deadline, branches).then(
+			readRefState(repo, deadline, branches).then(
 				(state): { state: RefState | null; note: string | null } => ({
 					state,
 					note:
@@ -478,7 +475,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 				const taken = /^(?:pins\/)?(\d+)(?:\/|$)/u.exec(ref.slice(sessionPrefix.length));
 				return taken === null ? max : Math.max(max, Number(taken[1]) + 1);
 			}, 1);
-		return { repo, log, n, at, stamp, staged, refs };
+		return { repo, log, n, stamp, staged, refs };
 	};
 
 	const commitReading = async (
@@ -516,8 +513,8 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 	};
 
 	/**
-	 * What `prepare` made ready for `request`, if the workspace and its refs still stand as it read them. What it read
-	 * after the call `arrived` is what the call would read itself, and is not compared.
+	 * What `prepare` made ready for `request`, if the workspace and its refs still stand as it read them. Files it read
+	 * after the call `arrived` are the files the call would read itself, and are not compared.
 	 */
 	const takeReady = async (
 		request: WorkspaceSnapshotRequest,
@@ -527,15 +524,14 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		const ready = readySnapshots.get(dir);
 		readySnapshots.delete(dir);
 		if (ready === undefined) return null;
-		const { repo, at, stamp, staged } = ready.reading;
+		const { repo, stamp, staged } = ready.reading;
 		const stands =
 			ready.request.reason === request.reason &&
 			ready.request.tool === request.tool &&
 			request.refs === undefined &&
-			(at >= arrived ||
-				(performance.now() - at < READY_MS &&
-					repositoryStamp(repo) === stamp &&
-					(await stillStaged(ahead, repo, staged, deadline))));
+			performance.now() - staged.at < READY_MS &&
+			repositoryStamp(repo) === stamp &&
+			(staged.at >= arrived || (await stillStaged(ahead, repo, staged, deadline)));
 		return stands ? ready.reading : null;
 	};
 
