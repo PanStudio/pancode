@@ -24,7 +24,7 @@ import {
 } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
-import { settingPathKeys } from "./session-routing.js";
+import { setAtPath, settingPathKeys } from "./session-routing.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import {
 	formatSettingsFailure,
@@ -359,13 +359,16 @@ export function applySettingsDelta(saved: unknown, before: unknown, after: unkno
 /**
  * Write one dotted leaf of `settings` onto a raw saved document even when the
  * delta skipped it because it equals the inherited value, so an explicit
- * `config set` pins the value in its own scope. An absent leaf pins nothing.
+ * `config set` pins the value in its own scope. A leaf the change left absent goes, a rejected value included.
  */
 export function pinSettingsLeaf(saved: unknown, settings: unknown, path: string): unknown {
 	const keys = settingPathKeys(path);
 	let value: unknown = settings;
 	for (const key of keys) value = isRecord(value) ? value[key] : undefined;
-	if (value === undefined) return saved;
+	if (value === undefined) {
+		if (isRecord(saved)) setAtPath(saved as unknown as PancodeSettings, path, undefined);
+		return saved;
+	}
 	const out: Record<string, unknown> = isRecord(saved) ? saved : {};
 	let cursor = out;
 	for (const key of keys.slice(0, -1)) {
