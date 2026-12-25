@@ -1211,6 +1211,16 @@
 	padding: 0;
 	min-width: 0;
 }
+/* A window without control gives the answer the room of a form it cannot use. The draft is kept, and the note says
+   why in full. */
+.composer[data-watching] > .composer__body {
+	display: none;
+}
+.composer[data-watching] .composer__delivery-note {
+	flex-wrap: wrap;
+	row-gap: 0;
+	white-space: normal;
+}
 /* One line too, so the shortcuts a running turn adds (Alt + S) never wrap the hint onto a second one.
    The hint describes the field, so a screen reader still hears the whole of it. */
 .composer--conversation .composer__keyboard-hint {

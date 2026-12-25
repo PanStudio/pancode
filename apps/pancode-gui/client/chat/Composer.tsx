@@ -794,6 +794,7 @@ export const Composer = memo(function Composer({
 	});
 	const intent = submitIntent(draft, situation);
 	const sendingLabel = sendingButtonLabel(situation);
+	const controlFault = transfer.error?.message ?? controlError?.message;
 	const delivery = composerDelivery(situation, draft.mode, contextRunning, readingAttachments);
 	const reviewedAttachment = attachments.find((item) => item.id === reviewingAttachment) ?? null;
 	const { canAttachImages, canAttachFiles, canAttach, attachLabel } = attachAbility(capabilities.data, sessionState);
@@ -925,6 +926,7 @@ export const Composer = memo(function Composer({
 			<form
 				className="composer composer--conversation"
 				data-steering={steerChoice ? "" : undefined}
+				data-watching={viewing !== null || controlBlock === "reserved" ? "" : undefined}
 				data-unsent-attachments={readingAttachments || attachments.length > 0 ? "" : undefined}
 				onSubmit={(event) => {
 					event.preventDefault();
@@ -941,7 +943,10 @@ export const Composer = memo(function Composer({
 			>
 				<div className="composer__delivery-note" data-tone={delivery.tone} data-quiet={delivery.quiet}>
 					<strong>{delivery.label}</strong>
-					<span>{transfer.error?.message ?? controlError?.message ?? delivery.detail}</span>
+					{/* Who may take control, and when, is moot beside the button that takes it. */}
+					{controlFault === undefined && cs.kind === "reserved" && cs.canReclaim ? null : (
+						<span>{controlFault ?? delivery.detail}</span>
+					)}
 					{liveControl ? (
 						<ControlTransferControls
 							sessionId={sessionId}
@@ -1059,7 +1064,7 @@ export const Composer = memo(function Composer({
 						rows={1}
 						// A paused task keeps its draft editable without waking its agent.
 						disabled={sessionState !== "open" && sessionState !== "parked"}
-						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow, controlBlock)}
+						placeholder={composerPlaceholder(sessionState, running, steering, initialFocus, narrow, controlBlock)}
 						onChange={(event) => {
 							store.write(event.target.value);
 							setCaret(event.target.selectionStart);
