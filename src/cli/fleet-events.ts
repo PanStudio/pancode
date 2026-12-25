@@ -108,7 +108,7 @@ function summary(line: FleetEventLine): string {
 		case "step_settled":
 			return `${head} step=${shown(line.stepId)} ${line.succeeded ? "succeeded" : "failed"} run=${shown(line.terminalRunId)} record=${shown(line.recordPath)}${line.failureReason !== undefined ? ` reason=${sanitizeBounded(String(line.failureReason), DETAIL_MAX_WIDTH)}` : ""} manifest=${shown(line.manifestDigest).slice(0, 12)}`;
 		case "fleet_sealed":
-			return `${head} ${shown(line.outcome)} steps=${shown(line.stepCount)} manifest=${shown(line.manifestDigest).slice(0, 12)}`;
+			return `${head} ${line.outcome === "aborted" ? "stopped" : shown(line.outcome)} steps=${shown(line.stepCount)} manifest=${shown(line.manifestDigest).slice(0, 12)}`;
 	}
 }
 

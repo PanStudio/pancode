@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
 import { REFUSED_PACKAGE_CHECK_PREFIX } from "../core/host-verification.js";
 import { workerMcpNoNetworkNotice } from "../core/sandbox/worker-policy.js";
 import { sumRunSpend } from "../core/telemetry/pricing.js";
@@ -87,49 +85,6 @@ function routeWarningLines(receipt: RunResult): string[] {
 	return runtimeResolutionWarnings(receipt.runtimeResolution?.diagnostics ?? []).map(
 		(message) => `route_warning ${receipt.runId}: ${message}`,
 	);
-}
-
-// The worker's denial for an operator-authority ask nobody can answer (src/engine/worker-escalation.ts).
-const OPERATOR_UNAVAILABLE_DENIAL =
-	/^permission denied by policy: \S+ raised an operator-authority ask and no operator can answer worker asks/u;
-
-/**
- * One line when the worker had calls denied because they needed an operator and no operator can answer worker asks
- * for this dispatch. The policy stands; the parent learns the worker's own checks were limited, so a pass the
- * worker reports does not cover what those calls would have checked (bt-23).
- */
-function operatorUnavailableLine(receipt: RunResult): string | null {
-	const denied = (receipt.safety?.permissionRequestedAttempts ?? []).filter((attempt) =>
-		OPERATOR_UNAVAILABLE_DENIAL.test(attempt.reason ?? ""),
-	);
-	if (denied.length === 0) return null;
-	const tools = [...new Set(denied.map((attempt) => attempt.tool))].join(", ");
-	return (
-		`verification_limited ${receipt.runId}: ${denied.length} worker ${denied.length === 1 ? "call" : "calls"} (${tools}) ` +
-		"needed operator approval that no one can give a worker in this dispatch, so they did not run; " +
-		"run any check they covered yourself before relying on the worker's verification."
-	);
-}
-
-/**
- * Declared expected outputs absent on disk once the run settled. A worker whose contract puts its document elsewhere
- * (an architect plan under .pancode/artifacts) names the path it wrote in its answer, and the caller moves the file
- * where the task wanted it instead of searching for it (row 295). A merged task worktree is removed after merge-back,
- * so the paths its merge added or modified count as written; a path it deleted does not (M-17).
- */
-function unwrittenExpectedOutputsLine(receipt: RunResult): string | null {
-	const outputs = receipt.intent?.expectedOutputs ?? [];
-	const roots = [receipt.worktree?.path, receipt.reproducibility?.cwd].filter((root) => root !== undefined);
-	if (outputs.length === 0 || roots.length === 0) return null;
-	const deleted = new Set(receipt.worktree?.deletedPaths ?? []);
-	const merged = new Set(
-		receipt.worktree?.applied === true ? (receipt.worktree.changedPaths ?? []).filter((path) => !deleted.has(path)) : [],
-	);
-	const missing = outputs.filter(
-		(output) => !merged.has(output) && !roots.some((root) => existsSync(resolvePath(root, output))),
-	);
-	if (missing.length === 0) return null;
-	return `expected_outputs ${receipt.runId}: not written ${JSON.stringify(missing)}; its answer names what it wrote, so move or write these where the task needs them`;
 }
 
 /**
@@ -480,6 +435,7 @@ export function formatDispatchOutput(
 	approvedExternalReads?: ReadonlyArray<ApprovedExternalReadRoot>,
 	envelope?: DispatchEnvelopeSummary,
 ): string {
+	const views = runs.map((run) => finishedRun(run.receipt));
 	const failed = runs.filter((run) => run.receipt.exitCode !== 0);
 	const recovered = runs.filter((run) => (run.failedAttempts?.length ?? 0) > 0);
 	const shareBytes = Math.max(1024, Math.floor(maxOutputBytes / Math.max(1, runs.length)));
@@ -489,24 +445,22 @@ export function formatDispatchOutput(
 	const hostActions = [
 		...new Set(
 			runs
-				.flatMap((run) => [
+				.flatMap((run, index) => [
 					nextHostValidationAction(run.receipt, run.readOnly === true),
 					withheldNotice(run),
 					withheldMergeNotice(run.receipt),
 					mcpSandboxNoNetworkNotice(run.receipt),
 					missingRequestedMcpToolsNotice(run.receipt),
 					...routeWarningLines(run.receipt),
-					operatorUnavailableLine(run.receipt),
 					attemptFactsLine(run.receipt),
-					unwrittenExpectedOutputsLine(run.receipt),
+					...(views[index]?.facts.notices ?? []),
 				])
 				.filter((action): action is string => action !== null),
 		),
 	];
 	const batch = dispatchBatchSummary(runs);
 
-	const needsSpotCheck = runs.some((run) => {
-		const view = finishedRun(run.receipt);
+	const needsSpotCheck = views.some((view) => {
 		if (runHelperResult(view, PRODUCER_INTEGRITY) !== null) return false;
 		const state = finishedRunTrustStatus(view, PRODUCER_INTEGRITY).validationGrounding.state;
 		return state === "absent" || state === "unknown" || state === "ungrounded";
@@ -531,7 +485,7 @@ export function formatDispatchOutput(
 	];
 	const blocks = runs.map((run, index) => {
 		const { receipt } = run;
-		const view = finishedRun(receipt);
+		const view = views[index] ?? finishedRun(receipt);
 		// Compact shows the answer budget sealed at dispatch (M3); full is the caller's own max_output_bytes share.
 		const perRunOutputBytes = form === "compact" ? runAnswerBudgetBytes(view) : shareBytes;
 		const helperLines = compactHelperResultLines(view, PRODUCER_INTEGRITY, perRunOutputBytes);

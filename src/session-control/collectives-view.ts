@@ -51,9 +51,6 @@ export {
 /** Default coalescing interval for live view notifications: 10 Hz, matching `telemetry-live.ts`. */
 export const COLLECTIVES_VIEW_COALESCE_MS = 100;
 
-/** Fallback safety poll interval when waiting without a live event bus (e.g., cross-process file follow). */
-const DEFAULT_WAIT_FALLBACK_POLL_MS = 250;
-
 const MAX_FORK_DEPTH = 128;
 
 /** Separate read, collect, and control rights on one collective view (spec §8, D16). */
@@ -539,92 +536,4 @@ export function createCollectivesViewFollower(
 			unsubscribe();
 		},
 	};
-}
-
-interface WaitForCollectivesOptions {
-	/** Specific collective ids to wait on; absent means every owned (non-inherited) collective in `scope`. */
-	readonly collectiveIds?: ReadonlyArray<string>;
-	/** Stops waiting immediately when true (e.g., shutdown or `--timeout`). */
-	readonly isShuttingDown: () => boolean;
-	/** Optional wake subscription for shutdown/timeout so wait resolves without waiting for any timer. */
-	readonly onShutdown?: (listener: () => void) => () => void;
-	/** Safety fallback poll interval when no live hub wakes the waiter. Set 0 to disable timer polling. */
-	readonly fallbackPollMs?: number;
-	readonly maxBytes?: number;
-}
-
-interface CollectivesSettlementResult {
-	readonly snapshot: CollectivesSnapshot;
-	readonly collectives: ScopedCollectiveView[];
-	readonly live: ScopedCollectiveView[];
-	readonly settled: boolean;
-	readonly interrupted: boolean;
-}
-
-function ownedTargetCollectives(
-	snap: CollectivesSnapshot,
-	collectiveIds: ReadonlyArray<string> | undefined,
-): ScopedCollectiveView[] {
-	const wanted = collectiveIds === undefined ? null : new Set(collectiveIds);
-	return snap.collectives.filter(
-		(collective) => collective.inheritedFrom === undefined && (wanted === null || wanted.has(collective.id)),
-	);
-}
-
-/**
- * Wait on a session's collective view until every owned target collective settles or shutdown begins (spec §8, R34).
- * Frozen inherited collectives from a fork (D16) are never waited on because they cannot advance in the fork.
- */
-export async function waitForCollectivesSettlement(
-	service: CollectivesViewService,
-	scope: CollectivesViewScope,
-	options: WaitForCollectivesOptions,
-): Promise<CollectivesSettlementResult> {
-	const fallbackPollMs = options.fallbackPollMs ?? DEFAULT_WAIT_FALLBACK_POLL_MS;
-	const evaluate = (snap: CollectivesSnapshot): CollectivesSettlementResult => {
-		const targets = ownedTargetCollectives(snap, options.collectiveIds);
-		const live = targets.filter((collective) => !isCollectiveSettled(collective));
-		const interrupted = options.isShuttingDown() && live.length > 0;
-		return { snapshot: snap, collectives: targets, live, settled: live.length === 0, interrupted };
-	};
-
-	let wake: (() => void) | null = null;
-	const trigger = (): void => {
-		wake?.();
-	};
-
-	const follower = createCollectivesViewFollower(service, scope, {
-		coalesceMs: 0,
-		...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
-		onUpdate: trigger,
-	});
-	const offShutdown = options.onShutdown?.(trigger);
-	let timer: NodeJS.Timeout | undefined;
-	if (fallbackPollMs > 0) {
-		timer = setInterval(() => {
-			follower.pull();
-			trigger();
-		}, fallbackPollMs);
-	}
-
-	try {
-		for (;;) {
-			follower.pull();
-			const result = evaluate(follower.snapshot());
-			if (result.settled || options.isShuttingDown()) return result;
-			await new Promise<void>((resolve) => {
-				wake = () => {
-					wake = null;
-					resolve();
-				};
-				// Re-check once after arming `wake` in case a late event landed synchronously.
-				if (options.isShuttingDown()) trigger();
-			});
-		}
-	} finally {
-		wake = null;
-		if (timer !== undefined) clearInterval(timer);
-		offShutdown?.();
-		follower.stop();
-	}
 }

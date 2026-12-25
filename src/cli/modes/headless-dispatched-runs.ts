@@ -16,8 +16,6 @@ import {
 	type CollectivesViewService,
 	createCollectivesViewFollower,
 	isCollectiveSettled,
-	type ScopedCollectiveView,
-	waitForCollectivesSettlement,
 } from "../../session-control/collectives-view.js";
 import type { RunJsonDispatchedRunOutcome } from "./run-json-schema.js";
 import type { SettledRunEnvelope } from "./run-json-schema-v2.js";
@@ -67,11 +65,6 @@ export interface DispatchedRunsSettlement {
 	 * agent and parent did, so they no longer fail the run. Always empty unless the caller asks for it.
 	 */
 	superseded: ReadonlyArray<RunEnvelope>;
-	/**
-	 * Owned collectives in the session's agentives ledger at settlement time (spec §13 V1). Ancestor collectives
-	 * inherited across a fork are excluded because they never block a forked session.
-	 */
-	collectives?: ReadonlyArray<ScopedCollectiveView>;
 }
 
 /** A steer-canceled run as it settles: canceled, with the sealed attempt's own ending kept when it was not one. */
@@ -108,59 +101,52 @@ function supersededBy(failed: RunEnvelope, runs: ReadonlyArray<RunEnvelope>): bo
 	);
 }
 
-function ownedCollectivesOf(collectives: ReadonlyArray<ScopedCollectiveView>): ScopedCollectiveView[] {
-	return collectives.filter((collective) => collective.inheritedFrom === undefined);
-}
-
 /**
- * Wait for both owned collectives in `scope` and any dispatched runs of `rootRunId` using event-driven view and bus
- * signals — never a 500 ms `listRuns` poll (R34).
+ * Wait for the collectives this run opened and any dispatched runs of `rootRunId` using event-driven view and bus
+ * signals, never a 500 ms `listRuns` poll (R34). A collective opened before the run belongs to a process that died in
+ * the middle of it, so nothing here can settle it: waiting on one left the event loop empty, and the resumed run
+ * exited 0 with its own record still running.
  */
 async function waitForHeadlessSettlement(
 	dispatch: Pick<DispatchContract, "listRuns">,
 	rootRunId: string,
+	startedAt: string,
 	isShuttingDown: () => boolean,
 	wait: HeadlessCollectiveWaitOptions,
-): Promise<ScopedCollectiveView[]> {
+): Promise<void> {
 	let settled = false;
-	let latestOwned: ScopedCollectiveView[] = [];
 	const unsubs: Array<() => void> = [];
 
-	const allDone = (collectives: ReadonlyArray<ScopedCollectiveView>): boolean => {
-		if (isShuttingDown()) return true;
-		const collectivesSettled = collectives.every((collective) => isCollectiveSettled(collective));
-		const runsSettled = !dispatchedBy(dispatch, rootRunId).some((run) => !runRecordEnded(run));
-		return collectivesSettled && runsSettled;
-	};
-
-	return await new Promise<ScopedCollectiveView[]>((resolve) => {
-		const cleanup = (): void => {
-			for (const off of unsubs.splice(0)) off();
-		};
-		const finish = (owned: ScopedCollectiveView[]): void => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			resolve(owned);
-		};
-
-		const follower = createCollectivesViewFollower(wait.service, wait.scope, {
-			onUpdate: (update) => {
-				latestOwned = ownedCollectivesOf(update.snapshot.collectives);
-				if (allDone(latestOwned)) finish(latestOwned);
-			},
-		});
+	return await new Promise<void>((resolve) => {
+		const follower = createCollectivesViewFollower(wait.service, wait.scope, { onUpdate: () => finishWhenDone() });
 		unsubs.push(() => follower.stop());
 
+		const finishWhenDone = (): void => {
+			if (settled) return;
+			const done =
+				isShuttingDown() ||
+				(follower
+					.snapshot()
+					.collectives.every(
+						(collective) =>
+							collective.inheritedFrom !== undefined ||
+							(collective.openedAt ?? startedAt) < startedAt ||
+							isCollectiveSettled(collective),
+					) &&
+					!dispatchedBy(dispatch, rootRunId).some((run) => !runRecordEnded(run)));
+			if (!done) return;
+			settled = true;
+			for (const off of unsubs.splice(0)) off();
+			resolve();
+		};
 		const check = (): void => {
 			if (settled) return;
 			follower.pull();
-			latestOwned = ownedCollectivesOf(follower.snapshot().collectives);
-			if (allDone(latestOwned)) finish(latestOwned);
+			finishWhenDone();
 		};
 
 		if (wait.subscribeShutdown !== undefined) {
-			unsubs.push(wait.subscribeShutdown(() => check()));
+			unsubs.push(wait.subscribeShutdown(check));
 		}
 		if (wait.subscribeRunEnd !== undefined) {
 			unsubs.push(
@@ -171,13 +157,13 @@ async function waitForHeadlessSettlement(
 			);
 		}
 
-		latestOwned = ownedCollectivesOf(follower.snapshot().collectives);
-		if (allDone(latestOwned)) {
-			finish(latestOwned);
-			return;
-		}
+		finishWhenDone();
 		// Only fall back to polling if the caller wired no run-end subscription and a non-collective run is still live.
-		if (wait.subscribeRunEnd === undefined && dispatchedBy(dispatch, rootRunId).some((run) => !runRecordEnded(run))) {
+		if (
+			!settled &&
+			wait.subscribeRunEnd === undefined &&
+			dispatchedBy(dispatch, rootRunId).some((run) => !runRecordEnded(run))
+		) {
 			const timer = setInterval(check, SETTLE_POLL_MS);
 			timer.unref?.();
 			unsubs.push(() => clearInterval(timer));
@@ -186,7 +172,7 @@ async function waitForHeadlessSettlement(
 }
 
 /**
- * Wait for every run the headless turn dispatched (and every owned collective in the session's agentives ledger) to
+ * Wait for every run the headless turn dispatched (and every collective it opened in the session's agentives ledger) to
  * settle, then report the runs that did not deliver. Detached runs are children of this process, so exiting while they
  * run drains and cancels them; before D3 a coordinator that ended its turn early silently discarded its whole fan-out.
  * Waiting stops when the process starts shutting down (a signal or `--timeout`), and whatever is still live is
@@ -196,12 +182,12 @@ async function waitForHeadlessSettlement(
 export async function settleDispatchedRuns(
 	dispatch: Pick<DispatchContract, "listRuns" | "canceledBySteer">,
 	rootRunId: string,
+	startedAt: string,
 	isShuttingDown: () => boolean,
 	options: { supersede?: boolean; collectives?: HeadlessCollectiveWaitOptions } = {},
 ): Promise<DispatchedRunsSettlement> {
-	let settledCollectives: ScopedCollectiveView[] | undefined;
 	if (options.collectives !== undefined) {
-		settledCollectives = await waitForHeadlessSettlement(dispatch, rootRunId, isShuttingDown, options.collectives);
+		await waitForHeadlessSettlement(dispatch, rootRunId, startedAt, isShuttingDown, options.collectives);
 	} else {
 		while (!isShuttingDown() && dispatchedBy(dispatch, rootRunId).some((run) => !runRecordEnded(run))) {
 			await sleep(SETTLE_POLL_MS);
@@ -232,20 +218,7 @@ export async function settleDispatchedRuns(
 		undelivered: undeliveredCandidates.filter((run) => !superseded.includes(run)),
 		canceled,
 		superseded,
-		...(settledCollectives !== undefined ? { collectives: settledCollectives } : {}),
 	};
-}
-
-/** Wait for owned collectives to settle when a headless turn has no legacy dispatch ledger bound. */
-export async function settleHeadlessCollectives(
-	wait: HeadlessCollectiveWaitOptions,
-	isShuttingDown: () => boolean,
-): Promise<ReadonlyArray<ScopedCollectiveView>> {
-	const result = await waitForCollectivesSettlement(wait.service, wait.scope, {
-		isShuttingDown,
-		...(wait.subscribeShutdown !== undefined ? { onShutdown: wait.subscribeShutdown } : {}),
-	});
-	return result.collectives;
 }
 
 /** Roomy enough for a branch name plus the merge recovery hint, small enough for one stderr line. */

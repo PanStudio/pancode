@@ -81,6 +81,7 @@ export interface FinishedRun {
 		| "escalations"
 		| "worktree"
 		| "routeWarnings"
+		| "notices"
 		| "answerBudgetBytes"
 	>;
 	delivered: RunResultObject | null;

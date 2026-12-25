@@ -37,6 +37,7 @@ import {
 	readFleetResult,
 	readFleetRootRecord,
 } from "../domains/dispatch/fleet-root-record.js";
+import { inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { ledgerCollective } from "../domains/dispatch/ledger-assignment.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "../domains/dispatch/ledger-recovery.js";
 import { sealRowFromSettledRun } from "../domains/dispatch/orphan-recovery.js";
@@ -380,8 +381,9 @@ interface RootStopReport {
 	action: "requested" | "already_sealed";
 	state: "sealed" | "pending";
 	ownerPid: number | null;
-	/** From the persisted fleet result: `completion.state`, its stop reason, and the exit code the root returned. */
+	/** The sealed verdict as `fleet list` shows it, or the fleet result's `completion.state` when no seal landed. */
 	outcome: string | null;
+	/** From the persisted fleet result, as is the exit code the root returned. */
 	stopReason: string | null;
 	exitCode: number | null;
 }
@@ -398,7 +400,7 @@ function rootReport(
 		action,
 		state: result === null ? "pending" : "sealed",
 		ownerPid,
-		outcome: typeof completion?.state === "string" ? completion.state : null,
+		outcome: inspectFleetRootSeal(rootId)?.outcome ?? (typeof completion?.state === "string" ? completion.state : null),
 		stopReason: typeof completion?.stopReason === "string" ? completion.stopReason : null,
 		exitCode: typeof result?.exitCode === "number" ? result.exitCode : null,
 	};
@@ -416,7 +418,7 @@ function renderRoot(report: RootStopReport, json: boolean): void {
 		return;
 	}
 	process.stdout.write(
-		`fleet root ${report.rootId} ${report.action === "already_sealed" ? "had already sealed" : "sealed"} ${report.outcome ?? "unknown"}${report.stopReason !== null ? ` (${report.stopReason})` : ""} exit=${report.exitCode ?? "unknown"}\n`,
+		`fleet root ${report.rootId} ${report.action === "already_sealed" ? "had already sealed" : "sealed"} ${report.outcome ?? "unknown"}${report.stopReason !== null && report.stopReason !== report.outcome ? ` (${report.stopReason})` : ""} exit=${report.exitCode ?? "unknown"}\n`,
 	);
 }
 

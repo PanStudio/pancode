@@ -40,6 +40,7 @@ import { hostSandboxStatus, sandboxStatusLine } from "../core/sandbox/status.js"
 import type { SandboxMode } from "../core/sandbox/types.js";
 import { unixSocketHostState } from "../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath } from "../core/sandbox/worker-process.js";
+import { safetyKeyRemedy } from "../core/settings-issues.js";
 import {
 	type LayeredSettings,
 	layeredConfineList,
@@ -803,13 +804,19 @@ async function repairUnknownKeysForDoctor(
 		options.confirm,
 		(paths) => removeUnknownSettingsKeys(paths),
 	);
-	const projectFile = projectSettingsPath(workspaceRoot);
-	const projectFindings = await repairUnknownKeysInFile(
-		"project settings.yaml unknown keys",
-		listUnknownSettingsKeys(projectFile),
-		options.confirm,
-		(paths) => removeUnknownProjectSettingsKeys(workspaceRoot, paths, { renameSuggested: true }),
+	const projectRow = "project settings.yaml unknown keys";
+	const project = listUnknownSettingsKeys(projectSettingsPath(workspaceRoot));
+	const projectFindings = await repairUnknownKeysInFile(projectRow, project, options.confirm, (paths) =>
+		removeUnknownProjectSettingsKeys(workspaceRoot, paths, { renameSuggested: true }),
 	);
+	// The user file's own row names its unknown safety keys, since they keep that file refused.
+	if (project.safetyKeys.length > 0)
+		projectFindings.push({
+			ok: true,
+			level: "warn",
+			name: projectRow,
+			detail: `${project.file}: ${safetyKeyRemedy(project.safetyKeys)}`,
+		});
 	return [...userFindings, ...projectFindings];
 }
 

@@ -73,7 +73,8 @@ export function createConfigBundle(
 	let routeBaseline: SnapshotRouteBaseline | null = null;
 	let reloadFailure: string | null = null;
 	let projectWarning: string | null = null;
-	let knownAgentWarning: string | null = null;
+	/** Unknown-agent routes a sync already named; a reload finds them again, now with their line, and stays silent. */
+	const toldRoutes = new Set<string>();
 	let reloadsHeld = options.holdReloads === true;
 	let reloadPending = false;
 	const sessionConnections = new Map<string, PancodeSettings["connections"][number]>();
@@ -199,7 +200,10 @@ export function createConfigBundle(
 			// One file read keeps the strict user-settings gate while workspace
 			// overlays retain their established best-effort diagnostics.
 			const layered = readStrictLayeredSettings(process.cwd());
-			const warning = formatSettingsLayerWarning(layered);
+			const noticed = new Set(layered.issues.flatMap((issue) => (issue.notice === true ? [issue.path] : [])));
+			for (const path of toldRoutes) if (!noticed.has(path)) toldRoutes.delete(path);
+			const untold = layered.issues.filter((issue) => issue.notice !== true || !toldRoutes.has(issue.path));
+			const warning = formatSettingsLayerWarning({ ...layered, issues: untold });
 			if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
 			projectWarning = warning;
 			next = layered.settings;
@@ -220,7 +224,6 @@ export function createConfigBundle(
 		publishReloadFailure(null);
 		snapshot = settle(next, nextSources);
 		routeBaseline = captureRouteBaseline(snapshot);
-		knownAgentWarning = null;
 		configureGitCommitAttribution(next.integrations.git);
 		if (!prev) return;
 		dispatchChange(prev, snapshot, "file");
@@ -231,9 +234,12 @@ export function createConfigBundle(
 		const externalAgentIds = new Set(snapshot.integrations.externalAgents.entries.map((entry) => entry.id));
 		const filtered = filterSnapshotKnownAgentRoutes(routeBaseline, externalAgentIds);
 		const currentSources = sourcesFor?.snapshot === snapshot ? sourcesFor.sources : undefined;
-		const warning = formatKnownAgentNotices(filtered.notices, currentSources);
-		if (warning !== null && warning !== knownAgentWarning) writeDiagnostic(warning);
-		knownAgentWarning = warning;
+		const warning = formatKnownAgentNotices(
+			filtered.notices.filter((notice) => !toldRoutes.has(notice.path)),
+			currentSources,
+		);
+		if (warning !== null) writeDiagnostic(warning);
+		for (const notice of filtered.notices) toldRoutes.add(notice.path);
 		const nextSnapshot = structuredClone(snapshot);
 		keepConnectionOrigins(snapshot.connections, nextSnapshot.connections);
 		nextSnapshot.routes = filtered.routes;
@@ -306,7 +312,6 @@ export function createConfigBundle(
 		watcher?.reconcile();
 		snapshot = settle(normalized, readLayeredSettings(process.cwd()).sources);
 		routeBaseline = captureRouteBaseline(snapshot);
-		knownAgentWarning = null;
 		configureGitCommitAttribution(normalized.integrations.git);
 		dispatchChange(previous, snapshot, source, scope, localMainEdit);
 	}

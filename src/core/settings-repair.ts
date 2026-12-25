@@ -20,7 +20,7 @@ import {
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, findYamlTarget, readSettingsDocument } from "./settings-document.js";
 import { writeUserSettings } from "./settings-file-write.js";
-import type { SettingsIssue, SettingsScalarRepair } from "./settings-issues.js";
+import { isUnknownSafetyKey, type SettingsIssue, type SettingsScalarRepair } from "./settings-issues.js";
 import { projectSettingsPath } from "./settings-layers.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -177,18 +177,25 @@ function claimRenameTarget(
 	return { target: suggestedKey, leaf, keyRange: hit.pair.key.range };
 }
 
-/** Read-only list of unknown keys in `file` (defaults to user `settings.yaml`), with 1-based line numbers. */
+/**
+ * Read-only list of unknown keys in `file` (defaults to user `settings.yaml`), with 1-based line numbers. `safetyKeys`
+ * are the ones no repair touches.
+ */
 export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	file: string;
 	keys: UnknownSettingsKeyEntry[];
+	safetyKeys: SettingsIssue[];
 } {
-	if (!existsSync(file)) return { file, keys: [] };
-	const unknowns = readIssuesForFile(file).filter((issue) => issue.unknownKey === true);
-	if (unknowns.length === 0) return { file, keys: [] };
+	if (!existsSync(file)) return { file, keys: [], safetyKeys: [] };
+	const issues = readIssuesForFile(file);
+	const safetyKeys = issues.filter(isUnknownSafetyKey);
+	const unknowns = issues.filter((issue) => issue.unknownKey === true && !isUnknownSafetyKey(issue));
+	if (unknowns.length === 0) return { file, keys: [], safetyKeys };
 	const doc = parseDocument(readFileSync(file, "utf8"));
 	const claimed = new Map<YAMLMap<unknown, unknown>, Set<string>>();
 	return {
 		file,
+		safetyKeys,
 		keys: unknowns.map((issue) => {
 			const hit = doc.errors.length === 0 ? (findYamlTarget(doc.contents, issue.path)?.pair ?? null) : null;
 			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, claimed)?.target;
@@ -431,7 +438,7 @@ function removeUnknownKeysFromText(
 	const beforeValidation = validate(parsedBefore);
 	const allBeforeIssues = [...beforeValidation.issues, ...extraIssues];
 	const located = attachSettingsIssueLocations(allBeforeIssues, file, text);
-	const allUnknowns = located.filter((issue) => issue.unknownKey === true);
+	const allUnknowns = located.filter((issue) => issue.unknownKey === true && !isUnknownSafetyKey(issue));
 	const unknowns = onlyPaths === undefined ? allUnknowns : allUnknowns.filter((issue) => onlyPaths.has(issue.path));
 	if (unknowns.length === 0) return { removed: [], skipped: [] };
 	const spliced = spliceUnknownKeyEdits(text, unknowns, renameSuggested);
@@ -473,7 +480,7 @@ function removeUnknownKeysFromText(
 }
 
 /**
- * Remove every unknown key from user `settings.yaml` by splicing only the removed pairs' text ranges,
+ * Remove every unknown key outside `safety` from user `settings.yaml` by splicing only the removed pairs' text ranges,
  * renaming unambiguous typo suggestions in place. Re-validates before writing so an edit that breaks an
  * alias, introduces a new schema issue, or alters validated settings writes nothing.
  */
@@ -493,7 +500,7 @@ export function removeUnknownSettingsKeys(onlyPaths?: ReadonlySet<string>): Unkn
 }
 
 /**
- * Remove every unknown key from the workspace's tracked `.pancode/settings.yaml` (the same file
+ * Remove every unknown key outside `safety` from the workspace's tracked `.pancode/settings.yaml` (the same file
  * `prepareProjectLayers` reads) with text-range splicing. Captures the project surface once, splices the
  * snapshot's own bytes when trusted, refuses symlinks, and re-records trust only when a fresh capture
  * confirms the exact written bytes and an unchanged `settings.local.yaml`.
