@@ -38,12 +38,17 @@ export function signalWin32ProcessTree(
 	return true;
 }
 
-/** What a Windows tool printed, or null when it could not be started. A failing exit keeps its output. */
-function toolOutput(file: string, args: ReadonlyArray<string>): Promise<string | null> {
+/**
+ * What a Windows tool printed, or null when it could not be started. A failing exit keeps its output. `cut` hears of
+ * one that did not start or ran into the time limit, whose output says nothing about what it did not reach.
+ */
+function toolOutput(file: string, args: ReadonlyArray<string>, cut?: () => void): Promise<string | null> {
 	return new Promise((resolve) => {
-		execFile(file, [...args], { timeout: 5_000, windowsHide: true }, (error, stdout) =>
-			resolve(error !== null && typeof error.code === "string" ? null : stdout),
-		);
+		execFile(file, [...args], { timeout: 5_000, windowsHide: true }, (error, stdout) => {
+			const absent = typeof error?.code === "string";
+			if (absent || error?.killed) cut?.();
+			resolve(absent ? null : stdout);
+		});
 	});
 }
 
@@ -59,8 +64,8 @@ export async function win32ProcessStartedAtMs(pid: number): Promise<number | nul
 }
 
 /** Git Bash's own `ps`: pid, parent, process group and Windows pid of each of its programs. */
-async function gitBashTable(tools: string): Promise<number[][]> {
-	const said = (await toolOutput(path.join(tools, "ps.exe"), [])) ?? "";
+async function gitBashTable(tools: string, cut?: () => void): Promise<number[][]> {
+	const said = (await toolOutput(path.join(tools, "ps.exe"), [], cut)) ?? "";
 	return [...said.matchAll(/^\D*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s/gmu)].map((row) => row.slice(1).map(Number));
 }
 
@@ -80,20 +85,36 @@ export const WIN32_COMMAND_ID = "PANCODE_COMMAND_ID";
  * then found nothing. No shell runs the search: a bash that is killed while it forks, by the time limit or the end of
  * PanCode, leaves a half-started copy that never ends and holds PanCode's output open.
  */
-async function rowsOfCommand(tools: string, commandId: string, rows: ReadonlyArray<number[]>): Promise<number[][]> {
+async function rowsOfCommand(
+	tools: string,
+	commandId: string,
+	rows: ReadonlyArray<number[]>,
+	cut?: () => void,
+): Promise<number[][]> {
 	const grep = path.join(tools, "grep.exe");
 	const found = await Promise.all(
-		rows.map((row) => toolOutput(grep, ["-lsz", `^${WIN32_COMMAND_ID}=${commandId}`, `/proc/${row[0]}/environ`])),
+		rows.map((row) => toolOutput(grep, ["-lsz", `^${WIN32_COMMAND_ID}=${commandId}`, `/proc/${row[0]}/environ`], cut)),
 	);
 	return rows.filter((_, index) => found[index]);
 }
 
-/** The Windows pids of the Git Bash programs, and the programs they started, whose command id starts with `commandId`. */
-export async function win32CommandPids(commandId: string): Promise<number[]> {
+/**
+ * The Windows pids of the programs whose command id starts with `commandId`. Null when none was found and the search
+ * was not whole, as on a loaded machine: then nobody knows.
+ */
+export async function win32CommandPids(commandId: string): Promise<number[] | null> {
 	const bash = bashShellPath();
 	if (bash === null) return [];
 	const tools = path.dirname(bash);
-	return (await rowsOfCommand(tools, commandId, await gitBashTable(tools))).map((row) => row[3] as number);
+	let whole = true;
+	const cut = () => {
+		whole = false;
+	};
+	const table = await gitBashTable(tools, cut);
+	const found = await rowsOfCommand(tools, commandId, table, cut);
+	// The table always holds ps.exe itself, so an empty one is a failed search.
+	if (found.length === 0 && (!whole || table.length === 0)) return null;
+	return found.map((row) => row[3] as number);
 }
 
 /** What a kill needs of the process at the top: a child of this process, or one known by its pid alone. */

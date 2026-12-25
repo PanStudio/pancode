@@ -859,7 +859,8 @@ let win32Running: number[] = [];
 
 /**
  * Whether something this process's commands started still runs: a command in the background, or a server that a
- * finished one left with `&`. Windows is searched, about 0.2 s, only once nothing of the last search is left.
+ * finished one left with `&`. Windows is searched, about 0.2 s, only once nothing of the last search is left. A
+ * search that failed counts as yes, because on a no the client may end this process and the server with it.
  */
 export async function commandsStillRun(): Promise<boolean> {
 	if (process.platform !== "win32")
@@ -873,8 +874,10 @@ export async function commandsStillRun(): Promise<boolean> {
 			return false;
 		}
 	});
-	if (win32Running.length === 0 && win32CommandOwner !== null) win32Running = await win32CommandPids(win32CommandOwner);
-	return win32Running.length > 0;
+	if (win32Running.length > 0 || win32CommandOwner === null) return win32Running.length > 0;
+	const found = await win32CommandPids(win32CommandOwner);
+	win32Running = found ?? [];
+	return found === null || found.length > 0;
 }
 
 /**
