@@ -17,6 +17,7 @@ import { isHarnessExtensionToolName, isMcpToolName, ToolNames } from "../core/to
 import { displayImageMimeType, toolResultImages, toolResultShotPaths } from "../core/tool-result-images.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
+import { selfSentHeading } from "../core/turn-origin.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { TOOL_TITLE_MAX_BYTES } from "../core/views/tool-words.js";
@@ -75,6 +76,7 @@ import {
 	ACP_MEMORY_CAPTURE_META_KEY,
 	ACP_MIN_TOOL_PROGRESS_INTERVAL_MS,
 	ACP_NOTICE_META_KEY,
+	ACP_SELF_SENT_META_KEY,
 	ACP_TOOL_TIMING_META_KEY,
 	type AcpAdmissionReason,
 } from "./types.js";
@@ -961,6 +963,12 @@ export function sendUpdate(
 	transport.notify("session/update", params);
 }
 
+/** Who sent a user message, when that was PanCode itself; the ledger's `origin` decides, never the text. */
+export function selfSentMeta(origin: unknown): Record<string, unknown> {
+	const heading = selfSentHeading(typeof origin === "string" ? origin : undefined);
+	return heading === undefined ? {} : { [ACP_SELF_SENT_META_KEY]: safeStoredString(heading, 256) };
+}
+
 export function sendTextChunks(
 	transport: AcpJsonRpcPeerTransport,
 	sessionId: string,
@@ -980,8 +988,9 @@ function sendSafeChunks(
 	active: ActivePrompt,
 	sessionUpdate: "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk",
 	text: string,
+	meta?: Record<string, unknown>,
 ): void {
-	if (text.length > 0) sendTextChunks(transport, sessionId, active, sessionUpdate, text);
+	if (text.length > 0) sendTextChunks(transport, sessionId, active, sessionUpdate, text, meta);
 }
 
 /** Agent text for the wire only: the separator between two messages never enters the model's history. */
@@ -1316,14 +1325,15 @@ export function handleChatEvent(
 		);
 		return;
 	}
-	// Mail PanCode delivered (an in-run injection, or a server-assembled opening prompt) is sent once, live, as replay
-	// sends it: the words a person reads, never the frame or instructions the model got in their place. A prompt the
-	// client submitted itself (clientOwnedPrompt) is already held by the client.
+	// A message PanCode delivered (an in-run injection, a server-assembled opening prompt, or the prompt of a turn it
+	// started) is sent once, live, as replay sends it: the words a person reads, never the frame or instructions the
+	// model got in their place. A prompt the client submitted itself (clientOwnedPrompt) is already held by the client.
 	if (event.type === "queued_user_turn") {
 		if (event.clientOwnedPrompt === false && typeof event.text === "string") {
 			const display = isRecord(event.display) ? event.display.text : undefined;
 			const shown = typeof display === "string" ? display : event.text;
-			sendSafeChunks(transport, sessionId, active, "user_message_chunk", shown);
+			const meta = { ...ORCHESTRATOR_UPDATE_META, ...selfSentMeta(event.origin) };
+			sendSafeChunks(transport, sessionId, active, "user_message_chunk", shown, meta);
 		}
 		return;
 	}

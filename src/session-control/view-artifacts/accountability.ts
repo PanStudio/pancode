@@ -11,12 +11,20 @@ import {
 	summarizeRunAccountability,
 	telemetryJournalPath,
 	telemetrySessionDirectory,
+	withoutRuns,
 } from "../../domains/telemetry/index.js";
 import { accountabilityRecords, sessionJournals } from "../../domains/telemetry/read-model-runs.js";
 import type { JournalSource, SessionSource } from "../../domains/telemetry/read-model-sources.js";
 import type { ArtifactProvider, ArtifactProviderDeps, ViewArtifact } from "../view-artifacts.js";
 import { blindRunsOf, listRunEnvelopes, retainedRunEvidence } from "./run-ledger.js";
-import { isNonEmptyString, parseTime, safeTitle, shortValue, splitLinesCapped } from "./shared.js";
+import {
+	isNonEmptyString,
+	parseTime,
+	readSessionTelemetry,
+	safeTitle,
+	shortValue,
+	splitLinesCapped,
+} from "./shared.js";
 
 /** Cap on failure-cause tags rendered in the accountability artifact. */
 const ACCOUNTABILITY_TOP_CAUSES = 8;
@@ -119,9 +127,7 @@ export class SafetyAuditArtifactProvider implements ArtifactProvider {
 		if (!sessionId) return [];
 		let source: SessionSource | null;
 		try {
-			// The journal loader reaches run records and dispatch; the /views list loads it only when opened.
-			const { loadSessionTelemetrySourceAsync, withoutRuns } = await import("../../domains/telemetry/index.js");
-			source = await loadSessionTelemetrySourceAsync(this.deps.stateDir, sessionId);
+			source = await readSessionTelemetry(this.deps, sessionId);
 			if (source !== null) source = withoutRuns(source, blindRunsOf(this.deps));
 		} catch {
 			return [];

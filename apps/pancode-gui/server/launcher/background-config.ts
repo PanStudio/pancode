@@ -7,7 +7,7 @@ import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { Token } from "../../contracts/auth.js";
 import { resolvePackageRoot, resolvePancodeDirs } from "../pancode/http-shims.js";
-import { readBoundedFile } from "./fs-util.js";
+import { readReplacedFile } from "./fs-util.js";
 import { launchdPlist, serviceHost, serviceIdentity, taskSpec } from "./service-model.js";
 
 const path = Type.String({ minLength: 1, maxLength: 4096 });
@@ -44,7 +44,7 @@ export function backgroundPaths(directory: string, platform: string = process.pl
 	};
 }
 export async function readBackgroundConfig(file: string): Promise<BackgroundConfig> {
-	const data = await readBoundedFile(
+	const data = await readReplacedFile(
 		file,
 		16_384,
 		(stat) =>

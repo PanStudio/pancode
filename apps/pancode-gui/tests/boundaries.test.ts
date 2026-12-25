@@ -50,6 +50,8 @@ const httpModules = new Map([
 		new Set([
 			"AI_AGENT_NAME",
 			"asOperator",
+			"LONG_LIVED_NODE_FLAGS",
+			"longLivedProcessEnv",
 			"markPancodeAgentProcess",
 			"relaunchPancodeProcessEnv",
 			"startedUnderPancodeAgent",
