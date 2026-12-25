@@ -180,7 +180,6 @@ export interface OverlayLifecycleController {
 	openExtensionViewPanelState: import("./overlay-resource-openers.js").OverlayResourceOpeners["openExtensionViewPanelState"];
 	getState(): OverlayState;
 	closeOverlay(): void;
-	finishAuthOverlay(dismiss: boolean): void;
 	openAskUserOverlayState: import("../tools/ask-user.js").AskUserHandler;
 	/** Confirmation UI that is not persisted as an interview decision. */
 	openTransientAskUserOverlayState: import("../tools/ask-user.js").AskUserHandler;
@@ -645,7 +644,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
 		cancelPendingAskUser: () => overlayAskUser?.cancelPending() ?? false,
-		finishAuth: (dismiss) => overlayAuth.finish(dismiss),
+		cancelAuth: () => overlayAuth.cancel(),
 		onPermissionOverlayClosed: () => {
 			permissionBody = null;
 			approvalSteerFocused = false;
@@ -675,14 +674,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		renderContextIsland: () => interactiveTickers.renderContextIsland(),
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
-		getOverlayState: () => overlayTransitions.state,
-		setOverlayState: (state) => {
-			overlayTransitions.state = state;
-		},
-		getOverlayHandle: () => overlayTransitions.handle,
-		setOverlayHandle: (handle) => {
-			overlayTransitions.handle = handle;
-		},
+		transitions: overlayTransitions,
 		...(deps.openAuthDialog ? { openAuthDialog: deps.openAuthDialog } : {}),
 	});
 
@@ -889,7 +881,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	return {
 		getState: () => overlayTransitions.state,
 		closeOverlay,
-		finishAuthOverlay: overlayAuth.finish,
 		openAskUserOverlayState: overlayAskUser.handler,
 		openTransientAskUserOverlayState: askTransient,
 		closeAskUserSession: overlayAskUser.close,
@@ -1057,7 +1048,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		cancelAskUser: overlayAskUser.cancel,
 		dispose: () => {
 			disposed = true;
-			overlayAuth.finish(true);
+			overlayAuth.cancel();
 			overlayAskUser?.dispose();
 			overlayPermission?.dispose();
 			overlayModelSelectors.dispose();
