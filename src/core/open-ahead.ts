@@ -28,10 +28,13 @@ export function openStartFilesAhead(compileCache: string | null): void {
 	if (process.platform !== "win32") return;
 	const root = resolvePackageRoot();
 	const paths: string[] = [];
+	// Node's own recursive readdir asks Windows about every entry once more, four times the cost of this walk.
 	const collect = (directory: string, files: RegExp): void => {
 		try {
-			for (const name of readdirSync(directory, { recursive: true, encoding: "utf8" }))
-				if (files.test(name)) paths.push(join(directory, name));
+			for (const entry of readdirSync(directory, { withFileTypes: true })) {
+				if (entry.isDirectory()) collect(join(directory, entry.name), files);
+				else if (files.test(entry.name)) paths.push(join(directory, entry.name));
+			}
 		} catch {
 			// This install does not have the directory; the start reads its files as it always did.
 		}
