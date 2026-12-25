@@ -149,6 +149,7 @@ export function maskKeyedLines(text: string, filePath = ""): MaskedLines {
 		}
 		const firstJoin = line.search(/[:=]/u);
 		let wordless = 0;
+		const length = line.trimEnd().length;
 		for (const { 0: name, index } of line.matchAll(NAME_RE)) {
 			const end = index + name.length;
 			const after = line.slice(end);
@@ -158,7 +159,7 @@ export function maskKeyedLines(text: string, filePath = ""): MaskedLines {
 					? BARE_JOIN_RE.exec(after)?.[0]
 					: undefined;
 			const at = end + (join ?? bare ?? "").length;
-			const value = line.slice(at).trimEnd();
+			const value = line.slice(at, length);
 			if (join === undefined && bare === undefined) continue;
 			if (!table && !hides(name, value)) continue;
 			if (value.startsWith("$") || value.startsWith('"$')) {
@@ -209,7 +210,8 @@ function hideColumns(
 	header: number,
 	separator: "," | "\t" | "|",
 ): void {
-	const names = lines[header]?.split(separator).map((name) => name.trim().replace(/^["'`*_]+|["'`*_]+$/gu, "")) ?? [];
+	const names =
+		lines[header]?.split(separator).map((name) => name.trim().replace(/^["'`*_]+|(?<!["'`*_])["'`*_]+$/gu, "")) ?? [];
 	if (!names.some((name) => hidesValue(name, ""))) return;
 	const markdown = separator === "|";
 	const marker = markdown ? ` ${HIDDEN} ` : HIDDEN;

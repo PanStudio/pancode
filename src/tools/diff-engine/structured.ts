@@ -210,7 +210,7 @@ function extractLeafKey(path: string): string | undefined {
 }
 
 function isSecretLeafKey(leafKey: string): boolean {
-	return isSecretName(/[\w.-]+$/u.exec(leafKey)?.[0] ?? "");
+	return isSecretName(/(?<![\w.-])[\w.-]+$/u.exec(leafKey)?.[0] ?? "");
 }
 
 function formatLeafValue(value: unknown, leafKey?: string): { text: string; safeForSpans: boolean } {
