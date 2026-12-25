@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { expandHomeLiteral } from "../../core/expand-home.js";
 import type { SessionEntry } from "./entries.js";
-import { operatorMessageText } from "./history.js";
+import { operatorMessageText } from "./listing-scan.js";
 
 /**
  * Output obligations (M-4): an operator prompt line `output: <path>` names a file the session owes. The marker is the

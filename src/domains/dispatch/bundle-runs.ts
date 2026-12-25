@@ -121,16 +121,11 @@ export function createRunTable(rt: DispatchRuntime) {
 		rt.control.trackMemberWork(controlRoot, settlement);
 	}
 
-	function requireLedger(): RunRegistry {
-		const ledger = rt.boot.ledger;
-		if (!ledger) throw new Error("dispatch: ledger not initialized");
-		return ledger;
-	}
-
 	function ledgerAssignmentsFor(req: DispatchRequest, scope: DispatchPathScope): ReadonlyArray<LedgerAssignment> {
 		if (req.ledger === undefined) return [];
 		const board = { ledger: req.ledger.id, collective: req.ledger.collective };
-		const runs = requireLedger()
+		const runs = rt.boot
+			.openRunLedger()
 			.list()
 			.filter((run) => runOnBoard(run, board));
 		const assignments = [...projectLedgerAssignments(runs, () => null)];
@@ -445,7 +440,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		persistLedgerInBackground,
 		recordRunWriteAttribution,
 		releaseMemberCapacityDurably,
-		requireLedger,
+		requireLedger: rt.boot.openRunLedger,
 		runContext,
 		runWriteAttributions,
 		settleAssignmentDurably,

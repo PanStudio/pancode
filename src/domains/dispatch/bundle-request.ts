@@ -145,6 +145,8 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		// Restart recovery settles before any run is admitted, so no stale
 		// worktree or abandoned lease is reused (boot-recovery.ts).
 		await rt.recovery.awaitStartupRecovery();
+		// A ledger that does not read refuses here, before any board shows the run as queued.
+		rt.runs.requireLedger();
 		// Every stage of this admission, the attempt's included, reads the checkout once (async pre-warm, 265c). A run
 		// that writes nothing takes no writer lease and no worktree, so no stage of its admission asks. A workspace-edit
 		// agent joins the writer set even when it runs read-only, so its admission does.

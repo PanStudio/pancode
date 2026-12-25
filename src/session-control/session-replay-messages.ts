@@ -32,7 +32,7 @@ import {
 	verifiedSkillContextCheckpoint,
 } from "../domains/session/entries.js";
 import { HANDOFF_SEED_CUSTOM_TYPE, handoffSeedContextText, isHandoffSeedData } from "../domains/session/handoff.js";
-import { isOperatorMessage } from "../domains/session/history.js";
+import { isOperatorMessage } from "../domains/session/listing-scan.js";
 import { foldTaskBoard } from "../domains/session/task-board.js";
 import { filterEntriesToActivePath, findLastEntry } from "../domains/session/tree/active-path.js";
 import {

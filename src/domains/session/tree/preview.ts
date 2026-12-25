@@ -19,7 +19,7 @@ import type { PancodeTurnRecord } from "../../../engine/session.js";
 import { stripTokenizerSentinels } from "../../../engine/strip-tokenizer-sentinels.js";
 import { displayToolCall, gatewayChainPlan } from "../../../tools/gateway-display.js";
 import type { MessageEntry, SessionEntry } from "../entries.js";
-import { operatorTextOfUserPayload } from "../history.js";
+import { operatorTextOfUserPayload } from "../listing-scan.js";
 
 /**
  * Maximum characters for the inline preview slice. Keeps a row readable on

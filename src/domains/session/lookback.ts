@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { SessionLookbackMeta, SessionLookbackOrigin, SessionMeta } from "./contract.js";
 import type { SessionEntry } from "./entries.js";
-import { FLOW_RESTRICTION_ENTRY_TYPE, isOperatorMessage, MEMORY_OFF_ENTRY_TYPE } from "./history.js";
+import { FLOW_RESTRICTION_ENTRY_TYPE, isOperatorMessage, MEMORY_OFF_ENTRY_TYPE } from "./listing-scan.js";
 
 export type LiveSurfaceKind = "tui" | "run" | "acp";
 
