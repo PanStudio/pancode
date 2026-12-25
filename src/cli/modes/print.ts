@@ -212,6 +212,8 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	// phase instead of losing the whole run's usage. Whichever caller arrives
 	// first seals; the other awaits that same seal.
 	let sealed: Promise<void> | null = null;
+	/** How the seal says the run ended; a forced exit closes the row with it. */
+	let sealedTerminal: HeadlessTerminalOutcome | null = null;
 	let entriesBefore = 0;
 	// The running ledger row, opened at the first loop event after the route resolved (C-13).
 	let runningRow: Promise<void> | null = null;
@@ -222,6 +224,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		answer: HeadlessStoredAnswer | null = null,
 	): Promise<void> => {
 		if (sealed !== null) return sealed;
+		sealedTerminal = terminal;
 		const endedAt = new Date().toISOString();
 		sealed = (async () => {
 			// Settlement updates the running row, so it waits for that row to be on disk.
@@ -315,8 +318,10 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		},
 		{ timeoutMs: SEAL_SHUTDOWN_MS },
 	);
-	// A second signal exits before that hook has settled the run.
-	termination.onForceExit?.(() => closeForcedMainAgentRow(runId, interruptedTerminal(), runStats.calls));
+	// A second signal exits before that hook has settled the run, or between a finished run's record and its row.
+	termination.onForceExit?.(() =>
+		closeForcedMainAgentRow(runId, sealedTerminal ?? interruptedTerminal(), runStats.calls),
+	);
 
 	if (mode === "json" && options.routeNotice) {
 		writeMainFrame({ type: "notice", level: "info", surface: "transcript", text: options.routeNotice });

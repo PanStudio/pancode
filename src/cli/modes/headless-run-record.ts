@@ -181,12 +181,20 @@ export async function openRunningMainAgentRow(
  */
 export function closeForcedMainAgentRow(
 	runId: string,
-	{ exitCode, outcome, status, failureMessage }: HeadlessTerminalOutcome,
+	{ exitCode, outcome, status, failureMessage, outcomeDetail }: HeadlessTerminalOutcome,
 	calls: HeadlessMainAgentRunStats["calls"],
 ): void {
 	const { facts: spend, sums: spendSums } = runUsageFromCalls(calls);
 	const endedAt = new Date().toISOString();
-	closeRunRowNow(runId, { endedAt, status, outcome, outcomeDetail: failureMessage, exitCode, spend, spendSums });
+	closeRunRowNow(runId, {
+		endedAt,
+		status,
+		outcome,
+		outcomeDetail: outcomeDetail ?? failureMessage,
+		exitCode,
+		spend,
+		spendSums,
+	});
 }
 
 /**
