@@ -1139,14 +1139,17 @@ async function runDispatch(
 		}
 		// Every terminating signal aborts the worker and lets the run settle, so the result frame is always written;
 		// the process then exits 128 plus the signal number, as a main-agent run does. A worker's host may take
-		// seconds to answer the stop, so a signal during a stop that is under way leaves at once.
+		// seconds to answer the stop, so a second Ctrl-C leaves at once. Any other repeat is ignored: a closing
+		// terminal sends SIGHUP twice within milliseconds, and nobody asked for a run without a recorded end.
 		let signalExit: number | null = null;
+		let interrupted = false;
 		onSignal = (signal: NodeJS.Signals): void => {
-			const code = signal === "SIGHUP" ? 129 : signal === "SIGINT" ? 130 : 143;
-			if (signalExit !== null || getTerminationCoordinator().getPhase() !== "idle") process.exit(code);
-			signalExit = code;
-			if (signal === "SIGINT")
+			signalExit ??= signal === "SIGHUP" ? 129 : signal === "SIGINT" ? 130 : 143;
+			if (signal === "SIGINT") {
+				if (interrupted) process.exit(130);
+				interrupted = true;
 				process.stderr.write("pancode run: stopping the worker; a second Ctrl-C exits without recording how it ended\n");
+			}
 			dispatch.abort(handle.runId);
 		};
 		process.on("SIGINT", onSignal);
