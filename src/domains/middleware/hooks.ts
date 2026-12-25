@@ -74,9 +74,18 @@ function producedEffectKind(spec: NormalizedUserHookSpec): DeclarableMiddlewareE
 	return spec.as === "reminder" ? "inject_reminder" : "annotate_tool_result";
 }
 
+/** Where a command's output goes when the hook does not say: what its event can apply. */
+function defaultCommandAs(on: unknown): NormalizedCommandHook["as"] {
+	const applied = typeof on === "string" && isMiddlewareHook(on) ? USER_HOOK_APPLIED_EFFECTS[on] : [];
+	if (applied.includes("annotate_tool_result")) return "annotate";
+	return applied.includes("inject_reminder") ? "reminder" : "none";
+}
+
 function applicabilityIssue(on: MiddlewareHook, spec: NormalizedUserHookSpec): string | null {
 	const kind = producedEffectKind(spec);
 	if (kind === null || USER_HOOK_APPLIED_EFFECTS[on].includes(kind)) return null;
+	if (spec.kind === "command")
+		return `${on} cannot apply as: ${spec.as}; use as: ${[...new Set([defaultCommandAs(on), "none"])].join(" or as: ")}`;
 	const events = MIDDLEWARE_HOOKS.filter((hook) => USER_HOOK_APPLIED_EFFECTS[hook].includes(kind));
 	return `${on} cannot apply ${kind}; use ${events.length > 0 ? events.join(", ") : "no event"} for this hook`;
 }
@@ -225,7 +234,7 @@ function normalizeCommandSpec(
 		argv,
 		cwd: resolve(options.workspaceRoot),
 		timeoutMs: USER_HOOK_COMMAND_TIMEOUT_DEFAULT_MS,
-		as: "annotate",
+		as: defaultCommandAs(raw.on),
 	};
 	if (raw.cwd !== undefined) {
 		if (typeof raw.cwd !== "string" || raw.cwd.length === 0) {
