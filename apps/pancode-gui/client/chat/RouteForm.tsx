@@ -161,64 +161,10 @@ export function RouteForm({
 	return (
 		<div className="route-picker__panel">
 			<p className="route-picker__title">Model for the next request</p>
-			{unboundConnection ? (
-				<p>
-					This conversation has no connection bound.{" "}
-					<Link
-						to={
-							workspaceId
-								? `/settings/connections?${new URLSearchParams({ workspace: workspaceId })}`
-								: "/settings/connections"
-						}
-					>
-						Manage saved connections
-					</Link>{" "}
-					to configure one, then start a new conversation.
-				</p>
-			) : !modelsAvailable ? (
-				<p>This PanCode build does not expose the model picker list.</p>
-			) : models.isPending ? (
-				<p>Reading available models…</p>
-			) : models.error ? (
-				<p role="alert">{models.error.message}</p>
-			) : rows.length === 0 ? (
-				<p>
-					No models are configured for this conversation.{" "}
-					<Link
-						to={
-							workspaceId
-								? `/settings/connections?${new URLSearchParams({ workspace: workspaceId })}`
-								: "/settings/connections"
-						}
-					>
-						Manage saved connections
-					</Link>{" "}
-					to add one for chat.
-				</p>
-			) : listState ? (
-				<ModelList
-					rows={rows}
-					truncated={models.data?.truncated === true}
-					state={listState}
-					{...(activeThinking !== undefined ? { activeThinking } : {})}
-					disabled={locked}
-					onChange={handleListChange}
-					onApply={applyPick}
-				/>
-			) : null}
-			<p className="route-picker__scope" id={scopeId}>
-				<strong>This session (main).</strong> Connection, model and thinking apply from its next request.{" "}
-				<Link
-					to={workspaceId ? `/settings/routing?${new URLSearchParams({ workspace: workspaceId })}` : "/settings/routing"}
-				>
-					Edit saved routes
-				</Link>{" "}
-				in Settings.
-			</p>
 			{save.error ? (
 				<div role="alert">
 					<p>{save.error.message}</p>
-					<p>Your selection is kept above. Some earlier controls may already have applied.</p>
+					<p>Your selection is kept below. Some earlier controls may already have applied.</p>
 					{refusal ? (
 						<>
 							<p>
@@ -290,6 +236,60 @@ export function RouteForm({
 				</div>
 			) : null}
 			{running ? <p className="route-picker__wait">You can change this when the current turn finishes.</p> : null}
+			{unboundConnection ? (
+				<p>
+					This conversation has no connection bound.{" "}
+					<Link
+						to={
+							workspaceId
+								? `/settings/connections?${new URLSearchParams({ workspace: workspaceId })}`
+								: "/settings/connections"
+						}
+					>
+						Manage saved connections
+					</Link>{" "}
+					to configure one, then start a new conversation.
+				</p>
+			) : !modelsAvailable ? (
+				<p>This PanCode build does not expose the model picker list.</p>
+			) : models.isPending ? (
+				<p>Reading available models…</p>
+			) : models.error ? (
+				<p role="alert">{models.error.message}</p>
+			) : rows.length === 0 ? (
+				<p>
+					No models are configured for this conversation.{" "}
+					<Link
+						to={
+							workspaceId
+								? `/settings/connections?${new URLSearchParams({ workspace: workspaceId })}`
+								: "/settings/connections"
+						}
+					>
+						Manage saved connections
+					</Link>{" "}
+					to add one for chat.
+				</p>
+			) : listState ? (
+				<ModelList
+					rows={rows}
+					truncated={models.data?.truncated === true}
+					state={listState}
+					{...(activeThinking !== undefined ? { activeThinking } : {})}
+					disabled={locked}
+					onChange={handleListChange}
+					onApply={applyPick}
+				/>
+			) : null}
+			<p className="route-picker__scope" id={scopeId}>
+				<strong>This session (main).</strong> Connection, model and thinking apply from its next request.{" "}
+				<Link
+					to={workspaceId ? `/settings/routing?${new URLSearchParams({ workspace: workspaceId })}` : "/settings/routing"}
+				>
+					Edit saved routes
+				</Link>{" "}
+				in Settings.
+			</p>
 			<div className="route-picker__actions">
 				<button
 					type="button"

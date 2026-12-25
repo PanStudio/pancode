@@ -107,6 +107,7 @@ import { contextBaseline, invokeContextCommand } from "./context-command.js";
 import type { ContextOperationRef } from "./context-command-model.js";
 import { commandPresentation, contextCommandKind, startedByCommand } from "./context-command-model.js";
 import { draftStore } from "./draft-store.js";
+import { useFitAbove } from "./fit-above.js";
 import { foldFleetRuns, isLiveRun, steerOutcome } from "./fleet-facts.js";
 import { SuggestionPalette, suggestionOptionId } from "./MentionPalette.js";
 import {
@@ -198,6 +199,7 @@ export const Composer = memo(function Composer({
 	const [actionsInitial, setActionsInitial] = useState<string | null>(null);
 	const [actionDrafts, setActionDrafts] = useState<Record<string, CommandFields>>({});
 	useDetailsDismiss(options);
+	useFitAbove(options, optionsOpen);
 	const [attachments, setAttachments] = useState<Attachment[]>(() => savedAttachments(sessionId));
 	const [attachmentsStored, setAttachmentsStored] = useState(true);
 	const [reviewingAttachment, setReviewingAttachment] = useState<string | null>(null);
