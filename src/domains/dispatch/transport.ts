@@ -183,6 +183,8 @@ const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;
  * worker is stopped.
  */
 const DETACHABLE_LINK_ALIVE = ["-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=2"];
+/** Well above the time a silent link takes to end, so a frame sent before that had arrived. */
+const RESEND_WINDOW_MS = 30_000;
 const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
 const DEFAULT_RECONNECT_BUDGET_MS = 5 * 60_000;
 const DEFAULT_RECONNECT_INITIAL_DELAY_MS = 1_000;
@@ -857,6 +859,8 @@ interface DetachableRuntimeState {
 	stopRemote(by: "request" | "stale"): boolean;
 	/** Settles once the host answered the stop. */
 	hostAnswer: Promise<void> | null;
+	/** What the current link may take along when it is lost. The next link sends it again; the worker drops repeats. */
+	recentFrames: Array<{ readonly frame: unknown; readonly at: number }>;
 	observedFinalMeta: FinalSpoolMeta | null;
 	verifiedSnapshot: VerifiedDeliverySnapshot | null;
 	stageConflictReason: string | null;
@@ -1140,6 +1144,13 @@ function createPreAdmitBarrier(
 	};
 }
 
+function sendRemembered(state: DetachableRuntimeState, link: SpawnedWorker, frame: unknown): boolean {
+	if (link.send?.(frame) !== true) return false;
+	const at = performance.now();
+	state.recentFrames = [...state.recentFrames.filter((sent) => at - sent.at < RESEND_WINDOW_MS), { frame, at }];
+	return true;
+}
+
 function createDetachableSendFn(
 	state: DetachableRuntimeState,
 	getPrimaryWorker: () => SpawnedWorker,
@@ -1172,7 +1183,7 @@ function createDetachableSendFn(
 			}
 		}
 		if (remote.phase === "reconnecting") return state.move({ type: "hold", frame: value });
-		const sent = (remote.phase === "live" ? remote.channel : getPrimaryWorker()).send?.(value) ?? false;
+		const sent = sendRemembered(state, remote.phase === "live" ? remote.channel : getPrimaryWorker(), value);
 		if (sent && controlKind !== null && controlRequestId !== null) {
 			try {
 				markDeliveryControlConsumed({
@@ -1329,7 +1340,9 @@ async function runDetachableReconnectLoop(input: {
 					} catch {
 						// Best-effort control replay; the held frames still go out.
 					}
-					for (const frame of held) attachWorker.send?.(frame);
+					const lost = state.recentFrames.map((sent) => sent.frame);
+					state.recentFrames = [];
+					for (const frame of [...lost, ...held]) sendRemembered(state, attachWorker, frame);
 				},
 			},
 		);
@@ -1499,6 +1512,7 @@ function spawnDetachableSshWorker(
 			return true;
 		},
 		hostAnswer: null,
+		recentFrames: [],
 		observedFinalMeta: null,
 		verifiedSnapshot: null,
 		stageConflictReason: null,
