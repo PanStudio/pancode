@@ -207,6 +207,22 @@ export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray
 	}
 }
 
+/** What a kept worktree holds that its branch does not: `TaskLandPlan` says what becomes of each. */
+function workBesideCommits(
+	path: string,
+	tip: string,
+	accounted: TaskWorktreePreview | undefined,
+): Pick<TaskLandPlan, "uncommitted" | "leftOut" | "ignored"> {
+	const status = git(path, ["status", "--porcelain", "--untracked-files=all"]);
+	const leftOut = leftOutOfLanding(path, tip, accounted);
+	return {
+		uncommitted: (status.length > 0 ? status.split("\n").length : 0) - leftOut.size,
+		leftOut,
+		// A crash records nothing, so nobody can say which ignored file was the run's own work.
+		ignored: accounted === undefined ? ignoredAuthoredPaths(path, null) : (accounted.ignored ?? []),
+	};
+}
+
 /**
  * Plan, land and record a task with no other landing in `root` at work, so of two started at once the second plans what
  * the first left: its branch is gone and its record says as which commit it landed.
@@ -260,12 +276,7 @@ export function planTaskLand(input: {
 			offBranch = `the kept worktree ${worktree.path} is on ${head || "a detached HEAD"}, not ${branch}; move its work onto ${branch} first`;
 			refusals.push(offBranch);
 		} else {
-			const status = git(worktree.path, ["status", "--porcelain", "--untracked-files=all"]);
-			const accounted = loaded?.kind === "kept" ? loaded.accounted : undefined;
-			leftOut = leftOutOfLanding(worktree.path, tip, accounted);
-			// A crash records nothing, so nobody can say which ignored file was the run's own work.
-			ignored = accounted === undefined ? ignoredAuthoredPaths(worktree.path, null) : (accounted.ignored ?? []);
-			uncommitted = (status.length > 0 ? status.split("\n").length : 0) - leftOut.size;
+			({ uncommitted, leftOut, ignored } = workBesideCommits(worktree.path, tip, loaded?.accounted));
 			if (uncommitted > 0) sourceTree = snapshotTree(worktree.path, tip, landedUntrackedPaths(worktree.path, leftOut));
 		}
 	}
@@ -722,6 +733,10 @@ interface LandableTask {
 	/** `branch only` is a task branch whose claim was released. */
 	state: TaskWorktreeState | "branch only";
 	commits: number | null;
+	/** Paths in the worktree that landing commits first; null when the worktree is gone or Git cannot read it. */
+	uncommitted: number | null;
+	/** Files the run wrote that Git never lists. */
+	ignored: ReadonlyArray<string>;
 	worktreePresent: boolean;
 	reason: string;
 }
@@ -733,12 +748,24 @@ export function listLandableTasks(root: string, allowedParents?: ReadonlyArray<s
 		const value = Number.parseInt(run(top, ["rev-list", "--count", `${base}..refs/heads/${branch}`]).stdout, 10);
 		return Number.isSafeInteger(value) ? value : null;
 	};
+	const besideCommits = (entry: Pick<TaskWorktree, "runId" | "path" | "branch">) => {
+		try {
+			const loaded = loadKeptTaskWorktree(top, entry.runId, allowedParents);
+			const accounted = loaded?.kind === "kept" ? loaded.accounted : undefined;
+			const { uncommitted, ignored } = workBesideCommits(entry.path, `refs/heads/${entry.branch}`, accounted);
+			return { uncommitted, ignored };
+		} catch {
+			// The preview of the one task says what is wrong with its worktree.
+			return { uncommitted: null, ignored: [] };
+		}
+	};
 	const kept = listPreservedTaskWorktrees(top, allowedParents).filter((entry) => !entry.stale);
 	const out: LandableTask[] = kept.map((entry) => ({
 		runId: entry.runId,
 		branch: entry.branch,
 		state: entry.state,
 		commits: count(entry.base, entry.branch),
+		...besideCommits(entry),
 		worktreePresent: existsSync(entry.path),
 		reason: entry.reason,
 	}));
@@ -755,6 +782,8 @@ export function listLandableTasks(root: string, allowedParents?: ReadonlyArray<s
 			branch,
 			state: "branch only",
 			commits: base.length > 0 ? count(base, branch) : null,
+			uncommitted: null,
+			ignored: [],
 			worktreePresent: false,
 			reason: "its claim was released and the branch kept",
 		});

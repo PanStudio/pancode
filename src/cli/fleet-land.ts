@@ -101,8 +101,11 @@ async function landOrList(
 		else if (tasks.length === 0) process.stdout.write("No task branches to land.\n");
 		else {
 			for (const task of tasks) {
+				const holds = [`${task.commits ?? "?"} commit(s)`];
+				if (task.uncommitted !== null && task.uncommitted > 0) holds.push(`${task.uncommitted} uncommitted path(s)`);
+				if (task.ignored.length > 0) holds.push(`${task.ignored.length} file(s) Git ignores`);
 				process.stdout.write(
-					`${sanitizeCallTargetText(task.runId)}  ${sanitizeCallTargetText(task.state)}  ${task.commits ?? "?"} commit(s)  worktree ${task.worktreePresent ? "present" : "gone"}  ${sanitizeBounded(task.reason, DETAIL_MAX_WIDTH)}\n`,
+					`${sanitizeCallTargetText(task.runId)}  ${sanitizeCallTargetText(task.state)}  ${holds.join(", ")}  worktree ${task.worktreePresent ? "present" : "gone"}  ${sanitizeBounded(task.reason, DETAIL_MAX_WIDTH)}\n`,
 				);
 			}
 			process.stdout.write("Preview one: pancode fleet land <run id>; drop one: pancode fleet land <run id> --discard\n");
