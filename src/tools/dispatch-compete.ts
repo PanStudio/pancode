@@ -59,7 +59,6 @@ import {
 	createCandidateWorktree,
 	isGitRepository,
 	loadCompeteGroup,
-	markCompeteGroupCleanupReady,
 	markCompeteGroupWinnerPreserved,
 	mergeWinnerBranch,
 	parseCompeteBranch,
@@ -627,11 +626,6 @@ async function releaseCompeteWorktrees(
 			finalizationErrors.push(err);
 		}
 	} else {
-		try {
-			ownership = markCompeteGroupCleanupReady(ownership);
-		} catch (err) {
-			finalizationErrors.push(err);
-		}
 		try {
 			left.push(await cleanupCompeteGroup(ownership));
 		} catch (err) {
@@ -1684,7 +1678,7 @@ export async function runApplyWinner(
 	}
 	let left: string | null;
 	try {
-		left = await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
+		left = await cleanupCompeteGroup(ownership);
 	} catch (err) {
 		return {
 			kind: "error",
