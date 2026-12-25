@@ -7,7 +7,6 @@
  * and never derives new ones.
  */
 import type { ContextOperation, ContextOperationOutcome } from "../core/context-operation.js";
-import { formatCount } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { ContextActivityKind } from "../core/telemetry/live-events.js";
 import { stripTerminalSequences } from "../engine/tui.js";
@@ -75,16 +74,6 @@ export function showsContextResult(operation: ContextOperation): boolean {
 export function compactionQualifier(operation: Pick<ContextOperation, "kind" | "outcome" | "facts">): string {
 	if (operation.kind !== "compaction" || operation.outcome !== "completed") return "";
 	return (operation.facts ?? []).some((fact) => fact.kind === "summarized") ? "" : ` ${GLYPH.sep} no summary`;
-}
-
-/**
- * The context size a settled operation left unchanged, leading the rail's
- * reason so a narrow rail still shows it (#422). Before and after are equal
- * by definition, so one figure says it.
- */
-export function unchangedTokenLead(operation: Pick<ContextOperation, "outcome" | "tokens"> | undefined): string {
-	if (operation?.outcome !== "unchanged" || !operation.tokens) return "";
-	return `${formatCount(operation.tokens.after)} tokens ${GLYPH.sep} `;
 }
 
 const WARNINGS_SHOWN = 6;

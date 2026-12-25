@@ -501,8 +501,10 @@ function renderState(theme: PancodeTheme, state: FooterDashboardRenderState, roo
 	const clock = said.clock === undefined ? "" : ` ${theme.fg("counter", said.clock)}`;
 	const stop = said.stop ? `${sep}${theme.fg("keyboardHint", said.stop)}${theme.fg("annotation", " stops")}` : "";
 	const bold = said.tone === "attention" ? { bold: true } : {};
-	const paint = (words: string): string => `${lead} ${theme.style(said.tone, words, bold)}${clock}${stop}`;
-	const whole = said.words.map(paint).find((line) => visibleWidth(line) <= room);
+	const paint = (words: string, time = clock): string => `${lead} ${theme.style(said.tone, words, bold)}${time}${stop}`;
+	// Short of room the time goes before the key that stops the work.
+	const forms = [...said.words.map((words) => paint(words)), paint(said.words.at(-1) ?? "", "")];
+	const whole = forms.find((line) => visibleWidth(line) <= room);
 	const line = whole ?? fitRoom(paint(said.words.at(-1) ?? ""), room);
 	return busy ? appendBusyTurnHint(theme, state, line, room) : line;
 }

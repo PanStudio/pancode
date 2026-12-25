@@ -283,7 +283,9 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 				const inner = Math.max(1, width >= 4 ? width - 2 : width);
 				const title = entry?.row.title ?? "";
 				const folders = entry?.thread.resources?.folders?.length ?? 0;
-				const place = placeLabel(deps.place(), folders, Math.max(8, Math.floor(inner * (title ? 0.45 : 1))));
+				// The title is what tells sessions apart, so on a narrow screen the folder gives way first, then the branch.
+				const spare = inner - (title ? visibleWidth(title) + 3 : 0);
+				const place = placeLabel(deps.place(), folders, Math.max(Math.min(24, Math.floor(inner / 3)), spare));
 				const room = inner - visibleWidth(place) - 3;
 				const said = title
 					? theme.style("title", truncateToWidth(title, Math.max(1, room), GLYPH.ellipsis, false), { bold: true })
