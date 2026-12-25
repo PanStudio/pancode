@@ -15,6 +15,7 @@ import { asciiOnly, screenReaderMode } from "../core/terminal-preferences.js";
 import { markWelcomeSeen, welcomeSeen } from "../core/welcome-seen.js";
 import type { ContextState } from "../domains/context/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/index.js";
+import { confinementWord } from "../domains/safety/autonomy-readout.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import { type Component, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
@@ -506,7 +507,7 @@ function sandboxValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: n
 	let text: string;
 	let warn = false;
 	if (stats.autonomy === "yolo") {
-		const confinement = stats.yoloConfinement === "unconfined" ? "unconfined" : "contained";
+		const confinement = confinementWord(stats.yoloConfinement);
 		if (state === null) text = confinement;
 		else {
 			switch (state.yolo) {
@@ -518,7 +519,7 @@ function sandboxValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: n
 					warn = true;
 					break;
 				default:
-					text = `unconfined${sep}no OS sandbox`;
+					text = `${confinement}${sep}no OS sandbox${sep}never asks`;
 					warn = true;
 			}
 		}
@@ -676,8 +677,10 @@ function launchpadFacts(
 	const coreGroups: string[][] = [];
 	if (provenance) {
 		coreGroups.push(fact("health", healthValue(theme, stats, valueRoom)));
-		coreGroups.push(fact("sandbox", sandboxValue(theme, stats, valueRoom)));
 	}
+	// What contains the commands is a detail, except that nothing does.
+	if (provenance || (stats.autonomy === "yolo" && stats.yoloConfinement === "unconfined"))
+		coreGroups.push(fact("sandbox", sandboxValue(theme, stats, valueRoom)));
 	if (stats.projectRoot) {
 		const from = `${collapseHomePath(stats.projectRoot)} (from ${collapseHomePath(stats.cwd)})`;
 		coreGroups.push(

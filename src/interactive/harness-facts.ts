@@ -11,6 +11,7 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { OutputStyle, RetrySettings } from "../core/defaults.js";
+import { GLYPH } from "../core/glyphs.js";
 import { peekHarnessProfile } from "../core/harness-profile.js";
 import type { JobRecord } from "../core/job-types.js";
 import { presentationTier } from "../core/presentation-tier.js";
@@ -26,6 +27,7 @@ import type {
 	RuntimeTier,
 } from "../domains/providers/index.js";
 import { modelResidencyForStatus, resolveModelRuntimeCapabilitiesForProviders } from "../domains/providers/index.js";
+import { type AutonomyModeReadout, yoloModeReadout } from "../domains/safety/autonomy-readout.js";
 import type { AutonomyStatus } from "../domains/safety/autonomy-window.js";
 import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { ContextUsageBreakdown, ContextUsageSnapshot } from "../domains/session/context-accounting.js";
@@ -312,7 +314,7 @@ export interface HarnessFactsSource {
 	/** Fast O(1) route ids without capability or runtime lookups. */
 	modelIdentity(): { readonly connectionId: string | undefined; readonly modelId: string | undefined };
 	autonomyMode(): string;
-	yoloConfinement(): string;
+	yoloMode(): AutonomyModeReadout | null;
 	agentStatus(): AgentStatus;
 	compaction(): CompactionRailFacts | null;
 	contextActivity(): HarnessContextActivity;
@@ -670,7 +672,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 	};
 
 	const autonomyMode = (): string => producers.getSettings?.().safety.autonomy ?? "default";
-	const yoloConfinement = (): string => effectiveYoloConfinement(producers.getSettings?.().safety);
 	const agentStatus = (): AgentStatus => producers.getAgentStatus?.() ?? IDLE_AGENT_STATUS;
 	const contextActivity = (): HarnessContextActivity => producers.getContextActivity?.() ?? null;
 	const compaction = (): CompactionRailFacts | null => runningCompactionFrom(contextActivity());
@@ -740,6 +741,14 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			yoloConfinement: effectiveYoloConfinement(settings?.safety),
 			window: producers.getAutonomyStatus?.() ?? null,
 		};
+	};
+
+	const yoloMode = (): AutonomyModeReadout | null => {
+		const { mode, yoloConfinement, window } = autonomy();
+		return yoloModeReadout(
+			{ autonomy: mode, yoloConfinement, ...(window ? { osSandbox: window.osSandbox } : {}) },
+			GLYPH.sep,
+		);
 	};
 
 	const activity = (): HarnessActivityFacts => {
@@ -904,7 +913,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		tier,
 		modelIdentity,
 		autonomyMode,
-		yoloConfinement,
+		yoloMode,
 		agentStatus,
 		compaction,
 		contextActivity,

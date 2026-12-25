@@ -801,9 +801,15 @@ export class PancodeEditor extends Editor {
 	/** Two-column gutter on each side of a docked body, the autocomplete's own indent. */
 	private static readonly DOCK_GUTTER = 2;
 
+	private yoloUnit(): RuleUnit | null {
+		const mode = this.chrome.getYoloMode?.() ?? null;
+		if (mode === null) return null;
+		return { text: mode.text, paint: (text) => pancodeTheme().fg(mode.tone === "error" ? "error" : "yoloLabel", text) };
+	}
+
 	private railState(attention: boolean, motion?: EditorRailMotion): EditorRailState {
 		return {
-			yolo: this.chrome.getAutonomy?.() === "yolo",
+			yolo: this.yoloUnit(),
 			...(attention ? { tone: "attentionRail" as const } : {}),
 			...(motion !== undefined ? { motion } : {}),
 		};
@@ -873,7 +879,7 @@ export class PancodeEditor extends Editor {
 		const target = this.steerTarget(submitted, draftOp);
 		const willSteer = submitted.length > 0 && !draftOp && (target !== null || !parseEditorSteerMention(submitted));
 		const mode = composerMode(this.chrome, willSteer);
-		const yolo = this.chrome.getAutonomy?.() === "yolo";
+		const yolo = this.yoloUnit();
 		const steer = mode === "CONFIRM" ? null : target;
 		const note = this.draftNote(width);
 		const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
@@ -892,7 +898,7 @@ export class PancodeEditor extends Editor {
 		const sweep = this.resolveLoopSweepMotion(loops, loopNow, eligible);
 		const voiceSweep = this.resolveVoiceSweepMotion(!docked && !completing && mode !== "CONFIRM");
 		const loopKey = eligible ? loopRailCacheKey(loops, loopNow, width, tuiMotionAllowed()) : "";
-		const base = `${width}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo}|${!!text}|${steerKey}${this.railMotionKey(railMotion)}`;
+		const base = `${width}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo?.text}|${!!text}|${steerKey}${this.railMotionKey(railMotion)}`;
 		const normalFlag = normalMultiline ? 1 : 0;
 		return {
 			text,
@@ -953,11 +959,11 @@ export class PancodeEditor extends Editor {
 								: "";
 			left = [draftLabel, note ? theme.style("draftState", note, { bold: true }) : ""].filter(Boolean).join(separator);
 		}
-		const modeLabel = yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		const modeLabel = yolo ? yolo.paint(yolo.text) : "";
 		const leftWidth = left ? visibleWidth(left) : 0;
 		const protectedLabel = mode === "CONFIRM" || (steer && (!steer.live || steer.queued));
 		const reserved = protectedLabel ? leftWidth : 1;
-		const latest = this.showLatest ? (latestRail?.composerLatest(theme, width, reserved, yolo) ?? "") : "";
+		const latest = this.showLatest ? (latestRail?.composerLatest(theme, width, reserved, modeLabel) ?? "") : "";
 		const rightLabel = (compact: boolean) =>
 			[position, this.queuedSummary(width, theme, queuedCount, compact ? "" : queueKey), modeLabel, latest]
 				.filter(Boolean)
@@ -1264,12 +1270,11 @@ export class PancodeEditor extends Editor {
 		closeable = false,
 	): string {
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
-		const yolo = rail.yolo ? { text: "YOLO", paint: (text: string) => theme.fg("yoloLabel", text) } : null;
 		const closeGlyph = asciiOnly() ? "[x]" : "[×]";
 		const closeUnit: RuleUnit | null = closeable
 			? { text: closeGlyph, paint: (text: string) => theme.fg("keyboardHint", text) }
 			: null;
-		const required = [yolo, closeUnit].filter((unit): unit is RuleUnit => unit !== null);
+		const required = [rail.yolo, closeUnit].filter((unit): unit is RuleUnit => unit !== null);
 		const choices = pending ? [[pending, ...required], required] : [required];
 		const cells = (units: readonly RuleUnit[]): number =>
 			units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
@@ -1334,7 +1339,7 @@ export class PancodeEditor extends Editor {
 				? dockGrowthRows(this.dockHost, fill)
 				: dockBodyRows(this.dockHost);
 		// Islands have no top rail. Reserve the mode on their key rail before the body lays out any overflow hints.
-		const mode = entry.island && rail.yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		const mode = entry.island && rail.yolo ? rail.yolo.paint(rail.yolo.text) : "";
 		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
 		const keyRoom = mode ? Math.max(0, room - visibleWidth(mode) - 3) : room;
 		entry.frame.setRailRoom?.(keyRoom);

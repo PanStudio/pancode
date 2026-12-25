@@ -5,6 +5,7 @@ import { formatCount, formatElapsed } from "../core/format-time.js";
 import { tierPolicy } from "../core/presentation-tier.js";
 import { USAGE_NOT_MEASURED } from "../core/views/usage-words.js";
 import { plainOutcomeLabel, refusedCallsWords } from "../domains/dispatch/failure-headline.js";
+import { confinementWord } from "../domains/safety/autonomy-readout.js";
 import { formatOpenDecision } from "../domains/safety/autonomy-window.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -298,7 +299,7 @@ function autonomyFacts(snapshot: ExitSummarySnapshot, tier: OutputStyle): string
 			);
 		if (total > 0) facts.push(countLabel(total, "open decision"));
 		if (tierPolicy(tier).evidence) {
-			facts.push(report.confinement, `${formatCount(report.usage.tokens)} cap tokens`);
+			facts.push(confinementWord(report.confinement), `${formatCount(report.usage.tokens)} cap tokens`);
 			if (total === 0) facts.push("no open decisions");
 		}
 		if (tierPolicy(tier).provenance) {

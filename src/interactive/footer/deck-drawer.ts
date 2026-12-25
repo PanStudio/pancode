@@ -26,7 +26,11 @@ import { readPancodeVersion } from "../../core/package-root.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
 import { COST_NOT_MEASURED, renderUsdLimit } from "../../core/telemetry/render.js";
-import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
+import {
+	type AutonomyModeReadout,
+	autonomyWindowReadout,
+	yoloModeReadout,
+} from "../../domains/safety/autonomy-readout.js";
 import { focusTask, taskBoardCounts } from "../../domains/session/task-board.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -122,11 +126,14 @@ function taggedRow(
 	return `${tagCol}${lrLine(body, right, bodyRoom)}`;
 }
 
+function yoloMode(state: FooterDashboardRenderState): AutonomyModeReadout | null {
+	const { autonomyWindow, ...session } = state.session;
+	return yoloModeReadout({ ...session, ...(autonomyWindow ? { osSandbox: autonomyWindow.osSandbox } : {}) }, GLYPH.sep);
+}
+
 function formatYoloBadge(theme: PancodeTheme, state: FooterDashboardRenderState): string {
-	if (state.session.autonomy !== "yolo") return "";
-	const confinement = state.session.yoloConfinement === "unconfined" ? "unconfined" : "contained";
-	const osSandbox = state.session.autonomyWindow?.osSandbox !== false;
-	const readout = autonomyModeReadout({ confinement, osSandbox, narrow: true, dot: GLYPH.sep });
+	const readout = yoloMode(state);
+	if (readout === null) return "";
 	return theme.style(readout.tone === "error" ? "error" : "yoloLabel", readout.text, { bold: true });
 }
 
@@ -418,12 +425,11 @@ function formatYoloWindowRow(
 			? [`${theme.fg("fieldName", "peak")} ${theme.fg(peak >= 80 ? "warning" : "counter", `${peak}%`)}`]
 			: []),
 	];
+	const mode = yoloMode(state);
 	const posture =
-		state.session.yoloConfinement === "unconfined"
-			? theme.fg("error", "unconfined")
-			: window.osSandbox
-				? theme.fg("annotation", "os sandbox")
-				: theme.fg("warning", "no sandbox");
+		mode?.tone === "error" || !window.osSandbox
+			? theme.fg(mode?.tone ?? "warning", mode?.word ?? "")
+			: theme.fg("annotation", "os sandbox");
 	return { body: parts.join(sep), right: posture };
 }
 

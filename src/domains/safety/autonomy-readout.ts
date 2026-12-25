@@ -9,7 +9,9 @@ import { formatCount } from "../../core/format-time.js";
 import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { AutonomyStatus } from "./autonomy-window.js";
 
-interface AutonomyModeReadout {
+export interface AutonomyModeReadout {
+	/** The confinement alone, for a place that already says YOLO. */
+	word: string;
 	text: string;
 	tone: "warning" | "error";
 }
@@ -27,16 +29,29 @@ export function autonomyModeReadout(input: {
 	narrow: boolean;
 	dot: string;
 }): AutonomyModeReadout {
-	const { dot } = input;
-	if (input.confinement === "unconfined") return { text: `YOLO ${dot} UNCONFINED`, tone: "error" };
+	const unconfined = input.confinement === "unconfined";
+	let word = confinementWord(input.confinement);
 	// Contained with no OS sandbox backend keeps only the judge and the floor, and says so (D9).
-	if (!input.osSandbox) {
-		return {
-			text: input.narrow ? `YOLO ${dot} no sandbox` : `YOLO ${dot} contained (no OS sandbox)`,
-			tone: "warning",
-		};
-	}
-	return { text: `YOLO ${dot} contained`, tone: "warning" };
+	if (!unconfined && !input.osSandbox) word = input.narrow ? "no sandbox" : "contained (no OS sandbox)";
+	return { word, text: `YOLO ${input.dot} ${word}`, tone: unconfined ? "error" : "warning" };
+}
+
+/** Yolo's confinement as every surface writes it: only the opt-out shouts. */
+export const confinementWord = (confinement: string | undefined): string =>
+	confinement === "unconfined" ? "UNCONFINED" : "contained";
+
+/** The yolo mode as the terminal says it on its rails, its deck and its thread chip; null below yolo. */
+export function yoloModeReadout(
+	session: { autonomy?: string; yoloConfinement?: string; osSandbox?: boolean },
+	dot: string,
+): AutonomyModeReadout | null {
+	if (session.autonomy !== "yolo") return null;
+	return autonomyModeReadout({
+		confinement: session.yoloConfinement === "unconfined" ? "unconfined" : "contained",
+		osSandbox: session.osSandbox !== false,
+		narrow: true,
+		dot,
+	});
 }
 
 /**
