@@ -125,7 +125,7 @@ export function canonicalizeRawPath(rawPath: string, base: string, memo?: PathWa
 	return physical;
 }
 
-/** Computers the workspace, its roots or a rule lies on. Asking those is part of the work. */
+/** Computers the workspace, its roots or a rule lies on. A judgement may look there; the user may still have to say yes. */
 const ownHosts = new Set<string>();
 /** The folders above the workspace, its roots and rules that are no links. No work in the workspace replaces them. */
 const settled = new Map<string, null>();
@@ -179,12 +179,14 @@ export function judgeByText<T>(judge: () => T): T {
  * Undefined for a path that stays on this one. Windows follows every link at the first question about a path, so each
  * link is read before anything below it is asked about. Null when it cannot be said where a link leads.
  */
-function wayOut(target: string): string | null | undefined {
-	if (judging === undefined || judging.links.get(target) === null) return undefined;
+function wayOut(
+	target: string,
+	leaves = (at: string): boolean => isAnother(hostOf(at), ownHosts),
+): string | null | undefined {
+	if (judging === undefined) return undefined;
 	let from = target;
 	for (let hops = 0; hops <= WINDOWS_SYMLINK_HOPS; hops += 1) {
-		const host = hostOf(from);
-		if (host !== undefined && !ownHosts.has(host) && !isThisMachine(host)) return from;
+		if (leaves(from)) return from;
 		const below: string[] = [];
 		let entry = from;
 		while (judging.links.get(entry) !== null && path.dirname(entry) !== entry) {
@@ -226,6 +228,39 @@ export function isOutOfSight(target: string): boolean {
 /** Whether a path leads to a computer that is no part of the work. */
 export function isOnAnotherComputer(target: string): boolean {
 	return judgeByText(() => isOutOfSight(target));
+}
+
+/** Whether a host is neither this machine nor among the known ones. */
+function isAnother(host: string | undefined, known: ReadonlySet<string>): host is string {
+	return host !== undefined && !known.has(host) && !isThisMachine(host);
+}
+
+/**
+ * The first computer on the way to a path a call names, this one and those in `free` left out: by the text, through a link
+ * or behind a mapped drive. A rule's computer counts, though a judgement may look there. The way ends at a computer no
+ * judgement looks at, a free one too.
+ */
+export function computerNamedBy(rawPath: string, base: string, free: ReadonlySet<string>): string | undefined {
+	if (process.platform !== "win32") return undefined;
+	let computer: string | undefined;
+	judgeByText(() =>
+		wayOut(resolveOperand(base, rawPath), (at) => {
+			const host = hostOf(at) ?? hostOf(canonicalizePath(path.parse(at).root, judging) ?? "");
+			if (isAnother(host, free)) computer = host;
+			return computer !== undefined || isAnother(host, ownHosts);
+		}),
+	);
+	return computer;
+}
+
+/** The computers a folder lies on or is reached through. */
+export function computersOf(folder: string): ReadonlySet<string> {
+	const computers = new Set<string>();
+	for (;;) {
+		const next = computerNamedBy(folder, folder, computers);
+		if (next === undefined) return computers;
+		computers.add(next);
+	}
 }
 
 /** The stream a file or a folder already is: `key.txt::$DATA` opens key.txt. */

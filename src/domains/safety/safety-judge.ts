@@ -25,7 +25,7 @@ import {
 	storeReplaceConsequences,
 } from "./call-consequence.js";
 import { type RefusedCompound, refusedCompound } from "./compound-refusal.js";
-import { STARTUP_PATH_RULE_ID } from "./containment.js";
+import { OTHER_COMPUTER_RULE_ID, STARTUP_PATH_RULE_ID } from "./containment.js";
 import type { SafetyDecision } from "./contract.js";
 import type { SafetyJudgementInput } from "./decision-events.js";
 import { GIT_HOOKS_CHANGED_RULE_ID, SEPARATE_GIT_DIR_RULE_ID } from "./hook-drift.js";
@@ -91,7 +91,7 @@ const REASON_MAX_CHARS = 300;
  * that would run hook files changed since the operator's baseline, a mutating
  * git stash that alters uncommitted working-tree state and the stash stack
  * without a workspace snapshot, the approval of a skill an MCP server
- * serves, and a terminal action on a tab or pane the session did not open.
+ * serves, a path on another computer, and a terminal action on a tab or pane the session did not open.
  * Dispatch plan approvals, worker escalations, ask_user and
  * configure_pancode are excluded by kind in {@link operatorOnlyAsk}.
  */
@@ -103,6 +103,7 @@ const SAFETY_JUDGE_OPERATOR_ONLY_RULES: ReadonlySet<string> = new Set([
 	GIT_HOOKS_CHANGED_RULE_ID,
 	SEPARATE_GIT_DIR_RULE_ID,
 	STARTUP_PATH_RULE_ID,
+	OTHER_COMPUTER_RULE_ID,
 	"git-stash-mutate",
 ]);
 

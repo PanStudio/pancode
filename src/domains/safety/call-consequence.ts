@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { homedir } from "node:os";
-import { basename, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { expandHome } from "../../core/expand-home.js";
-import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo, judgeByText } from "../../core/path-canonical.js";
+import {
+	canonicalizePath,
+	canonicalizeRawPath,
+	createPathWalkMemo,
+	judgeByText,
+	RAW_SEPARATORS,
+} from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { storeReplacedBlob, storeWriteSet } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -11,11 +17,13 @@ import type { AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import type { ClassifierCall } from "./action-classifier.js";
 import { autonomyCallInputs } from "./autonomy-inputs.js";
 import { describeBashCallConsequences, type PathKind } from "./command-consequence.js";
-import { extractCommandPathWalks } from "./command-path-walks.js";
+import { cdTarget, extractCommandPathWalks } from "./command-path-walks.js";
 import type { CommandStepReading } from "./command-reading.js";
-import { readCommand } from "./command-reading.js";
+import { readCommand, stepsOf } from "./command-reading.js";
+import { sedFileOperands } from "./command-write-targets.js";
 import { outwardShellReason } from "./containment.js";
 import type { SafetyDecision } from "./contract.js";
+import { readGitArgv } from "./git-policy.js";
 import { readFileSync, statSync } from "./judged-files.js";
 import { pathPolicyTargets } from "./policy-bash-paths.js";
 import { commandArg } from "./policy-call-args.js";
@@ -392,6 +400,96 @@ function shellReachProbes(command: string, callCwd: string): CallReachProbes {
 		}
 	}
 	return { probes, unseen };
+}
+
+/** Commands whose operands are text or labels (`echo //a/b`, `bazel build //app/web`), never a file on another computer. */
+const TEXT_COMMANDS: ReadonlySet<string> = new Set("echo printf expr tr bazel gn".split(" "));
+
+/** Commands to which `//server` is that computer, whose shares they list. To another one it is a switch (`cmd //c`). */
+const FILE_COMMANDS: ReadonlySet<string> = new Set("[ [[ cat cd du find ls pushd stat test".split(" "));
+
+/** Options whose value is text. What a search takes for its pattern, `bashOperandRoles` knows. */
+const TEXT_OPTIONS: Readonly<Record<string, RegExp>> = {
+	find: /^-i?(?:lname|name|path|regex|wholename)$/u,
+	git: /^(?:-\w*m|-[GS]|--(?:author|format|grep|message|pretty))$/u,
+};
+
+/** Commands that take a link for the link itself; git goes through one that it takes for a repository. */
+const LINK_TAKERS: ReadonlySet<string> = new Set("git mv rm rmdir unlink".split(" "));
+const REPOSITORY_TAKERS = /^(?:clone|fetch|ls-remote|pull|push)$/u;
+
+/** `//server/share` in a shell word: no switch (`cmd //c`), registry key (`//x.org/a/:_auth`) or mount (`//c/x:/y`). */
+const COMPUTER_SPELLED =
+	/^[\\/]{2}(?:[?.][\\/]UNC[\\/])?[^\\/:*?"<>|\s]+[\\/]+[^\\/:*?"<>|\s](?!.*(?:[\\/]:|:[\\/]))/iu;
+
+/** The words of a command that may name a file, a folder or a program, each from every folder the shell has been in by then. */
+function shellWordsNamed(command: string, callCwd: string): Array<{ raw: string; base: string }> {
+	const roles = bashOperandRoles(command);
+	const named = new Set([...roles.reads, ...roles.writes.map((write) => write.target)]);
+	const places: Array<{ raw: string; base: string }> = [];
+	const folders = [callCwd];
+	const add = (word: string, command = ""): void => {
+		const raw = FILE_COMMANDS.has(command) ? word.replace(/^([\\/]{2}[^\\/\s]+)[\\/]*$/u, "$1/.") : word;
+		if (raw === "" || raw.includes("\n") || (/^[\\/]{2}/u.test(raw) && !COMPUTER_SPELLED.test(raw))) return;
+		for (const base of rootedWord(raw) ? [callCwd] : folders) places.push({ raw, base });
+	};
+	for (const step of readCommand(command).nestBodyless.flatMap(({ tokens }) => stepsOf(tokens))) {
+		const { argv, tokens } = step;
+		const index = step.index ?? argv.length;
+		const name = step.executable.replace(/\.exe$/u, "");
+		const files = /^(?:g?sed|[gmn]?awk)$/u.test(name) ? sedFileOperands(argv, index) : null;
+		for (const [at, arg] of argv.entries()) {
+			const option = /^(?:-{0,2}[\w-]+=|-\w+(?=[\\/]{2}))/u.exec(arg)?.[0] ?? "";
+			const flag = option === "" ? (argv[at - 1] ?? "") : option.replace("=", "");
+			const word = arg.slice(option.length);
+			if (at === index ? !RAW_SEPARATORS.test(word) : word.startsWith("-")) continue;
+			if (at > index) {
+				if (TEXT_COMMANDS.has(name) || TEXT_OPTIONS[name]?.test(flag) || !named.has(arg)) continue;
+				if (files !== null && !files.includes(arg) && flag !== "-f") continue;
+			}
+			const itself = LINK_TAKERS.has(name)
+				? option === "" && flag !== "-C" && !REPOSITORY_TAKERS.test(readGitArgv(step.args).subcommand ?? "")
+				: /^(?:test|\[\[?)$/u.test(name) && /^-[Lh]$/u.test(flag);
+			add(itself && !/[\\/]$/u.test(word) ? dirname(word) : word, step.executable);
+		}
+		for (const [at, token] of tokens.entries()) {
+			if (token.operator && /^<>?$/u.test(token.value)) add(tokens[at + 1]?.value ?? "");
+		}
+		const into = cdTarget(argv);
+		if (into !== null) folders.push(cdInto(folders.at(-1) ?? callCwd, into));
+	}
+	// The body of a here-document is no step above, and a shell may be what reads it.
+	if (command.includes("<<")) for (const word of roles.opened) add(word);
+	for (const write of roles.writes) add(write.target);
+	return places;
+}
+
+/**
+ * Every place a call names that it would read, write, start or enter, for the rule about other computers. Wider than what
+ * the card says about a call's reach: it holds the tools that open a path without being held to the workspace, too. What
+ * an MCP server's or an extension's tool does with its arguments is not known here, so their paths are not among them.
+ */
+export function placesNamed(call: ClassifierCall, workspace: string): Array<{ raw: string; base: string }> {
+	const effective = terminalShellCall(call) ?? call;
+	const args = effective.args ?? {};
+	const cwd = typeof args.cwd === "string" && args.cwd.length > 0 ? args.cwd : ".";
+	const callCwd = resolve(workspace, cwd);
+	const command = effective.tool === ToolNames.Bash ? commandArg(args) : null;
+	const filter = args.filter !== null && typeof args.filter === "object" ? (args.filter as Record<string, unknown>) : {};
+	const typed: Partial<Record<string, unknown[]>> = {
+		[ToolNames.Vision]: [args.path],
+		[ToolNames.CredentialPresent]: [args.file],
+		[ToolNames.Browser]: [args.file],
+		[ToolNames.Verify]: [args.path],
+		[ToolNames.Consult]: Array.isArray(filter.paths) ? filter.paths : [],
+	};
+	const places = [{ raw: cwd, base: workspace }];
+	if (command !== null) places.push(...shellWordsNamed(command, callCwd));
+	else places.push(...callReachProbes(effective, workspace, callCwd).probes);
+	for (const raw of typed[effective.tool] ?? []) {
+		if (typeof raw === "string" && raw.trim().length > 0) places.push({ raw: raw.trim(), base: callCwd });
+	}
+	return places;
 }
 
 /**

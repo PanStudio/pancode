@@ -6,7 +6,11 @@ import { effectiveScratchRoots } from "../../../lib/scratch-roots/scratch-roots.
 import type { ClassifierCall } from "../action-classifier.js";
 import { classify, normalizeCallPaths } from "../action-classifier.js";
 import { declaredWrapperReadings } from "../check-prefix.js";
-import { SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "../containment.js";
+import {
+	OTHER_COMPUTER_RULE_ID,
+	SCRATCH_DISPOSABLE_REASON_CODE,
+	SNAPSHOT_RECOVERABLE_REASON_CODE,
+} from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import { pathPolicyTargets } from "../policy-bash-paths.js";
 import { commandArg } from "../policy-call-args.js";
@@ -234,7 +238,9 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		const kindly = (reading: SafetyPolicyDecision) =>
 			reading.reasonCode === SNAPSHOT_RECOVERABLE_REASON_CODE || reading.reasonCode === SCRATCH_DISPOSABLE_REASON_CODE;
 		const specific = (reading: SafetyPolicyDecision) =>
-			reading.match !== undefined || reading.reasonCode.includes("damage-control:");
+			reading.match !== undefined ||
+			reading.reasonCode.includes("damage-control:") ||
+			reading.ruleId === OTHER_COMPUTER_RULE_ID;
 		const renames =
 			!escalates &&
 			through.kind === current.kind &&
