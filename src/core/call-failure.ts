@@ -208,6 +208,8 @@ export function classifyCallFailure(
 		retryAttempts?: number;
 		aborted?: boolean;
 		transportFailed?: boolean;
+		/** The endpoint answered with a success status, so whatever failed next is the reply, not the connection to it. */
+		answered?: boolean;
 	},
 ): CallFailureRecord {
 	const message = failureText(error);
@@ -253,11 +255,8 @@ export function classifyCallFailure(
 						? "network_error"
 						: "admission_refused";
 		if (
-			evidence.invoked &&
-			!evidence.aborted &&
-			!evidence.transportFailed &&
-			!copilotRuntimeExited &&
-			!/fetch|network|socket|connect|ECONN|stream|abort|timeout|timed out|deadline|terminated/iu.test(message)
+			errorClass === "network_error" &&
+			(evidence.answered === true || (!evidence.transportFailed && !/fetch|network|connect|ECONN|stream/iu.test(message)))
 		) {
 			stage = "provider";
 			errorClass = "provider_error";

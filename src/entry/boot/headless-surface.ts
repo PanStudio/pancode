@@ -277,6 +277,7 @@ export async function runHeadlessSurface(
 				: {}),
 			...(headless.failOnNoop === true ? { failOnNoop: true } : {}),
 			...(headless.failOnVerify === true ? { failOnVerify: true } : {}),
+			...(headless.exitCodeVerdict === true ? { exitCodeVerdict: true } : {}),
 			...(headless.outputSchema !== undefined ? { outputSchema: headless.outputSchema } : {}),
 			unpricedRoutes: (reach) => unpricedRunRoutes(getCurrentSettings(), providers, reach),
 			...(headless.onPermission === "fail" ? { onPermission: "fail" as const } : {}),
