@@ -39,7 +39,7 @@ import {
 	extensionLineCommands,
 	screenExtensionLine,
 } from "../session-control/extension-line.js";
-import { type LoopNotice, parseLoopArgv, reportLoopChanges } from "../session-control/loop-command.js";
+import { type LoopNotice, parseLoopArgv, parseLoopLine, reportLoopChanges } from "../session-control/loop-command.js";
 import type { ReloadTarget } from "../session-control/reload-report.js";
 import type {
 	ContextWikiAction,
@@ -496,11 +496,12 @@ function joinArgv(command: string, argv: ReadonlyArray<string>): string {
 /**
  * `/loop` takes its words as typed argv instead of a rebuilt line: a task, a
  * predicate or a program argument keeps its spaces and quotes as one element,
- * which the joined line could neither carry nor distinguish from two words.
+ * which the joined line could neither carry nor distinguish from two words. A
+ * `session/prompt` line parses as the terminal parses it.
  */
-function parseLoopRequest(argv: ReadonlyArray<string>): SlashCommand {
+function parseLoopRequest(argv: ReadonlyArray<string>, rawArgs: string | undefined): SlashCommand {
 	checkArgv(argv, true);
-	const loop = parseLoopArgv(argv);
+	const loop = rawArgs === undefined ? parseLoopArgv(argv) : parseLoopLine(rawArgs);
 	return loop.ok
 		? { kind: "loop", command: loop.command }
 		: { kind: "usage-error", command: "loop", reason: loop.reason };
@@ -584,14 +585,14 @@ function invokeAcpCommandWithJobs(
 		throw invalid("not_wired", "skill expansion is not wired in this session");
 	}
 
-	// Only `/tasks` parses its argv elements as tokens; every other command keeps
+	// Only `/tasks` and `/loop` parse their argv elements as tokens; every other command keeps
 	// the joined-line contract (docs/architecture/acp.md), `/run` included. A
-	// `session/prompt` line for `/tasks` carries its typed text in `rawArgs`,
+	// `session/prompt` line for either carries its typed text in `rawArgs`,
 	// which parses as the terminal parses it.
 	const typed = rule.name === "tasks" && entry.match === undefined && entry.fromArgs !== undefined;
 	const parsed =
 		rule.name === "loop"
-			? parseLoopRequest(argv)
+			? parseLoopRequest(argv, request.rawArgs)
 			: typed
 				? typeof request.rawArgs === "string"
 					? parseTypedLine(entry, argv, request.rawArgs)
