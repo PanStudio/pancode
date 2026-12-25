@@ -58,7 +58,6 @@ const OUTCOME_LABELS: Readonly<Record<string, string>> = {
 	denied_by_policy: "denied by policy",
 	stalled: "stopped responding",
 	timed_out: "timed out",
-	canceled: "cancelled",
 };
 
 /** A machine outcome or outcome code as words. An unlisted one still reads, with its separators gone. */

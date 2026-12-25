@@ -311,7 +311,7 @@ test("an unscripted question cancels with reason unscripted and ends the run wit
 			await fresh.interview([{ question: "Ship it?", header: "Release" }]);
 			handler({ type: "agent_end", messages: [] });
 		},
-		whenSettled: async () => {},
+		whenIdle: async () => {},
 		lastRunSnapshot: () => null,
 		isStreaming: () => false,
 	};
@@ -449,7 +449,7 @@ function runStub(notice: boolean, options: Record<string, unknown> = {}): Promis
 			handler({ type: "message_end", message: answer });
 			handler({ type: "agent_end", messages: [answer] });
 		},
-		whenSettled: async () => {},
+		whenIdle: async () => {},
 		lastRunSnapshot: () => null,
 		isStreaming: () => false,
 	};
@@ -1408,7 +1408,7 @@ test("withRunResultV2 emits answerDelivery truncated for output-limit partial te
 			handler({ type: "message_end", message: partialMessage });
 			handler({ type: "agent_end", messages: [partialMessage] });
 		},
-		whenSettled: async () => {},
+		whenIdle: async () => {},
 		lastRunSnapshot: () => ({ connectionId: "local", wireModelId: "qwen3-32b" }),
 		isStreaming: () => false,
 	};

@@ -568,10 +568,10 @@ describe("autonomy window", () => {
 			],
 		);
 		const std = renderExitSummary(snap, "on", 200, false, "standard").join("\n");
-		match(std, /\b1 cancelled\b/u);
+		match(std, /\b1 canceled\b/u);
 		match(std, /\b1 stopped by quitting\b/u);
 		const det = renderExitSummary(snap, "on", 200, false, "detailed").join("\n");
-		match(det, /coder run-canceled cancelled/u);
+		match(det, /coder run-canceled canceled/u);
 		match(det, /scout run-running stopped by quitting/u);
 		c2.dispose();
 	});
