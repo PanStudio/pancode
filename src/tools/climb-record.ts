@@ -107,11 +107,10 @@ function plainWords(text: string, hidden: ReadonlyArray<string>): string {
 	return line.length > MAX_WORDS ? `${line.slice(0, MAX_WORDS - 1).trimEnd()}…` : line;
 }
 
-/** What names a coder: its route, connection and model, and the model without its vendor. */
+/** What names a coder: its connection and its model without the vendor. The model's full name and the route hold these. */
 function namesOf(routes: ReadonlyArray<string>): string[] {
 	return routes.flatMap((route) => {
-		const target = parseRouteTarget(route);
-		const model = target?.model ?? route;
-		return [route, model, model.split("/").at(-1) ?? model, ...(target === null ? [] : [target.connection])];
+		const { connection = route, model } = parseRouteTarget(route) ?? {};
+		return [connection, ...(model?.split("/").slice(-1) ?? [])];
 	});
 }
