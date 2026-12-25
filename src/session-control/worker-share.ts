@@ -8,7 +8,7 @@
  * run. `--share` and `/share` are the two ways an operator crosses that line on
  * purpose, and this module owns what crosses. It picks the run and shapes the
  * note; the caller owns the path the note takes into the session, which is the
- * ordinary user-turn path so replay and compaction treat it as operator text.
+ * ordinary user-turn path, marked `workerResult` so its words are never read as the operator's.
  *
  * Pure: no I/O, no bus, no session.
  */
@@ -130,16 +130,6 @@ export function formatCouncilMemberShareNote(facts: WorkerShareFacts, label: str
 	const text = facts.text.trim();
 	if (text.length === 0) return null;
 	return shareNote(facts, `[${label}] ${text}`);
-}
-
-/**
- * Whether operator text is a shared worker note. The header is the first line,
- * so the chat loop can tell the honesty rail a worker result entered the turn
- * by the operator's hand rather than by a dispatch call. The prefix alone can
- * open typed text; the run after it cannot by accident.
- */
-export function isWorkerShareNote(text: string): boolean {
-	return /^\s*\[worker result\] \S+ · run \S/u.test(text);
 }
 
 /** Terminal facts of a settled worker block, or null while it is still running. */

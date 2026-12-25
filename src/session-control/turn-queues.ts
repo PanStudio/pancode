@@ -101,6 +101,8 @@ export interface QueuedChatMessage {
 	origin?: string;
 	/** An `origin` entry whose text the operator wrote (an attach pair message); counts as operator-authored when injected or resubmitted. */
 	operatorAuthored?: boolean;
+	/** A worker's answer the operator passed on: queued as their own message, and never read as words they wrote. */
+	workerResult?: boolean;
 	/** An `origin` steer a waiting tool yields for as it does for the operator's own: agent mail from another session. */
 	wakesWaits?: boolean;
 	/**
@@ -228,6 +230,8 @@ interface QueueEnqueueOptions {
 	origin?: string;
 	/** See {@link QueuedChatMessage.operatorAuthored}. */
 	operatorAuthored?: boolean;
+	/** See {@link QueuedChatMessage.workerResult}. */
+	workerResult?: boolean;
 	/** See {@link QueuedChatMessage.wakesWaits}. */
 	wakesWaits?: boolean;
 	/** True only for explicit urgent creator or operator mail carrying foreground command-stop authority. */
@@ -796,6 +800,7 @@ function buildOwnedEntry(
 		...(paths.length > 0 ? { referencedPaths: [...paths] } : {}),
 		...(options?.origin !== undefined ? { origin: options.origin, pinned: true } : {}),
 		...(options?.origin !== undefined && options?.operatorAuthored === true ? { operatorAuthored: true } : {}),
+		...(options?.workerResult === true ? { workerResult: true } : {}),
 		...(options?.wakesWaits === true ? { wakesWaits: true } : {}),
 		...(options?.constraints !== undefined ? { constraints: options.constraints, pinned: true } : {}),
 	};

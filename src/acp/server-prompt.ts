@@ -7,7 +7,7 @@ import type { TelemetryView } from "../domains/telemetry/contract.js";
 import { RATE_MIN_WINDOW_MS } from "../session-control/assistant-generation-timing.js";
 import type { AttachScreenPorts } from "../session-control/attach-host.js";
 import { tokenizeLoopLine } from "../session-control/loop-command.js";
-import { ACP_TURN_FAILED_MESSAGE, AcpRequestError, acpErrorMessage, sessionNotActive } from "./errors.js";
+import { AcpRequestError, acpErrorMessage, acpTurnFailedMessage, sessionNotActive } from "./errors.js";
 import { compactUsage, sessionUsageTotals, turnUsageMeta } from "./live-telemetry.js";
 import { safeStoredString } from "./server-bounds.js";
 import { assertCeilingEnforceable } from "./server-guards.js";
@@ -425,15 +425,16 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 			// Provider prose never reaches the wire. Bounding it was not enough: a
 			// provider error body legitimately quotes a request URL, a filesystem
 			// path, or the credential it was rejected for, and a bounded copy of a
-			// secret is still the secret. The client gets host-authored text plus
-			// the `turn_failed` code; the original goes to the stderr tail.
+			// secret is still the secret. The client gets host-authored text built
+			// from the typed failure plus the `turn_failed` code; the original goes
+			// to the stderr tail.
 			if (active.errorMessage !== undefined) {
 				options.diagnostics?.(`turn failed: ${acpErrorMessage(active.errorMessage)}`);
 			}
 			// A missing runtime component is the host's own refusal, so its id and remedy may cross (gui-verify 2).
 			const component = missingRuntimeComponent(active.errorMessage);
 			const preModel = component === null ? preModelFailureData(active) : null;
-			throw new AcpRequestError(-32603, ACP_TURN_FAILED_MESSAGE, {
+			throw new AcpRequestError(-32603, acpTurnFailedMessage(active.failure, active.connection), {
 				code: "turn_failed",
 				...(component !== null ? { reason: "component-missing", component } : (preModel ?? {})),
 			});

@@ -39,6 +39,8 @@ export interface QueuedMemberView {
 	displayText: string;
 	displayNote?: string;
 	triageSummary?: string;
+	/** Set when the person passed this member on and did not write it: `WORKER_RESULT_ORIGIN`. */
+	origin?: string;
 }
 
 /** Calibrated supersedes probability at or above which the frame flags a possible override of earlier mail. */
@@ -127,7 +129,8 @@ function isFiniteNumber(value: unknown): value is number {
 function parseMember(value: unknown): QueuedMemberView | null {
 	if (typeof value !== "object" || value === null) return null;
 	const record = value as Record<string, unknown>;
-	const { id, shortId, enqueuedAt, ageMs, kind, originalKind, pinned, displayText, displayNote, triageSummary } = record;
+	const { id, shortId, enqueuedAt, ageMs, kind, originalKind, pinned, displayText, displayNote, triageSummary, origin } =
+		record;
 	if (typeof id !== "string" || !isFiniteNumber(shortId) || !isFiniteNumber(enqueuedAt) || !isFiniteNumber(ageMs)) {
 		return null;
 	}
@@ -136,6 +139,7 @@ function parseMember(value: unknown): QueuedMemberView | null {
 	}
 	if (displayNote !== undefined && typeof displayNote !== "string") return null;
 	if (triageSummary !== undefined && typeof triageSummary !== "string") return null;
+	if (origin !== undefined && typeof origin !== "string") return null;
 	return {
 		id,
 		shortId,
@@ -147,6 +151,7 @@ function parseMember(value: unknown): QueuedMemberView | null {
 		displayText,
 		...(displayNote !== undefined ? { displayNote } : {}),
 		...(triageSummary !== undefined ? { triageSummary } : {}),
+		...(origin !== undefined ? { origin } : {}),
 	};
 }
 

@@ -27,6 +27,7 @@ export {
 	openReviewBoard,
 	readContest,
 	readContests,
+	seatName,
 } from "./contests.js";
 export { createPeerDelivery } from "./delivery.js";
 export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";
