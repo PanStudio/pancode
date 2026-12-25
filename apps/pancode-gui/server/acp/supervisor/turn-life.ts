@@ -41,7 +41,7 @@ type TurnEvent =
 	| { readonly kind: "begin"; readonly turn: OpenTurn }
 	| { readonly kind: "record"; readonly recorded: Partial<RecordedTurn> }
 	| { readonly kind: "admit" }
-	/** The agent refused the crossed message, so it waits for a slot again. */
+	/** The agent refused the crossed message, so it waits for a slot again, unless the person stopped it. */
 	| { readonly kind: "put-back" }
 	/** `asked` comes before the request goes out: a job's turn can close in the same read as the reply. */
 	| { readonly kind: "stop"; readonly stop: "asked" | "unconfirmed" | "refused" }
@@ -68,7 +68,8 @@ export function heldTurn(turn: TurnLife, turnId: string | null): OpenTurn | unde
  *   crossed    a job's, this behind refused    refused  queued    crossed    idle
  *   scheduled  refused              refused    refused  scheduled scheduled  the one behind it, else idle
  *
- * `put-back` and `end` reach the turn behind a job's as well, and leave the job's turn as it is.
+ * `put-back` and `end` reach the turn behind a job's as well, and leave the job's turn as it is. A message that
+ * carries `stop` must never be sent again, so its `put-back` is refused and it ends.
  */
 export function nextTurn(turn: TurnLife, event: TurnEvent): TurnLife {
 	switch (event.kind) {
@@ -80,10 +81,11 @@ export function nextTurn(turn: TurnLife, event: TurnEvent): TurnLife {
 			return turn.kind === "replaying" ? { ...turn, recorded: { ...turn.recorded, ...event.recorded } } : turn;
 		case "admit":
 			return turn.kind === "queued" ? { kind: "running", turnId: turn.turnId, message: turn } : turn;
-		case "put-back":
-			if (turn.kind === "crossed") return turn.message ?? turn;
-			if (turn.kind !== "scheduled" || turn.behind?.kind !== "crossed" || !turn.behind.message) return turn;
-			return { ...turn, behind: turn.behind.message };
+		case "put-back": {
+			const sent = turn.kind === "scheduled" ? turn.behind : turn;
+			if (sent?.kind !== "crossed" || sent.stop || !sent.message) return turn;
+			return turn.kind === "scheduled" ? { ...turn, behind: sent.message } : sent.message;
+		}
 		case "stop": {
 			if (turn.kind === "idle" || turn.kind === "queued") return turn;
 			const { stop: _stop, ...unasked } = turn;

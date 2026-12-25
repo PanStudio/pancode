@@ -87,7 +87,10 @@ export function begin(
 	return true;
 }
 
-/** Puts a message the agent refused for a job's turn back in the line, first: it held a slot. False for any other turn. */
+/**
+ * Puts a message the agent refused for a job's turn back in the line, first: it held a slot. False for any other turn
+ * and for a message the person stopped.
+ */
 export function putBack(host: TurnSlotsHost, entry: Entry, turnId: string) {
 	const row = host.snapshots.get(entry.id)?.turns.find((turn) => turn.id === turnId);
 	if (heldTurn(entry.turn, turnId)?.kind !== "crossed" || !row) return false;
@@ -162,7 +165,11 @@ export function finishReplay(host: TurnSlotsHost, entry: Entry) {
 }
 
 export function failTurn(host: TurnSlotsHost, entry: Entry, turnId: string | null, problem: AppProblem) {
-	finish(host, entry, turnId, "failed", null, problem.problem, new Date().toISOString());
+	const turn = heldTurn(entry.turn, turnId);
+	// The person had stopped it and the agent then refused it, so it ends as they asked: nothing failed.
+	const stopped = turn?.kind === "crossed" && turn.stop && problem.problem.code === "conflict";
+	const [stopReason, shown] = stopped ? ["cancelled", null] : ["failed", problem.problem];
+	finish(host, entry, turnId, stopReason, null, shown, new Date().toISOString());
 }
 
 /** A prompt that failed because the child ended on its own says so, rather than repeating the transport's words. */
