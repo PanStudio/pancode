@@ -516,11 +516,12 @@ export function renderQueuedUserCompactRow(options: QueuedUserRenderOptions): st
 }
 
 /**
- * Whose words a user-role row carries. Every origin names a turn PanCode started (a settled background job, agent
- * mail, a handed task), except an attached terminal, where a person typed. A shared worker result is PanCode's text too.
+ * Whose words a user-role row carries. An origin names a turn PanCode started (a settled background job, agent mail),
+ * except where a person sent it from another terminal: attached there, or handing over an operator task. A shared
+ * worker result records no origin, so its header tells it from typed text.
  */
 export function userRowSpeaker(text: string, origin: string | undefined): "You" | "PanCode" {
-	const typed = origin === undefined ? !isWorkerShareNote(text) : origin.startsWith("attach ");
+	const typed = origin === undefined ? !isWorkerShareNote(text) : /^(?:attach|operator task) /u.test(origin);
 	return typed ? "You" : "PanCode";
 }
 
