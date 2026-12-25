@@ -1329,14 +1329,15 @@ async function runProofCheck(
 /**
  * Run a perf-budget check once and write its wall time as the baseline the
  * check's `baseline` path names. The command runs under the judged check's
- * output ceiling, so the recording run and the judged run are the same run.
+ * output ceiling and sandbox, whose start is part of the time, so the
+ * recording run and the judged run are the same run.
  * The command must exit cleanly; a failed, timed-out, aborted, or
  * output-capped run records nothing, so a baseline never encodes a broken
  * command's timing.
  */
 export async function recordPerfBaseline(
 	check: DeclaredCheck,
-	options?: { signal?: AbortSignal; now?: () => Date; environment?: PerfEnvironment },
+	options?: { signal?: AbortSignal; shellSandbox?: MainSandboxPolicy; now?: () => Date; environment?: PerfEnvironment },
 ): Promise<{ ok: true; path: string; wallTimeMs: number } | { ok: false; message: string }> {
 	if (check.kind !== "perf-budget" || check.perf?.baseline === undefined) {
 		return { ok: false, message: `check '${check.id}' is not a perf-budget check with a baseline path` };
@@ -1356,6 +1357,7 @@ export async function recordPerfBaseline(
 			projectCommand: true,
 			env: verifyCheckEnv(),
 			...(options?.signal !== undefined ? { signal: options.signal } : {}),
+			...(options?.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
 		});
 	} catch (error) {
 		return { ok: false, message: error instanceof Error ? error.message : String(error) };

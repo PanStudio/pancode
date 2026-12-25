@@ -133,7 +133,10 @@ export function gitErrorOutput(error: unknown, stream: "stdout" | "stderr"): str
 
 export function gitFailureReason(error: unknown, fallback: string): string {
 	const lines = gitErrorOutput(error, "stderr").split(/\r?\n/);
-	const stderr = lines.find((line) => line.trim().length > 0)?.trim();
+	// `worktree add` says "Preparing worktree" before it says what is wrong.
+	const stderr = (
+		lines.find((line) => /^(?:fatal|error): /.test(line)) ?? lines.find((line) => line.trim() !== "")
+	)?.trim();
 	if (stderr !== undefined) {
 		// Git names the paths it refuses over on tab-indented lines after the message.
 		const paths = lines.filter((line) => line.startsWith("\t")).map((line) => line.trim());

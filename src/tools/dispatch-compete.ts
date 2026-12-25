@@ -59,7 +59,6 @@ import {
 	createCandidateWorktree,
 	isGitRepository,
 	loadCompeteGroup,
-	markCompeteGroupCleanupReady,
 	markCompeteGroupWinnerPreserved,
 	mergeWinnerBranch,
 	parseCompeteBranch,
@@ -105,7 +104,7 @@ import {
 	worktreeBranchDiff,
 	worktreeBranchDiffStat,
 } from "./worktree-branch-diff.js";
-import { git } from "./worktree-git.js";
+import { git, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
 
 /**
  * Candidates may run on different routes, so the judge is correlated on a
@@ -544,7 +543,11 @@ interface CompeteStop {
 }
 
 export function competeErrorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
+	const message = err instanceof Error ? err.message : String(err);
+	// A failed git command's message opens with the command, which alone can fill what a contest keeps of it.
+	return gitErrorOutput(err, "stderr").trim() === ""
+		? message
+		: `${gitFailureReason(err, message)} (${message.split("\n", 1)[0]})`;
 }
 
 function rejectedReasons(results: ReadonlyArray<PromiseSettledResult<unknown>>): unknown[] {
@@ -627,11 +630,6 @@ async function releaseCompeteWorktrees(
 			finalizationErrors.push(err);
 		}
 	} else {
-		try {
-			ownership = markCompeteGroupCleanupReady(ownership);
-		} catch (err) {
-			finalizationErrors.push(err);
-		}
 		try {
 			left.push(await cleanupCompeteGroup(ownership));
 		} catch (err) {
@@ -1684,7 +1682,7 @@ export async function runApplyWinner(
 	}
 	let left: string | null;
 	try {
-		left = await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
+		left = await cleanupCompeteGroup(ownership);
 	} catch (err) {
 		return {
 			kind: "error",

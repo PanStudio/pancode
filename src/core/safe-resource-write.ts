@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { chmod, copyFile, open, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { makeDirectory, makeDirectorySync } from "./make-directory.js";
 
 interface SafeResourceBackupOptions {
@@ -117,6 +118,53 @@ function backupOptions(backup: boolean | SafeResourceBackupOptions | undefined):
 	return backup;
 }
 
+const REFUSED_WAIT_MS = 2_000;
+const REFUSED_RETRY_MS = 5;
+
+/**
+ * Windows refuses to replace a file while anyone has it open, and to open one that is just being removed. Both pass
+ * within milliseconds, on a loaded machine within about a second. The function returned takes each error of one call:
+ * it returns when another try may pass, and throws the first refusal once the time is up.
+ */
+function refusals(): (error: unknown) => void {
+	let first: { error: unknown; at: number } | undefined;
+	return (error) => {
+		const code = (error as NodeJS.ErrnoException | undefined)?.code;
+		if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw error;
+		first ??= { error, at: performance.now() };
+		if (performance.now() - first.at > REFUSED_WAIT_MS) throw first.error;
+	};
+}
+
+/**
+ * Repeat one file call while Windows refuses it because another process has the file open. The thread blocks between two
+ * tries, so an asynchronous read of the file in this process never ends meanwhile: that needs `retryRefused`.
+ */
+export function retryRefusedSync<T>(attempt: () => T): T {
+	const refused = refusals();
+	for (;;) {
+		try {
+			return attempt();
+		} catch (error) {
+			refused(error);
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, REFUSED_RETRY_MS);
+		}
+	}
+}
+
+/** `retryRefusedSync` for a caller that can yield. */
+export async function retryRefused<T>(attempt: () => T | Promise<T>): Promise<T> {
+	const refused = refusals();
+	for (;;) {
+		try {
+			return await attempt();
+		} catch (error) {
+			refused(error);
+			await sleep(REFUSED_RETRY_MS);
+		}
+	}
+}
+
 /**
  * A failed write in words about the file that was asked for: Node names the temporary file beside it, which nobody made.
  * The error's code stays on the new error; any other failure comes back as it was.
@@ -175,7 +223,7 @@ export function safeResourceWrite(
 			bytes: buffer.byteLength,
 			...(backupPath ? { backupPath } : {}),
 		});
-		renameSync(tempPath, targetPath);
+		retryRefusedSync(() => renameSync(tempPath, targetPath));
 		tempExists = false;
 		if (durable) fsyncDirectory(dir);
 		return {
@@ -202,7 +250,7 @@ export function safeResourceWrite(
 }
 
 interface SafeResourceWriteAsyncOptions extends SafeResourceWriteOptions {
-	/** A short commit section may check a snapshot and rename under its lock (#428). */
+	/** A short commit section may check a snapshot and rename under its lock (#428). A rename Windows refused runs it again. */
 	withRename?: (commit: () => void) => void | Promise<void>;
 }
 
@@ -279,16 +327,19 @@ export async function safeResourceWriteAsync(
 			}
 		}
 		options.beforeRename?.({ targetPath, tempPath, bytes: buffer.byteLength, ...(backupPath ? { backupPath } : {}) });
-		if (options.withRename) {
+		const { withRename } = options;
+		if (withRename) {
 			// Only rename stays synchronous: a sync planner cannot wait on a lock
 			// whose holder needs this thread to resume an awaited fsync (#428).
-			await options.withRename(() => {
-				renameSync(tempPath, targetPath);
-				tempExists = false;
-			});
+			await retryRefused(() =>
+				withRename(() => {
+					renameSync(tempPath, targetPath);
+					tempExists = false;
+				}),
+			);
 			if (tempExists) throw new Error("safeResourceWriteAsync: commit did not rename the prepared file");
 		} else {
-			await rename(tempPath, targetPath);
+			await retryRefused(() => rename(tempPath, targetPath));
 			tempExists = false;
 		}
 		if (durable) await fsyncDirectoryAsync(dir);

@@ -17,7 +17,7 @@ import { parse as parseYaml } from "yaml";
 import { readSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
 import { type HubRevocation, parseHubRevocations } from "../../core/hub-revocations.js";
-import { fsyncDirectory, safeResourceWrite } from "../../core/safe-resource-write.js";
+import { fsyncDirectory, retryRefusedSync, safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { validateHubCatalog } from "../plugins/catalog.js";
@@ -496,7 +496,8 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			);
 		if (committedPending) {
 			// Committed generation is immutable: promote directly, refresh hub-trust.json, then clean up .pending.
-			for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
+			for (const [name] of generationFiles)
+				retryRefusedSync(() => renameSync(path.join(pendingGen, name), path.join(dir, name)));
 			fsyncDirectory(dir);
 			safeResourceWrite(hubTrustStatePath(stateDir), `${JSON.stringify(state, null, 2)}\n`);
 			removePendingGen(pendingGen, pendingRoot);
@@ -512,7 +513,8 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			if (ownedPending) rmSync(pendingGen, { recursive: true, force: true });
 			throw err;
 		}
-		for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
+		for (const [name] of generationFiles)
+			retryRefusedSync(() => renameSync(path.join(pendingGen, name), path.join(dir, name)));
 		fsyncDirectory(dir);
 		removePendingGen(pendingGen, pendingRoot);
 		if (kept && pendingGenerationKey(kept) !== genKey)

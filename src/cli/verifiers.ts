@@ -509,12 +509,17 @@ function mutationRevision(parsed: ParsedAuthoringArgs): VerifierRevision | Error
 }
 
 /**
- * Run a check as the verify tool does in a session: its command runs project code, which a model may have written, so it
- * runs in the sandbox host verification uses for the project.
+ * A check's command runs project code, which a model may have written, so it runs in the sandbox host verification uses
+ * for the project.
  */
-function dryRunCheck(id: string): ReturnType<typeof verifyTool.run> {
+function checkSandbox(): Pick<NonNullable<Parameters<typeof verifyTool.run>[1]>, "shellSandbox"> {
 	const shellSandbox = hostVerificationSandbox(readSettings(), process.cwd());
-	return verifyTool.run({ check: id }, shellSandbox !== undefined ? { shellSandbox } : undefined);
+	return shellSandbox !== undefined ? { shellSandbox } : {};
+}
+
+/** Run a check as the verify tool does in a session. */
+function dryRunCheck(id: string): ReturnType<typeof verifyTool.run> {
+	return verifyTool.run({ check: id }, checkSandbox());
 }
 
 function printDryRun(id: string, result: Awaited<ReturnType<typeof verifyTool.run>>, json = false): number {
@@ -590,7 +595,7 @@ async function baselineCommand(id: string | undefined, json: boolean): Promise<n
 	const check = loaded.source?.checks.find((candidate) => candidate.id === id);
 	if (check === undefined)
 		return fail("not_found", `no catalog check '${id}' in ${PROJECT_VERIFIER_CATALOG_RELATIVE_PATH}`, 1);
-	const recorded = await recordPerfBaseline(check);
+	const recorded = await recordPerfBaseline(check, checkSandbox());
 	if (!recorded.ok) return fail("io", `baseline '${id}' not recorded: ${recorded.message}`, 1);
 	if (json) {
 		process.stdout.write(
