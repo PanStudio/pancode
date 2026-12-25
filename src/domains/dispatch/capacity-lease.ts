@@ -1307,23 +1307,7 @@ export function endpointCapacityUsage(options?: {
 	nowMs?: number;
 	timeoutMs?: number;
 }): Readonly<Record<string, number>> {
-	const lock = options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {};
-	return withStateFileLockSync(
-		capacityStateLockPath(),
-		() => {
-			const file = readCapacityUsageUnsafe();
-			reclaim(file, options?.nowMs ?? Date.now(), defaultProbe);
-			const held = heldReservationUsage(file.reservations);
-			const usage: Record<string, number> = { ...foregroundStreamUsage() };
-			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
-			for (const lease of file.leases) {
-				if (lease.endpointKey !== undefined && leaseOnEndpoint(lease, lease.endpointKey))
-					usage[lease.endpointKey] = (usage[lease.endpointKey] ?? 0) + 1;
-			}
-			return usage;
-		},
-		lock,
-	);
+	return readEndpointAdvisoryUsage(options ?? {}).usage;
 }
 
 /**
