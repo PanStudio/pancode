@@ -4,7 +4,12 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { INTEROP_AGENT_KINDS, interopUserRoot } from "../../core/interop-agents.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
-import { canonicalizePath, canonicalizeRawPath, type PathWalkMemo } from "../../core/path-canonical.js";
+import {
+	canonicalizeExistingPath,
+	canonicalizePath,
+	canonicalizeRawPath,
+	type PathWalkMemo,
+} from "../../core/path-canonical.js";
 import { isSameOrDescendant, isSameOrDescendantResolved } from "../../core/path-containment.js";
 import { storeReadRoots } from "../../core/store-paths.js";
 import { telemetryRunsDirectory } from "../../core/telemetry/paths.js";
@@ -121,7 +126,9 @@ export function readScopeEscape(
 	memo: PathWalkMemo,
 ): string | null {
 	const expanded = expandPath(rawPath);
-	const resolvedWorkspace = path.resolve(workspace);
+	// A Windows folder can be opened by its short name or another case; the target below comes back spelled as on disk.
+	const resolvedWorkspace =
+		process.platform === "win32" ? canonicalizeExistingPath(workspace, memo) : path.resolve(workspace);
 	const physical = canonicalizeRawPath(expanded, callCwd, memo);
 	const primary = spellingEscape(expanded, physical, callCwd, resolvedWorkspace, exemptRoots, memo);
 	if (primary !== null) return primary;

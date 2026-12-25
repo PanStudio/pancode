@@ -680,6 +680,13 @@ function credentialReadHit(
 			primaryConfigDir,
 			true,
 		);
+		if (process.platform === "win32") {
+			// `\\localhost\C$\x` and `\\?\C:\x` hold a `$` and a `?` that are no variable and no wildcard.
+			const named = canonicalizeRawPath(target, base, memo);
+			// A path nobody can place is held by its text: its file's name, or a short name that could be it.
+			if (named === null && /credential|~\d/iu.test(target)) return true;
+			if (named !== null && (files.has(named) || (wholeDirectory && dirs.has(named)))) return true;
+		}
 		if (/[$`]/u.test(target)) {
 			return (
 				PANCODE_CONFIG_VARIABLE.test(rewritten) &&

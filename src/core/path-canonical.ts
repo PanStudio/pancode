@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readlinkSync, realpathSync } from "node:fs";
+import { existsSync, readlinkSync, realpathSync } from "node:fs";
+import { hostname, networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 
 /** Linux MAXSYMLINKS. The kernel refuses a lookup that follows more links. */
 const MAX_SYMLINK_HOPS = 40;
 
 /** Windows accepts either separator in a raw path; POSIX allows `\` in a name. */
-const RAW_SEPARATORS = path.sep === "\\" ? /[\\/]/u : /\//u;
+export const RAW_SEPARATORS = path.sep === "\\" ? /[\\/]/u : /\//u;
 
 /**
  * The realpath and readlink answers of one admission, so several walks that
@@ -52,7 +53,8 @@ export function realpathOrNull(entry: string): string | null {
  * containment check must treat null as outside every root.
  */
 export function canonicalizePath(absPath: string, memo?: PathWalkMemo): string | null {
-	return walkFrom(path.resolve(absPath), [], memo);
+	const plain = process.platform === "win32" ? plainWindowsPath(absPath, process.cwd()) : absPath;
+	return plain === null ? null : walkFrom(path.resolve(plain), [], memo);
 }
 
 /**
@@ -65,7 +67,13 @@ export function canonicalizePath(absPath: string, memo?: PathWalkMemo): string |
  */
 export function canonicalizeRawPath(rawPath: string, base: string, memo?: PathWalkMemo): string | null {
 	const absBase = path.isAbsolute(base) ? base : `${process.cwd()}${path.sep}${base}`;
-	const joined = path.isAbsolute(rawPath) ? rawPath : `${absBase}${path.sep}${rawPath}`;
+	const joined =
+		process.platform === "win32"
+			? plainWindowsPath(rawPath, absBase)
+			: path.isAbsolute(rawPath)
+				? rawPath
+				: `${absBase}${path.sep}${rawPath}`;
+	if (joined === null) return null;
 	// Memo keys are always resolved absolute paths (no `.` or `..` segments), so a string hit is exact.
 	const hit = memo?.realpath.get(joined);
 	if (typeof hit === "string") return hit;
@@ -86,15 +94,106 @@ export function canonicalizeRawPath(rawPath: string, base: string, memo?: PathWa
 	const up = parts.indexOf("..");
 	// Up to the first `..` the lexical and the physical reading agree.
 	if (up === -1) return canonicalizePath(path.join(root, ...parts), memo);
-	return walkFrom(path.join(root, ...parts.slice(0, up)), parts.slice(up), memo);
+	const physical = walkFrom(path.join(root, ...parts.slice(0, up)), parts.slice(up), memo);
+	// Git Bash steps up from a link's target, every other Windows program from the folder the link is in.
+	if (process.platform === "win32" && physical !== walkFrom(path.join(root, ...parts), [], memo)) return null;
+	return physical;
+}
+
+/** The stream a file or a folder already is: `key.txt::$DATA` opens key.txt. */
+const DEFAULT_STREAM = /:(?::\$DATA|(?:\$I30)?:\$INDEX_ALLOCATION)$/iu;
+
+/** Whether a UNC path's host is this machine, so that its `C$` is drive C. */
+function isThisMachine(host: string): boolean {
+	const name = host.toLowerCase().replace(/@.*$|\.$/gu, "");
+	const own = hostname().toLowerCase();
+	if (name === "localhost" || name === own || name.startsWith(`${own}.`) || /^127\.[\d.]+$/u.test(name)) return true;
+	// Windows writes an IPv6 address in a UNC path as `fe80--1s4.ipv6-literal.net`.
+	const address = name.replace(/(?:s\d+)?\.ipv6-literal\.net$/u, "").replaceAll("-", ":");
+	if (address === "::1" || address === "0::1") return true;
+	return Object.values(networkInterfaces()).some((list) => list?.some((entry) => entry.address === address));
+}
+
+/**
+ * The absolute drive or share path a Windows path names, `..` and links left in. One file has many spellings there
+ * (`\\?\C:\x`, `\\localhost\C$\x`, Git Bash's `/c/x`, `C:x`, `x::$DATA`), and each has to reach a comparison as the same
+ * text. The tools open what this returns, so the file judged is the file touched.
+ *
+ * Null where the programs that may read the path do not agree on the file, or it does not say which file it is: a
+ * device, a share of this machine that is not a drive, a drive as WSL shares it.
+ */
+function plainWindowsPath(raw: string, from: string): string | null {
+	const base = path.resolve(from);
+	const letterOf = (text: string): string | undefined => /^([a-z]):/iu.exec(text)?.[1]?.toUpperCase();
+	let text = raw
+		.replace(/^\/(?:\/{2,}|\.{1,2}\/+|[^/]+\/+\.\.\/+)+/u, "/")
+		// Git Bash mounts the user's temporary folder there.
+		.replace(/^\/tmp(?=\/|$)/u, () => tmpdir())
+		.replace(/^\/(?:(?:proc\/)?cygdrive\/)?([a-z])(\/|$)/iu, (whole, letter: string, slash: string) =>
+			// `/q` alone is more often a switch than a drive, unless it is the drive at hand.
+			slash !== "" || letter.toUpperCase() === letterOf(base) ? `${letter}:\\` : whole,
+		)
+		.replaceAll("/", "\\");
+	if (/^[a-z]:(?!\\)/iu.test(text)) {
+		// `C:x` starts at the folder drive C is at.
+		const folder = letterOf(text) === letterOf(base) ? base : path.resolve(text.slice(0, 2));
+		text = `${folder}\\${text.slice(2)}`;
+	} else if (letterOf(text) === undefined && !/^\\\\[^\\]+\\[^\\]/u.test(text)) {
+		text = `${text.startsWith("\\") ? path.parse(base).root : `${base}\\`}${text}`;
+	}
+	const device = /^\\\\[?.]\\(.*)$/su.exec(text)?.[1];
+	if (device !== undefined) {
+		if (/^[a-z]:\\/iu.test(device)) text = device;
+		else if (/^UNC\\/iu.test(device)) text = `\\\\${device.slice(4)}`;
+		else return null;
+	}
+	const share = /^\\\\([^\\]+)\\([^\\]+)/u.exec(text);
+	if (share?.[1] !== undefined && share[2] !== undefined) {
+		if (isThisMachine(share[1])) {
+			if (!/^[a-z]\$$/iu.test(share[2])) return null;
+			text = `${share[2].charAt(0)}:\\${text.slice(share[0].length)}`;
+		} else if (/^\\\\wsl(?:\$|\.localhost)\\[^\\]+\\+mnt\\+[a-z](?:\\|$)/iu.test(text)) return null;
+	}
+	const { root } = path.parse(text);
+	const parts = text
+		.slice(root.length)
+		.split("\\")
+		.filter((part) => part !== "" && part !== ".");
+	// `\\?\` tells Windows to take the names as they are.
+	const verbatim = /^[\\/]{2}\?/u.test(raw);
+	for (const [index, part] of parts.entries()) {
+		const name = part.replace(DEFAULT_STREAM, "");
+		parts[index] = name;
+		if (name === ".." || verbatim) continue;
+		// Windows programs drop one dot from the end of a folder's name and every dot and space from the end of the
+		// path. Node and Git Bash open the name as written, so it is that name only where it exists and the other does not.
+		const dropped = name.replace(index === parts.length - 1 ? /[. ]+$/u : /(?<!\.)\.$/u, "");
+		if (dropped === name || dropped === "") continue;
+		const folder = root + parts.slice(0, index).join("\\");
+		if (!existsSync(`${folder}\\${name}`)) parts[index] = dropped;
+		else if (existsSync(`${folder}\\${dropped}`)) return null;
+	}
+	return (letterOf(root) === undefined ? root : root.toUpperCase()) + parts.join("\\");
+}
+
+/** realpath spelled as on disk: the long name for `SECRET~1`, the case the folder lists, the folder behind a mapped drive. */
+function windowsRealpath(target: string): string {
+	try {
+		// Without the prefix Windows would read `both.\x` as `both\x`.
+		return realpathSync.native(path.toNamespacedPath(target));
+	} catch (error) {
+		// Some drives do not answer the native call. One that says the file is missing has answered.
+		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+		return realpathSync(target);
+	}
 }
 
 /**
  * One realpath(3) call where the platform has it. Node's JavaScript realpath
  * lstats every component of every path, which made a listing of a large
- * directory cost seconds; Windows keeps it for its drive and UNC handling.
+ * directory cost seconds. It keeps a Windows path as it was typed.
  */
-const realpathImpl: (target: string) => string = process.platform === "win32" ? realpathSync : realpathSync.native;
+const realpathImpl: (target: string) => string = process.platform === "win32" ? windowsRealpath : realpathSync.native;
 
 function realpathOf(target: string, memo: PathWalkMemo | undefined): string | null {
 	if (memo?.realpath.has(target)) return memo.realpath.get(target) as string | null;

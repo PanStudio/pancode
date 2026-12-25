@@ -6,7 +6,7 @@ import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
-import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
+import { canonicalizePath, type PathWalkMemo, RAW_SEPARATORS } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/sandbox/secret-files.js";
 import type { ShellToken } from "../../core/shell-scan.js";
@@ -122,7 +122,7 @@ export function bashOperandRoles(command: string): BashOperandRoles {
 
 function pushReadCandidate(token: string, reads: string[], pathOperands: Set<string> | null): void {
 	if (token.length === 0) return;
-	if (/\s/.test(token) && !token.includes("/")) return;
+	if (/\s/.test(token) && !RAW_SEPARATORS.test(token)) return;
 	if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) return;
 	reads.push(token);
 	pathOperands?.add(token);

@@ -160,8 +160,22 @@ export function evaluatePathPolicy(
 	// beside the link's target. An unresolvable path matches its lexical form;
 	// path policy only adds blocks, and the syscall fails on it anyway.
 	const lexicalTarget = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(cwd, expanded);
-	const resolvedTarget = canonicalizeRawPath(expanded, cwd, memo) ?? canonicalizeExistingPath(lexicalTarget, memo);
+	const physicalTarget = canonicalizeRawPath(expanded, cwd, memo);
+	const resolvedTarget = physicalTarget ?? canonicalizeExistingPath(lexicalTarget, memo);
 	const index = policyIndex(policy)[operation];
+	// A Windows path nobody can place still opens a file, so no rule could be held against it.
+	if (physicalTarget === null && process.platform === "win32") {
+		const entry = policy.entries.find((candidate) => blocksOperation(candidate.kind, operation));
+		if (entry !== undefined) {
+			return {
+				kind: "block",
+				reasonCode: `path-policy:${entry.kind}`,
+				reason: `${operation} denied: '${targetPath}' does not say which file it is; give its full path, from the drive letter on and without '..'`,
+				matchedPath: targetPath,
+				policyKind: entry.kind,
+			};
+		}
+	}
 	const literalHit = hasBlockingAncestor(resolvedTarget, index.literalPaths);
 	const target = `${resolvedTarget}\0${targetPath}`;
 	if (!literalHit && (index.patternEntries.length === 0 || index.unmatched.has(target))) return { kind: "allow" };
@@ -228,11 +242,12 @@ function compilePathPattern(rawPath: string, root: string): RegExp | null {
 	const relative = normalizeSeparators(expanded);
 	const relativePattern = segmentPattern(relative);
 	// A bare basename glob like `*.pem` already matches under `root` as a suffix of any path.
-	if (!relative.includes("/")) return new RegExp(relativePattern);
+	const flags = process.platform === "win32" ? "i" : "";
+	if (!relative.includes("/")) return new RegExp(relativePattern, flags);
 	const source = path.isAbsolute(expanded) ? expanded : path.join(root, expanded);
 	const normalized = normalizeSeparators(canonicalizePatternSource(source));
 	const absolutePattern = segmentPattern(normalized);
-	return new RegExp(`(?:${absolutePattern})|(?:${relativePattern})`);
+	return new RegExp(`(?:${absolutePattern})|(?:${relativePattern})`, flags);
 }
 
 function canonicalizePatternSource(patternPath: string): string {
