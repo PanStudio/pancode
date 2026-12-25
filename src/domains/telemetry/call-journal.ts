@@ -110,6 +110,8 @@ export interface CallJournalOptions {
 	capture?: () => TelemetryCapture;
 	/** Research capture budget across the journal's segments and the preimages its records declare. */
 	researchBytes?: number;
+	/** Reject with `SealedScopeError` when the journal ends with its seal, before a byte of the scope changes. */
+	keepSealed?: boolean;
 }
 
 /**
@@ -338,6 +340,7 @@ export async function openCallJournal(options: CallJournalOptions): Promise<Call
 				path,
 				context: options.context,
 				researchBytes: options.researchBytes,
+				keepSealed: options.keepSealed,
 				captureNow,
 				headerFor,
 				position,

@@ -23,6 +23,7 @@ import type { CallJournal } from "../telemetry/call-journal.js";
 import {
 	type RepairSealedScopeResult,
 	repairSealedScopeDescriptors,
+	SealedScopeError,
 	telemetryJournalPath,
 } from "../telemetry/index.js";
 import type { RunEventJournalBody } from "./run-event-journal.js";
@@ -178,8 +179,10 @@ async function completeRunJournal(
 	// The run's owner is gone, so this one record gets a writer of its own rather than the run's owned journal.
 	let writer: CallJournal;
 	try {
-		writer = await openCallJournal({ directory, context, writer: await pancodeWriterVersions() });
+		writer = await openCallJournal({ directory, context, writer: await pancodeWriterVersions(), keepSealed: true });
 	} catch (error) {
+		// Another start sealed the run since the read above.
+		if (error instanceof SealedScopeError) return;
 		const held =
 			error instanceof StateFileLockTimeoutError && !stateLockIsAbandoned(`${telemetryJournalPath(directory)}.lock`);
 		if (ownerMayLive && held) return;
