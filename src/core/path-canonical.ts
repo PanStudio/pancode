@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readlinkSync, realpathSync } from "node:fs";
+import { isIPv6, SocketAddress } from "node:net";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 
@@ -170,9 +171,14 @@ function isThisMachine(host: string): boolean {
 	const name = host.toLowerCase().replace(/@.*$|\.$/gu, "");
 	const own = hostname().toLowerCase();
 	if (name === "localhost" || name === own || name.startsWith(`${own}.`) || /^127\.[\d.]+$/u.test(name)) return true;
-	// Windows writes an IPv6 address in a UNC path as `fe80--1s4.ipv6-literal.net`.
-	const address = name.replace(/(?:s\d+)?\.ipv6-literal\.net$/u, "").replaceAll("-", ":");
-	if (address === "::1" || address === "0::1") return true;
+	// Windows opens `[::1]`, `0:0:0:0:0:0:0:1` and `--1.ipv6-literal.net` alike.
+	const bare = name
+		.replace(/(?:s\d+)?\.ipv6-literal\.net$/u, "")
+		.replaceAll("-", ":")
+		.replace(/^\[(.*)\]$/u, "$1")
+		.replace(/%.*$/u, "");
+	const address = isIPv6(bare) ? new SocketAddress({ address: bare, family: "ipv6" }).address : name;
+	if (address === "::1") return true;
 	return Object.values(networkInterfaces()).some((list) => list?.some((entry) => entry.address === address));
 }
 
