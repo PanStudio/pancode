@@ -9,6 +9,7 @@
  * so `pancode fleet land <id>` previews and lands it and the operator's checkout never changes during the run.
  */
 
+import { existsSync } from "node:fs";
 import {
 	applyTaskWorktree,
 	createTaskWorktree,
@@ -25,6 +26,7 @@ import {
 	prepareWorktreeRootAsync,
 	type WorktreeRootSetting,
 } from "../../tools/worktree-root.js";
+import type { RunResult } from "./types.js";
 
 interface FleetTaskWorktreeInput {
 	/** The operator's checkout the run was started in. */
@@ -66,7 +68,7 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 	return createTaskWorktree(root, input.fleetRootId, undefined, "preserve", resolved.parent);
 }
 
-/** The task worktree a run kept for `fleet land`, as the fleet result document names it. */
+/** The task worktree a run kept for `fleet land`, as the result document of a fleet or a `run --agent` names it. */
 export interface FleetKeptWorktree {
 	path: string;
 	branch: string;
@@ -76,6 +78,28 @@ export interface FleetKeptWorktree {
 	preview: string;
 	/** `fleet land --yes` lands it on the checkout's branch. */
 	land: string;
+}
+
+function keptWorktree(
+	{ path, branch }: Pick<TaskWorktree, "path" | "branch">,
+	commit: string | null,
+): FleetKeptWorktree {
+	const preview = `pancode fleet land ${branch.replace("pancode/task/", "")}`;
+	return { path, branch, commit, preview, land: `${preview} --yes` };
+}
+
+/** The worktree a settled run left its work in, however it ended; null when the work landed or the tree is gone. */
+export function runKeptWorktree({ worktree }: Pick<RunResult, "worktree">): FleetKeptWorktree | null {
+	if (worktree === undefined || worktree.applied || !existsSync(worktree.path)) return null;
+	return keptWorktree(worktree, worktree.commit ?? null);
+}
+
+/** Where that work is and what takes it, in one line: the answer above it names the changed files as if they were here. */
+export function runKeptWorktreeLine(kept: FleetKeptWorktree, { worktree }: Pick<RunResult, "worktree">): string {
+	if (worktree?.changedPaths?.length === 0)
+		return `Git lists no change in the worker's worktree ${kept.path}, which stays until you drop it: ${kept.preview} --discard`;
+	const where = kept.commit === null ? `uncommitted in ${kept.path}` : `on branch ${kept.branch} in ${kept.path}`;
+	return `the worker's change is ${where}, not in your checkout; preview it: ${kept.preview}; land it: ${kept.land}`;
 }
 
 /**
@@ -136,13 +160,7 @@ export async function keepFleetTaskWorktree(
 			onNotice?.(`fleet ${fleetRootId} could not commit its work onto ${worktree.branch}: ${message}`);
 		}
 		settleTaskWorktree(worktree, accounted);
-		const kept: FleetKeptWorktree = {
-			path: worktree.path,
-			branch: worktree.branch,
-			commit,
-			preview: `pancode fleet land ${worktree.runId}`,
-			land: `pancode fleet land ${worktree.runId} --yes`,
-		};
+		const kept = keptWorktree(worktree, commit);
 		onNotice?.(
 			`fleet ${fleetRootId} kept its work on ${worktree.branch}${commit !== null ? ` at ${commit.slice(0, 12)}` : ""} in ${worktree.path}; the checkout is unchanged. Preview: ${kept.preview}; land: ${kept.land}; drop: ${kept.preview} --discard`,
 			"progress",
