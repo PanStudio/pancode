@@ -401,14 +401,16 @@ export interface RunResultRead {
  * Reads many runs for one listing. Each run's scope is read once for its record and its facts, and one gate index serves
  * every run, so the coordinator and session scopes the runs share are read once per reader rather than once per run.
  * The reader caches those scopes for its own lifetime only: a listing takes a fresh reader, which sees a scope that
- * sealed or gained a gate since.
+ * sealed or gained a gate since. A caller that read the run's record in turns hands it over as `held`.
  */
-export function runResultReader(stateDir = pancodeStateDir()): (runId: string) => RunResultRead {
+export function runResultReader(
+	stateDir = pancodeStateDir(),
+): (runId: string, held?: RunTelemetryV1 | null) => RunResultRead {
 	const gates = readRunGateIndex(stateDir);
-	return (runId) => {
+	return (runId, held) => {
 		let record: RunTelemetryV1 | null = null;
 		try {
-			record = readRunRecord(stateDir, runId);
+			record = held === undefined ? readRunRecord(stateDir, runId) : held;
 			const facts = runResultFactsOf(record, gates(runId));
 			if (facts === null) return { record, facts: null };
 			if (facts.checkerVerdict === true) {

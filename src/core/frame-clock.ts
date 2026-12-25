@@ -78,7 +78,8 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		});
 	const cancelTimerHandle =
 		options.clearTimeout ?? ((handle: FrameClockTimerHandle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
-	const scheduleNextTick = options.scheduleNextTick ?? ((callback: () => void) => process.nextTick(callback));
+	// An immediate, so the keys that waited for the work that asked for this frame are read before it is drawn.
+	const scheduleNextTick = options.scheduleNextTick ?? ((callback: () => void) => setImmediate(callback));
 	const trackLoopTurn = options.scheduleNextTick === undefined;
 
 	let rate = assertFrameRate(options.frameRate ?? DEFAULT_FRAME_RATE);

@@ -34,7 +34,7 @@ import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { parseEgressAllowEntry } from "../../core/sandbox/egress/policy.js";
 import { errorText, isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { bundledPluginCatalog, listInstalledPlugins, pluginDataDir } from "../plugins/index.js";
+import { bundledPluginCatalog, listInstalledPlugins, passDerived, pluginDataDir } from "../plugins/index.js";
 import { isLoopbackHost } from "./files.js";
 import { parsePassedVariables } from "./passed-environment.js";
 import { mcpCredentialKeyRefusal, mcpDeclaredHeaderRefusal, mcpRemoteEndpoint, mcpWellKnownIssuer } from "./remote.js";
@@ -1504,6 +1504,10 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
  * and is left out with a warning.
  */
 export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoadResult {
+	return passDerived(`mcp-servers\0${options.configDir ?? ""}\0${options.cwd}`, () => readMcpServerConfig(options));
+}
+
+function readMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoadResult {
 	const paths = mcpConfigPaths(options);
 	const user = loadFile(paths.user, "user", options.configDir ?? pancodeConfigDir());
 	const project = loadFile(paths.project, "project", mcpProjectRoot(options.cwd));
