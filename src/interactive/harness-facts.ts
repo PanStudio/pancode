@@ -19,7 +19,6 @@ import { hasSessionOnlyRoute } from "../core/route-rows.js";
 import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
 import type { ContextState } from "../domains/context/index.js";
 import { type Missing, missingFromConnectionStatus } from "../domains/install/setup-status.js";
-import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
 import type {
 	ConnectionHealthStatus,
 	ConnectionStatus,
@@ -47,7 +46,6 @@ import type { Notification } from "./footer/notifications.js";
 import type {
 	AgentWorkFacts,
 	CompactionRailFacts,
-	SessionFacts,
 	ShellSettlement,
 	ToolTallySnapshot,
 	VoiceChromeState,
@@ -179,7 +177,6 @@ interface HarnessWorkspaceFacts {
 	readonly semanticTitle: { readonly title: string; readonly state?: string } | null;
 	readonly activeSkills: ReadonlyArray<string>;
 	readonly duckBadge: boolean;
-	readonly memoryIntervention: NonNullable<SessionFacts["memoryIntervention"]> | null;
 	readonly connections: { readonly mcp: readonly string[]; readonly plugins: readonly string[] } | undefined;
 }
 
@@ -299,7 +296,6 @@ export interface HarnessFactsProducers {
 	getExtensionStats?: () => { active: number; installed: number; hooks?: number };
 	getLifecycleHint?: () => string | null;
 	getConnections?: () => { mcp: string[]; plugins: string[] };
-	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
 	getNotifications?: () => ReadonlyArray<Notification>;
 	getEndedNotifications?: () => ReadonlyArray<Notification>;
 	getBackgroundCalls?: () => ReadonlyArray<BackgroundCall>;
@@ -358,8 +354,12 @@ export interface HarnessFactsSource {
 	work(): HarnessWorkFacts;
 	telemetryView(): TelemetryView | null;
 	routeReadiness(): HarnessRouteReadinessData | null;
-	/** Memoized immutable data snapshot; returns the same reference while `revision` is unchanged. */
-	snapshot(branchFallback?: string | null): HarnessFactsSnapshot;
+	/**
+	 * Memoized immutable data snapshot; returns the same reference while `revision` is unchanged. With `deck` false
+	 * the facts only the open Alt+U deck paints stay null: the handbook state, memory and extension counts are read
+	 * from disk, and the token rate moves on every read.
+	 */
+	snapshot(branchFallback?: string | null, deck?: boolean): HarnessFactsSnapshot;
 }
 
 function routeTier(
@@ -594,7 +594,6 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		sameRecord(prev.workspace.semanticTitle, next.workspace.semanticTitle) &&
 		sameArray(prev.workspace.activeSkills, next.workspace.activeSkills) &&
 		prev.workspace.duckBadge === next.workspace.duckBadge &&
-		sameRecord(prev.workspace.memoryIntervention, next.workspace.memoryIntervention) &&
 		sameArray(prev.workspace.connections?.mcp, next.workspace.connections?.mcp) &&
 		sameArray(prev.workspace.connections?.plugins, next.workspace.connections?.plugins) &&
 		sameArray(prev.notices.live, next.notices.live) &&
@@ -789,11 +788,11 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		};
 	};
 
-	const context = (): HarnessContextFacts => {
+	const context = (deck = true): HarnessContextFacts => {
 		const status = producers.getAgentStatus?.();
 		const usage = producers.getContextUsage?.();
 		const ledger = producers.getContextLedger?.() ?? null;
-		const contextState = producers.getContextState?.() ?? null;
+		const contextState = deck ? (producers.getContextState?.() ?? null) : null;
 		const compactionActive = status?.phase === "compacting" || (status?.activePhases?.has("compacting") ?? false);
 		return {
 			...contextUsageFields(usage),
@@ -804,7 +803,7 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			compactionActive,
 			pancodeMdState: contextState?.pancodeMd ?? null,
 			memoryCount: contextState?.memoryCount ?? null,
-			extensions: producers.getExtensionStats?.() ?? null,
+			extensions: deck ? (producers.getExtensionStats?.() ?? null) : null,
 		};
 	};
 
@@ -875,10 +874,9 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		};
 	};
 
-	const snapshot = (branchFallback: string | null = null): HarnessFactsSnapshot => {
+	const snapshot = (branchFallback: string | null = null, deck = true): HarnessFactsSnapshot => {
 		const settings = producers.getSettings?.();
 		const routeFacts = route();
-		const taskMemory = producers.getTaskMemoryStatus?.() ?? null;
 		const data: Omit<HarnessFactsSnapshot, "revision"> = {
 			tier: tier(),
 			retrySettings: normalizeRetrySettings(settings?.chat?.retry),
@@ -886,11 +884,11 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			thinking: computeThinking(settings, routeFacts.connectionStatus),
 			autonomy: autonomy(),
 			activity: activity(),
-			context: context(),
+			context: context(deck),
 			work: work(),
 			telemetry: {
 				view: producers.getTelemetry?.() ?? null,
-				throughput: producers.getTokenThroughput?.() ?? null,
+				throughput: deck ? (producers.getTokenThroughput?.() ?? null) : null,
 				quota: producers.getQuotaSnapshots?.() ?? [],
 				costCeilingUsd: settings?.safety.limits.sessionCostUsd,
 			},
@@ -901,16 +899,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 				semanticTitle: producers.getSemanticTitle?.() ?? null,
 				activeSkills: producers.getActiveSkillSurface?.() ?? [],
 				duckBadge: producers.getActiveEggs?.().includes("duck") ?? false,
-				memoryIntervention: taskMemory
-					? {
-							enabled: taskMemory.enabled,
-							tier: taskMemory.tier,
-							size: taskMemory.size,
-							stepInFlight: taskMemory.stepInFlight,
-							lastDecision: taskMemory.lastDecision,
-							...(taskMemory.guardian === undefined ? {} : { guardian: taskMemory.guardian }),
-						}
-					: null,
 				connections: producers.getConnections?.(),
 			},
 			notices: {

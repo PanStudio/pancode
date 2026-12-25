@@ -11,7 +11,6 @@ import { asciiOnly } from "../../core/terminal-preferences.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ContextState } from "../../domains/context/index.js";
-import type { TaskMemoryOperatorStatus } from "../../domains/memory/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
 import type { LocalCapacity } from "../../domains/scheduling/local-capacity.js";
@@ -104,7 +103,6 @@ export interface FooterDashboardDeps {
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	/** Local host worker limit and its binding input; sampled only while workers are listed. */
 	getLocalCapacity?: () => LocalCapacity | null;
-	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
 	getContextActivity?: () => {
 		message: string;
 		detail: string | null;
@@ -273,7 +271,6 @@ function factsSourceFromDeps(deps: FooterDashboardDeps): HarnessFactsSource {
 		...(deps.getExtensionStats ? { getExtensionStats: deps.getExtensionStats } : {}),
 		...(deps.getLifecycleHint ? { getLifecycleHint: deps.getLifecycleHint } : {}),
 		...(deps.getConnections ? { getConnections: deps.getConnections } : {}),
-		...(deps.getTaskMemoryStatus ? { getTaskMemoryStatus: deps.getTaskMemoryStatus } : {}),
 		...(deps.getNotifications ? { getNotifications: deps.getNotifications } : {}),
 		...(deps.getEndedNotifications ? { getEndedNotifications: deps.getEndedNotifications } : {}),
 		...(deps.getBackgroundCalls ? { getBackgroundCalls: deps.getBackgroundCalls } : {}),
@@ -885,6 +882,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	let cachedSnapshot: HarnessFactsSnapshot | null = null;
 	let cachedSnapshotBranch: string | null = null;
 	let cachedSnapshotTierRev = -1;
+	let cachedSnapshotDeck = false;
 	let cachedReadiness: HarnessRouteReadinessData | null = null;
 	// Sub-second animation ticks reuse the projected render state within the same second when no UI input changed.
 	let cachedProjected: {
@@ -929,14 +927,21 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	function composeFooter(width: number, refreshFacts = true): string[] {
 		const now = currentNow();
 		const second = Math.floor(now / 1000);
+		const keyContext = deps.getKeyContext?.();
+		const rows = terminalRows();
+		const suppressed = isDeckSuppressedByDock(keyContext);
+		const tooSmall = isViewportTooSmallForDeck(width, rows);
+		const deckOpen = desiredDeckOpen() && !suppressed && !tooSmall;
 		let snapshot = cachedSnapshot;
 		if (
 			refreshFacts ||
 			snapshot === null ||
 			cachedSnapshotBranch !== branchSlot ||
-			cachedSnapshotTierRev !== tierRevision()
+			cachedSnapshotTierRev !== tierRevision() ||
+			cachedSnapshotDeck !== deckOpen
 		) {
-			snapshot = facts.snapshot(branchSlot);
+			snapshot = facts.snapshot(branchSlot, deckOpen);
+			cachedSnapshotDeck = deckOpen;
 			cachedSnapshot = snapshot;
 			cachedSnapshotBranch = branchSlot;
 			cachedSnapshotTierRev = tierRevision();
@@ -944,17 +949,12 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			cachedProjected = null;
 		}
 		const welcomeVisible = welcomeOpen();
-		const keyContext = deps.getKeyContext?.();
 		const settings = deps.getSettings?.();
 		const status = snapshot.activity.status;
 		const notices = snapshot.notices.live;
 		const dispatch = snapshot.work.liveRows;
 		const profile = peekHarnessProfile().profile;
-		const rows = terminalRows();
 		const fleetBoardOpen = fleetBoardOpenProbe();
-		const suppressed = isDeckSuppressedByDock(keyContext);
-		const tooSmall = isViewportTooSmallForDeck(width, rows);
-		const deckOpen = desiredDeckOpen() && !suppressed && !tooSmall;
 		if (!deckOpen && deckFocused) deckFocused = false;
 		const smallViewportHint = explicitDeckRequested() && !suppressed && tooSmall;
 		const mainBusy = status.phase !== "idle" && status.phase !== "ended";

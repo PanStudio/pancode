@@ -1557,6 +1557,8 @@ export function renderStatusLineParts(
 					state.whisper ?? "",
 					state.contextualMoment ?? "",
 					state.workspaceLine ?? "",
+					// A silence ages by the clock, with no facts revision.
+					state.silenceNotes?.[0] ?? "",
 					state.pantermShellAvailable ? 1 : 0,
 					extensionFactsKey(state.extensionFacts),
 					actionKeyLabel("pancode.editor.clear") ?? "",

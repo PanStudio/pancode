@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
-import type { ContextActivityStatus, MemoryGuardianState } from "../../core/telemetry/session-vocabulary.js";
+import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
 import type { LocalCapacity } from "../../domains/scheduling/local-capacity.js";
@@ -80,16 +80,6 @@ export interface SessionFacts {
 	yoloConfinement?: string;
 	/** The autonomous window's counts and caps; present only at yolo. */
 	autonomyWindow?: AutonomyStatus;
-	/** Proactive-memory status; kept as one atomic fact row in the expanded dashboard. */
-	memoryIntervention?: {
-		enabled: boolean;
-		tier: "rules" | "llm";
-		size: number;
-		stepInFlight?: boolean;
-		lastDecision?: string | null;
-		/** Always-on guardian state; absent on surfaces that do not run it. */
-		guardian?: MemoryGuardianState;
-	} | null;
 }
 
 /** Context engine telemetry. */

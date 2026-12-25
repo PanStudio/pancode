@@ -172,7 +172,6 @@ export function projectFooterRenderState(
 			...(notices.voice !== null ? { voice: notices.voice } : {}),
 			activeSkills: workspace.activeSkills,
 			duckBadge: workspace.duckBadge,
-			memoryIntervention: workspace.memoryIntervention,
 		},
 		context: {
 			...(context.budget ? { budget: context.budget } : {}),

@@ -246,8 +246,8 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 
 	primaryUnsubscribers.push(
 		deps.status.subscribe((status) => {
+			// The facts source marks the footer stale when this status changes something it paints.
 			if (status.phase === "ended" && status.summary) deps.setLastTurnSummary(status.summary);
-			deps.refreshFooter();
 			deps.requestRender();
 		}),
 	);

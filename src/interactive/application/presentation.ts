@@ -290,7 +290,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		...(deps.scheduling?.localCapacity ? { getLocalCapacity: () => deps.scheduling?.localCapacity?.() ?? null } : {}),
 		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
 		...(deps.userTasksInbox ? { userTasksInbox: deps.userTasksInbox } : {}),
-		...(deps.getTaskMemoryStatus ? { getTaskMemoryStatus: deps.getTaskMemoryStatus } : {}),
 		...(deps.getTaskMemorySeedOffer ? { getTaskMemorySeedOffer: deps.getTaskMemorySeedOffer } : {}),
 		...(deps.getContextState ? { getContextState: deps.getContextState } : {}),
 		...(deps.startsResumed === true ? { startsResumed: true } : {}),
