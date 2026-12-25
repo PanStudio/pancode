@@ -476,6 +476,14 @@ export function routeOverlayKey(
 		deps.closeOverlay();
 		return true;
 	}
+	// Both open by themselves at startup, so text typed over them is a message for the composer: the page leaves, the key goes on.
+	if (
+		(overlayState === "tour" || overlayState === "whats-new") &&
+		(data.includes("\x1b[200~") || isPrintableInput(data))
+	) {
+		deps.closeOverlay();
+		return false;
+	}
 	const route = OVERLAY_KEY_ROUTE[overlayState];
 	switch (route) {
 		case "closed":
