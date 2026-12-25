@@ -10,8 +10,7 @@
  * contest's own entries beside them (`readContest`).
  */
 import { randomInt } from "node:crypto";
-import { existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join, parse } from "node:path";
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
 import { parseRouteTarget } from "../core/routes.js";
@@ -42,7 +41,7 @@ import { competeErrorMessage, runCompete } from "./dispatch-compete.js";
 import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
 import { currentProcessLease, ownerIsAlive } from "./process-lease.js";
 import { pathsNamedByCheck } from "./verify/catalog.js";
-import { measureCommitsInTurn, sweepStaleMeasureCheckouts } from "./verify/measure-commit.js";
+import { measureCommitsInTurn, pathsPresentInCommit, sweepStaleMeasureCheckouts } from "./verify/measure-commit.js";
 import {
 	formatGain,
 	gainMoves,
@@ -334,9 +333,11 @@ async function runRounds(
 	const climb = settings.form === "climb";
 	const heldOutPaths = holdout === undefined ? [] : pathsNamedByCheck(holdout.resolved, root);
 	const scorePaths = select === undefined ? [] : pathsNamedByCheck(select.resolved, root);
-	// What would tell a coder of the held-out check: its id, and its files that the score's check does not name too.
-	const ownPaths = heldOutPaths.filter((path) => !scorePaths.includes(path) && existsSync(join(root, path)));
-	const secrets = holdout === undefined ? [] : [holdout.check, ...ownPaths.map((path) => basename(path))];
+	// What would tell a coder of the held-out check: its id, and its files in the coders' copies that the score's check
+	// does not name too. They go without their ending, as a coder may write them.
+	const copied = pathsPresentInCommit(root, start, heldOutPaths);
+	const ownPaths = heldOutPaths.filter((path) => !scorePaths.includes(path) && (!copied.ok || copied.paths.has(path)));
+	const secrets = holdout === undefined ? [] : [holdout.check, ...ownPaths.map((path) => parse(path).name)];
 	const groups = new Set(contest.collectives.map(competeGroupOf));
 	// Every attempt of every round counts, a retried or canceled one and the judge's included.
 	const own = (run: Readonly<RunEnvelope>): boolean => run.gate !== undefined && groups.has(run.gate.group);
