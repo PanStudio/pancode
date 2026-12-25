@@ -22,7 +22,7 @@ import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { expandHome } from "../expand-home.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
-import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
+import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { safeResourceWrite } from "../safe-resource-write.js";
 import { currentThreadLayer } from "../settings-layers.js";
 import { renderCount } from "../telemetry/render.js";
@@ -84,6 +84,27 @@ import {
 	workerSandboxConfigured,
 	workerSandboxMasks,
 } from "./worker-process.js";
+import {
+	configCoreValues,
+	coreWorktrees,
+	declinedGitDirs,
+	dotGitTarget,
+	gitCommonDir,
+	gitConfigPath,
+	gitDirAdmitted,
+	gitRepositoryTop,
+	isDirectory,
+	namedCommonDir,
+	outsideRefusedGitDirs,
+	pathExists,
+	readFollowedFile,
+	readRegularFile,
+	realDir,
+	rememberGitDirs,
+	searchable,
+	separateGitDir,
+	separateGitDirText,
+} from "./worktree-git.js";
 
 /**
  * The main session's shell sandbox. At autonomy default every bash and
@@ -233,6 +254,10 @@ export interface MainSandboxPolicy {
 	absentGitFiles: ReadonlyArray<string>;
 	/** Writable linked worktree admin dirs whose git control files the spawn plan repairs after exit (#78). */
 	removableGitWorktrees?: ReadonlyArray<string>;
+	/** The writable roots that are git dirs, each a real path when the policy was made. */
+	gitDirs?: ReadonlyArray<string>;
+	/** Git dirs the workspace's `.git` leads to and {@link gitDirAdmitted} refuses, so they stay read-only. */
+	refusedGitDirs?: ReadonlyArray<string>;
 	/**
 	 * PanCode's own roots, also in `readOnlyPaths`. The spawn plan creates an absent
 	 * one, because bubblewrap's -try binds skip it and a script could then create
@@ -324,11 +349,21 @@ interface MainSandboxGitLayout {
 	hooksDirs?: ReadonlyArray<string>;
 	/**
 	 * The files whose change can change the configuration git reads for the
-	 * work tree: {@link gitConfigScopeFiles} and the git dir's `HEAD`, which an
-	 * `includeIf "onbranch:"` section depends on. The hook drift guard
-	 * re-reads executable config only after one of them moves.
+	 * work tree: {@link gitConfigScopeFiles}, what they include, and the git
+	 * dir's `commondir` and `HEAD`, which an `includeIf "onbranch:"` section
+	 * depends on. The hook drift guard re-reads executable config only after
+	 * one of them moves.
 	 */
 	configFiles?: ReadonlyArray<string>;
+	/** The git dirs outside the workspace that {@link gitDirAdmitted} refuses: not mounted. */
+	refusedDirs?: ReadonlyArray<string>;
+	/**
+	 * The folders git wants in a git dir before it takes it for one. Only
+	 * whether git can search them counts: every commit moves their mtime.
+	 */
+	requiredDirs?: ReadonlyArray<string>;
+	/** What git may follow or search here and PanCode cannot read, so what it holds is unknown. */
+	unread?: ReadonlyArray<string>;
 	/**
 	 * Linked worktree admin dirs left writable so `git worktree remove` and
 	 * `prune` work inside the sandbox (#78). The spawn plan repairs their
@@ -342,114 +377,10 @@ const GIT_DIR_FILES = ["config", "config.worktree", "commondir"] as const;
 /** Submodule names may nest; a deeper modules tree is not walked. */
 const GIT_MODULES_DEPTH = 8;
 
-function isDirectory(entry: string): boolean {
-	try {
-		return lstatSync(entry, { throwIfNoEntry: false })?.isDirectory() === true;
-	} catch {
-		return false;
-	}
-}
-
-function pathExists(entry: string): boolean {
-	try {
-		return lstatSync(entry, { throwIfNoEntry: false }) !== undefined;
-	} catch {
-		return false;
-	}
-}
-
-function realDir(entry: string): string | null {
-	try {
-		const real = realpathSync(entry);
-		return isDirectory(real) ? real : null;
-	} catch {
-		return null;
-	}
-}
-
-/** The git dir a `.git` file names, relative to the file's directory. */
-function gitFileTarget(dotGit: string): string | null {
-	try {
-		const match = /^gitdir:\s*(.+?)\s*$/mu.exec(readFileSync(dotGit, "utf8"));
-		return match?.[1] === undefined ? null : realDir(path.resolve(path.dirname(dotGit), match[1]));
-	} catch {
-		return null;
-	}
-}
-
-/** A submodule git dir's `core.worktree`, resolved against the git dir. */
-function moduleWorktree(gitDir: string): string | null {
-	try {
-		const match = /^\s*worktree\s*=\s*(.+?)\s*$/mu.exec(readFileSync(path.join(gitDir, "config"), "utf8"));
-		return match?.[1] === undefined ? null : path.resolve(gitDir, match[1]);
-	} catch {
-		return null;
-	}
-}
-
-/** Includes followed while reading core.hooksPath. */
-const GIT_CONFIG_INCLUDE_DEPTH = 4;
-
-/** One git config value: quotes removed, escapes applied, an unquoted comment dropped. */
-function gitConfigValue(raw: string): string {
-	let value = "";
-	let quoted = false;
-	for (let at = 0; at < raw.length; at++) {
-		const char = raw[at];
-		if (char === "\\" && at + 1 < raw.length) {
-			const next = raw[++at];
-			value += next === "n" ? "\n" : next === "t" ? "\t" : next;
-			continue;
-		}
-		if (char === '"') {
-			quoted = !quoted;
-			continue;
-		}
-		if (!quoted && (char === "#" || char === ";")) break;
-		value += char;
-	}
-	return value.trim();
-}
-
-/** A config path value: `~/` is the home directory, a relative path is taken from `base`. */
-function gitConfigPath(value: string, base: string): string {
-	const expanded = expandHome(value);
-	return expanded !== value ? expanded : path.resolve(base, value);
-}
-
-/** Every core.hooksPath value in one config file and in the files it includes, conditionally or not. */
-function configHooksPaths(file: string, depth: number, watched?: Set<string>): string[] {
-	watched?.add(file);
-	let text: string;
-	try {
-		text = readFileSync(file, "utf8");
-	} catch {
-		return [];
-	}
-	const values: string[] = [];
-	let section = "";
-	for (const raw of text.split(/\r?\n/u)) {
-		let line = raw.trim();
-		const header = /^\[([^\]]*)\](.*)$/u.exec(line);
-		if (header !== null) {
-			section = (header[1] ?? "").trim().toLowerCase();
-			line = (header[2] ?? "").trim();
-		}
-		const entry = /^([A-Za-z][\w-]*)\s*=(.*)$/u.exec(line);
-		if (entry === null) continue;
-		const key = (entry[1] ?? "").toLowerCase();
-		const value = gitConfigValue(entry[2] ?? "");
-		if (value === "") continue;
-		if (section === "core" && key === "hookspath") values.push(value);
-		else if (
-			key === "path" &&
-			(section === "include" || section.startsWith("includeif")) &&
-			depth < GIT_CONFIG_INCLUDE_DEPTH
-		) {
-			values.push(...configHooksPaths(gitConfigPath(value, path.dirname(file)), depth + 1, watched));
-		}
-	}
-	return values;
+/** Whether `file`, a `.git` or a `commondir`, may point git somewhere PanCode cannot tell: unreadable, or not UTF-8. */
+export function unreadGitPointer(file: string): boolean {
+	const text = readFollowedFile(file);
+	return text === null ? existsSync(file) : text.includes("\uFFFD");
 }
 
 /**
@@ -476,27 +407,67 @@ export function gitConfigScopeFiles(commonDir: string | null, gitDir: string | n
  * Impure: the hooks directories core.hooksPath names for the work tree at
  * `top`, from the system, global, repository and worktree config. Every value
  * counts, not only the one git would pick, and a relative one is taken from
- * the work tree, where git runs hooks. Husky 9 names `.husky/_`, whose stubs
- * run the scripts in `.husky` itself, so that parent counts too.
+ * the work tree, where git runs hooks: `top`, or one core.worktree names. A
+ * bare repository has none, and git takes the folder it was started in, so
+ * `below` gives the folders in one.
+ * Husky 9 names `.husky/_`, whose stubs run the scripts in `.husky` itself,
+ * so that parent counts too.
  */
-function configuredHooksDirs(top: string, commonDir: string, gitDir: string, watched?: Set<string>): string[] {
-	const dirs = gitConfigScopeFiles(commonDir, gitDir)
-		.flatMap((file) => configHooksPaths(file, 0, watched))
-		.map((value) => gitConfigPath(value, top));
+function configuredHooksDirs(
+	top: string,
+	commonDir: string,
+	gitDir: string,
+	watched?: Set<string>,
+	below?: () => ReadonlyArray<string>,
+): string[] {
+	const values = (name: "hookspath" | "worktree"): string[] =>
+		gitConfigScopeFiles(commonDir, gitDir).flatMap((file) => configCoreValues(name, file, 0, watched));
+	const hooksPaths = values("hookspath");
+	if (hooksPaths.length === 0) return [];
+	const relative = hooksPaths.some((value) => !path.isAbsolute(expandHome(value)));
+	const inside = relative && below !== undefined ? below() : [];
+	const workTrees = [top, ...inside, ...values("worktree").map((value) => gitConfigPath(value, gitDir))];
+	const dirs = hooksPaths.flatMap((value) => workTrees.map((workTree) => gitConfigPath(value, workTree)));
 	return [...new Set(dirs.flatMap((dir) => (path.basename(dir) === "_" ? [dir, path.dirname(dir)] : [dir])))];
 }
 
-/** Impure: the directory holding the nearest `.git` at or above `workspace`, or null outside a repository. */
-function gitRepositoryTop(workspace: string, watched?: Set<string>): string | null {
-	let top = path.resolve(workspace);
-	while (true) {
-		const candidate = path.join(top, ".git");
-		watched?.add(candidate);
-		if (pathExists(candidate)) return top;
-		const parent = path.dirname(top);
-		if (parent === top) return null;
-		top = parent;
-	}
+type GitGuardLayout = Required<Pick<MainSandboxGitLayout, "hooksDirs" | "configFiles" | "requiredDirs" | "unread">>;
+
+/**
+ * Impure: the hooks directories core.hooksPath names for the git dir `gitDir`
+ * with its work tree at `top`, and what decides the config git lists there.
+ * The files include what git reads before it takes the folder, so one that
+ * becomes a git dir is seen to.
+ */
+function gitDirGuardLayout(
+	top: string,
+	commonDir: string,
+	gitDir: string,
+	watched?: Set<string>,
+	below?: () => ReadonlyArray<string>,
+): GitGuardLayout {
+	const files = new Set([path.join(gitDir, "HEAD"), path.join(gitDir, "commondir")]);
+	for (const file of gitConfigScopeFiles(commonDir, gitDir)) files.add(file);
+	const hooksDirs = configuredHooksDirs(top, commonDir, gitDir, files, below);
+	for (const file of files) watched?.add(file);
+	return {
+		hooksDirs,
+		configFiles: [...files],
+		requiredDirs: [path.join(commonDir, "objects"), path.join(commonDir, "refs")],
+		unread: [path.join(gitDir, "commondir")].filter(unreadGitPointer),
+	};
+}
+
+/**
+ * Impure: the hooks directories and config files of a git dir no `.git`
+ * names, a bare repository or a linked worktree's admin dir. Git takes such a
+ * folder when a command runs in it or in a folder `below` it.
+ */
+export function bareGitDirLayout(dir: string, below: () => ReadonlyArray<string>): GitGuardLayout {
+	const gitDir = realDir(dir) ?? dir;
+	const commonDir = gitCommonDir(gitDir);
+	const layout = gitDirGuardLayout(gitDir, commonDir, gitDir, undefined, below);
+	return { ...layout, hooksDirs: [path.join(commonDir, "hooks"), ...layout.hooksDirs] };
 }
 
 /** Stat stamp for cache validation without following symlinks. */
@@ -522,26 +493,27 @@ function watchedStatsHold(watched: ReadonlyArray<WatchedStat>): boolean {
 interface CachedGitLayout {
 	layout: MainSandboxGitLayout;
 	watched: ReadonlyArray<WatchedStat>;
+	/** The repository's `.git` and the dirs it led to, found again on each use: a link on the way moves unwatched. */
+	dotGit: string;
+	gitDir: string;
+	commonDir: string;
+}
+
+function cachedLayoutHolds(cached: CachedGitLayout): boolean {
+	return (
+		watchedStatsHold(cached.watched) &&
+		dotGitTarget(cached.dotGit) === cached.gitDir &&
+		namedCommonDir(cached.gitDir) === cached.commonDir
+	);
 }
 
 const MAX_GIT_LAYOUT_CACHE_ENTRIES = 32;
 const gitLayoutCache = new Map<string, CachedGitLayout>();
 
-function cloneGitLayout(layout: MainSandboxGitLayout): MainSandboxGitLayout {
-	return {
-		mountDirs: [...layout.mountDirs],
-		readOnlyPaths: [...layout.readOnlyPaths],
-		absentHooks: [...layout.absentHooks],
-		absentFiles: [...layout.absentFiles],
-		...(layout.hooksDirs !== undefined ? { hooksDirs: [...layout.hooksDirs] } : {}),
-		...(layout.configFiles !== undefined ? { configFiles: [...layout.configFiles] } : {}),
-		...(layout.removableWorktrees !== undefined ? { removableWorktrees: [...layout.removableWorktrees] } : {}),
-	};
-}
-
-function gitLayoutCacheKey(root: string, scratchRoots: ReadonlyArray<string>): string {
+function gitLayoutCacheKey(root: string, scratchRoots: ReadonlyArray<string>, throughLink: boolean): string {
 	return JSON.stringify([
 		root,
+		throughLink,
 		scratchRoots.map((entry) => path.resolve(entry)),
 		homedir(),
 		process.env.XDG_CONFIG_HOME ?? "",
@@ -550,15 +522,19 @@ function gitLayoutCacheKey(root: string, scratchRoots: ReadonlyArray<string>): s
 	]);
 }
 
-function storeGitLayoutCache(key: string, layout: MainSandboxGitLayout, watchedPaths: ReadonlySet<string>): void {
+function storeGitLayoutCache(
+	key: string,
+	entry: Omit<CachedGitLayout, "watched">,
+	watchedPaths: ReadonlySet<string>,
+): void {
 	if (gitLayoutCache.has(key)) gitLayoutCache.delete(key);
 	else if (gitLayoutCache.size >= MAX_GIT_LAYOUT_CACHE_ENTRIES) {
 		const oldest = gitLayoutCache.keys().next().value;
 		if (oldest !== undefined) gitLayoutCache.delete(oldest);
 	}
 	const watched: WatchedStat[] = [];
-	for (const entry of watchedPaths) watched.push({ path: entry, stamp: lstatStamp(entry) });
-	gitLayoutCache.set(key, { layout: cloneGitLayout(layout), watched });
+	for (const file of watchedPaths) watched.push({ path: file, stamp: lstatStamp(file) });
+	gitLayoutCache.set(key, { ...entry, watched });
 }
 
 /** The checkout directory a linked worktree admin dir (`<common>/worktrees/<id>`) points at, or null. */
@@ -576,18 +552,27 @@ function worktreeCheckoutDir(worktreeGitDir: string): string | null {
  * Impure: the git layout of the repository holding the workspace, or
  * undefined outside one. The nearest `.git` at or above the workspace names
  * the repository; a `.git` file (a linked worktree or a submodule) is
- * followed to its git dir and that dir's `commondir`.
+ * followed to its git dir and that dir's `commondir`. A `.git` that links to
+ * a git dir is one git takes, so the hook drift guard goes `throughLink`. The
+ * sandbox does not: no mount pins a link, so a contained command could point
+ * it at any folder and have the next command mount that writable. For the same
+ * reason a git dir {@link gitDirAdmitted} refuses is in `refusedDirs`, not in
+ * `mountDirs`.
  */
 export function mainSandboxGitLayout(
 	workspace: string,
 	scratchRoots: ReadonlyArray<string> = [],
+	throughLink = false,
 ): MainSandboxGitLayout | undefined {
 	const root = path.resolve(workspace);
-	const cacheKey = gitLayoutCacheKey(root, scratchRoots);
+	if (!throughLink) rememberGitDirs(root);
+	const cacheKey = gitLayoutCacheKey(root, scratchRoots, throughLink);
 	const cached = gitLayoutCache.get(cacheKey);
-	if (cached !== undefined && watchedStatsHold(cached.watched)) {
-		return cloneGitLayout(cached.layout);
-	}
+	// The operator can vouch for a refused git dir at any time.
+	const vouched = cached?.layout.refusedDirs?.some((dir) => gitDirAdmitted(root, dir)) === true;
+	const declined = throughLink ? [] : declinedGitDirs(root);
+	const revoked = cached?.layout.mountDirs.some((dir) => !outsideRefusedGitDirs(dir, declined));
+	if (cached !== undefined && !vouched && !revoked && cachedLayoutHolds(cached)) return cached.layout;
 	const watched = new Set<string>();
 	for (const entry of scratchRoots) watched.add(path.resolve(entry));
 	const top = gitRepositoryTop(root, watched);
@@ -596,6 +581,7 @@ export function mainSandboxGitLayout(
 		return undefined;
 	}
 	const realTop = realDir(top) ?? top;
+	const realRoot = realDir(root) ?? root;
 	const realScratchRoots = scratchRoots.map((entry) => realDir(entry) ?? path.resolve(entry));
 	const mountDirs: string[] = [];
 	const readOnlyPaths: string[] = [];
@@ -603,14 +589,27 @@ export function mainSandboxGitLayout(
 	const absentFiles: string[] = [];
 	const hooksDirs: string[] = [];
 	const removableWorktrees: string[] = [];
+	const unread: string[] = [];
+	const foldersIn = (dir: string): string[] => {
+		try {
+			return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+				entry.isDirectory() ? [path.join(dir, entry.name)] : [],
+			);
+		} catch {
+			// Git works in a folder it can search and not list; one it cannot search holds nothing it could run.
+			if (searchable(dir)) unread.push(dir);
+			return [];
+		}
+	};
 	const dotGit = path.join(top, ".git");
 	watched.add(dotGit);
-	const gitDir = isDirectory(dotGit) ? realDir(dotGit) : gitFileTarget(dotGit);
+	const linked = !isDirectory(dotGit) && realDir(dotGit) !== null;
+	const gitDir = linked && !throughLink ? null : dotGitTarget(dotGit);
 	if (gitDir === null) {
 		gitLayoutCache.delete(cacheKey);
 		return undefined;
 	}
-	if (!isDirectory(dotGit)) readOnlyPaths.push(dotGit);
+	if (!isDirectory(dotGit) && !linked) readOnlyPaths.push(dotGit);
 	watched.add(gitDir);
 
 	const addGitDir = (dir: string): void => {
@@ -658,21 +657,23 @@ export function mainSandboxGitLayout(
 	};
 	const addModules = (dir: string, depth: number): void => {
 		watched.add(dir);
-		if (depth > GIT_MODULES_DEPTH || !isDirectory(dir)) return;
+		if (!isDirectory(dir)) return;
+		if (depth > GIT_MODULES_DEPTH) {
+			unread.push(dir);
+			return;
+		}
 		mountDirs.push(dir);
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			if (!entry.isDirectory()) continue;
-			const child = path.join(dir, entry.name);
+		for (const child of foldersIn(dir)) {
 			watched.add(child);
 			if (!pathExists(path.join(child, "HEAD"))) {
 				addModules(child, depth + 1);
 				continue;
 			}
 			addRepository(child, depth + 1);
-			const checkout = moduleWorktree(child);
+			const checkout = coreWorktrees(child).at(-1) ?? null;
 			// A submodule's own core.hooksPath is read from its config, relative to its checkout.
 			if (checkout !== null) {
-				for (const value of configHooksPaths(path.join(child, "config"), 0, watched)) {
+				for (const value of configCoreValues("hookspath", path.join(child, "config"), 0, watched)) {
 					hooksDirs.push(gitConfigPath(value, checkout));
 				}
 			}
@@ -680,8 +681,10 @@ export function mainSandboxGitLayout(
 			watched.add(path.join(checkout, ".git"));
 			if (!pathExists(path.join(checkout, ".git"))) continue;
 			readOnlyPaths.push(path.join(checkout, ".git"));
-			// The checkout holds its `.git` file; inside the workspace it could otherwise be renamed aside.
-			if (isSameOrDescendant(checkout, root) && checkout !== root) mountDirs.push(checkout);
+			// The checkout holds its `.git` file; inside the workspace it could otherwise be renamed aside. A link in
+			// the workspace can lead the path in the config anywhere, so where it really is decides.
+			const realCheckout = realDir(checkout);
+			if (realCheckout !== null && isStrictDescendant(realCheckout, realRoot)) mountDirs.push(realCheckout);
 		}
 	};
 	// Hooks, linked worktrees and submodules hang off a common dir.
@@ -695,9 +698,7 @@ export function mainSandboxGitLayout(
 		watched.add(worktrees);
 		if (isDirectory(worktrees)) {
 			mountDirs.push(worktrees);
-			for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
-				if (!entry.isDirectory()) continue;
-				const child = path.join(worktrees, entry.name);
+			for (const child of foldersIn(worktrees)) {
 				watched.add(child);
 				// Only the current workspace's own linked-worktree admin dir needs write access (HEAD/index).
 				// Sibling and `.pancode` worktrees stay read-only as whole directories so absent config.worktree
@@ -710,24 +711,24 @@ export function mainSandboxGitLayout(
 		addModules(path.join(commonDir, "modules"), depth);
 	};
 
-	const commonFile = path.join(gitDir, "commondir");
-	watched.add(commonFile);
-	const commonDir = existsSync(commonFile)
-		? realDir(path.resolve(gitDir, readFileSync(commonFile, "utf8").trim()))
-		: gitDir;
-	if (commonDir === null) {
-		gitLayoutCache.delete(cacheKey);
-		return undefined;
-	}
+	// Only the fingerprint may speculate about a broken pointer. A writable mount needs a real target.
+	const commonDir = throughLink ? gitCommonDir(gitDir) : namedCommonDir(gitDir);
+	if (commonDir === null) return undefined;
 	watched.add(commonDir);
 	addRepository(commonDir, 0);
+	const admitted = (dir: string): boolean => throughLink || gitDirAdmitted(root, dir);
+	const refusedDirs = [...new Set([gitDir, commonDir])].filter((dir) => !admitted(dir));
+	const mounts = (dir: string): boolean => outsideRefusedGitDirs(dir, refusedDirs) && admitted(dir);
+	// A planted `commondir` is gone after the command that wrote it, and then git runs the hooks of the git dir itself.
+	if (!mounts(commonDir)) addRepository(gitDir, 0);
 	// A linked worktree's own git dir lies under the common dir's worktrees and is already covered.
 	if (!mountDirs.includes(gitDir)) addGitDir(gitDir);
 	// core.hooksPath moves the hooks git runs (husky's .husky, a .githooks
 	// directory) out of the git dir, so the directory it names stays read-only
 	// too. One at or above the workspace is skipped: keeping it read-only would
 	// freeze the whole workspace.
-	for (const hooks of configuredHooksDirs(top, commonDir, gitDir, watched)) {
+	const guard = gitDirGuardLayout(top, commonDir, gitDir, watched);
+	for (const hooks of guard.hooksDirs) {
 		watched.add(hooks);
 		hooksDirs.push(hooks);
 		if (isSameOrDescendant(root, hooks)) continue;
@@ -738,15 +739,17 @@ export function mainSandboxGitLayout(
 	}
 	const unique = (entries: string[]): string[] => [...new Set(entries)];
 	const layout: MainSandboxGitLayout = {
-		mountDirs: unique(mountDirs),
+		mountDirs: unique(mountDirs).filter(mounts),
 		readOnlyPaths: unique(readOnlyPaths),
-		absentHooks: unique(absentHooks),
-		absentFiles: unique(absentFiles),
+		absentHooks: unique(absentHooks).filter((hooks) => mounts(path.dirname(hooks))),
+		absentFiles: unique(absentFiles).filter((file) => mounts(path.dirname(file))),
+		refusedDirs,
+		...guard,
 		hooksDirs: unique(hooksDirs),
-		configFiles: [...gitConfigScopeFiles(commonDir, gitDir), path.join(gitDir, "HEAD")],
-		removableWorktrees: unique(removableWorktrees),
+		unread: unique([...unread, ...guard.unread]),
+		removableWorktrees: unique(removableWorktrees).filter(mounts),
 	};
-	storeGitLayoutCache(cacheKey, layout, watched);
+	storeGitLayoutCache(cacheKey, { layout, dotGit, gitDir, commonDir }, watched);
 	return layout;
 }
 
@@ -763,7 +766,7 @@ export function mainSandboxGitControlPaths(workspace: string): string[] {
 }
 
 /**
- * Pure: the writable roots are the workspace, the scratch roots, the sandbox
+ * The writable roots are the workspace, the scratch roots, the sandbox
  * cache and the workspace repository's git dirs, and nothing else. Each other root's .git
  * and every .pancode are re-bound read-only as the worker policy does, the
  * git layout keeps its hooks and config read-only, and so are PanCode's own
@@ -773,6 +776,10 @@ export function mainSandboxGitControlPaths(workspace: string): string[] {
  */
 export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSandboxPolicy {
 	const git = input.git;
+	const refused = [
+		...new Set([...(git?.refusedDirs ?? []), ...declinedGitDirs(input.sourceCheckout ?? input.workspace)]),
+	];
+	const writable = (dir: string) => outsideRefusedGitDirs(dir, refused);
 	const writableRoots = [
 		...new Set([
 			input.workspace,
@@ -780,7 +787,7 @@ export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSan
 			...(input.sandboxCache !== undefined ? [input.sandboxCache] : []),
 			...(git?.mountDirs ?? []),
 		]),
-	];
+	].filter(writable);
 	const workspaceProtected =
 		git === undefined ? protectedInside(input.workspace) : [path.join(input.workspace, ".pancode")];
 	return {
@@ -790,16 +797,19 @@ export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSan
 				...workspaceProtected,
 				...input.scratchRoots.flatMap(protectedInside),
 				...(git?.readOnlyPaths ?? []),
+				...refused,
 				...(git?.absentHooks ?? []),
 				...(git?.absentFiles ?? []),
 				...input.pancodeDirs,
 			]),
 		],
-		absentGitHooks: git?.absentHooks ?? [],
-		absentGitFiles: git?.absentFiles ?? [],
+		absentGitHooks: git?.absentHooks.filter(writable) ?? [],
+		absentGitFiles: git?.absentFiles.filter(writable) ?? [],
 		...(git?.removableWorktrees !== undefined && git.removableWorktrees.length > 0
-			? { removableGitWorktrees: git.removableWorktrees }
+			? { removableGitWorktrees: git.removableWorktrees.filter(writable) }
 			: {}),
+		...(git !== undefined ? { gitDirs: git.mountDirs } : {}),
+		...(refused.length > 0 ? { refusedGitDirs: refused } : {}),
 		pancodeDirs: [...input.pancodeDirs],
 		network: true,
 		secretRoots: {
@@ -814,37 +824,29 @@ export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSan
 	};
 }
 
-/**
- * Pure: whether a contained command can write `target`. bwrap mounts the
- * writable roots, then the read-only paths, then the sandbox cache, and the
- * last mount covering a path decides; anything none covers is the read-only
- * root.
- */
-function sandboxWritable(
-	target: string,
-	policy: Pick<MainSandboxPolicy, "writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots">,
-): boolean {
-	let writable = false;
-	const layers: Array<[ReadonlyArray<string>, boolean]> = [
-		[policy.writableRoots, true],
-		[policy.readOnlyPaths, false],
-		[lateWritablePaths(policy), true],
-	];
-	for (const [roots, canWrite] of layers) {
-		if (roots.some((root) => !relativePathEscapes(path.relative(root, target)))) writable = canWrite;
-	}
-	return writable;
+type SandboxWritePaths = Pick<
+	MainSandboxPolicy,
+	"writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots" | "refusedGitDirs"
+>;
+
+/** Refused stores stay read-only even inside the late cache bind. */
+function sandboxWritable(target: string, policy: SandboxWritePaths): boolean {
+	const covers = (root: string): boolean => isSameOrDescendant(target, root);
+	return (
+		outsideRefusedGitDirs(target, policy.refusedGitDirs) &&
+		(lateWritablePaths(policy).some(covers) || (policy.writableRoots.some(covers) && !policy.readOnlyPaths.some(covers)))
+	);
 }
 
 /** The writable paths bound after the read-only ones: the sandbox cache, then a confined integration's own roots. */
 function lateWritablePaths(
-	policy: Pick<MainSandboxPolicy, "sandboxCache" | "lateWritableRoots" | "ownScratch">,
+	policy: Pick<MainSandboxPolicy, "sandboxCache" | "lateWritableRoots" | "ownScratch" | "refusedGitDirs">,
 ): string[] {
 	return [
 		...(policy.sandboxCache !== undefined ? [policy.sandboxCache] : []),
 		...(policy.lateWritableRoots ?? []),
 		...(policy.ownScratch !== undefined ? [policy.ownScratch] : []),
-	];
+	].filter((dir) => outsideRefusedGitDirs(dir, policy.refusedGitDirs));
 }
 
 function envHas(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -866,7 +868,7 @@ function mainSandboxCacheEnv(
 	cache: string,
 	npmUserConfig?: string,
 	env: NodeJS.ProcessEnv = process.env,
-	policy?: Pick<MainSandboxPolicy, "writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots">,
+	policy?: SandboxWritePaths,
 	corepackHome?: string,
 ): Record<string, string> {
 	const pnpmHome = env.PNPM_HOME;
@@ -910,7 +912,7 @@ export function mainSandboxNpmUserConfig(
 	cache: string,
 	masks: ReadonlyArray<SandboxMaskedPath>,
 	home: string,
-	policy: Pick<MainSandboxPolicy, "writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots">,
+	policy: SandboxWritePaths,
 ): string | undefined {
 	const npmrc = physicalSandboxPath(path.join(home, ".npmrc"));
 	if (!masks.some((mask) => mask.path === npmrc)) return undefined;
@@ -1183,6 +1185,7 @@ function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = 
 	const physical = physicalSandboxPath(raw);
 	if (physical === (canonicalizePath("/tmp") ?? "/tmp")) return undefined;
 	if (lstatSync(physical, { throwIfNoEntry: false })?.isDirectory() !== true) return undefined;
+	if (!outsideRefusedGitDirs(physical, policy.refusedGitDirs)) return undefined;
 	if (!policy.writableRoots.some((root) => physicalSandboxPath(root) === physical)) return undefined;
 	return physical;
 }
@@ -1205,7 +1208,7 @@ export function mainSandboxInvocationSpec(
 	return {
 		command,
 		cwd,
-		writableRoots: policy.writableRoots,
+		writableRoots: policy.writableRoots.filter((dir) => outsideRefusedGitDirs(dir, policy.refusedGitDirs)),
 		readOnlyPaths: policy.readOnlyPaths,
 		network: policy.network,
 		maskedPaths,
@@ -1604,11 +1607,16 @@ function resolveMainSandboxMaskBundle(
 					availability.backend,
 					discardRoots,
 				);
+	const cache = physicalPolicy.sandboxCache;
+	// A writable reveal after the read-only binds would reopen a refused store.
+	const overlapsStore =
+		cache !== undefined &&
+		physicalPolicy.refusedGitDirs?.some((store) => isSameOrDescendant(cache, store) || isSameOrDescendant(store, cache));
 	const homeCacheMask =
 		policy.privateHomeCache === true && availability.backend === "bwrap"
 			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
 					homeHidden: homeReads !== undefined,
-					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
+					revealWritable: cache !== undefined && !overlapsStore ? [cache] : [],
 					revealReadOnly: ownReadOnly,
 				})
 			: null;
@@ -1748,10 +1756,12 @@ function planMainSandboxLaunch(
 	}
 	// From here this process may run contained commands that use the cache, so its pruner leaves it alone.
 	if (policy.sandboxCache !== undefined) holdSandboxCacheLease(policy.sandboxCache);
+	// A command still running may have put a link where a git dir was since the policy was made: a mount would follow it.
+	const moved = new Set(policy.gitDirs?.filter((dir) => physicalSandboxPath(dir) !== dir));
 	const physicalPolicy: MainSandboxPolicy = {
 		...policy,
 		network: egress === "open",
-		writableRoots: policy.writableRoots.map(physicalSandboxPath),
+		writableRoots: policy.writableRoots.filter((dir) => !moved.has(dir)).map(physicalSandboxPath),
 		readOnlyPaths: policy.readOnlyPaths.map(physicalSandboxPath),
 		...(policy.sandboxCache !== undefined ? { sandboxCache: physicalSandboxPath(policy.sandboxCache) } : {}),
 		...(policy.lateWritableRoots !== undefined
@@ -1802,7 +1812,7 @@ function planMainSandboxLaunch(
 	// so their existing `--ro-bind-try` mounts take effect and prevent creation inside the sandbox.
 	// `commondir` cannot be an empty file (git rejects empty commondir), so it stays swept on exit.
 	if (availability.backend === "bwrap") {
-		holdAbsentGitConfigFilesForProcess(policy.absentGitFiles.map(physicalSandboxPath));
+		holdAbsentGitConfigFilesForProcess(policy.absentGitFiles.filter(inPlace));
 	}
 	// Snapshot remaining absent files after placeholder creation so held placeholders and concurrently
 	// created operator config files are never swept on exit.
@@ -2166,9 +2176,15 @@ function holdAbsentGitConfigFilesForProcess(candidates: ReadonlyArray<string>): 
 	}
 }
 
+/** Whether no link leads to `entry`, a path that was real, so PanCode's own writes on the host stay where it meant them. */
+function inPlace(entry: string): boolean {
+	const dir = path.dirname(entry);
+	return physicalSandboxPath(dir) === dir;
+}
+
 /** Removes the git files in `absent` that exist now, and returns them. */
 function sweepMainSandboxGitFiles(absent: ReadonlyArray<string>): string[] {
-	const planted = absent.filter(pathExists);
+	const planted = absent.filter((file) => inPlace(file) && pathExists(file));
 	for (const file of planted) {
 		try {
 			rmSync(file, { recursive: true, force: true });
@@ -2189,14 +2205,6 @@ type ControlFileState = { bytes: Buffer; mode: number } | null;
 interface RemovableWorktreeSnapshot {
 	dir: string;
 	files: ReadonlyArray<{ file: string; held: ControlFileState }>;
-}
-
-function readRegularFile(file: string): string | null {
-	try {
-		return lstatSync(file, { throwIfNoEntry: false })?.isFile() === true ? readFileSync(file, "utf8") : null;
-	} catch {
-		return null;
-	}
 }
 
 /** A control file's state, undefined when it is something other than a regular file or cannot be read. */
@@ -2255,6 +2263,7 @@ function snapshotRemovableWorktrees(dirs: ReadonlyArray<string>): RemovableWorkt
  */
 function repairRemovableWorktrees(snapshots: ReadonlyArray<RemovableWorktreeSnapshot>): void {
 	for (const { dir, files } of snapshots) {
+		if (!inPlace(dir)) continue;
 		let stat: Stats | undefined;
 		try {
 			stat = lstatSync(dir, { throwIfNoEntry: false });
@@ -2329,6 +2338,14 @@ export function mainSandboxWriteHint(output: string, policy: MainSandboxPolicy):
 	if (policy.readOnly === true) {
 		return `sandbox: this run is read-only, so this command could write only to its scratch directory ${displayWritableRoots(policy.writableRoots)} and a private /tmp; the workspace and every other file outside PanCode's home stay unchanged, and a read-only run has no unsandboxed commands.`;
 	}
+	const refused = policy.refusedGitDirs ?? [];
+	const separate = separateGitDir(policy.secretRoots.workspace);
+	const git =
+		refused.length === 0
+			? ""
+			: separate !== null && refused.every((dir) => separate.gitDirs.includes(dir))
+				? ` ${separateGitDirText(separate)} PanCode keeps that git dir read-only in the sandbox unless the operator allows it, which an interactive session asks once. The git tool runs outside the sandbox and still adds and commits there.`
+				: ` Git here now leads to ${refused.join(" and ")}, outside the workspace, and did not when this session started. A contained command can write such a pointer, so PanCode keeps that folder read-only. If the operator made this repository, a PanCode started in this folder checks it again; if not, the workspace's .git or its commondir file needs their look.`;
 	const temp = writableTempDir(policy.writableRoots);
 	const cache =
 		policy.sandboxCache !== undefined
@@ -2336,7 +2353,7 @@ export function mainSandboxWriteHint(output: string, policy: MainSandboxPolicy):
 			: temp === null
 				? ""
 				: ` A tool cache outside these roots, such as uv's ~/.cache/uv or a UV_CACHE_DIR set elsewhere, stays read-only because the tool later runs code from it outside the sandbox: point it at a new directory under ${temp} for this command (UV_CACHE_DIR=${path.join(temp, "uv-cache")}).`;
-	return `sandbox: this command could write only to ${displayWritableRoots(policy.writableRoots)} (git hooks and config, scratch roots' .git and .pancode read-only; editor and agent startup files such as .vscode, .idea, .husky, .claude, .envrc, .mcp.json and .gitmodules read-only even when absent, except that files written under an absent one in a temp folder are discarded; credentials, credential variables and secret files hidden).${cache} If it failed because of the sandbox, including an edit to one of those startup files, rerun it with unsandboxed: true and unsandboxed_reason saying what the sandbox blocked; ${unsandboxedApprovalGate(policy)} (PanCode's own settings and credentials are never changed from a shell: propose settings with configure_pancode and leave credentials to the operator); a directory scripts should always write belongs in safety.scratchRoots in the user settings.`;
+	return `sandbox: this command could write only to ${displayWritableRoots(policy.writableRoots)} (git hooks and config, scratch roots' .git and .pancode read-only; editor and agent startup files such as .vscode, .idea, .husky, .claude, .envrc, .mcp.json and .gitmodules read-only even when absent, except that files written under an absent one in a temp folder are discarded; credentials, credential variables and secret files hidden).${cache} If it failed because of the sandbox, including an edit to one of those startup files, rerun it with unsandboxed: true and unsandboxed_reason saying what the sandbox blocked; ${unsandboxedApprovalGate(policy)} (PanCode's own settings and credentials are never changed from a shell: propose settings with configure_pancode and leave credentials to the operator); a directory scripts should always write belongs in safety.scratchRoots in the user settings.${git}`;
 }
 
 /** The run's own temp directory when it is a writable root, else /tmp when that is one, else null. */

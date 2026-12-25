@@ -170,8 +170,8 @@ function operatorUnavailableLine(run: RunResultDraft): string | null {
 
 /**
  * Declared expected outputs absent on disk once the run settled. A worker whose contract puts its document elsewhere
- * (an architect plan under .pancode/artifacts) names the path it wrote in its answer, and the caller moves the file
- * where the task wanted it instead of searching for it (row 295). A merged task worktree is removed after merge-back,
+ * (an architect plan under .pancode/artifacts) may name the path it wrote in its answer, and the caller then moves the
+ * file where the task wanted it instead of searching for it (row 295). Whether it did is not known here. A merged task worktree is removed after merge-back,
  * so the paths its merge added or modified count as written; a path it deleted does not (M-17).
  */
 function unwrittenExpectedOutputsLine(run: RunResultDraft): string | null {
@@ -186,7 +186,7 @@ function unwrittenExpectedOutputsLine(run: RunResultDraft): string | null {
 		(output) => !merged.has(output) && !roots.some((root) => existsSync(resolve(root, output))),
 	);
 	if (missing.length === 0) return null;
-	return `expected_outputs ${run.runId}: not written ${JSON.stringify(missing)}; its answer names what it wrote, so move or write these where the task needs them`;
+	return `expected_outputs ${run.runId}: not on disk ${JSON.stringify(missing)}; if its answer names another path, move the file from there, else these are still to be written`;
 }
 
 function noticesOf(run: RunResultDraft): Pick<RunSettled, "notices"> {

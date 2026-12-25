@@ -199,6 +199,8 @@ export interface WorkerSandboxSpec {
 	 * cannot rewrite its own Git metadata or PanCode project policy.
 	 */
 	readOnlyPaths: ReadonlyArray<string>;
+	/** The worker has no access to the dispatcher's session decisions when it builds its typed Git grants. */
+	refusedGitDirs?: ReadonlyArray<string>;
 	/** Git metadata the run may write, applied after `readOnlyPaths`: what `git commit` on a task branch needs. */
 	gitWritablePaths: ReadonlyArray<string>;
 	/**

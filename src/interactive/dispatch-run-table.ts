@@ -5,6 +5,7 @@ import { formatElapsed } from "../core/format-time.js";
 import { SURFACE_GLYPH } from "../core/glyphs.js";
 /** The run table: columns by tier and width, the status and activity cells, and the table rows. */
 import { type BoardColumn, tierPolicy } from "../core/presentation-tier.js";
+import { councilWord } from "../core/views/approval-words.js";
 import { isPartialWorkOutcomeCode } from "../core/views/run-lifecycle.js";
 import { USAGE_NOT_MEASURED } from "../core/views/usage-words.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
@@ -89,8 +90,9 @@ function firstLine(text: string): string {
 }
 
 /** A council by its size; one whose members are past the board's history reads as a council alone. */
-export function councilName(group: Pick<CouncilGroupView, "members">): string {
-	return group.members.length === 0 ? "council" : `council of ${group.members.length}`;
+export function councilName(group: Pick<CouncilGroupView, "group" | "members">): string {
+	const word = councilWord(group.group);
+	return group.members.length === 0 ? word : `${word} of ${group.members.length}`;
 }
 
 const NARROW_STATUS_WIDTH = 100;

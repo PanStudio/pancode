@@ -45,34 +45,6 @@ export function collectLimitationEvidence(recent: ReadonlyArray<unknown>): Finis
 	return evidence;
 }
 
-/**
- * A verify result in the window whose typed details say the workspace declares and derives no check: the list, or a
- * named check that resolved to nothing and so stays an error that credits no pass.
- */
-export function verifyFoundNoChecks(recent: ReadonlyArray<unknown>): boolean {
-	const calls = new Set<string>();
-	for (const entry of capabilityEntries(recent)) {
-		const record = asRecord(entry);
-		const payload = asRecord(record?.payload);
-		if (payload === null) continue;
-		if (record?.role === "tool_call") {
-			const id = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]);
-			if (id !== null && stringFromFirst(payload, ["name", "toolName", "tool"]) === ToolNames.Verify) calls.add(id);
-			continue;
-		}
-		// An unresolved verify settles as an error carrying its message in `blockReason`; only a blocked outcome is a refusal.
-		if (record?.role !== "tool_result" || payload.outcome === "blocked") continue;
-		const resultId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]);
-		if (
-			resultId !== null &&
-			calls.has(resultId) &&
-			asRecord(asRecord(payload.result)?.details)?.noChecksDeclared === true
-		)
-			return true;
-	}
-	return false;
-}
-
 function limitationToolCall(entry: unknown): ToolCallEvidenceCandidate | null {
 	const record = asRecord(entry);
 	if (record?.kind !== "message" || record.role !== "tool_call") return null;

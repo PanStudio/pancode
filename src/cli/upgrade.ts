@@ -182,6 +182,7 @@ async function runChildWithOutput(
 	return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
 		const child = spawn(command, [...args], {
 			stdio: ["ignore", "pipe", "pipe"],
+			windowsHide: true,
 			env,
 			...(run.cwd !== undefined ? { cwd: run.cwd } : {}),
 			...(run.signal ? { signal: run.signal } : {}),

@@ -392,7 +392,8 @@ export function checkWritesTree(argv: ReadonlyArray<string>): boolean {
 	if (W_FLAG_WRITERS.has(executable) && args.includes("-w")) return true;
 	const wrapped = environmentRunnerInvocation(executable, args);
 	if (wrapped !== null) return checkWritesTree([wrapped.executable, ...wrapped.args]);
-	if (executable === "node") return args.includes("--test-update-snapshots");
+	if (executable === "node" && packageScriptRun(executable, args) === null)
+		return args.includes("--test-update-snapshots");
 	// `go test -update`, `pytest --snapshot-update` and `bun test -u` rewrite the goldens they compare against (x7-2).
 	if (testRunnerArgs(executable, args)?.some(writesSnapshots) === true) return true;
 	if (executable === "cargo" && args[0] === "insta")
@@ -407,8 +408,8 @@ export function checkWritesTree(argv: ReadonlyArray<string>): boolean {
 					writesSnapshots(arg),
 			)
 		);
-	if (executable === "npm" || executable === "pnpm" || executable === "yarn" || executable === "bun") {
-		const run = packageScriptRun(executable, args);
+	const run = packageScriptRun(executable, args);
+	if (run !== null || executable === "npm" || executable === "pnpm" || executable === "yarn" || executable === "bun") {
 		const script = run?.script ?? (args[0] === "run" ? args[1] : args[0]);
 		const separator = args.indexOf("--");
 		// `npm test -- -u` is a check that rewrites its snapshots (x5-2); pnpm and yarn hand `pnpm test -u` the flag too.
@@ -463,7 +464,7 @@ export function validationMatch(
 ): ValidationCommandLabel | PackageScriptLabel | CheckerLabel | null {
 	// A runtime loader (`--import`, `--require`) runs code beside the check, so wherever it appears the run is not the
 	// project's check (x6-5).
-	if (executable === "node") return args[0] === "--test" && !args.some(isRuntimeLoaderFlag) ? "node --test" : null;
+	if (executable === "node" && args[0] === "--test") return args.some(isRuntimeLoaderFlag) ? null : "node --test";
 	const script = packageScriptMatch(executable, args);
 	if (script !== null) {
 		// The same holds for one handed to the script; a runner's own flag (`--run`, `-t name`) is filed under its
@@ -516,17 +517,28 @@ function checkerMatch(executable: string, args: ReadonlyArray<string>): CheckerL
 
 export type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
 
-/** A package-script check's identity: `<pm> test` or `<pm> run <script>`, with any workspace selectors before it. */
-type PackageScriptLabel = `${PackageManager} ${string}`;
+/** A package script a command runs ({@link packageScriptRun}); `node` is `node --run <script>`, which takes no selectors. */
+interface PackageScriptRun {
+	manager: PackageManager | "node";
+	selectors: string[];
+	script: string;
+	forwarded: ReadonlyArray<string>;
+}
+
+/** A package-script check's identity: `<pm> test`, `<pm> run <script>` with any workspace selectors before it, or `node --run <script>`. */
+type PackageScriptLabel = `${PackageManager | "node"} ${string}`;
+
+function packageScriptLabel({ manager, selectors, script }: PackageScriptRun): PackageScriptLabel {
+	if (manager === "node") return `node --run ${script}`;
+	// A selected workspace's run is not the root's check, so its selectors stay in its identity.
+	return `${manager} ${[...selectors, ...(script === "test" ? [] : ["run"]), script].join(" ")}`;
+}
 
 function packageScriptMatch(executable: string, args: ReadonlyArray<string>): PackageScriptLabel | null {
 	const run = packageScriptRun(executable, args);
-	if (run === null) return null;
-	// A selected workspace's run is not the root's check, so its selectors stay in its identity.
-	const scope = run.selectors.map((selector) => `${selector} `).join("");
-	if (run.script === "test") return `${run.manager} ${scope}test`;
-	if (isVerificationScriptName(run.script)) return `${run.manager} ${scope}run ${run.script}`;
-	return null;
+	return run !== null && (run.script === "test" || isVerificationScriptName(run.script))
+		? packageScriptLabel(run)
+		: null;
 }
 
 /**
@@ -605,12 +617,15 @@ const PACKAGE_VALUE_SELECTORS: Readonly<Record<PackageManager, ReadonlySet<strin
  * The package script a package manager runs: `<pm> test`, `<pm> run <script>`, or for pnpm and yarn a bare script
  * name, past pnpm's `--filter <v>`, `-F <v>`, `-r` and `-w` or yarn's `workspace <name>` (x6-4), and past the project
  * directory (`npm --prefix <dir>`, `pnpm -C <dir>`, `yarn --cwd <dir>`), which stays in the check's identity.
- * `forwarded` are the arguments after the script name. Null for anything else.
+ * Node runs one itself as `node --run <script>`. `forwarded` are the arguments after the script name. Null for
+ * anything else.
  */
-export function packageScriptRun(
-	executable: string,
-	args: ReadonlyArray<string>,
-): { manager: PackageManager; selectors: string[]; script: string; forwarded: ReadonlyArray<string> } | null {
+export function packageScriptRun(executable: string, args: ReadonlyArray<string>): PackageScriptRun | null {
+	if (executable === "node") {
+		const at = args[0] === "--run" ? 1 : 0;
+		const script = at === 1 ? args[1] : /^--run=(.+)$/u.exec(args[0] ?? "")?.[1];
+		return script === undefined ? null : { manager: "node", selectors: [], script, forwarded: args.slice(at + 1) };
+	}
 	if (executable !== "npm" && executable !== "pnpm" && executable !== "yarn" && executable !== "bun") return null;
 	const selected = packageSelectors(executable, args);
 	if (selected === null) return null;
@@ -691,17 +706,15 @@ export function groundingMatch(executable: string, args: ReadonlyArray<string>):
 		if (subcommand === "status") return "git status";
 		return null;
 	}
-	if (executable === "node") {
+	if (executable === "node" && packageScriptRun(executable, args) === null) {
 		if (args.includes("--test")) return "node --test";
 		if (args.includes("-e") || args.includes("--eval")) return "node -e";
 		if (args.includes("--check") || args.includes("-c")) return "node --check";
 		return null;
 	}
 	const script = packageScriptRun(executable, args);
-	if (script !== null && script.script !== "test" && script.script.split(":").some(isVerificationScriptName)) {
-		const scope = script.selectors.map((selector) => `${selector} `).join("");
-		return `${script.manager} ${scope}run ${script.script}`;
-	}
+	if (script !== null && script.script !== "test" && script.script.split(":").some(isVerificationScriptName))
+		return packageScriptLabel(script);
 	if (executable === "tsc") return typescriptCheckMatch(args);
 	if (executable === "npx") {
 		const inner = npxInvocation(args);

@@ -3486,7 +3486,7 @@ describe("contained yolo", () => {
 		process.chdir(plain);
 		try {
 			const advisory = await declare(finishGateTurn(false), "done");
-			deepStrictEqual([advisory.footer, advisory.footerText], [["finish.assessed"], [unvalidated]]);
+			deepStrictEqual(advisory.footer, ["finish.no-checks"]);
 			const bash = (id: string, command: string, exitCode: number) => [
 				{
 					kind: "message",

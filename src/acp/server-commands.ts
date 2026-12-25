@@ -3,7 +3,7 @@
 /** The ACP server's slash-command catalog, its announcements, and the extension/hub reload and command methods. */
 
 import { ACP_MAX_TYPED_COMMANDS, type AcpCommandCatalog } from "./commands.js";
-import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import { AcpRequestError, acpErrorMessage, sessionNotActive } from "./errors.js";
 import {
 	ACP_EXTENSIONS_LIST_METHOD,
 	ACP_EXTENSIONS_RELOAD_METHOD,
@@ -132,7 +132,7 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 		const request = assertParamKeys(params, new Set(["sessionId", "command", "argv"]));
 		const session = scope.guards.getSession(request);
 		if (request.command === "attach" && (session.id !== scope.boundSessionId || scope.closingSessions.has(session.id))) {
-			throw new AcpRequestError(-32002, "session is not open", { code: "session_not_bound" });
+			throw sessionNotActive(session.id, "session is not open");
 		}
 		// The local owner has no grant after holder loss. Only reclaim can mint the replacement (#72).
 		const reclaim =
@@ -152,7 +152,7 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 		// Jobs belong to the one session this process hosts. The generic path forwards only command and
 		// argv, so the requested identity is checked here, before anything is created, listed or stopped.
 		if (request.command === "loop" && session.id !== scope.boundSessionId) {
-			throw new AcpRequestError(-32002, "session is not the bound session", { code: "session_not_bound" });
+			throw sessionNotActive(session.id, "session is not the bound session");
 		}
 		// Four of the thirteen put a user turn into the session. Doing that while
 		// a prompt is in flight is the steering path, not the submit path: the
@@ -187,8 +187,7 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 				...(request.command === "attach" && holder ? { holder } : {}),
 				askConsent: reportConsentAsk(options.transport, session.id),
 			});
-		if (session.id !== scope.boundSessionId)
-			throw new AcpRequestError(-32002, "session is not the bound session", { code: "session_not_bound" });
+		if (session.id !== scope.boundSessionId) throw sessionNotActive(session.id, "session is not the bound session");
 		if (scope.activeShell !== null)
 			throw new AcpRequestError(-32602, "a shell line is running", { code: "shell_active" });
 		const command = Promise.resolve().then(() =>

@@ -215,6 +215,7 @@ export async function gradeAttemptResult(
 		exitCode: result.exitCode ?? null,
 		...stopEvidence(activeRun.state),
 		channelFailure: result.channelFailure ?? null,
+		foundDead: result.foundDead === true,
 		timedOut: false,
 		permissionFailure: false,
 		policyDenied: null,

@@ -7,7 +7,7 @@ import type { TelemetryView } from "../domains/telemetry/contract.js";
 import { RATE_MIN_WINDOW_MS } from "../session-control/assistant-generation-timing.js";
 import type { AttachScreenPorts } from "../session-control/attach-host.js";
 import { tokenizeLoopLine } from "../session-control/loop-command.js";
-import { ACP_TURN_FAILED_MESSAGE, AcpRequestError, acpErrorMessage } from "./errors.js";
+import { ACP_TURN_FAILED_MESSAGE, AcpRequestError, acpErrorMessage, sessionNotActive } from "./errors.js";
 import { compactUsage, sessionUsageTotals, turnUsageMeta } from "./live-telemetry.js";
 import { safeStoredString } from "./server-bounds.js";
 import { assertCeilingEnforceable } from "./server-guards.js";
@@ -100,8 +100,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 	const runPrompt = async (params: unknown, pairSubmit?: () => Promise<void>): Promise<AcpPromptResponse> => {
 		scope.guards.requireInitialized();
 		const session = scope.guards.getSession(params);
-		if (scope.closingSessions.has(session.id))
-			throw new AcpRequestError(-32002, "session is closing", { code: "session_not_bound" });
+		if (scope.closingSessions.has(session.id)) throw sessionNotActive(session.id, "session is closing");
 		if (scope.openingSession !== null)
 			throw new AcpRequestError(-32602, "session is still opening", { code: "session_open" });
 		const capturedGrant = scope.guards.requireInputGrant(params, "message");
@@ -133,7 +132,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 		const typed = commandMatch?.[1];
 		// Before the resume below: a job line for any other session must not move this process's current session first.
 		if (typed === "loop" && session.id !== scope.boundSessionId) {
-			throw new AcpRequestError(-32002, "session is not the bound session", { code: "session_not_bound" });
+			throw sessionNotActive(session.id, "session is not the bound session");
 		}
 		const command =
 			typed !== undefined && scope.commands.availableCommands().some((entry) => entry.name === typed) ? typed : undefined;

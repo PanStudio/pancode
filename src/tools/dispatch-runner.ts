@@ -13,7 +13,7 @@ import { activeDecisionRefs } from "../domains/session/decision-board.js";
 import { describeReadRoots, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { COMPETE_NO_REVIEW_MESSAGE, COMPETE_SINGLE_TASK_MESSAGE } from "./dispatch-admission/settings.js";
 import type { DispatchAdmissionState } from "./dispatch-admission.js";
-import type { DispatchRejectedTask } from "./dispatch-arguments.js";
+import { type DispatchRejectedTask, rejectedTaskLines } from "./dispatch-arguments.js";
 import {
 	createStartupAbortScope,
 	fallbackProgressBus,
@@ -662,15 +662,11 @@ export async function runDispatchTool(
 		options,
 	);
 	requests = permitted;
-	// One refusal covers every task that reads outside, so it is said once with their positions.
-	const [refusedTask] = rejectedExternal;
-	const externalFailures =
-		refusedTask === undefined
-			? ""
-			: `${rejectedExternal.length === 1 ? "task" : "tasks"} ${rejectedExternal.map((task) => task.position).join(", ")} rejected: ${refusedTask.message}`;
+	const rejectedTasks = [...(snapshot.rejectedTasks ?? []), ...rejectedExternal].sort((a, b) => a.position - b.position);
+	const rejections = rejectedTaskLines(rejectedTasks).join("\n");
 	if (requests.length === 0) {
 		if (reservationOwnerId !== undefined) deps.dispatch.reservations?.rollbackUnconsumed(reservationOwnerId);
-		return { kind: "error", message: externalFailures, details: { rejectedTasks: rejectedExternal } };
+		return { kind: "error", message: rejections, details: { rejectedTasks } };
 	}
 	// Review and Scout both execute under mode=parallel, so the operator-facing
 	// label names the topology they actually asked for.
@@ -907,12 +903,12 @@ export async function runDispatchTool(
 	};
 	try {
 		const result = await runPermitted();
-		if (!externalFailures) return result;
+		if (rejectedTasks.length === 0) return result;
 		return {
 			kind: "error",
-			message: `${externalFailures}\n\n${result.kind === "ok" ? result.output : result.message}`,
-			details: { ...result.details, rejectedTasks: rejectedExternal },
-			...(result.modelContext === undefined ? {} : { modelContext: `${externalFailures}\n\n${result.modelContext}` }),
+			message: `${rejections}\n\n${result.kind === "ok" ? result.output : result.message}`,
+			details: { ...result.details, rejectedTasks },
+			...(result.modelContext === undefined ? {} : { modelContext: `${rejections}\n\n${result.modelContext}` }),
 		};
 	} finally {
 		invocation.settleStartup();

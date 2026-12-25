@@ -75,6 +75,7 @@ import {
 } from "../domains/install/doctor.js";
 import { describeMissing } from "../domains/install/setup-status.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
+import { recordedRouteFacts } from "../domains/providers/connection-check-record.js";
 import { readConnectionModelSnapshot } from "../domains/providers/connection-model-cache.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { copilotContextTierLabel, copilotContextTierOf } from "../domains/providers/types/connection-descriptor.js";
@@ -556,12 +557,14 @@ export function chatReadinessFinding(
 		.map((row) =>
 			row.name === `connection ${connectionId}` ? /was not verified: (.+?)\. /u.exec(row.detail)?.[1] : null,
 		)
-		.find((detail) => detail != null && !/\b40[13]\b|auth|credential|key/iu.test(detail));
+		.find((detail) => detail != null && !/\bHTTP \d{3}\b|\b40[13]\b|auth|credential|key/iu.test(detail));
 	if (url !== undefined && unanswered != null) {
 		return broken(
 			`${route}; ${describeMissing({ kind: "unreachable", connection: connectionId, url, detail: unanswered }).sentence}`,
 		);
 	}
+	const unlisted = describeMissing({ kind: "model", connection: connectionId, model }).sentence;
+	if (failing.some((row) => row.detail.includes(unlisted))) return broken(`${route}; ${unlisted}`);
 	if (failing.length > 0) {
 		const checks = failing.map((row) => `\`${row.name}\``).join(" and ");
 		const detail = `${route}; configured, but ${checks} below did not pass`;
@@ -569,10 +572,14 @@ export function chatReadinessFinding(
 	}
 	const connection = connectionRows.find((row) => row.name === `connection ${connectionId}`);
 	const reachable = connection !== undefined && (connection.level === undefined || connection.level === "ok");
+	const saved = settings.connections.find((entry) => entry.id === connectionId);
+	const untested = saved !== undefined && recordedRouteFacts(saved, model).answered === false;
 	return {
 		ok: true,
 		name: "chat",
-		detail: reachable ? `${route}; endpoint reachable` : `${route}; reachability is checked on the first request`,
+		detail: `${route}; ${reachable ? "endpoint reachable" : "reachability is checked on the first request"}${
+			untested ? `; ${describeMissing({ kind: "untested", connection: connectionId }).sentence}` : ""
+		}`,
 	};
 }
 

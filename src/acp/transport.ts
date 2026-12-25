@@ -564,6 +564,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 			// group. Windows detached semantics do not provide an equivalent
 			// killable tree, so the explicit fallback there is the direct child.
 			detached: process.platform !== "win32",
+			windowsHide: true,
 		});
 		this.child.stdout.setEncoding("utf8");
 		this.child.stderr.setEncoding("utf8");

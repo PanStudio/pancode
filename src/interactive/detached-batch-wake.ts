@@ -28,6 +28,7 @@
  * left to the turn-end nudge and the next turn's collection, as before.
  */
 
+import { countNoun } from "../core/views/count-words.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { fleetRootResultNotSavedMessage } from "../domains/dispatch/fleet-root-record.js";
 import type { DetachedBatchNudgeView } from "../domains/dispatch/nudges/dispatch-nudge.js";
@@ -96,7 +97,7 @@ export interface DetachedBatchWakeDeps {
 		Partial<Pick<ChatLoop, "personActivity">>;
 	/** True while the operator has nothing in progress: an empty composer and no dialog open. */
 	operatorIdle(): boolean;
-	/** Paint the wake turn into the transcript once it is admitted, as the composer does for typed text. */
+	/** Paint the wake turn's line for the person once it is admitted, as the composer does for typed text. */
 	showTurn(text: string, origin: string): void;
 	/** Called once a wake turn warning about an unsaved fleet root is admitted, so turn-end nudges do not repeat it. */
 	onUnsavedNotified?(rootId: string): void;
@@ -174,6 +175,39 @@ function buildDetachedBatchWakeMessage(
 	return parts.join("\n");
 }
 
+/** What the person reads in place of the message: what ended or asks, in one line. */
+function detachedBatchWakeLine(
+	ready: ReadonlyArray<DetachedBatchNudgeView>,
+	decisions: ReadonlyArray<DetachedBatchDecision>,
+	unsaved: ReadonlyArray<DetachedBatchNudgeView>,
+): string {
+	const commands = ready.filter((view) => view.id.startsWith(BACKGROUND_SHELL_PREFIX)).length;
+	const batches = ready.filter((view) => !view.id.startsWith(BACKGROUND_SHELL_PREFIX));
+	const runs = batches.reduce((sum, view) => sum + view.total, 0);
+	const outcomes = batches.flatMap((view) => Object.entries(view.terminalOutcomes ?? {}));
+	const ended = (canceled: boolean) =>
+		outcomes
+			.filter(([outcome]) => outcome !== "succeeded" && (outcome === "canceled") === canceled)
+			.reduce((sum, [, count]) => sum + count, 0);
+	const facts = [
+		...(runs > 0
+			? [
+					[
+						`${countNoun(runs, "background run")} finished`,
+						...(ended(false) > 0 ? [`${ended(false)} failed`] : []),
+						...(ended(true) > 0 ? [`${ended(true)} canceled`] : []),
+					].join(", "),
+				]
+			: []),
+		...(commands > 0 ? [`${countNoun(commands, "background command")} finished`] : []),
+		...unsaved.map((view) => `a background fleet run finished, but its result was not saved: ${view.resultNotSaved}`),
+		...(decisions.length > 0
+			? [`${countNoun(decisions.length, "worker request waits", "worker requests wait")} for Panos's decision`]
+			: []),
+	];
+	return facts.join(" · ");
+}
+
 export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBatchWake {
 	const pollMs = deps.pollMs ?? DETACHED_BATCH_WAKE_POLL_MS;
 	const now = deps.now ?? (() => performance.now());
@@ -211,6 +245,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 
 	const wake = (
 		text: string,
+		line: string,
 		readyIds: ReadonlyArray<string>,
 		unsavedIds: ReadonlyArray<string>,
 		decisionIds: ReadonlyArray<string>,
@@ -223,7 +258,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		// and the next turn, whoever starts it, collects it before its model call.
 		void deps.chat
 			.submit(text, {
-				display: { text, note: origin },
+				display: { text: line, note: origin },
 				origin,
 				announcedWork: readyIds,
 				isAdmissionCurrent: () => !disposed && deps.chat.getSessionId() === sessionId,
@@ -231,7 +266,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 				onAdmitted: () => {
 					moveDecisions(decisionIds, "admitted");
 					for (const id of unsavedIds) deps.onUnsavedNotified?.(id);
-					deps.showTurn(text, origin);
+					deps.showTurn(line, origin);
 				},
 			})
 			.catch(() => {})
@@ -273,6 +308,7 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 					fresh,
 					unsaved,
 				),
+				detachedBatchWakeLine(ready, fresh, unsaved),
 				ready.map((view) => view.id),
 				unsaved.map((view) => view.id),
 				freshIds,

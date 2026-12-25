@@ -353,7 +353,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					reason,
 					decision,
 					plannedRoutes,
-					failureClassWords(failureClass),
+					failureClassWords(failureClass, detail),
 					{},
 					otherModelFallThrough,
 					ledgerSeat,

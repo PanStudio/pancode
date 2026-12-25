@@ -634,8 +634,9 @@ export function createDetachedDispatchNudgeRegistration(
 					message: `PanCode will collect ${ready.length} finished detached batch(es) before the next model call.`,
 					fact: "uncollected_run",
 				});
-			} else if (input.metadata?.completionState !== undefined && running.length > 0) {
-				// A declared turn seals the uncollected fact without asking for more work (fleet design 4.3).
+			} else if (options.endsWithTurn && input.metadata?.completionState !== undefined && running.length > 0) {
+				// A declared run that ends its process seals the uncollected fact without asking for more work (fleet design
+				// 4.3). A session goes on: what still runs is named by the turn's receipt and collected when it ends.
 				effects.push({
 					kind: "inject_reminder",
 					audience: "model",

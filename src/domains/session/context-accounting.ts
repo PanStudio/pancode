@@ -3,6 +3,7 @@
 
 import { sha256Hex } from "../../core/hash.js";
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
+import { onceForTools } from "../../core/once-for-tools.js";
 import type { ContextSplitSource, ContextTotalSource } from "../../core/telemetry/session-vocabulary.js";
 import { ceilChars } from "../../core/token-split.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -154,13 +155,18 @@ function messageChars(message: unknown): number {
 	return chars;
 }
 
-export function toolSchemaChars(tool: unknown): number {
+function toolSchemaChars(tool: unknown): number {
 	if (!isRecord(tool)) return jsonLength(tool);
 	const name = typeof tool.name === "string" ? tool.name.length : 0;
 	const description = typeof tool.description === "string" ? tool.description.length : 0;
 	const parameters = jsonLength(tool.parameters);
 	return name + description + parameters;
 }
+
+/** What the tools' names, descriptions and schemas take of the window at chars/4, each tool rounded up. */
+export const toolSchemaTokens = onceForTools((tools: ReadonlyArray<unknown>) =>
+	tools.reduce<number>((sum, tool) => sum + ceilChars(toolSchemaChars(tool)), 0),
+);
 
 function usageTotalTokens(usage: unknown): number | null {
 	if (!isRecord(usage)) return null;
@@ -278,7 +284,7 @@ export function estimateAgentContextBreakdown(input: AgentContextEstimateInput):
 						content: [{ type: "text", text: input.pendingUserText }, ...(input.pendingUserImages ?? [])],
 					})
 				: 0,
-		toolSchemaTokens: (input.tools ?? []).reduce<number>((sum, tool) => sum + ceilChars(toolSchemaChars(tool)), 0),
+		toolSchemaTokens: toolSchemaTokens(input.tools ?? []),
 	};
 }
 
@@ -566,11 +572,7 @@ function buildSnapshotCategories(inputs: {
 		raw.system += ceilChars(inputs.systemPrompt.length);
 	}
 
-	if (inputs.tools) {
-		for (const tool of inputs.tools) {
-			raw.tools += ceilChars(toolSchemaChars(tool));
-		}
-	}
+	raw.tools += toolSchemaTokens(inputs.tools ?? []);
 
 	if (inputs.messages) {
 		for (const msg of inputs.messages) {

@@ -779,7 +779,7 @@ async function connectLeadProcess(ctx: LeadRelayCtx, redial: boolean): Promise<v
 	ctx.generation += 1;
 	const gen = ctx.generation;
 	const nonce = randomBytes(32).toString("hex");
-	const proc = spawn("ssh", args, { env: process.env });
+	const proc = spawn("ssh", args, { env: process.env, windowsHide: true });
 	ctx.child = proc;
 	let stderr = "";
 	let greeted = false;

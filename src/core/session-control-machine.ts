@@ -529,18 +529,20 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 			if (!held.ok) return held;
 			const facts = readRuntimeFacts(m, input.facts);
 			if (input.kind === "interrupt") {
-				return facts.work === "idle" ? deny("invalid-work-state", "no active turn to interrupt") : held;
+				return facts.work === "idle"
+					? deny("invalid-work-state", "Nothing is running in this session, so nothing changed.")
+					: held;
 			}
 			const hasPendingDecision =
 				facts.work === "waiting-decision" || facts.pendingQuestions.length > 0 || facts.pendingApprovals.length > 0;
 			if (hasPendingDecision) {
-				return deny("decision-pending", "a pending decision must be settled before sending input");
+				return deny("decision-pending", "This session is waiting for an answer. Answer it first, then send your message.");
 			}
 			if (input.kind === "message" && facts.work !== "idle") {
-				return deny("invalid-work-state", "turn is already running; steer instead");
+				return deny("invalid-work-state", "A turn is already running. Steer it, or send this when it ends.");
 			}
 			if (input.kind === "steer" && facts.work !== "running") {
-				return deny("invalid-work-state", "cannot steer while no turn is running");
+				return deny("invalid-work-state", "Nothing is running in this session. A new message starts a turn.");
 			}
 			return held;
 		},

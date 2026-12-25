@@ -90,6 +90,7 @@ export function createAppEditor(scope: ApplicationScope) {
 			if (result.cancelled === true) return "cancelled";
 			return result.answers[0]?.options?.[0] === wait ? "wait" : "stop";
 		},
+		...(deps.backgroundWork ? { backgroundWork: deps.backgroundWork } : {}),
 		...(deps.labelOperatorCommand ? { labelOperatorCommand: deps.labelOperatorCommand } : {}),
 		...(deps.beforeShellEntryRecorded ? { beforeShellEntryRecorded: deps.beforeShellEntryRecorded } : {}),
 	});

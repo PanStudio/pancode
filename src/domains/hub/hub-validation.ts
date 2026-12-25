@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { instructionFindings } from "../../core/instruction-lint.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { parseFrontmatter } from "../agents/frontmatter.js";
 import { resolvePackReferences } from "../agents/index.js";
@@ -74,7 +75,8 @@ interface HubValidationOptions {
 	cwd?: string;
 	/**
 	 * Also hold skills to the authoring checks: body references, routing names,
-	 * length and verification age. Installing and inspecting a package never ask
+	 * length and verification age, and skills and agent recipes to the wording
+	 * findings of core/instruction-lint.ts. Installing and inspecting a package never ask
 	 * for these, since a broken link in a third party's prose is its author's bug.
 	 */
 	authoring?: { knownSkills: ReadonlySet<string> };
@@ -306,6 +308,7 @@ function validatePackPrompts(
 function validatePackAgents(
 	resolved: string,
 	declaredResources: DeclaredPackResources,
+	options: HubValidationOptions,
 	loadedSkills: ReadonlyMap<string, Skill>,
 	skillRootDir: string | undefined,
 	contentDiagnostics: HubValidationDiagnostic[],
@@ -339,6 +342,9 @@ function validatePackAgents(
 					const id = recipeIdFromPath(filepath, agentsDir);
 					recipeName = id;
 					const raw = readFileSync(filepath, "utf8");
+					if (options.authoring)
+						for (const message of instructionFindings(raw))
+							agentDiags.push({ severity: "warning", code: "WARN_AGENT", message, path: filepath, kind: "agent" });
 					const { frontmatter, body: rawBody } = parseFrontmatter(raw, filepath);
 					const body = resolvePackReferences(rawBody, { rootPath: resolved, plugin: true });
 					const recipe = parseAgentRecipeSchema({ id, source: "plugin", filepath, body, frontmatter });
@@ -394,13 +400,14 @@ function validatePackAgents(
 					});
 				}
 
-				for (const d of agentDiags) contentDiagnostics.push(d);
+				const agentErrors = agentDiags.filter((d) => d.severity === "error");
+				contentDiagnostics.push(...agentErrors);
 				resources.push({
 					kind: "agent",
 					name: recipeName,
 					path: relPath,
 					...(recipeDescription !== undefined ? { description: recipeDescription } : {}),
-					valid: agentDiags.length === 0,
+					valid: agentErrors.length === 0,
 					diagnostics: agentDiags,
 				});
 			}
@@ -705,7 +712,7 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 		resources,
 	);
 	validatePackPrompts(resolved, declaredResources, contentDiagnostics, resources);
-	validatePackAgents(resolved, declaredResources, loadedSkills, skillRootDir, contentDiagnostics, resources);
+	validatePackAgents(resolved, declaredResources, options, loadedSkills, skillRootDir, contentDiagnostics, resources);
 	validatePackPlaybooks(resolved, declaredResources, contentDiagnostics, resources, prerequisites);
 	validateDeclaredComponents(resolved, declaredResources, declaredComponents, contentDiagnostics, resources);
 

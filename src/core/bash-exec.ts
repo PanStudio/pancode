@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import type { Socket } from "node:net";
 import { constants as osConstants } from "node:os";
@@ -31,7 +33,7 @@ import { signalSandboxPayload } from "./sandbox/signal.js";
 import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
-import { signalWin32ProcessTree } from "./win32-taskkill.js";
+import { killWin32ProcessTree, WIN32_COMMAND_ID } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -109,8 +111,14 @@ interface RunBashCommandOptions {
 	onOutput?: BashOutputListener;
 	/** Set by the bash tool for a contained main-session call: it runs in the main-session sandbox with this policy. */
 	shellSandbox?: MainSandboxPolicy;
-	/** Called with the shell's pid once it is spawned; off Windows the pid is also its process group id. */
-	onSpawn?: (pid: number) => void;
+	/** Called with the shell once it is spawned; off Windows its pid is also its process group id. */
+	onSpawn?: (shell: ChildProcess) => void;
+	/**
+	 * Called once when the shell has exited and its process group runs on (`sleep 100 &`), with the result so far. The
+	 * timeout is lifted and the group is the caller's to stop with `signal`; the returned promise settles once it is gone.
+	 * Never called on Windows, which has no group a stop could still reach.
+	 */
+	onShellLeft?: (soFar: BashCommandResult) => void;
 	/**
 	 * Stop the command as timed out (`timeoutLimit.by` "idle") once it has gone this long with no output and, where
 	 * `/proc` shows it, under 1% of one core in the shell's process tree. Absent or 0 is off (FX-32).
@@ -137,6 +145,8 @@ interface BashOutputProgressController {
 	start(): void;
 	/** Accept one stream chunk. Returns true only when this chunk reaches the hard cap. */
 	append(target: "stdout" | "stderr", chunk: Buffer): boolean;
+	/** The output accepted so far. */
+	snapshot(): BashCommandProgress;
 	/** Seal output, cancel progress work, emit the final snapshot, and return the result fields. */
 	settle(): Pick<BashCommandResult, "stdout" | "stderr" | "outputBytes" | "outputCapped">;
 }
@@ -214,6 +224,7 @@ export function createBashOutputProgressController(
 
 	return {
 		byteCounts: () => ({ ...counts }),
+		snapshot,
 		start(): void {
 			if (phase !== "active" || onUpdate === undefined) return;
 			updateDirty = true;
@@ -829,6 +840,15 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
+/**
+ * A Windows program such as cmd, PowerShell or a .NET tool writes a pipe in its console's code page, 437 or 850, where a
+ * character the page lacks is lost before PanCode can decode it. The hidden console is this command's own, so it is set
+ * to UTF-8 there, on the command's first line to keep Bash's line numbers.
+ */
+function withWindowsUtf8Console(command: string): string {
+	return process.platform === "win32" ? `chcp.com 65001 >/dev/null 2>&1 || :; ${command}` : command;
+}
+
 export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
 	const shell = bashShellPath();
 	if (shell === null) {
@@ -843,7 +863,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 	// Preserve an upstream failure through output filters such as tail, so
 	// verification receipts cannot report success merely because the filter
 	// succeeded. A caller can explicitly opt out with `set +o pipefail`.
-	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", "-c", command];
+	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", "-c", withWindowsUtf8Console(command)];
 	const contained = planContainedLaunch({
 		argv: shellArgv,
 		cwd,
@@ -892,18 +912,22 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		}
 		const output = createBashOutputProgressController(options.onUpdate, undefined, options.onOutput);
 
+		const commandId = randomUUID();
 		const child = spawn(contained.spawnFile, contained.spawnArgs, {
 			...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-			env: contained.spawnEnv,
+			env: process.platform === "win32" ? { ...contained.spawnEnv, [WIN32_COMMAND_ID]: commandId } : contained.spawnEnv,
 			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: contained.stdio(["ignore", "pipe", "pipe"]),
 		});
-		if (child.pid !== undefined) options.onSpawn?.(child.pid);
+		if (child.pid !== undefined) options.onSpawn?.(child);
 		const groupId = process.platform !== "win32" ? child.pid : undefined;
 		if (groupId !== undefined) liveCommandGroups.set(groupId, captureSpawnCommandGroup(groupId));
 		const spawnedAt = performance.now();
 		let shellExited: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
 		let detachedPipeTimer: ReturnType<typeof setTimeout> | null = null;
+		/** Watches a group that runs on with its output redirected, so no closing pipe says when it is gone. */
+		let closedPoll: ReturnType<typeof setInterval> | null = null;
 		child.once("exit", (code, signalName) => {
 			shellExited = {
 				exitCode: code,
@@ -913,11 +937,25 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			// Output pipes can hold settlement open after the shell exits, so record the survivors (`sleep 60 &`) now:
 			// the exit-time kill accepts only recorded members. An empty group costs one signal-0 probe and no scan.
 			if (groupId !== undefined) refreshLiveCommandGroup(groupId);
-			if (groupId !== undefined && process.platform === "linux" && !settled && !killSent) {
+			const { onShellLeft } = options;
+			if (groupId !== undefined && (process.platform === "linux" || onShellLeft) && !settled && !killSent) {
 				detachedPipeTimer = setTimeout(() => {
 					detachedPipeTimer = null;
 					if (settled || killSent || shellExited === undefined) return;
-					if (onlyDetachedSetsidHolders(groupId)) {
+					if (!onlyDetachedSetsidHolders(groupId)) {
+						// A process that left the group (`setsid`) is out of a stop's reach, so the line waits for it as before.
+						if (onShellLeft === undefined || !hasOwnedProcesses()) return;
+						if (timeoutId) clearTimeout(timeoutId);
+						onShellLeft({
+							error: exitError(shellExited.exitCode, shellExited.signal),
+							...output.snapshot(),
+							outputCapped: false,
+							exitCode: shellExited.exitCode,
+							signal: shellExited.signal,
+							aborted: false,
+							timedOut: false,
+						});
+					} else {
 						// Drain and discard instead of destroying the read ends so a later writer
 						// in the detached subshell (e.g. `(setsid x >log 2>&1; echo done; post) &`)
 						// does not die of SIGPIPE; unref the pipe handles so they never pin Node exit.
@@ -942,16 +980,15 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 
 		const killKnown = new Map<number, string>();
 
+		let win32Kill: Promise<void> | null = null;
+
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
-			if (
-				process.platform === "win32" &&
-				signalWin32ProcessTree(pid, signalName, () => {
-					if (!settled && child.exitCode === null) child.kill(signalName);
-				})
-			)
+			if (process.platform === "win32") {
+				win32Kill = killWin32ProcessTree(child, signalName, commandId);
 				return;
-			if (pid && process.platform !== "win32") {
+			}
+			if (pid) {
 				// On Linux, snapshot every live descendant (including children like GNU
 				// `timeout` that call `setpgid(0, 0)` into their own process group) and
 				// verify `/proc/<pid>/stat` start times so PID reuse never kills an
@@ -1018,7 +1055,9 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			}
 			if (killGraceTimer !== null) clearTimeout(killGraceTimer);
 			killGraceTimer = null;
-			finish();
+			// PanCode may exit once this settles, and the kill of what outlived the shell would end with it.
+			if (win32Kill !== null) void win32Kill.then(finish);
+			else finish();
 		};
 
 		const killChild = (): void => {
@@ -1131,6 +1170,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			if (timeoutId) clearTimeout(timeoutId);
 			if (idleTimer !== null) clearInterval(idleTimer);
 			if (detachedPipeTimer !== null) clearTimeout(detachedPipeTimer);
+			if (closedPoll !== null) clearInterval(closedPoll);
 			if (drainTimer) clearTimeout(drainTimer);
 		};
 
@@ -1208,6 +1248,14 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				"ran",
 			);
 		};
-		child.on("close", (code, signalName) => settleExit(code, signalName));
+		child.on("close", (code, signalName) => {
+			if (options.onShellLeft === undefined || groupId === undefined || !hasOwnedProcesses()) {
+				settleExit(code, signalName);
+				return;
+			}
+			closedPoll = setInterval(() => {
+				if (!hasOwnedProcesses()) settleExit(code, signalName);
+			}, DETACHED_SETSID_PIPE_GRACE_MS);
+		});
 	});
 }

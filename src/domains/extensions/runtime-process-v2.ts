@@ -357,6 +357,7 @@ export class ExtensionRuntimeProcessV2 {
 			cwd: options.snapshot.workspace,
 			env: buildSafeToolEnv(),
 			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe", "ipc"],
 			serialization: "json",
 		});

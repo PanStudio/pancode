@@ -125,9 +125,12 @@ function fleetVerifySnapshot(
 		TrustStatusAxis,
 		string
 	>;
+	// A run that ended unsettled, such as a killed main run, has its cause only in the ledger row that closed it.
+	const cause = record?.settled == null && envelope.outcomeDetail ? ` (${envelope.outcomeDetail})` : "";
 	const snapshot = (state: FleetVerifyState, reason: FleetVerifyReason | null) => ({
 		snapshot: { version: 1 as const, verifiedAt, runId: envelope.id, state, reason, axes },
-		detail: reason === null || inspection.integrity.state === "verified" ? null : inspection.integrity.reason,
+		detail:
+			reason === null || inspection.integrity.state === "verified" ? null : `${inspection.integrity.reason}${cause}`,
 	});
 	// The seal is checked before the settlement: a changed journal can hide its run.settled, and that run failed its
 	// seal rather than being unreadable.

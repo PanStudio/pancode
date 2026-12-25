@@ -53,6 +53,8 @@ export const INTERNAL_GIT_BASE_OPTIONS: ReadonlyArray<string> = Object.freeze([
 	"core.fsmonitor=false",
 	"-c",
 	"log.showSignature=false",
+	// Without it Git for Windows skips a path over 260 characters, so a snapshot missed the file and a rewind left it.
+	...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
 ]);
 
 /**
@@ -238,7 +240,7 @@ export interface InternalGitOperation {
  * repository configures it, hooks apart, which never run. Implementations do not throw.
  */
 export interface InternalGitPolicy {
-	harden(operation: InternalGitOperation): ReadonlyArray<string>;
+	harden(operation: InternalGitOperation): ReadonlyArray<string> | null;
 	/**
 	 * `-c` words for a read, or for an operation that already turns hooks
 	 * off, against config drift in its repository; null refuses it. Called on
@@ -247,7 +249,7 @@ export interface InternalGitPolicy {
 	read?(operation: InternalGitOperation): ReadonlyArray<string> | null;
 }
 
-/** Thrown by {@link internalGitArgv} when the policy refuses a read or cannot decide; a call site handles it as a failed git. */
+/** Thrown by {@link internalGitArgv} when the policy refuses an operation or cannot decide; a call site handles it as a failed git. */
 export class InternalGitRefusedError extends Error {
 	constructor(operation: InternalGitOperation, why = `executable git config changed in ${operation.repository}`) {
 		super(`${operation.operation} refused: ${why}`);
@@ -270,27 +272,17 @@ export function installInternalGitPolicy(policy: InternalGitPolicy | null): void
 const UNREACHABLE_HOOKS_PATH = "core.hooksPath=/dev/null";
 const HOOKS_OFF: ReadonlyArray<string> = Object.freeze(["-c", UNREACHABLE_HOOKS_PATH]);
 
-function readOverrides(operation: InternalGitOperation): ReadonlyArray<string> {
-	if (installedPolicy?.read === undefined) return [];
+function policyOverrides(operation: InternalGitOperation, decide: InternalGitPolicy["read"]): ReadonlyArray<string> {
+	if (decide === undefined) return [];
 	let words: ReadonlyArray<string> | null;
 	try {
-		words = installedPolicy.read(operation);
+		words = decide.call(installedPolicy, operation);
 	} catch {
-		// Without the policy's overrides the repository's filters and config programs would run: refuse instead.
+		// Disabling hooks alone leaves configured programs active.
 		throw new InternalGitRefusedError(operation, `the internal git policy could not decide for ${operation.repository}`);
 	}
 	if (words === null) throw new InternalGitRefusedError(operation);
 	return words;
-}
-
-function policyOverrides(operation: InternalGitOperation): ReadonlyArray<string> {
-	if (installedPolicy === null) return [];
-	try {
-		return installedPolicy.harden(operation);
-	} catch {
-		// A policy that cannot decide adds nothing: the operation still runs without hooks.
-		return [];
-	}
 }
 
 /**
@@ -302,9 +294,13 @@ function policyOverrides(operation: InternalGitOperation): ReadonlyArray<string>
  * options already carry it), or the policy's read overrides before any other. `cwd` is
  * where the process starts (the call's own `cwd` option), for resolving which
  * repository git runs in. Throws {@link InternalGitRefusedError} when the
- * policy refuses a read or throws deciding one.
+ * policy refuses the operation or cannot decide.
  */
-export function internalGitArgv(args: ReadonlyArray<string>, cwd?: string): string[] {
+export function internalGitArgv(
+	args: ReadonlyArray<string>,
+	cwd?: string,
+	fallbackRead?: InternalGitPolicy["read"],
+): string[] {
 	const at = subcommandIndex(args);
 	if (at < 0) return [...INTERNAL_GIT_BASE_OPTIONS, ...args];
 	const globals = args.slice(0, at);
@@ -315,9 +311,9 @@ export function internalGitArgv(args: ReadonlyArray<string>, cwd?: string): stri
 	const pinned = pinsHooksOff(globals);
 	const overrides =
 		!read && !pinned
-			? [...policyOverrides(operation), ...HOOKS_OFF]
+			? [...policyOverrides(operation, installedPolicy?.harden), ...HOOKS_OFF]
 			: CONFIG_RUNNING_READS.has(subcommand) || !read
-				? readOverrides(read ? operation : { ...operation, writes: true })
+				? policyOverrides(read ? operation : { ...operation, writes: true }, installedPolicy?.read ?? fallbackRead)
 				: [];
 	return [
 		...(subcommand === "config" ? CONFIG_BASE_OPTIONS : INTERNAL_GIT_BASE_OPTIONS),

@@ -40,6 +40,11 @@ export interface BackgroundShell {
 	/** Epoch milliseconds, for elapsed time in the deck. */
 	startedAt: number;
 	state: BackgroundShellState;
+	/**
+	 * What the operator's own `!` line left running. It never starts or steers a turn; the agent may read or stop a
+	 * `shared` one, and a `private` one (`!!`) is unknown to it.
+	 */
+	operator?: "shared" | "private";
 	/** The masked result `bash` settled with; present once the state leaves `running`. */
 	result?: ToolResult;
 }
@@ -75,19 +80,20 @@ export interface BackgroundWork {
 		sessionId: string | null;
 		command: string;
 		cwd?: string;
+		operator?: "shared" | "private";
 		maxOutputBytes?: number;
 		readLiveOutput?: () => BackgroundShellLiveOutput;
 		abort: (why: string) => void;
 	}): BackgroundShell;
 	/** Store the settled result of a background shell. A retired or unknown id is ignored. */
 	settleShell(id: string, result: ToolResult): void;
-	/** Background shells not yet dropped, oldest first; with a session id, only that session's. */
+	/** Background shells not yet dropped, oldest first; with a session id, those of it the agent may know. */
 	list(sessionId?: string | null): ReadonlyArray<BackgroundShell>;
-	/** Uncollected shells as one-run batch views (total 1, terminal 0 or 1) for the nudge, the wake and turn control. */
+	/** The agent's uncollected shells as one-run batch views (total 1, terminal 0 or 1) for the nudge, the wake and turn control. */
 	views(sessionId?: string | null): DetachedBatchNudgeView[];
 	/** The stored result of a finished shell, marking it collected; null while it runs or when the id is unknown. */
 	collect(id: string): ToolResult | null;
-	/** Resolve once the shell leaves `running`, the time runs out or the signal aborts; null for an unknown id. */
+	/** Resolve once the shell leaves `running`, the time runs out or the signal aborts; null for an id the agent cannot know. */
 	wait(id: string, ms: number, signal?: AbortSignal): Promise<BackgroundShell | null>;
 	subscribe(listener: (shell: BackgroundShell, change: BackgroundShellChange) => void): () => void;
 	/** Stop one running shell. It settles as any other does, with what it printed; false when none by that id runs. */
@@ -167,12 +173,25 @@ function exitWords(result: ToolResult | undefined): string {
 	if (details?.timedOut === true) return "timed out";
 	if (details?.aborted === true) return "stopped";
 	if (typeof details?.exitCode === "number") return `exit ${details.exitCode}`;
+	if (details?.exitCode === null && result?.kind === "ok") return "exit code unknown";
 	return result?.kind === "ok" ? "exit 0" : "failed";
 }
 
 /** `sh-2 finished: exit 0`, the one-line outcome the footer notice and the collected header use. */
 export function backgroundShellOutcome(shell: BackgroundShell): string {
 	return shell.state === "running" ? `${shell.id} running` : `${shell.id} finished: ${exitWords(shell.result)}`;
+}
+
+/** Whether a finished shell ended any way but well. */
+export function backgroundShellFailed(shell: BackgroundShell): boolean {
+	if (shell.state !== "finished" || shell.result === undefined) return false;
+	const { kind, details } = shell.result;
+	return (
+		kind !== "ok" ||
+		details?.timedOut === true ||
+		details?.aborted === true ||
+		(typeof details?.exitCode === "number" && details.exitCode !== 0)
+	);
 }
 
 /** One-line collected header naming shell id, outcome and short command label. */
@@ -281,6 +300,7 @@ export function createBackgroundWork(): BackgroundWork {
 				sessionId: input.sessionId,
 				command: input.command,
 				...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+				...(input.operator !== undefined ? { operator: input.operator } : {}),
 				startedAt: Date.now(),
 				state: "running",
 			};
@@ -303,11 +323,18 @@ export function createBackgroundWork(): BackgroundWork {
 		},
 		list(sessionId) {
 			const all = [...shells.values()];
-			return sessionId === undefined ? all : all.filter((shell) => shell.sessionId === sessionId);
+			return sessionId === undefined
+				? all
+				: all.filter((shell) => shell.sessionId === sessionId && shell.operator !== "private");
 		},
 		views(sessionId) {
 			return [...shells.values()]
-				.filter((shell) => shell.state !== "collected" && (sessionId === undefined || shell.sessionId === sessionId))
+				.filter(
+					(shell) =>
+						shell.operator === undefined &&
+						shell.state !== "collected" &&
+						(sessionId === undefined || shell.sessionId === sessionId),
+				)
 				.map((shell) => ({ id: shell.id, total: 1, terminal: shell.state === "finished" ? 1 : 0 }));
 		},
 		collect(id) {
@@ -328,7 +355,7 @@ export function createBackgroundWork(): BackgroundWork {
 		},
 		wait(id, ms, signal) {
 			const shell = shells.get(id);
-			if (shell === undefined) return Promise.resolve(null);
+			if (shell === undefined || shell.operator === "private") return Promise.resolve(null);
 			if (shell.state !== "running" || ms <= 0 || signal?.aborted === true) return Promise.resolve(shell);
 			return new Promise((resolve) => {
 				const done = (): void => {

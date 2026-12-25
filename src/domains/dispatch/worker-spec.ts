@@ -261,9 +261,7 @@ export async function workerSandboxForAsync(input: {
 		readOnly: hoare || input.envelope.write.mode === "none",
 		cwd: input.req.cwd ?? process.cwd(),
 		writeBoundaries: input.pathScope.writeBoundaries,
-		...(input.req.taskWorktree !== undefined
-			? { taskWorktree: { path: input.req.taskWorktree.path, branch: input.req.taskWorktree.branch } }
-			: {}),
+		...(input.req.taskWorktree !== undefined ? { taskWorktree: input.req.taskWorktree } : {}),
 		...(competeWorktreeTarget !== undefined ? { competeWorktree: { path: competeWorktreeTarget.path } } : {}),
 		// An auto fallback has host egress. If the worker recovers its backend, keep the original network restriction.
 		network: input.envelope.network.shell && (input.envelope.sandbox.backend !== "none" || egress !== "off"),
