@@ -208,6 +208,8 @@ export interface BootSurfaceInput {
 	terminalHost: TerminalHost;
 	termination: ReturnType<typeof getTerminationCoordinator>;
 	timer: StartupTimer;
+	/** Ends the background commands and what finished ones left running, for an end the termination hooks do not see. */
+	stopCommands: () => Promise<void>;
 	/** Memory recall for the attach comms manager, read beside the turn. */
 	recallForComms: (query: string) => string | null;
 	toolBootstrap: ToolBootstrapHandle;

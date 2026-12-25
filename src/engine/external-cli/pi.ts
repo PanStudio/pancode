@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 import { piCliMode } from "../../core/runtimes/external-cli-policy.js";
 import { buildSafeToolEnv, resolveSafeCwd, runCommandVector } from "../../core/safe-exec.js";
 import { asRecord } from "../../core/type-guards.js";
+import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { type AgentMessage, zeroUsage } from "../types.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
@@ -43,26 +43,6 @@ function atLeast(version: PiVersion, minimum: [number, number, number]): boolean
 	return true;
 }
 
-function resolvePiBinary(binary: string, cwd: string, env: NodeJS.ProcessEnv): string | null {
-	const names =
-		process.platform === "win32" && path.extname(binary) === ""
-			? [binary, ...(env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";").map((extension) => binary + extension)]
-			: [binary];
-	const directories = binary.includes("/") || binary.includes("\\") ? [cwd] : (env.PATH ?? "").split(path.delimiter);
-	for (const directory of directories) {
-		for (const name of names) {
-			const candidate = path.resolve(cwd, directory, name);
-			try {
-				accessSync(candidate, constants.X_OK);
-				if (statSync(candidate).isFile()) return candidate;
-			} catch {
-				// An inaccessible PATH entry cannot prove which Pi version will run.
-			}
-		}
-	}
-	return null;
-}
-
 function probePiVersion(binary: string, cwd: string, sourceEnv: NodeJS.ProcessEnv): Promise<PiVersion | null> {
 	const held = versionProbes.get(binary);
 	if (held !== undefined) return held;
@@ -79,6 +59,7 @@ function probePiVersion(binary: string, cwd: string, sourceEnv: NodeJS.ProcessEn
 			timeoutMs: 2_000,
 			maxOutputBytes: 4_096,
 			killGraceMs: 0,
+			projectCommand: true,
 		});
 		if (result.exitCode !== 0 || result.aborted || result.timedOut || result.outputCapped) return null;
 		const version = /^(?:pi\s+(?:version\s+)?)?v?((\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?)$/iu.exec(result.stdout.trim());
@@ -99,7 +80,8 @@ export function startPiCliWorkerRun(
 	piCliMode(input.readOnly === true);
 	const cwd = resolveSafeCwd(input.cwd, dependencies.workspaceRoot ?? process.cwd());
 	const sourceEnv = dependencies.environment ?? process.env;
-	const binary = resolvePiBinary(dependencies.binary ?? PI_CLI_CONNECTOR.binary, cwd, sourceEnv);
+	const name = dependencies.binary ?? PI_CLI_CONNECTOR.binary;
+	const binary = /[\\/]/u.test(name) ? path.resolve(cwd, name) : findExecutableOnPath(name, { env: sourceEnv });
 	const controller = new AbortController();
 	const abort = (): void => controller.abort(input.signal?.reason);
 	input.signal?.addEventListener("abort", abort, { once: true });

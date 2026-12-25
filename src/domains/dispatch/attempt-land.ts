@@ -312,6 +312,8 @@ export async function landAttemptWorktree(
 				if (discard.outcome === "discarded") {
 					worktreeDiscarded = true;
 					claimReleased = discard.claimReleased;
+					if (discard.folderLeft !== undefined)
+						reportDispatchDiagnostic(`discard task worktree ${req.taskWorktree.runId}`, new Error(discard.folderLeft));
 				} else if (discard.outcome === "changed") {
 					// Nothing was removed, so this settles as a keep that says why.
 					discardChanged = discard.detail;
