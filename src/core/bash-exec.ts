@@ -829,6 +829,15 @@ export function killLiveCommandGroups(): void {
 	killLiveResourceScopes();
 }
 
+/**
+ * A Windows program such as cmd, PowerShell or a .NET tool writes a pipe in its console's code page, 437 or 850, where a
+ * character the page lacks is lost before PanCode can decode it. The hidden console is this command's own, so it is set
+ * to UTF-8 there, on the command's first line to keep Bash's line numbers.
+ */
+function withWindowsUtf8Console(command: string): string {
+	return process.platform === "win32" ? `chcp.com 65001 >/dev/null 2>&1 || :; ${command}` : command;
+}
+
 export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
 	const shell = bashShellPath();
 	if (shell === null) {
@@ -843,7 +852,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 	// Preserve an upstream failure through output filters such as tail, so
 	// verification receipts cannot report success merely because the filter
 	// succeeded. A caller can explicitly opt out with `set +o pipefail`.
-	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", "-c", command];
+	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", "-c", withWindowsUtf8Console(command)];
 	const contained = planContainedLaunch({
 		argv: shellArgv,
 		cwd,
