@@ -492,12 +492,15 @@ function validateId(value: unknown, location: string): string | Error {
 function validateCommand(value: unknown, location: string): string | Error {
 	if (typeof value !== "string" || value.length === 0) return new Error(`${location} must be a non-empty string`);
 	if (value.includes("\0")) return new Error(`${location} must not contain a NUL byte`);
-	if (/\s/u.test(value)) return new Error(`${location} must be one executable token, not a shell command string`);
 	if (utf8Bytes(value) > MCP_CONFIG_CAPS.commandBytes) {
 		return new Error(`${location} exceeds the ${MCP_CONFIG_CAPS.commandBytes}-byte cap`);
 	}
-	const hasSeparator = value.includes("/") || value.includes("\\");
-	if (hasSeparator && !(path.isAbsolute(value) || path.win32.isAbsolute(value))) {
+	const absolute = path.isAbsolute(value) || path.win32.isAbsolute(value);
+	// A path can hold a space, as C:\Program Files\nodejs\npx.cmd does. It is started as one file either way.
+	if (!absolute && /\s/u.test(value)) {
+		return new Error(`${location} must be one executable token, not a shell command string`);
+	}
+	if (!absolute && /[\\/]/u.test(value)) {
 		return new Error(
 			`${location} must be an executable name resolved on PATH or an absolute path; relative path '${value}' is not allowed`,
 		);

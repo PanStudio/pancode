@@ -14,7 +14,6 @@ import {
 	mergeSessionControl,
 	resolveHandoverTarget,
 } from "./control-model.js";
-import { ConversationBanner } from "./SessionStates.js";
 
 /**
  * Who holds input control of a live session, plus explicit holder-only handover and reclaim.
@@ -138,15 +137,15 @@ export function ControlTransferControls({
 	return inline ? content : <div className="task-state__actions">{content}</div>;
 }
 
-/** Says so when another window controls this task or when control is reserved after holder loss. */
+/** Announces that another window controls this task or that control is reserved. The composer's note shows it. */
 export function ControlBanner({ client, session }: { client: Client; session: SessionSnapshot }) {
 	const live = session.state === "open" || session.state === "parked";
 	const { state } = useSessionControl(client, session.id, live);
 	const banner = live ? controlBanner(state) : null;
 	if (!banner) return null;
 	return (
-		<ConversationBanner tone="quiet" title={banner.title}>
-			{banner.detail}
-		</ConversationBanner>
+		<p className="sr-only" role="status">
+			{banner.title} {banner.detail}
+		</p>
 	);
 }

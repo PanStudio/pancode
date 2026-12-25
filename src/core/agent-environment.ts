@@ -11,11 +11,21 @@ export function withPancodeAgentEnvironment(source: NodeJS.ProcessEnv): NodeJS.P
 let inherited: { value: string | undefined } | undefined;
 
 /**
- * What the installed launcher (scripts/native-install.cjs) and a relaunch start Node with. glibc raises the size above
- * which a block gets its own mapping each time such a block is freed, up to 32 MB, so a session's large buffers move
- * into the heap and strand there. It is for this process alone: a tool command keeps the allocator it would have had.
+ * What the installed launcher (scripts/native-install.cjs), a relaunch and the web app start a long-lived PanCode
+ * with. V8 grows the young generation to 128 MB within ten turns and keeps it resident; this limits it to 32 MB.
+ */
+export const LONG_LIVED_NODE_FLAGS: readonly string[] = ["--max-semi-space-size=16"];
+/**
+ * glibc raises the size above which a block gets its own mapping each time such a block is freed, up to 32 MB, so a
+ * session's large buffers move into the heap and strand there. It is for this process alone: a tool command keeps the
+ * allocator it would have had.
  */
 const GLIBC_TUNABLES = "glibc.malloc.mmap_threshold=131072";
+
+/** `source` for a process started with {@link LONG_LIVED_NODE_FLAGS}. The operator's own tunables win. */
+export function longLivedProcessEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	return process.platform === "linux" ? { GLIBC_TUNABLES, ...source } : { ...source };
+}
 
 /**
  * Marks this process as PanCode for every child it spawns. The value it
@@ -62,7 +72,7 @@ export function asOperator<T>(write: () => T): T {
  * so the new image does not read our own `markPancodeAgentProcess()` marker as an agent parent.
  */
 export function relaunchPancodeProcessEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = { GLIBC_TUNABLES, ...source };
+	const env = longLivedProcessEnv(source);
 	const prior = inherited ? inherited.value : source.AI_AGENT;
 	if (prior === undefined) delete env.AI_AGENT;
 	else env.AI_AGENT = prior;

@@ -107,6 +107,7 @@ import { contextBaseline, invokeContextCommand } from "./context-command.js";
 import type { ContextOperationRef } from "./context-command-model.js";
 import { commandPresentation, contextCommandKind, startedByCommand } from "./context-command-model.js";
 import { draftStore } from "./draft-store.js";
+import { useFitAbove } from "./fit-above.js";
 import { foldFleetRuns, isLiveRun, steerOutcome } from "./fleet-facts.js";
 import { SuggestionPalette, suggestionOptionId } from "./MentionPalette.js";
 import {
@@ -163,6 +164,8 @@ export interface ComposerProps {
 	readonly initialFocus: boolean;
 	/** The id of the turn running right now, or null when none is. */
 	readonly runningTurnId: string | null;
+	/** That turn still waits for a slot, so the agent has not read it and takes no message for it. */
+	readonly turnQueued?: boolean;
 	/** Context work holds the session, so nothing goes out. A wiki run in the background does not. */
 	readonly contextRunning?: boolean;
 	/** The session's latest context operation, so a context command does not repeat the card that reports it. */
@@ -178,6 +181,7 @@ export const Composer = memo(function Composer({
 	sessionState,
 	initialFocus,
 	runningTurnId,
+	turnQueued = false,
 	contextRunning = false,
 	contextOperation = null,
 	route,
@@ -198,6 +202,7 @@ export const Composer = memo(function Composer({
 	const [actionsInitial, setActionsInitial] = useState<string | null>(null);
 	const [actionDrafts, setActionDrafts] = useState<Record<string, CommandFields>>({});
 	useDetailsDismiss(options);
+	useFitAbove(options, optionsOpen);
 	const [attachments, setAttachments] = useState<Attachment[]>(() => savedAttachments(sessionId));
 	const [attachmentsStored, setAttachmentsStored] = useState(true);
 	const [reviewingAttachment, setReviewingAttachment] = useState<string | null>(null);
@@ -259,7 +264,7 @@ export const Composer = memo(function Composer({
 		retry: false,
 	});
 	const steering = steeringAffordances(capabilities.data);
-	const modes = steerModeOffers(steering);
+	const modes = turnQueued ? [] : steerModeOffers(steering);
 
 	// Read only when Actions opens or a draft starts with a slash. The template list changes on a
 	// hub reload, so this observer lets it go stale where the palette does not.
@@ -378,7 +383,7 @@ export const Composer = memo(function Composer({
 	const slash =
 		slashDraft && line === null && !paletteOpen ? slashNotice(draft.text, commandCatalog.data, slashStage) : null;
 
-	const queuePolicy = queueAccess(steering, sessionState, running);
+	const queuePolicy = queueAccess(steering, sessionState, running && !turnQueued);
 	const queue = useQuery({
 		queryKey: ["session-queue", sessionId],
 		queryFn: () => client.call(routes.sessionQueue, params),
@@ -776,7 +781,7 @@ export const Composer = memo(function Composer({
 		setQueueNote(null);
 	}, [runningTurnId]);
 
-	const steeringUnavailable = steeringCheck(capabilities);
+	const steeringUnavailable = turnQueued ? "queued" : steeringCheck(capabilities);
 	const unknownSlash = slashNotice(draft.text, commandCatalog.data, slashStage)?.message;
 	const situation = composerSituation({
 		sessionState,
@@ -792,6 +797,7 @@ export const Composer = memo(function Composer({
 	});
 	const intent = submitIntent(draft, situation);
 	const sendingLabel = sendingButtonLabel(situation);
+	const controlFault = transfer.error?.message ?? controlError?.message;
 	const delivery = composerDelivery(situation, draft.mode, contextRunning, readingAttachments);
 	const reviewedAttachment = attachments.find((item) => item.id === reviewingAttachment) ?? null;
 	const { canAttachImages, canAttachFiles, canAttach, attachLabel } = attachAbility(capabilities.data, sessionState);
@@ -923,6 +929,7 @@ export const Composer = memo(function Composer({
 			<form
 				className="composer composer--conversation"
 				data-steering={steerChoice ? "" : undefined}
+				data-watching={viewing !== null || controlBlock === "reserved" ? "" : undefined}
 				data-unsent-attachments={readingAttachments || attachments.length > 0 ? "" : undefined}
 				onSubmit={(event) => {
 					event.preventDefault();
@@ -939,7 +946,10 @@ export const Composer = memo(function Composer({
 			>
 				<div className="composer__delivery-note" data-tone={delivery.tone} data-quiet={delivery.quiet}>
 					<strong>{delivery.label}</strong>
-					<span>{transfer.error?.message ?? controlError?.message ?? delivery.detail}</span>
+					{/* Who may take control, and when, is moot beside the button that takes it. */}
+					{controlFault === undefined && cs.kind === "reserved" && cs.canReclaim ? null : (
+						<span>{controlFault ?? delivery.detail}</span>
+					)}
 					{liveControl ? (
 						<ControlTransferControls
 							sessionId={sessionId}
@@ -1057,7 +1067,14 @@ export const Composer = memo(function Composer({
 						rows={1}
 						// A paused task keeps its draft editable without waking its agent.
 						disabled={sessionState !== "open" && sessionState !== "parked"}
-						placeholder={composerPlaceholder(sessionState, viewing, running, steering, initialFocus, narrow, controlBlock)}
+						placeholder={composerPlaceholder(
+							sessionState,
+							running && !turnQueued,
+							steering,
+							initialFocus,
+							narrow,
+							controlBlock,
+						)}
 						onChange={(event) => {
 							store.write(event.target.value);
 							setCaret(event.target.selectionStart);
@@ -1333,7 +1350,7 @@ export const Composer = memo(function Composer({
 							<ComposerOptions
 								options={options}
 								onOpenChange={setOptionsOpen}
-								canInterrupt={running && steering.interrupt}
+								canInterrupt={running && !turnQueued && steering.interrupt}
 								interrupt={interrupt}
 								outputDetail={outputDetail}
 								onOutputDetail={setOutputDetail}

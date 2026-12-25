@@ -10,6 +10,7 @@ import {
 	unsetKeyVariableSentence,
 } from "../../../core/project-connection-urls.js";
 import { rememberResolvedSecret } from "../../../core/sandbox/env-scrub.js";
+import { otherVersionText } from "../../../core/settings-issues.js";
 import { telemetryHub } from "../../../core/telemetry/hub.js";
 import type { AuthRefreshOutcome } from "../../../core/telemetry/session-vocabulary.js";
 import {
@@ -230,11 +231,10 @@ function readStorageData(content: string | undefined): StorageRead {
 	// `entries:` written as null, or absent next to a version, is an empty store
 	// rather than a damaged one.
 	const entries = isRecord(parsed.entries) ? parsed.entries : null;
-	if (!entries) return { data: emptyData(), damage: null };
-
-	if (parsed.version !== 2) {
-		return { data: emptyData(), damage: `its version ${String(parsed.version)} is not one this version reads` };
+	if (parsed.version !== 2 && (entries !== null || "version" in parsed)) {
+		return { data: emptyData(), damage: `version: ${otherVersionText(parsed.version)}` };
 	}
+	if (!entries) return { data: emptyData(), damage: null };
 
 	const data: AuthStorageData = {};
 	const unread: string[] = [];

@@ -29,6 +29,7 @@ import { writeUserSettings } from "./settings-file-write.js";
 import {
 	formatSettingsFailure,
 	issuesKind,
+	isWholeFileIssue,
 	refusedIssue,
 	SettingsChangeError,
 	type SettingsIssue,
@@ -240,7 +241,7 @@ provideStoreSettings(() => {
 	// A misplaced store.projectId names no root and is reported by the settings read; the roots stand.
 	const storeIssues = result.issues.filter(
 		(issue) =>
-			issue.path === "(root)" ||
+			isWholeFileIssue(issue) ||
 			issue.path === "store" ||
 			(issue.path.startsWith("store.") && issue.path !== "store.projectId"),
 	);
@@ -422,7 +423,7 @@ interface SettingsUpdateOptions {
 function readForChange(leaf: string | undefined): { saved: unknown; settings: PancodeSettings } {
 	const { settings, issues } = validateSettingsFile();
 	const saved = readSavedDocument();
-	if (leaf === undefined || issues.some((issue) => issue.path === "(root)")) return { saved, settings: readSettings() };
+	if (leaf === undefined || issues.some(isWholeFileIssue)) return { saved, settings: readSettings() };
 	// The validator keeps a route it rejects. Out of these settings, it neither blocks the leaf nor leaves the file.
 	const tables = Object.entries(settings.routeSets).map(([name, table]) => [`routeSets.${name}.`, table] as const);
 	for (const [prefix, table] of [["routes.", settings.routes] as const, ...tables])

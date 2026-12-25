@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { lstatSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { isStrictDescendant } from "../../core/path-containment.js";
 import { shellJoin } from "../../core/shell-quote.js";
@@ -212,12 +212,16 @@ function writeBlocker(root: string, rel: string): string | null {
 
 const HELD_OPEN = "another program has it open";
 
-/** Windows does not delete or replace a file another program has open; renaming it onto itself asks without a change. */
+/**
+ * Windows does not delete or replace a file another program has open; renaming it onto itself asks without a change. It
+ * does rename a program or library that runs, which it does not delete either, and only refuses to open that for writing.
+ */
 function heldOpen(root: string, rel: string): boolean {
 	if (process.platform !== "win32") return false;
 	const abs = insideRoot(root, rel);
 	try {
 		renameSync(abs, abs);
+		closeSync(openSync(abs, "r+"));
 		return false;
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "EBUSY";

@@ -104,16 +104,18 @@ export function HomeAside({ client, workspace }: { client: Client; workspace: Wo
 								</Link>
 							</header>
 							{status ? (
-								status.state === "ready" ? (
+								<>
 									<p className="pane-changes-line">
-										<StatusMark tone="success" label={status.connectionId ?? "Connected"} />{" "}
-										{status.model ? <span className="pane-mono">{status.model}</span> : null} {status.message}
+										<StatusMark
+											tone={status.untested ? "unverified" : status.message ? "warn" : "success"}
+											label={status.connectionId ?? "Not connected"}
+										/>{" "}
+										{status.model && !status.message.includes(status.model) ? (
+											<span className="pane-mono">{status.model}</span>
+										) : null}
 									</p>
-								) : (
-									<p className="pane-changes-line">
-										<StatusMark tone="warn" label={status.connectionId ?? "Not connected"} /> {status.message}
-									</p>
-								)
+									{status.message ? <p className="pane-card__facts">{status.message}</p> : null}
+								</>
 							) : (
 								<p className="pane-empty">Reading the connection…</p>
 							)}

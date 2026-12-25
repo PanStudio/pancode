@@ -234,8 +234,9 @@ export class Supervisor {
 		}, 200);
 		this.monitor.unref();
 	}
-	/** Nothing runs in the child, nothing waits on it, and its ledger can be loaded again. */
+	/** Nothing runs in the child, its commands included, nothing waits on it, and its ledger can be loaded again. */
 	private resting(entry: Entry) {
+		const snapshot = this.snapshots.get(entry.id);
 		return (
 			entry.bound &&
 			!entry.parking &&
@@ -245,8 +246,9 @@ export class Supervisor {
 			entry.client.pending === 0 &&
 			!liveJobs(this, entry.id) &&
 			!entry.workers?.hasWork &&
+			!snapshot?.telemetry?.readouts?.commandsRunning &&
 			entry.client.capabilities.loadSession &&
-			this.snapshots.get(entry.id)?.state === "open"
+			snapshot?.state === "open"
 		);
 	}
 	/** The live projection, never handed outside this class: callers that only read a field must not pay for a clone. */
@@ -468,7 +470,9 @@ export class Supervisor {
 		const turnId = randomUUID();
 		const send = async (waited: boolean) => {
 			try {
+				if (waited) entry.unsent = turnId;
 				const grant = waited ? await this.presentGrant(entry, turnId) : capturedControl;
+				delete entry.unsent;
 				const { stopReason, usage, details } = await entry.client.prompt(id, text, images, files, grant);
 				finish(this, entry, turnId, stopReason, usage, null, new Date().toISOString(), details);
 			} catch (error) {
@@ -652,8 +656,9 @@ export class Supervisor {
 				`${ended ? "That turn already ended" : "That turn is not running in this session"}, so PanCode stopped nothing.${another}`,
 			);
 		}
-		// The agent never took a queued turn, and one behind a job's it does not run: a cancel there would stop the job's.
-		if (turn.kind === "queued" || turn !== entry.turn)
+		// The agent never took a queued or unsent turn, and one behind a job's it does not run: a cancel there would stop
+		// the job's.
+		if (turn.kind === "queued" || turn.turnId === entry.unsent || turn !== entry.turn)
 			finish(this, entry, turnId, "cancelled", null, null, new Date().toISOString());
 		else if (turn.stop === "unconfirmed") {
 			// The operator asked twice and the agent confirmed neither. The child goes, the saved session stays.
@@ -791,12 +796,12 @@ export class Supervisor {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.steering)
 			throw new AppProblem("conflict", "This PanCode build does not expose mid-turn steering.");
-		if (entry.turn.kind === "queued")
-			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		return entry;
 	}
 	async steer(id: string, body: Static<typeof SteerRequest>, control?: BoundHostGrant) {
 		const entry = this.steering(id);
+		if (entry.turn.kind === "queued")
+			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		const controlMeta = this.controlMeta(entry, control);
 		const previous = entry.queueEmpty;
 		const version = ++entry.queueVersion;
@@ -911,7 +916,13 @@ export class Supervisor {
 			.catch((error) => failTurn(this, entry, turnId, turnFailure(entry, error)));
 		return { turnId };
 	}
-	interrupt(id: string, reason?: string, control?: BoundHostGrant) {
+	async interrupt(id: string, reason?: string, control?: BoundHostGrant): Promise<InterruptResult> {
+		const { turn, unsent } = this.active(id);
+		// The agent has not heard of this turn, so it would answer that nothing runs.
+		if (turn.kind === "queued" || (turn.kind !== "idle" && turn.turnId === unsent)) {
+			await this.cancel(id, turn.turnId, control);
+			return { cancelled: true };
+		}
 		const entry = this.steering(id);
 		const controlMeta = this.controlMeta(entry, control);
 		return this.projected(

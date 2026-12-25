@@ -9,6 +9,8 @@ import { routeConnectionLookup } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { createRoutingNoticeGate } from "../../core/session-routing.js";
+import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
+import { readLayeredSettings } from "../../core/settings-layers.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/settings-schema.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
@@ -27,6 +29,7 @@ import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
 import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS } from "../../domains/session/workspace/index.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { resizeImage } from "../../lib/image/image-resize.js";
+import { redactAllSecrets } from "../../lib/secrets/redact.js";
 import {
 	createCollectivesViewService,
 	resolveSessionCollectivesScope,
@@ -47,6 +50,9 @@ function acpStartupHints(
 	memoryEnabled: boolean,
 ): Array<{ level: "info" | "warning"; text: string }> {
 	const hints = contextDomain ? [...contextDomain.startupHints()] : [];
+	// The config domain writes this on stderr, which a client keeps only as a crash tail. The message can quote a value.
+	const skipped = formatSettingsLayerWarning(readLayeredSettings(process.cwd()));
+	if (skipped !== null) hints.push({ level: "warning", text: redactAllSecrets(skipped) });
 	if (attended && memoryEnabled) {
 		const notice = pendingDistillationNotice(pancodeDataDir());
 		if (notice !== null) hints.push({ level: "info", text: notice });
@@ -159,6 +165,7 @@ export async function runAcpSurface(
 		selectAtScope,
 		session,
 		startSessionExtensionHost,
+		stopCommands,
 		taskBoard,
 		taskMemoryBank,
 		taskMemoryTier,
@@ -579,21 +586,18 @@ export async function runAcpSurface(
 		// settlement here makes a session append after session stop impossible
 		// by ordering rather than by timing.
 		await beginChatSettlement();
-		// The drain hook that disposes the extension host never runs on this
-		// path either, and its runtime children would keep the process alive
-		// after the client left. Disposal is idempotent.
+		// A client that closes the session ends ACP here, outside the termination coordinator, so what its hooks do is
+		// done again: end the commands, dispose of the extension host, whose children would keep the process alive, and
+		// release the Ollama models (#379), which bounds itself and never throws. The commands are awaited last: the GUI
+		// ends this process half a second after it closed stdin, and the writes come first.
+		const commandsStopped = stopCommands();
 		await acpExtensions.dispose();
 		unsubscribeChatShutdown();
 		cells.unsubscribeDispatchShutdown?.();
 		await dispatch.drain();
 		await toolBootstrap.close();
-		// A client that closes the session ends ACP here, outside the
-		// termination coordinator, so its terminate hook never runs. Release
-		// the Ollama models this process and its workers loaded on this path
-		// too (#379); SIGINT and SIGTERM still reach the hook. The release
-		// bounds itself by EXIT_RELEASE_MS and never throws.
 		await releasePancodeLoadedModelsOnExit();
-		await result.stop();
+		await Promise.all([result.stop(), commandsStopped]);
 		return { exitCode: code, bootTimeMs: timer.snapshot().totalMs };
 	} finally {
 		// A throw from the serve loop or settlement skips the disposal above,

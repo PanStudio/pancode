@@ -67,7 +67,7 @@ export function taskTitle(
 	if (snapshot.label?.trim()) return snapshot.label.trim();
 	const prompt =
 		snapshot.turns.find((turn) => turn.prompt.trim() !== "")?.prompt ??
-		snapshot.timeline.find((item) => item.kind === "user" && item.text.trim() !== "")?.text ??
+		snapshot.timeline.find((item) => item.kind === "user" && !item.heading && item.text.trim() !== "")?.text ??
 		saved?.name ??
 		saved?.firstMessagePreview;
 	return prompt?.replace(/\s+/g, " ").trim() || NEW_TASK_TITLE;

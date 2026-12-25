@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { join } from "node:path";
+import { brokenLink } from "../core/broken-link.js";
 import { issuesKind, SettingsValidationError, settingsFailureHeadline } from "../core/settings-issues.js";
+import { pancodeConfigPath } from "../core/xdg.js";
+import { redactAllSecrets } from "../lib/secrets/redact.js";
 import type { AcpErrorDetail } from "./types.js";
 import { ACP_ERROR_META_KEY } from "./types.js";
 
@@ -126,10 +130,16 @@ export function sessionNotActive(sessionId: string, message: string): AcpRequest
 
 /**
  * The answer when a domain could not load the operator's settings file, else null. An issue's own message can quote the
- * value, and an unknown key can be a pasted one, so only a key of PanCode's and the line go on the wire; the whole
- * diagnosis goes to stderr and to `pancode doctor`.
+ * value, so only the file, the line and the key go on the wire, a secret pasted as a key masked; the whole diagnosis
+ * goes to stderr and to `pancode doctor`.
  */
 export function settingsRefusal(err: unknown): AcpRequestError | null {
+	// No session opens while the settings, or their whole folder, are behind a link whose target is away.
+	const link = brokenLink(join(pancodeConfigPath(), "settings.yaml"));
+	if (link !== null)
+		return new AcpRequestError(-32603, `${redactAllSecrets(link.message)}, then restart the agent from your editor.`, {
+			code: "settings_invalid",
+		});
 	const cause = err instanceof Error ? err.cause : undefined;
 	if (!(cause instanceof SettingsValidationError)) return null;
 	const kind = issuesKind(cause.issues);
@@ -138,7 +148,7 @@ export function settingsRefusal(err: unknown): AcpRequestError | null {
 	const where =
 		kind !== "schema" || first === undefined
 			? ""
-			: `: ${first.unknownKey === true ? "an unknown key" : first.path}${first.line !== undefined ? ` on line ${first.line}` : ""}${more > 0 ? ` and ${more} more` : ""}`;
+			: `: ${first.unknownKey === true ? "unknown key " : ""}${redactAllSecrets(first.path)}${first.file !== undefined ? ` in ${first.file}:${first.line}` : ""}${more > 0 ? ` and ${more} more` : ""}`;
 	return new AcpRequestError(
 		-32603,
 		`${settingsFailureHeadline(kind)}${where}. Run \`pancode doctor\` for the repair, then restart the agent from your editor.`,

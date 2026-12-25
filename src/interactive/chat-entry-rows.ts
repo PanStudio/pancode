@@ -8,6 +8,7 @@ import { AssistantProseProjection } from "../core/assistant-prose.js";
  * and receipt blocks under the prose gutter.
  */
 import { UNICODE_GLYPH } from "../core/glyphs.js";
+import { selfSentHeading } from "../core/turn-origin.js";
 import {
 	COPY_TIGHT_MARK,
 	copyMark,
@@ -515,14 +516,9 @@ export function renderQueuedUserCompactRow(options: QueuedUserRenderOptions): st
 	return marks && gutterWidth > 0 ? `${copyMark("row", gutterWidth)}${line}` : line;
 }
 
-/**
- * Whose words a user-role row carries. An origin names a turn PanCode started (a settled background job, agent mail),
- * except where a person sent it from another terminal: attached there, or handing over an operator task. A shared
- * worker result records no origin, so its header tells it from typed text.
- */
+/** Whose words a user-role row carries. A shared worker result records no origin, so its header tells it from typed text. */
 export function userRowSpeaker(text: string, origin: string | undefined): "You" | "PanCode" {
-	const typed = origin === undefined ? !isWorkerShareNote(text) : /^(?:attach|operator task) /u.test(origin);
-	return typed ? "You" : "PanCode";
+	return selfSentHeading(origin) !== undefined || (origin === undefined && isWorkerShareNote(text)) ? "PanCode" : "You";
 }
 
 export function renderUserLines(
@@ -536,8 +532,7 @@ export function renderUserLines(
 	// the live queue preview tail shows it until delivery commits the turn.
 	if (status === "queued") return [];
 	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
-	const scheduled = /^job (\S+) (\S+)$/u.exec(origin ?? "");
-	if (scheduled !== null) {
+	if (origin?.startsWith("job ")) {
 		const task = sanitizeMultilineDisplayText(text).text;
 		const flat = task.replace(/\s+/gu, " ").trim();
 		const label =

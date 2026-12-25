@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { LayeredSettings, SettingsLayerIssue } from "./settings-layers.js";
 
-export function formatSettingsLayerIssue(layered: LayeredSettings, issue: SettingsLayerIssue): string {
+export function formatSettingsLayerIssue(layered: Pick<LayeredSettings, "layers">, issue: SettingsLayerIssue): string {
 	const file = layered.layers.find((layer) => layer.origin === issue.origin)?.path ?? issue.origin;
 	const detail = issue.message.startsWith(`${file}: `) ? issue.message.slice(file.length + 2) : issue.message;
 	// Y7: YAML excerpts span several lines and would overwrite a running TUI.

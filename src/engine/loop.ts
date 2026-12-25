@@ -27,6 +27,7 @@ import {
 	normalizeContext,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
+import { resolvePancodeDirs } from "../core/xdg.js";
 import { pancodeClientIdentity } from "./client-identity.js";
 import { toolDeclaration, toolStateChanges } from "./live-declarations.js";
 import { isMutatingToolCall, MutationHoldTracker } from "./mutation-hold.js";
@@ -336,6 +337,9 @@ export class LoopAgent implements EngineAgent {
 	/** A run that threw ends as a failed assistant turn, with the events a failed request emits. */
 	private async endRunWithFailure(error: unknown, aborted: boolean): Promise<void> {
 		const model = this.loopState.model;
+		const said = error instanceof Error ? error.message : String(error);
+		// A full or failing disk under PanCode's own files is no fault of the model's connection, so no surface may name it.
+		const ownDisk = /^(?:ENOSPC|EDQUOT|EROFS|EIO)$/u.test(String((error as NodeJS.ErrnoException | null)?.code));
 		const message: AssistantMessage = {
 			role: "assistant",
 			content: [{ type: "text", text: "" }],
@@ -344,8 +348,11 @@ export class LoopAgent implements EngineAgent {
 			model: model.id,
 			usage: zeroUsage(),
 			stopReason: aborted ? "aborted" : "error",
-			errorMessage: error instanceof Error ? error.message : String(error),
+			errorMessage: ownDisk
+				? `PanCode could not write one of its own files: ${said}. Its state folder is ${resolvePancodeDirs().state}.`
+				: said,
 			timestamp: Date.now(),
+			...(ownDisk ? { harnessStopped: true } : {}),
 		};
 		await this.processEvent({ type: "message_start", message });
 		await this.processEvent({ type: "message_end", message });

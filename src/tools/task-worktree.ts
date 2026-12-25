@@ -10,7 +10,6 @@ import {
 	readlinkSync,
 	readSync,
 	realpathSync,
-	rmSync,
 } from "node:fs";
 import { realpath, writeFile } from "node:fs/promises";
 import { join, relative, resolve as resolvePath } from "node:path";
@@ -24,7 +23,13 @@ import { ensureProjectIgnore } from "../core/project-ignore.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
 import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
 import { currentProcessLease } from "./process-lease.js";
-import { workHeldBy } from "./task-worktree-claims.js";
+import {
+	finishRemovedWorktrees,
+	releaseTaskClaim,
+	removeTaskClaim,
+	removeWorktreeFolder,
+	workHeldBy,
+} from "./task-worktree-claims.js";
 import {
 	accountedField,
 	assertOwnership,
@@ -94,8 +99,9 @@ export interface TaskWorktree {
  * purpose (apply mode preserve, a failed run, a merge conflict). `abandoned`
  * is a dead owner's worktree that restart recovery found holding work and
  * kept for the operator; it is reported once at startup and listed by doctor.
+ * `removed` is a worktree that is gone but for a folder Windows would not delete.
  */
-export type TaskWorktreeState = "active" | "settled" | "abandoned";
+export type TaskWorktreeState = "active" | "settled" | "abandoned" | "removed";
 
 /** A task worktree that outlived its run, as doctor and recovery report it. */
 export interface PreservedTaskWorktree {
@@ -280,6 +286,7 @@ export async function createTaskWorktree(
 	if (!isCanonicalWorktreePathInside(parent, path))
 		throw new Error(`task worktree path escapes its parent for run ${runId}`);
 	ensureProjectIgnore(canonical);
+	finishRemovedWorktrees(canonical, [claimParent, parent]);
 	// Parallel checkout writes the tree in well under half the time of git's sequential default, on the project root's
 	// disk as on an off-disk root. Four workers bound it: fleet workers already compete for CPUs.
 	await gitAsync(canonical, ["-c", "checkout.workers=4", "worktree", "add", "-b", branch, path, resolvedBase]);
@@ -630,20 +637,9 @@ export function withStrayWrites<Receipt extends { detail?: string }>(
 	return { ...receipt, detail: receipt.detail === undefined ? note : `${receipt.detail}; ${note}` };
 }
 
-function removeWorktreeDirectory(worktree: TaskWorktree): void {
-	try {
-		git(worktree.root, ["worktree", "remove", "--force", worktree.path]);
-	} catch {
-		if (existsSync(worktree.path)) rmSync(worktree.path, { recursive: true, force: true });
-		git(worktree.root, ["worktree", "prune"]);
-	}
-}
-
 export function cleanupTaskWorktree(worktree: TaskWorktree, deleteBranch: boolean): void {
 	assertOwnership(worktree);
-	removeWorktreeDirectory(worktree);
-	if (deleteBranch) git(worktree.root, ["branch", "-D", worktree.branch]);
-	rmSync(claimPathFor(worktree.root, worktree.runId), { force: true });
+	removeTaskClaim(worktree.root, { ...worktree, ownerPath: claimPathFor(worktree.root, worktree.runId) }, deleteBranch);
 }
 
 /**
@@ -674,8 +670,11 @@ function branchExists(worktree: TaskWorktree): boolean {
 
 /** What an operator's discard of a task worktree actually removed. */
 type TaskWorktreeDiscard =
-	/** The worktree and the branch are gone; `claimReleased` is false only when the claim file could not be removed. */
-	| { outcome: "discarded"; claimReleased: boolean }
+	/**
+	 * The worktree and the branch are gone; `claimReleased` is false only when the claim file could not be removed.
+	 * `folderLeft` says why the folder is still there; its claim already waits for the next start to delete it.
+	 */
+	| { outcome: "discarded"; claimReleased: boolean; folderLeft?: string }
 	/** The worktree is gone but the branch is not; `claimReleased` says whether the ownership claim went with it. */
 	| { outcome: "branch_kept"; claimReleased: boolean; error: unknown }
 	/** Nothing was removed. */
@@ -693,6 +692,7 @@ type TaskWorktreeDiscard =
  * because nothing of PanCode's is left to guard and the operator holds the branch.
  */
 export function discardTaskWorktree(worktree: TaskWorktree, preview?: TaskWorktreePreview): TaskWorktreeDiscard {
+	let folderLeft: string | null = null;
 	try {
 		assertOwnership(worktree);
 		// `worktree remove --force` and `branch -D` delete whatever was added after
@@ -709,7 +709,7 @@ export function discardTaskWorktree(worktree: TaskWorktree, preview?: TaskWorktr
 			}
 		}
 		try {
-			removeWorktreeDirectory(worktree);
+			folderLeft = removeWorktreeFolder(worktree.root, worktree.path);
 		} catch (error) {
 			// A failed prune after the directory went leaves nothing on disk to keep.
 			if (existsSync(worktree.path)) return { outcome: "kept", error };
@@ -725,13 +725,13 @@ export function discardTaskWorktree(worktree: TaskWorktree, preview?: TaskWorktr
 	}
 	let claimReleased = true;
 	try {
-		rmSync(claimPathFor(worktree.root, worktree.runId), { force: true });
+		releaseTaskClaim(claimPathFor(worktree.root, worktree.runId), folderLeft);
 	} catch {
 		// The claim stays; the closing settle or restart recovery reads it.
 		claimReleased = false;
 	}
 	return branchKept === null
-		? { outcome: "discarded", claimReleased }
+		? { outcome: "discarded", claimReleased, ...(folderLeft !== null ? { folderLeft } : {}) }
 		: { outcome: "branch_kept", claimReleased, error: branchKept.error };
 }
 

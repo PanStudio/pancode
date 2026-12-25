@@ -10,6 +10,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { KEYBINDINGS } from "../interaction/keybindings.js";
 import { matchesShortcut } from "../interaction/keyboard-context.js";
 import { type HistoryMatch, historyExcerpt, searchHistory } from "./composer-history.js";
+import { useFitAbove } from "./fit-above.js";
 import "./slash-palette.css";
 
 export function HistorySearch({
@@ -28,6 +29,8 @@ export function HistorySearch({
 	const active = Math.min(index, Math.max(0, matches.length - 1));
 	const listId = useId();
 	const input = useRef<HTMLInputElement>(null);
+	const palette = useRef<HTMLDivElement>(null);
+	useFitAbove(palette);
 	const optionId = (row: number) => `${listId}-row-${row}`;
 	useEffect(() => input.current?.focus(), []);
 	useEffect(() => {
@@ -35,7 +38,7 @@ export function HistorySearch({
 	}, [listId, active]);
 	const move = (step: number) => setIndex(Math.max(0, Math.min(matches.length - 1, active + step)));
 	return (
-		<div className="slash-palette history-search">
+		<div className="slash-palette history-search" ref={palette}>
 			<div className="history-search__field">
 				<label className="history-search__label" htmlFor={`${listId}-query`}>
 					Sent
