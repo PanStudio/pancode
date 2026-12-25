@@ -36,7 +36,8 @@ import {
 import { COUNCIL_MIN_MEMBERS } from "./gate-role-prompts.js";
 import { leaseInstant, leaseLapsed } from "./lease-clock.js";
 
-const MAX_RESERVATION_RECORDS = 500;
+/** The last plans to settle are kept, so a late member of one still learns how it ended; they hold no capacity. */
+const MAX_SETTLED_RESERVATIONS = 64;
 const DEFAULT_RESERVATION_TTL_MS = 15 * 60_000;
 
 /**
@@ -150,7 +151,13 @@ function readStore(): DispatchReservationRecord[] {
 }
 
 function replaceReservations(state: CapacityStateFile, records: ReadonlyArray<DispatchReservationRecord>): void {
-	state.reservations = records.slice(0, MAX_RESERVATION_RECORDS).map(copyRecord);
+	const forgotten = new Set(
+		records
+			.filter((record) => record.status !== "active")
+			.sort((a, b) => (b.settledAt ?? "").localeCompare(a.settledAt ?? ""))
+			.slice(MAX_SETTLED_RESERVATIONS),
+	);
+	state.reservations = records.filter((record) => !forgotten.has(record)).map(copyRecord);
 }
 
 function writeStore(records: ReadonlyArray<DispatchReservationRecord>): void {

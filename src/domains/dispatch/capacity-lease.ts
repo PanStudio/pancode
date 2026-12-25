@@ -279,21 +279,19 @@ function liveInvalidLease(value: unknown, nowMs: number): boolean {
 
 type CapacityStateScan = { state: CapacityStateFile; invalid: InvalidAdmissionRecord[] } | { problem: string };
 
-/**
- * The last file text every record of which was valid, and what it holds. Every tool batch reads this file, which keeps
- * hundreds of settled reservations, and it rarely changed since; the same text needs no second parse and validation.
- */
-let lastValidStore: { text: string; state: CapacityStateFile } | null = null;
-
-/** The stored state, shared between scans: a caller that edits a record edits its own copy (`ownedState`). */
 function scanCapacityState(nowMs: number): CapacityStateScan {
 	let parsed: CapacityStateFile;
-	let text: string;
 	try {
-		text = readFileSync(capacityStatePath(), "utf8");
-		if (lastValidStore?.text === text) return { state: lastValidStore.state, invalid: [] };
-		parsed = JSON.parse(text) as CapacityStateFile;
+		parsed = JSON.parse(readFileSync(capacityStatePath(), "utf8")) as CapacityStateFile;
 	} catch (error) {
+		// Writers rename a whole file into place without fsync, so text that is not JSON is a write a power cut lost, and
+		// refusing it stops every start (#112). Owners on that machine died with it; a live one on another host that shares
+		// the state directory finds its lease gone at its next renewal and reports the capacity lost.
+		if (error instanceof SyntaxError)
+			return {
+				state: { version: 2, draining: null, leases: [], reservations: [] },
+				invalid: [{ kind: "capacity lease", label: "whole file, not JSON", live: false }],
+			};
 		return {
 			problem: `dispatch capacity store is unreadable: ${error instanceof Error ? error.message : String(error)}`,
 		};
@@ -328,20 +326,7 @@ function scanCapacityState(nowMs: number): CapacityStateScan {
 		return false;
 	});
 	const { cacheLanes: _stored, ...rest } = parsed;
-	const state = { ...rest, leases, reservations, ...(cacheLanes.length > 0 ? { cacheLanes } : {}) };
-	if (invalid.length === 0) lastValidStore = { text, state };
-	return { state, invalid };
-}
-
-/** `state` with records of its own; `reservations` stay shared for a reader that only counts them. */
-function ownedState(state: CapacityStateFile, reservations = structuredClone(state.reservations)): CapacityStateFile {
-	return {
-		...state,
-		...(state.draining ? { draining: { ...state.draining } } : {}),
-		leases: state.leases.map(clone),
-		reservations,
-		...(state.cacheLanes ? { cacheLanes: state.cacheLanes.map((record) => ({ ...record })) } : {}),
-	};
+	return { state: { ...rest, leases, reservations, ...(cacheLanes.length > 0 ? { cacheLanes } : {}) }, invalid };
 }
 
 function liveInvalidRefusal(live: ReadonlyArray<InvalidAdmissionRecord>): string {
@@ -358,11 +343,6 @@ function liveInvalidRefusal(live: ReadonlyArray<InvalidAdmissionRecord>): string
  * counts them, so a caller holding the lock can rewrite the store.
  */
 export function readCapacityStateRepairUnsafe(nowMs = Date.now()): { state: CapacityStateFile; dropped: number } {
-	const { state, dropped } = readSharedCapacityState(nowMs);
-	return { state: ownedState(state), dropped };
-}
-
-function readSharedCapacityState(nowMs: number): { state: CapacityStateFile; dropped: number } {
 	if (!existsSync(capacityStatePath()))
 		return { state: { version: 2, draining: null, leases: [], reservations: [] }, dropped: 0 };
 	const scan = scanCapacityState(nowMs);
@@ -374,14 +354,6 @@ function readSharedCapacityState(nowMs: number): { state: CapacityStateFile; dro
 
 export function readCapacityStateUnsafe(): CapacityStateFile {
 	return readCapacityStateRepairUnsafe().state;
-}
-
-/** The current occupancy facts, dead owners' leases dropped, for a reader that changes no reservation. */
-function readOccupancy(nowMs = Date.now()): CapacityStateFile {
-	const { state } = readSharedCapacityState(Date.now());
-	const file = ownedState(state, state.reservations);
-	reclaim(file, nowMs, defaultProbe);
-	return file;
 }
 
 export interface DispatchAdmissionStoreAudit {
@@ -1331,7 +1303,8 @@ export function endpointCapacityUsage(options?: {
 	return withStateFileLockSync(
 		capacityStateLockPath(),
 		() => {
-			const file = readOccupancy(options?.nowMs);
+			const file = readCapacityStateUnsafe();
+			reclaim(file, options?.nowMs ?? Date.now(), defaultProbe);
 			const held = heldReservationUsage(file.reservations);
 			const usage: Record<string, number> = { ...foregroundStreamUsage() };
 			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
@@ -1357,7 +1330,8 @@ export function readEndpointAdvisoryUsage(options: { nowMs?: number; timeoutMs?:
 	return withStateFileLockSync(
 		capacityStateLockPath(),
 		() => {
-			const file = readOccupancy(options.nowMs);
+			const file = readCapacityStateUnsafe();
+			reclaim(file, options.nowMs ?? Date.now(), defaultProbe);
 			const held = heldReservationUsage(file.reservations);
 			const usage: Record<string, number> = { ...foregroundStreamUsage() };
 			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;

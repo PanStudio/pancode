@@ -201,8 +201,8 @@ export interface SlashAutocompleteOptions {
 	completionSources?: CompletionSources;
 	/** Replace the default workspace-aware `@` source without adding a second composer provider. */
 	fileReferenceSource?: FileReferenceCompletionSource;
-	/** True while a turn streams, when some commands refuse; their rows say why before Enter does. */
-	isTurnInFlight?: () => boolean;
+	/** What keeps the session busy, in words, when some commands refuse; their rows say why before Enter does. */
+	isTurnInFlight?: () => string | false;
 	/**
 	 * The operator's per-feature use counts (`"/model": 3`). A bare `/` lists the
 	 * five most-used commands first; without counts the rank order alone applies.
@@ -230,8 +230,6 @@ function personalOrder(
 		.slice(0, PERSONAL_TOP);
 	return [...used, ...matches.filter((match) => !used.includes(match))];
 }
-
-const REFUSED_DURING_TURN_REASON = `a turn is running ${GLYPH.sep} Esc stops it first`;
 
 /** No dynamic values for any slot; the default when a caller supplies no sources. */
 function emptyCompletionSources(): CompletionSources {
@@ -501,7 +499,7 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 		fileReferenceSource?: FileReferenceCompletionSource,
 		promptTemplates?: () => ReadonlyArray<PromptCommandTemplate>,
 		private extensionCommands: () => ReadonlyArray<ExtensionCommandRow> = () => [],
-		private isTurnInFlight: () => boolean = () => false,
+		private isTurnInFlight: () => string | false = () => false,
 		private commandCounts: () => Readonly<Record<string, number>> = () => ({}),
 		private unavailable: (command: string) => string | undefined = () => undefined,
 		private hidden: (command: string) => boolean = () => false,
@@ -821,14 +819,11 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 			if (effectDescription) item.effectDescription = effectDescription;
 			if (result.submenu) item.submenu = { parent: ref.name, back: true };
 			if (result.quote) item.quote = result.quote;
-			if (
-				this.isTurnInFlight() &&
-				result.submenu &&
-				SUBCOMMANDS_REFUSED_DURING_TURN.has(`${ref.name} ${completion.token}`)
-			) {
-				item.disabledReason = REFUSED_DURING_TURN_REASON;
-				item.description = REFUSED_DURING_TURN_REASON;
-				item.nextAction = `Unavailable: ${REFUSED_DURING_TURN_REASON}.`;
+			const inFlight = this.isTurnInFlight();
+			if (inFlight && result.submenu && SUBCOMMANDS_REFUSED_DURING_TURN.has(`${ref.name} ${completion.token}`)) {
+				item.disabledReason = inFlight;
+				item.description = inFlight;
+				item.nextAction = `Unavailable: ${inFlight}.`;
 			}
 			items.push(item);
 		}
@@ -904,15 +899,12 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 			if (description) item.description = description;
 			if (match.class === "description") item.describedOnly = true;
 		}
-		const unavailable = this.unavailable(ref.name);
+		const unavailable =
+			this.unavailable(ref.name) || (COMMANDS_REFUSED_DURING_TURN.has(ref.name) && this.isTurnInFlight());
 		if (unavailable) {
 			item.disabledReason = unavailable;
 			item.description = unavailable;
 			item.nextAction = `Unavailable: ${unavailable}.`;
-		} else if (this.isTurnInFlight() && COMMANDS_REFUSED_DURING_TURN.has(ref.name)) {
-			item.disabledReason = REFUSED_DURING_TURN_REASON;
-			item.description = REFUSED_DURING_TURN_REASON;
-			item.nextAction = `Unavailable: ${REFUSED_DURING_TURN_REASON}.`;
 		}
 		return item;
 	}

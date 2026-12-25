@@ -142,8 +142,8 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 			return meta !== null && meta !== undefined && meta.hasModelTurn !== true && (meta.messageCount ?? 0) === 0;
 		},
 		api: () => loop.late.api,
-		isStreaming: () => state.streaming,
-		isTurnActive: () => state.streaming || state.turnPreparation !== "idle",
+		isStreaming: () => state.phase.kind === "streaming",
+		isTurnActive: () => state.phase.kind === "streaming" || state.phase.kind === "preparing",
 		isCancelling: () => state.submitOwner?.signal.aborted === true || state.activeInterruptReason !== null,
 		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
 		steer: (text, origin, interruptCommand) =>
@@ -378,7 +378,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		return { from, to: movedRoute(runtime) };
 	};
 	const routeMoveWait = (): RouteMoveWait => {
-		if (!state.streaming) return "idle";
+		if (state.phase.kind !== "streaming") return "idle";
 		// A pick already aborted the call, and this pick replaces where it goes.
 		if (state.routeMove !== null) return "first-output";
 		if (recovery.inRetryWait()) return "retry-wait";
@@ -469,7 +469,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		emit(event as ChatLoopEvent);
 	};
 	const requestBudgetRoll = (budget: "calls" | "observation"): void => {
-		if (state.budgetRoll !== null || !state.streaming) return;
+		if (state.budgetRoll !== null || state.phase.kind !== "streaming") return;
 		state.budgetRoll = budget;
 		state.toolBudgetLock = true;
 		const what = budget === "calls" ? "tool-call" : "observation";

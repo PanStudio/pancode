@@ -278,6 +278,8 @@ export function dispatchRouteLayers(
 	return callLayer === null ? base : [callLayer, ...base];
 }
 
+export type TargetVerdict = { ok: true; value: TargetEvaluation } | { ok: false; reason: string };
+
 interface TargetEvaluation {
 	connection: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
@@ -296,7 +298,7 @@ function evaluateNativeTarget(
 	req: Pick<DispatchRequest, "model" | "thinkingLevel" | "workerRuntime" | "requiredCapabilities">,
 	providers: ProvidersContract,
 	options: { applyRequestModelOverrides?: boolean } = {},
-): { ok: true; value: TargetEvaluation } | { ok: false; reason: string } {
+): TargetVerdict {
 	const connectionId = target.connection;
 	if (connectionId.startsWith("acp:")) {
 		return { ok: false, reason: `connection '${connectionId}' runs its own agent over ACP, not a native worker` };
@@ -401,7 +403,13 @@ export function resolveDispatchRoute(
 	wants: RoleWant,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
-	options: { ignoreSinglePin?: boolean; measured?: MeasuredRouteContext; live?: LiveRouteContext } = {},
+	options: {
+		ignoreSinglePin?: boolean;
+		measured?: MeasuredRouteContext;
+		live?: LiveRouteContext;
+		/** Verdicts a synchronous caller shares between requests that differ only in their agent. */
+		verdicts?: Map<string, TargetVerdict>;
+	} = {},
 ): { resolution: RouteResolution; evaluated: Map<string, TargetEvaluation> } {
 	const role = agentRole(req.agentId, wants);
 	const layers = dispatchRouteLayers(req, settings, options);
@@ -411,7 +419,10 @@ export function resolveDispatchRoute(
 		layers,
 		unusable(target) {
 			const key = formatRouteTarget(target);
-			const result = evaluateNativeTarget(target, req, providers, { applyRequestModelOverrides });
+			const shared = JSON.stringify(target);
+			const result =
+				options.verdicts?.get(shared) ?? evaluateNativeTarget(target, req, providers, { applyRequestModelOverrides });
+			options.verdicts?.set(shared, result);
 			if (!result.ok) return result.reason;
 			evaluated.set(key, result.value);
 			return null;

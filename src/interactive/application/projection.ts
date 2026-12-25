@@ -303,7 +303,7 @@ export function createAppProjection(scope: ApplicationScope) {
 					// Best effort: unreadable session history never blocks turn settlement.
 				}
 			};
-			if (deps.chat.isStreaming()) {
+			if (deps.chat.turnPhase().kind !== "idle") {
 				void deps.chat.whenSettled().then(triggerAfterSettle, () => {});
 			} else {
 				triggerAfterSettle();

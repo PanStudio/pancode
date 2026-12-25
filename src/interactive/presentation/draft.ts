@@ -5,6 +5,7 @@
 
 import { truncateToWidth } from "../../engine/tui.js";
 import { parseSlashCommand } from "../../session-control/slash-commands.js";
+import type { TurnPhase } from "../../session-control/turn-state.js";
 import { parseEditorBashCommand } from "../editor-bash.js";
 import type { ComposerKeyContext } from "../footer/key-hints.js";
 import { GLYPH } from "../theme/index.js";
@@ -23,15 +24,15 @@ export function draftOperator(text: string): "command" | "shell" | null {
 /** What Enter does with this draft, for the hint row, read from the text Enter submits. An empty composer has nothing to say about Enter. */
 export function draftKeyContext(
 	submitted: string,
-	streaming: boolean,
-	holding: boolean,
+	turn: TurnPhase["kind"],
 	localShell: boolean,
 	runsCommand: (token: string) => boolean = () => false,
 ): ComposerKeyContext {
 	const empty = submitted.length === 0;
+	const streaming = turn === "streaming";
 	if (parseEditorBashCommand(submitted)) {
-		if (streaming || localShell) return "shell-refused";
-		return holding ? "hold" : "send-shell";
+		if (turn === "settling" && !localShell) return "shell-settling";
+		return turn !== "idle" || localShell ? "shell-refused" : "send-shell";
 	}
 	if (submitted.startsWith("/")) {
 		const parsed = parseSlashCommand(submitted);
@@ -45,7 +46,9 @@ export function draftKeyContext(
 		}
 	}
 	if (streaming) return empty ? "steer-empty" : "steer";
-	if (holding) return empty ? "hold-empty" : "hold";
+	if (turn === "preparing") return empty ? "hold-empty" : "hold";
+	// Enter replaces the continuation a countdown is waiting for; an empty composer still names the key that stops it.
+	if (turn === "waiting" && empty) return "hold-empty";
 	if (localShell) return "shell";
 	return empty ? "idle" : "send";
 }

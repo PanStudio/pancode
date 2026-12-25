@@ -193,7 +193,6 @@ const StatusPhase = vocabulary([
 	"tool_blocked",
 	"retrying",
 	"compacting",
-	"dispatching",
 	"stuck",
 	"cancelling",
 	"ended",

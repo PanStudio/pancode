@@ -33,7 +33,7 @@ import {
 import { isStreamProgressEvent } from "../../engine/stream-idle.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { terminalFailureFromAssistantMessage } from "../chat-loop/messages.js";
-import { createPrefixCommitments, prefixBlocksOf } from "../prefix-blocks.js";
+import { prefixBlocksOf } from "../prefix-blocks.js";
 import type { ModelRequestFacts } from "../status-types.js";
 import type { CallTelemetry } from "./calls.js";
 import type { AgentBuildScope } from "./scope.js";
@@ -98,7 +98,6 @@ export function createTranscriptStream(
 	const { deps, state, context, middlewareToolChoice } = scope.rt;
 	const { withCachePhysics, carryRelabelledReasons, recordSettledCall } = calls;
 	const { clearStallTimer, armStallTimer } = watchdog;
-	const prefixCommitments = createPrefixCommitments();
 
 	return (currentModel, currentContext, options) => {
 		// Consume a one-shot raise-cap recovery override on the single intended retry
@@ -242,7 +241,7 @@ export function createTranscriptStream(
 					// Research capture: the prefix exactly as this attempt sends it, hashed (#423, #434).
 					attempt.withContext(() => {
 						if (!telemetryCaptures("prompt.prefix_captured")) return;
-						const blocks = prefixBlocksOf(prefixCommitments, context.compiledSessionPrompt?.() ?? null, sent);
+						const blocks = prefixBlocksOf(context.compiledSessionPrompt?.() ?? null, sent);
 						if (blocks) telemetryHub().emit("prompt.prefix_captured", blocks);
 					});
 				}
