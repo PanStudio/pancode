@@ -190,6 +190,12 @@ async function runCheck(name: string): Promise<number> {
 	const callLayer = buildRouteLayer("call", { decide: name }, live.routeSets);
 	attachRouteLayers(live, overlayRouteLayer(routeLayersOf(settings, { includeDefault: false }), callLayer));
 	const resolved = resolveDecideRoutes(live, undefined, "decide", { announce: false });
+	// Resolution falls through to the saved route when the named engine cannot serve, and a check vouches for that one.
+	const refused = resolved.resolution.resolution.steps.find((step) => step.scope === "call" && step.skipped !== null);
+	if (refused !== undefined) {
+		printError(`${name}: ${refused.skipped}; nothing was sent. \`pancode connections\` lists what you can name.`);
+		return 1;
+	}
 	const first = resolved.engines[0];
 	if (first === undefined) {
 		printError(resolved.resolution.explanation[0] ?? `'${name}' is not a valid decide target`);
