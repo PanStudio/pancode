@@ -218,15 +218,18 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		notify(prev, status, force);
 	};
 
-	// The window between the editor and the stream. `preparing` and `idle`
-	// bracket it; `compacting` inside it is already carried by the compaction
-	// bus overlay, which now lands because `preparing` is an active phase.
-	if (deps.chat.onTurnPreparation) {
+	// The window between the editor and the stream. `preparing` opens it and any
+	// other phase closes it; `compacting` inside it is already carried by the
+	// compaction bus overlay, which now lands because `preparing` is an active phase.
+	if (deps.chat.onTurnPhase) {
 		unsubscribes.push(
-			deps.chat.onTurnPreparation((phase) => {
-				// Admission closes the window with the run already live; a refusal or a compaction-only submit closes it idle.
-				if (phase === "idle") apply({ type: "submit_settled", admitted: deps.chat.isStreaming() }, true);
-				else apply({ type: "submit_accepted" }, true);
+			deps.chat.onTurnPhase((next, prev) => {
+				if (next.kind === "preparing") {
+					if (prev.kind !== "preparing" || prev.compacting !== next.compacting) apply({ type: "submit_accepted" }, true);
+				} else if (prev.kind === "preparing") {
+					// The window closes with the run live; a refusal or a compaction-only submit closes it without one.
+					apply({ type: "submit_settled", admitted: next.kind === "streaming" }, true);
+				}
 			}),
 		);
 	}

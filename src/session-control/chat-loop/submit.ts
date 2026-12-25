@@ -105,7 +105,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			}
 		}
 		let interrupted = false;
-		if (state.streaming) {
+		if (state.phase.kind === "streaming") {
 			interrupted = await submitWhileStreaming(loop, state, {
 				options,
 				text,

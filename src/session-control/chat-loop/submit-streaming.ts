@@ -74,7 +74,7 @@ export async function submitWhileStreaming(
 				returnUnstarted();
 				return false;
 			}
-			if (!state.streaming) {
+			if (state.phase.kind !== "streaming") {
 				interrupted = true;
 			} else {
 				// Something restarted a run while the cancel settled (a

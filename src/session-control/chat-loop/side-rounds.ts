@@ -248,7 +248,7 @@ export function createChatLoopSideRounds(
 			// working, and a turn still in flight is about to change what the
 			// document would say.
 			const prepared = await prepareOutOfTurnRound(
-				"a turn is in flight; /handoff cannot summarize a session that is still moving",
+				`${loop.late.api.turnInFlight()}; /handoff cannot summarize a session that is still moving`,
 				options.signal,
 				false,
 				false,
