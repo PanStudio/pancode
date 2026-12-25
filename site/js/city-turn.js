@@ -58,16 +58,16 @@ export const planeOf = (name) => {
 export const screensFor = (tall) =>
 	tall
 		? [
-				{ ...on(NORTH, "verify", 4, 1, 8.2, V, "verify"), from: -400 },
+				{ ...on(NORTH, "verify", 4, 1, 8.2, V, "unchecked-t"), from: -400 },
 				on(EAST, "context", 4, 1, 8.2, V, "context-t"),
 				on(FRONT, "admit", 4, 1, 8.2, V, "workers-t"),
 				on(WEST, "contain", 4, 1, 8.2, V, "sandbox-t"),
 				{ ...on(NORTH, "measure", 4, 1, 8.2, V, "climbed-t"), to: -400 },
 			]
 		: [
-				{ ...on(NORTH, "verify", 14.9, 4.9, 12.3, R, "checks"), from: -400 },
+				{ ...on(NORTH, "verify", 14.9, 4.9, 12.3, R, "unchecked"), from: -400 },
 				on(EAST, "context", 14.9, 4.4, 12.3, R, "context"),
-				on(FRONT2, "admit", 0.9, 4.4, 11.6, R, "steer"),
+				on(FRONT2, "admit", 0.9, 4.4, 11.6, R, "workers"),
 				on(WEST, "contain", 14.9, 4.4, 12.3, R, "sandbox"),
 				{ ...on(NORTH, "measure", 14.9, 4.9, 12.3, R, "climb"), to: -400 },
 			];
