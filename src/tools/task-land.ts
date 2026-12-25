@@ -54,7 +54,7 @@ import {
 	taskWorktreeChangedSincePreview,
 } from "./task-worktree-preview.js";
 import { protectedPathsChangedBetween, protectedPathsChangedByWorktreeBranch } from "./worktree-branch-diff.js";
-import { COMMIT_IDENTITY, commitWorktreePath, hostCommitIdentity } from "./worktree-commit.js";
+import { COMMIT_IDENTITY, commitWorktreePath, hostCommitIdentity, ignoredAuthoredPaths } from "./worktree-commit.js";
 import { gitOperationInProgress, landingReceipt, undoHalfMerge } from "./worktree-merge.js";
 
 export type TaskLandMode = "merge" | "squash";
@@ -69,7 +69,7 @@ export interface TaskLandPlan {
 	uncommitted: number;
 	/** Files the run's commit left out and that have not changed since, with their stamps: they do not land. */
 	leftOut: ReadonlyMap<string, string>;
-	/** Authored files ignore rules kept out of the run's commit: they never land and keep the worktree. */
+	/** Files the run wrote that git never lists: they never land and keep the worktree. */
 	ignored: ReadonlyArray<string>;
 	tip: string;
 	/** Tree of the branch tip plus any uncommitted work: what the task contributes. */
@@ -231,6 +231,7 @@ export function planTaskLand(input: {
 	let uncommitted = 0;
 	let offBranch: string | null = null;
 	let leftOut: ReadonlyMap<string, string> = new Map();
+	let ignored: ReadonlyArray<string> = [];
 	let sourceTree = git(root, ["rev-parse", `${tip}^{tree}`]);
 	if (worktree !== null && existsSync(worktree.path)) {
 		const head = run(worktree.path, ["symbolic-ref", "-q", "HEAD"]).stdout.trim();
@@ -239,7 +240,10 @@ export function planTaskLand(input: {
 			refusals.push(offBranch);
 		} else {
 			const status = git(worktree.path, ["status", "--porcelain", "--untracked-files=all"]);
-			leftOut = leftOutOfLanding(worktree.path, tip, loaded?.kind === "kept" ? loaded.accounted : undefined);
+			const accounted = loaded?.kind === "kept" ? loaded.accounted : undefined;
+			leftOut = leftOutOfLanding(worktree.path, tip, accounted);
+			// A crash records nothing, so nobody can say which ignored file was the run's own work.
+			ignored = accounted === undefined ? ignoredAuthoredPaths(worktree.path, null) : (accounted.ignored ?? []);
 			uncommitted = (status.length > 0 ? status.split("\n").length : 0) - leftOut.size;
 			if (uncommitted > 0) sourceTree = snapshotTree(worktree.path, tip, landedUntrackedPaths(worktree.path, leftOut));
 		}
@@ -304,7 +308,7 @@ export function planTaskLand(input: {
 		worktree,
 		uncommitted,
 		leftOut,
-		ignored: loaded?.kind === "kept" ? (loaded.accounted?.ignored ?? []) : [],
+		ignored,
 		tip,
 		sourceTree,
 		base,
