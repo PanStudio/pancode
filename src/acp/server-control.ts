@@ -3,6 +3,7 @@
 /** The ACP server's turn controls: cancel, steer, queue, and interrupt. */
 
 import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 import { isRecord } from "../core/type-guards.js";
 import { runsInBackground } from "../core/views/context-work.js";
 import type { SessionLinkSurface, SessionPrincipalKind } from "../core/views/session-control.js";
@@ -73,6 +74,26 @@ function contextCancellationId(params: unknown): string | undefined {
 	return requireBoundedClientString(context.operationId, "operationId", 128);
 }
 
+/** The longest a message waits for its run to start: shorter than the 15 s the desktop app gives a request. */
+const STEER_START_WAIT_MS = 10_000;
+
+/**
+ * A prompt runs for the person who sent it from the moment it was accepted, but the engine takes a message only once
+ * the run streams. A message sent in between waits for that instead of being refused. A command runs no such turn.
+ */
+async function promptStarted(scope: AcpServerScope, active: AcpServerSession["activePrompt"]): Promise<void> {
+	const { chat } = scope.options;
+	if (!active?.acceptsContinuation || active.cancelled || active.sawTurnEnd || active.commandNoticeLines) return;
+	if (chat.isStreaming() || chat.onTurnPhase === undefined) return;
+	const waited = new AbortController();
+	const unsubscribe = chat.onTurnPhase(() => {
+		if (chat.isStreaming()) waited.abort();
+	});
+	await Promise.race([setTimeout(STEER_START_WAIT_MS, undefined, waited).catch(() => {}), scope.promptSettled]);
+	waited.abort();
+	unsubscribe();
+}
+
 /**
  * Windows in which a steer must not be queued, or null when it may be.
  *
@@ -83,10 +104,16 @@ function contextCancellationId(params: unknown): string | undefined {
  * knowable from the session, so the server refuses in them and says why,
  * rather than accepting a steer that would come back as an unrequested turn.
  */
-function steerRefusal(options: PancodeAcpServerOptions, session: AcpServerSession): string | null {
+function steerRefusal(
+	options: PancodeAcpServerOptions,
+	session: AcpServerSession,
+	meant: AcpServerSession["activePrompt"],
+): string | null {
 	if (session.activePrompt === null) {
 		return "no prompt is active on this session; send session/prompt instead of steering";
 	}
+	if (session.activePrompt !== meant)
+		return "the prompt this message was for has ended; send it again to steer this one";
 	if (session.activePrompt.cancelled) {
 		return "this prompt is cancelled and its queues are being cleared; prompt again once it returns";
 	}
@@ -547,7 +574,6 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "text", "mode"]));
 		const session = scope.guards.getSession(request);
-		const capturedGrant = scope.guards.requireInputGrant(request, "steer");
 		const text = requireSteerText(request.text, "text", ACP_MAX_STEER_TEXT_BYTES);
 		if (
 			request.mode !== undefined &&
@@ -561,7 +587,10 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		if (enqueue === undefined) {
 			return { accepted: false, queue, refusal: "this agent build does not expose the engine steering queues" };
 		}
-		const refusal = steerRefusal(options, session);
+		const meant = session.activePrompt;
+		await promptStarted(scope, meant);
+		const capturedGrant = scope.guards.requireInputGrant(request, "steer");
+		const refusal = steerRefusal(options, session, meant);
 		if (refusal !== null) return { accepted: false, queue, refusal };
 		if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(text)))
 			return { accepted: true, queue };
