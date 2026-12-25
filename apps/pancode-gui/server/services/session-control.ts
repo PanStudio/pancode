@@ -25,8 +25,8 @@ import { AppProblem } from "./problem.js";
 /**
  * Server-owned host-link binding and ACP control forwarding layer for GUI-owned ACP sessions.
  *
- * This module holds ZERO control authority: the ACP host's `SessionControlMachine` adjudicates
- * initialization, target eligibility, holder loss, handover, reclaim, stop, and input grants.
+ * The ACP host's `SessionControlMachine` adjudicates links, target eligibility, holder loss, handover, stop and input
+ * grants, and lets only its owner reclaim. Which browser client is that owner is decided here, by `claimable`.
  * Every browser client is bound strictly server-side to `(clientId, workspaceId, sessionId, liveChild, hostLinkId)`.
  * Viewer links are opened with explicit non-default rights (`principalId: gui-client:<id>`, `canApprove: false`,
  * `canAnswerOperatorOnly: false`, `canStop: false`) so ACP defaults never grant owner or approval authority.
@@ -50,29 +50,14 @@ interface OwnedLinkBinding {
 interface ChildControlRecord {
 	readonly child: AcpClient;
 	ownerToken: string | null;
+	/** The host's starter link has a client, or is not wanted any more. */
 	starterClaimed: boolean;
 	/** A client was made the owner and the host is still being told. */
-	claiming: boolean;
+	claiming: Promise<BoundHostGrant> | null;
+	/** The claim of a client that held input already replaced its grant: what it sent under the old one still counts. */
+	renewed: { readonly from: string; readonly to: string } | null;
 	retired: boolean;
 }
-
-/**
- * Who may claim a task, by where it stands; every other claim is refused. "Present" is `ClientRegistry.present`: an
- * event stream is open, or a request came within 30 s. A claim moves a task to `claimed` in the tick that reads this
- * table, and to `held` once the host agrees. Two clients must never own or hold one task, and none may take it from
- * one that is present.
- */
-const MAY_CLAIM = {
-	/** The holder is present. */
-	held: { owner: false, other: false },
-	/** Nobody present holds it and the owner is present, for example after a reload. */
-	"owner present": { owner: true, other: false },
-	/** Neither the owner nor the holder is present. */
-	"owner gone": { owner: true, other: true },
-	claimed: { owner: false, other: false },
-	/** Closed, deleted, forked, handed off, or its child ended. */
-	released: { owner: false, other: false },
-} as const;
 
 function linkLabel(link: AcpSessionControlLink): string {
 	return (link.label?.trim() || link.surface).slice(0, 80);
@@ -147,11 +132,30 @@ export class SessionControls {
 			child,
 			ownerToken: null,
 			starterClaimed: false,
-			claiming: false,
+			claiming: null,
+			renewed: null,
 			retired: false,
 		};
 		this.children.set(sessionId, record);
 		return record;
+	}
+
+	private async hostState(child: AcpClient, sessionId: string, linkId?: string) {
+		return parseControl(
+			AcpControlStateResultSchema,
+			await child.request<unknown>(ACP_CONTROL_STATE_METHOD, { sessionId, ...(linkId !== undefined ? { linkId } : {}) }),
+			"PanCode returned an invalid host control state.",
+		);
+	}
+
+	/**
+	 * A fork or a handoff moved the live child to `nextId`, and nobody has heard of that id yet. It belongs to the client
+	 * that asked from here on, so no other can claim it before `bindStarter` has run, or when that never runs.
+	 */
+	onMoved(parentId: string, nextId: string, clientId: string, child: AcpClient) {
+		this.release(parentId);
+		this.ensureChildRecord(nextId, child);
+		this.sessionOwners.set(nextId, clientId);
 	}
 
 	/**
@@ -168,11 +172,7 @@ export class SessionControls {
 		this.sessionOwners.set(sessionId, clientId);
 		const startClientGen = this.clientGeneration(clientId);
 		const job = (async () => {
-			const state = parseControl(
-				AcpControlStateResultSchema,
-				await child.request<unknown>(ACP_CONTROL_STATE_METHOD, { sessionId }),
-				"PanCode returned an invalid host control state.",
-			);
+			const state = await this.hostState(child, sessionId);
 			const starterLinkId = state.control.you?.isOwner === true ? state.control.you.linkId : null;
 			record.ownerToken = state.ownerToken ?? null;
 			if (!starterLinkId) return;
@@ -225,11 +225,7 @@ export class SessionControls {
 		if (record.retired || record.starterClaimed) return;
 		record.starterClaimed = true;
 		const job = (async () => {
-			const state = parseControl(
-				AcpControlStateResultSchema,
-				await child.request<unknown>(ACP_CONTROL_STATE_METHOD, { sessionId }),
-				"PanCode returned an invalid host control state.",
-			);
+			const state = await this.hostState(child, sessionId);
 			const starterLinkId = state.control.you?.isOwner === true ? state.control.you.linkId : null;
 			record.ownerToken = state.ownerToken ?? null;
 			if (starterLinkId && !child.transport.closed) {
@@ -369,7 +365,20 @@ export class SessionControls {
 		}
 	}
 
-	/** Queries `_pancode/control/state` by this viewer's own bound host link; never leaks another holder's grant. */
+	/** This client's own link and what the host says to it, never while a claim is half done. */
+	private async ownState(sessionId: string, workspaceId: string, clientId: string, child: AcpClient) {
+		for (;;) {
+			await this.children.get(sessionId)?.claiming?.catch(() => undefined);
+			const binding = await this.ensureViewerLink(sessionId, workspaceId, clientId, child);
+			const { control, grantId } = await this.hostState(child, sessionId, binding.linkId);
+			const replaced = binding.closed && this.resolveBinding(sessionId, workspaceId, clientId, child) !== null;
+			if (replaced || this.children.get(sessionId)?.claiming) continue;
+			// The host names a grant only to the link that holds it; a watcher never sees another client's.
+			return { binding, control, grantId: control.you?.holdsInput === true ? (grantId ?? null) : null };
+		}
+	}
+
+	/** This client's view of the task. Asking also makes a holder the owner once `claimable` lets it. */
 	async viewOwned(
 		sessionId: string,
 		workspaceId: string,
@@ -379,18 +388,17 @@ export class SessionControls {
 		const you = this.clients.identity(clientId);
 		if (!you) throw new AppProblem("unauthorized", "This client is not known to the server.");
 		if (!child?.capabilities.control || child.transport.closed) return unknownView(sessionId, you);
-		const binding = await this.ensureViewerLink(sessionId, workspaceId, clientId, child);
-		const res = parseControl(
-			AcpControlStateResultSchema,
-			await child.request<unknown>(ACP_CONTROL_STATE_METHOD, { sessionId, linkId: binding.linkId }),
-			"PanCode returned an invalid host control state.",
-		);
+		const { binding, control, grantId } = await this.ownState(sessionId, workspaceId, clientId, child);
 		// If the host no longer recognizes this link or the binding closed in flight, drop it and fail closed to unknown.
-		if (binding.closed || child.transport.closed || res.control.you?.linkId !== binding.linkId) {
+		if (binding.closed || child.transport.closed || control.you?.linkId !== binding.linkId) {
 			this.dropBinding(binding);
 			return unknownView(sessionId, you);
 		}
-		return this.projectView(sessionId, child, res.control, binding.linkId, res.grantId ?? null, you);
+		if (grantId !== null && this.claimable(sessionId, clientId, child, control)) {
+			await this.claim(sessionId, workspaceId, clientId, child, grantId);
+			return this.viewOwned(sessionId, workspaceId, clientId, child);
+		}
+		return this.projectView(sessionId, child, control, binding.linkId, grantId, you);
 	}
 
 	private isPresent(sessionId: string, child: AcpClient, holder: AcpSessionControlLink): boolean {
@@ -400,46 +408,55 @@ export class SessionControls {
 		return binding ? this.clients.present(binding.clientId) : !holder.isOwner;
 	}
 
-	/** The record to claim when `MAY_CLAIM` lets this client; a holder the host still names is then not present. */
+	/**
+	 * The record to claim when this client may become the task's owner, else null. "Present" is `ClientRegistry.present`.
+	 * Two clients must never own or hold one task, none may take it from one that is present, and it must never be left
+	 * where nobody can write to it.
+	 *
+	 *                    owner present        owner gone
+	 *   holder present   nobody               the holder, which was handed control
+	 *   holder gone      the owner            whoever asks first
+	 *
+	 * Nobody may while another claim is on its way to the host, or once the task has ended.
+	 */
 	private claimable(sessionId: string, clientId: string, child: AcpClient, control: AcpSessionControlView) {
 		const record = this.children.get(sessionId);
-		if (record?.child !== child) return null;
+		if (record?.child !== child || record.retired || record.claiming || control.grantState === "ended") return null;
 		const owner = this.sessionOwners.get(sessionId);
-		let state: keyof typeof MAY_CLAIM = "owner gone";
-		if (record.retired || control.grantState === "ended") state = "released";
-		else if (record.claiming) state = "claimed";
-		else if (control.holder && this.isPresent(sessionId, child, control.holder)) state = "held";
-		else if (owner !== undefined && this.clients.present(owner)) state = "owner present";
-		return MAY_CLAIM[state][owner === clientId ? "owner" : "other"] ? record : null;
+		const ownerGone = owner === undefined || !this.clients.present(owner);
+		const may =
+			control.holder && this.isPresent(sessionId, child, control.holder)
+				? ownerGone && this.bindingForLink(sessionId, child, control.holder)?.clientId === clientId
+				: ownerGone || owner === clientId;
+		return may ? record : null;
 	}
 
-	/** Makes `clientId` the owner and the holder when `MAY_CLAIM` allows it, and returns its grant. */
+	/** Makes `clientId` the owner and the holder when `claimable` allows it, and returns its grant. `held` is its old one. */
 	private async claim(
 		sessionId: string,
 		workspaceId: string,
 		clientId: string,
 		child: AcpClient,
+		held: string | null,
 	): Promise<BoundHostGrant> {
 		const mine = await this.ensureViewerLink(sessionId, workspaceId, clientId, child);
-		const { control, ownerToken } = parseControl(
-			AcpControlStateResultSchema,
-			await child.request<unknown>(ACP_CONTROL_STATE_METHOD, { sessionId }),
-			"PanCode returned an invalid host control state.",
-		);
+		const { control, ownerToken } = await this.hostState(child, sessionId);
 		// From this check to the new owner is one tick, so of two clients that claim at once the second is refused.
 		const record = this.claimable(sessionId, clientId, child, control);
 		if (!record) {
-			// Two at once: the loser may still read the holder the winner is replacing, so it is told who the owner is.
 			const holder = control.holder && this.isPresent(sessionId, child, control.holder) ? control.holder : null;
-			const owner = this.clients.identity(this.sessionOwners.get(sessionId) ?? "");
-			const controller = this.identityForLink(sessionId, child, holder) ?? owner;
+			const controller =
+				this.identityForLink(sessionId, child, holder) ?? this.clients.identity(this.sessionOwners.get(sessionId) ?? "");
+			// Another claim got there first: once it is done the host says whose it was, and it may be this client's own.
+			if (this.children.get(sessionId)?.claiming || (holder && controller?.clientId === clientId))
+				return this.admitOwned(sessionId, workspaceId, clientId, child, undefined);
 			if (controller && controller.clientId !== clientId) throw refusal(sessionId, controller);
 			throw controlRefusal("A current host control grant is required for this action.");
 		}
 		this.sessionOwners.set(sessionId, clientId);
 		record.ownerToken = ownerToken ?? null;
-		record.claiming = true;
-		try {
+		record.starterClaimed = true;
+		const job = (async () => {
 			// The host takes requests in order, so these links are gone, and with them the lost grant, before the reclaim.
 			for (const link of control.links) {
 				const binding = this.bindingForLink(sessionId, child, link);
@@ -455,22 +472,23 @@ export class SessionControls {
 				"PanCode returned an invalid host control action result.",
 			);
 			if (!res.ok) throw controlRefusal(res.reason);
-			const { grantId } = parseControl(
-				AcpControlStateResultSchema,
-				await child.request<unknown>(ACP_CONTROL_STATE_METHOD, { sessionId, linkId }),
-				"PanCode returned an invalid host control state.",
-			);
+			const { grantId } = await this.hostState(child, sessionId, linkId);
 			if (!grantId) throw controlRefusal("Control of this session moved on while it was being claimed.");
+			record.renewed = held === null ? null : { from: held, to: grantId };
 			return { linkId, grantId };
+		})();
+		record.claiming = job;
+		try {
+			return await job;
 		} finally {
-			record.claiming = false;
+			record.claiming = null;
 		}
 	}
 
 	/**
-	 * Verifies that `clientId` holds an active host link AND that `capturedGrantId` matches the host's
-	 * exact opaque grant for that link. Never substitutes a newer grant. A request without a grant claims the task
-	 * when `MAY_CLAIM` lets this client, and is refused otherwise.
+	 * The grant a write of `clientId` goes to the host with: the one its own link holds. A grant the request names must be
+	 * that one, never an older or a newer one. A client that holds nothing and names nothing claims the task when
+	 * `claimable` lets it, and is refused otherwise.
 	 */
 	async admitOwned(
 		sessionId: string,
@@ -480,27 +498,35 @@ export class SessionControls {
 		capturedGrantId: string | undefined,
 		options?: { readonly requireApprove?: boolean },
 	): Promise<BoundHostGrant> {
-		if (!capturedGrantId) return this.claim(sessionId, workspaceId, clientId, child);
-		const binding = await this.ensureViewerLink(sessionId, workspaceId, clientId, child);
-		const res = parseControl(
-			AcpControlStateResultSchema,
-			await child.request<unknown>(ACP_CONTROL_STATE_METHOD, { sessionId, linkId: binding.linkId }),
-			"PanCode returned an invalid host control state.",
-		);
-		if (res.control.grantState !== "held" || res.control.you?.holdsInput !== true) {
-			const holder = this.identityForLink(sessionId, child, res.control.holder);
+		const { binding, control, grantId } = await this.ownState(sessionId, workspaceId, clientId, child);
+		if (grantId === null) {
+			if (!capturedGrantId) return this.claim(sessionId, workspaceId, clientId, child, null);
+			const holder = this.identityForLink(sessionId, child, control.holder);
 			if (holder) throw refusal(sessionId, holder);
 			throw controlRefusal(
 				"Control of this session is reserved after the holder disconnected. Reclaim it to act on it here.",
 			);
 		}
-		if (res.grantId !== capturedGrantId) {
+		const renewed = this.children.get(sessionId)?.renewed;
+		if (capturedGrantId && (capturedGrantId === renewed?.from ? renewed.to : capturedGrantId) !== grantId) {
 			throw controlRefusal("This action carried a stale control grant and was refused by the host.");
 		}
-		if (options?.requireApprove && res.control.you.canApprove !== true) {
+		if (this.claimable(sessionId, clientId, child, control))
+			return this.claim(sessionId, workspaceId, clientId, child, grantId);
+		if (options?.requireApprove && control.you?.canApprove !== true) {
 			throw controlRefusal("Input control does not grant approval rights for this link.");
 		}
-		return { linkId: binding.linkId, grantId: capturedGrantId };
+		return { linkId: binding.linkId, grantId };
+	}
+
+	/** The grant of whoever holds control now, for a message that waited for its turn; null when nobody does. */
+	async holderGrant(sessionId: string, child: AcpClient): Promise<BoundHostGrant | null> {
+		await this.children.get(sessionId)?.claiming?.catch(() => undefined);
+		const { control } = await this.hostState(child, sessionId);
+		if (!control.holder) return null;
+		const { linkId } = control.holder;
+		const { grantId } = await this.hostState(child, sessionId, linkId);
+		return grantId ? { linkId, grantId } : null;
 	}
 
 	/** Forwards an explicit holder handover to the live ACP host, or claims the task for the client that asks. */
@@ -516,22 +542,22 @@ export class SessionControls {
 			throw new AppProblem("unsupported", "Host-adjudicated session control is unavailable for this session.");
 		}
 		if (action.action === "handover") {
-			const binding = await this.ensureViewerLink(sessionId, workspaceId, clientId, child);
 			if (headerGrantId !== undefined && headerGrantId !== action.grantId) {
 				throw new AppProblem("conflict", "Conflicting control grant identifiers on handover request.");
 			}
+			const grant = await this.admitOwned(sessionId, workspaceId, clientId, child, action.grantId);
 			const res = parseControl(
 				AcpControlActionResultSchema,
 				await child.request<unknown>(ACP_CONTROL_HANDOVER_METHOD, {
 					sessionId,
-					fromLinkId: binding.linkId,
-					grantId: action.grantId,
+					fromLinkId: grant.linkId,
+					grantId: grant.grantId,
 					targetLinkId: action.targetLinkId,
 				}),
 				"PanCode returned an invalid host control action result.",
 			);
 			if (!res.ok) throw new AppProblem("conflict", res.reason);
-		} else await this.claim(sessionId, workspaceId, clientId, child);
+		} else await this.admitOwned(sessionId, workspaceId, clientId, child, undefined);
 		// Never return a new holder's grantId to the departing holder; query the caller's own bound link.
 		return this.viewOwned(sessionId, workspaceId, clientId, child);
 	}
@@ -659,8 +685,7 @@ export class SessionControls {
 			holder: holder && toControlLink(holder),
 			controller: this.identityForLink(sessionId, child, holder),
 			linkId,
-			// Only surface grantId when the host confirms THIS bound link currently holds input.
-			grantId: control.you?.holdsInput === true ? grantId : null,
+			grantId,
 			targets,
 			canReclaim,
 			canHandover: control.permitted.handover,

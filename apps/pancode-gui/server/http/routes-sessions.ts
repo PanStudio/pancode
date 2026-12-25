@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { routes } from "../../contracts/routes.js";
+import type { Moved } from "../acp/supervisor/occupancy.js";
 import type { ClientRecord } from "../services/clients.js";
 import type { Commands } from "../services/commands.js";
 import type { EventHub } from "../services/event-hub.js";
@@ -113,6 +114,18 @@ export function sessionRoutes(
 	);
 	const transcripts = new TranscriptDownload(supervisor, workspaces);
 	register(app, hub, routes.sessionTranscript, ({ params, query }) => transcripts.read(params.id, query.format));
+	// The live child moves to a new session, and control goes with it to the client that asked.
+	const move = async <R>(context: Context, parentId: string, change: (moved: Moved) => Promise<R>) => {
+		const { clientId } = requestClient(context);
+		let movedTo: string | undefined;
+		const result = await change((sessionId, child) => {
+			movedTo = sessionId;
+			controls.onMoved(parentId, sessionId, clientId, child);
+		});
+		const owned = movedTo === undefined ? null : supervisor.activeChild(movedTo);
+		if (movedTo !== undefined && owned) await controls.bindStarter(movedTo, owned.workspaceId, clientId, owned.client);
+		return result;
+	};
 	// A branch change resets the conversation, so a retried request answers from
 	// the command ledger instead of switching or forking a second time.
 	register(app, hub, routes.switchSessionBranch, ({ params, body }, context) =>
@@ -121,16 +134,9 @@ export function sessionRoutes(
 		),
 	);
 	register(app, hub, routes.forkSession, ({ params, body }, context) =>
-		commands.run(`fork:${params.id}`, idempotencyKey(context), body, async () => {
-			const forked = await supervisor.fork(params.id, body.turnId);
-			// The host ends the old session's control machine and starts a fresh starter link for the fork.
-			controls.release(params.id);
-			const owned = supervisor.activeChild(forked.sessionId);
-			if (owned) {
-				await controls.bindStarter(forked.sessionId, owned.workspaceId, requestClient(context).clientId, owned.client);
-			}
-			return forked;
-		}),
+		commands.run(`fork:${params.id}`, idempotencyKey(context), body, () =>
+			move(context, params.id, (moved) => supervisor.fork(params.id, body.turnId, moved)),
+		),
 	);
 	register(app, hub, routes.sessionExtensions, ({ params }) => supervisor.extensions(params.id));
 	register(app, hub, routes.reloadSessionExtensions, ({ params }, context) =>
@@ -172,17 +178,9 @@ export function sessionRoutes(
 		),
 	);
 	register(app, hub, routes.commitHandoff, ({ params, body }, context) =>
-		commands.run(`handoff.commit:${params.id}`, idempotencyKey(context), body, async () => {
-			const committed = await supervisor.commitHandoff(params.id, body.handoffId, body.document);
-			if (committed.status === "committed") {
-				controls.release(params.id);
-				const owned = supervisor.activeChild(committed.sessionId);
-				if (owned) {
-					await controls.bindStarter(committed.sessionId, owned.workspaceId, requestClient(context).clientId, owned.client);
-				}
-			}
-			return committed;
-		}),
+		commands.run(`handoff.commit:${params.id}`, idempotencyKey(context), body, () =>
+			move(context, params.id, (moved) => supervisor.commitHandoff(params.id, body.handoffId, body.document, moved)),
+		),
 	);
 	register(app, hub, routes.cancelHandoff, ({ params, body }, context) =>
 		commands.run(`handoff.cancel:${params.id}`, idempotencyKey(context), body, () =>

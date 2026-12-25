@@ -27988,7 +27988,7 @@
 			},
 			"post": {
 				"operationId": "transferSessionControl",
-				"summary": "Hand over input control to a named eligible watcher (holder only) or reclaim after confirmed loss (owner only)",
+				"summary": "Hand over input control to a named eligible watcher (holder only) or claim a task whose holder has gone",
 				"security": [
 					{
 						"bearer": []

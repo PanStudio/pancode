@@ -128,7 +128,7 @@ import type { PermissionTimers } from "./permissions.js";
 import { projectSessionOverview } from "./session-overview.js";
 import { control, unboundControl } from "./supervisor/control-children.js";
 import { liveJobs } from "./supervisor/job-projection.js";
-import { engaged, occupant, requireFree } from "./supervisor/occupancy.js";
+import { engaged, type Moved, occupant, requireFree } from "./supervisor/occupancy.js";
 import { openSession } from "./supervisor/open-session.js";
 import { prune, retire, retireDetached } from "./supervisor/retirement.js";
 import { beginRebase, branching, endRebase, resetTimeline, settleMove } from "./supervisor/timeline.js";
@@ -948,7 +948,7 @@ export class Supervisor {
 		return this.projected(id, ACP_SESSION_TREE_METHOD, { sessionId: id }, SessionTree);
 	}
 	async switchTurn(id: string, turnId: string) {
-		const entry = beginRebase(this, id, "switching");
+		const entry = beginRebase(this, id, { kind: "switching", arrived: false });
 		try {
 			const result = record(
 				await entry.client.request(ACP_SESSION_SWITCH_TURN_METHOD, { sessionId: id, turnId }, BRANCH_TIMEOUT_MS),
@@ -960,8 +960,8 @@ export class Supervisor {
 			endRebase(this, entry);
 		}
 	}
-	async fork(id: string, turnId: string) {
-		const entry = beginRebase(this, id, "moving");
+	async fork(id: string, turnId: string, moved: Moved) {
+		const entry = beginRebase(this, id, { kind: "moving", arrived: false, moved });
 		try {
 			const result = record(
 				await entry.client.request(ACP_SESSION_FORK_METHOD, { sessionId: id, turnId }, BRANCH_TIMEOUT_MS),
@@ -1217,9 +1217,9 @@ export class Supervisor {
 			delete entry.work;
 		}
 	}
-	async commitHandoff(id: string, handoffId: string, document: string) {
+	async commitHandoff(id: string, handoffId: string, document: string, moved: Moved) {
 		const entry = this.handing(id);
-		beginRebase(this, id, "moving");
+		beginRebase(this, id, { kind: "moving", arrived: false, moved });
 		try {
 			const raw = record(
 				await entry.client.request(ACP_HANDOFF_COMMIT_METHOD, { sessionId: id, handoffId, document }, BRANCH_TIMEOUT_MS),

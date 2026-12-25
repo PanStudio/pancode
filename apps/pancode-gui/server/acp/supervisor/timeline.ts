@@ -8,7 +8,7 @@ import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import type { ChildrenFile } from "../children-file.js";
 import { projectConfigOptions } from "../session-config.js";
-import { requireFree } from "./occupancy.js";
+import { requireFree, type SessionWork } from "./occupancy.js";
 import { nextTurn } from "./turn-life.js";
 import { finishReplay, type TurnSlotsHost } from "./turn-slots.js";
 
@@ -28,10 +28,10 @@ export function branching(host: TimelineHost, id: string) {
 	return entry;
 }
 
-export function beginRebase(host: TimelineHost, id: string, kind: "moving" | "switching") {
+export function beginRebase(host: TimelineHost, id: string, work: SessionWork) {
 	const entry = branching(host, id);
 	requireFree(host, entry, "Wait for the current turn to finish before changing branches.");
-	entry.work = { kind, arrived: false };
+	entry.work = work;
 	return entry;
 }
 
@@ -64,7 +64,10 @@ export function moveTo(host: TimelineHost, entry: Entry, nextId: unknown) {
 		throw new AppProblem("upstream_acp", "ACP returned an invalid forked session identity.");
 	const previous = host.snapshot(entry.id);
 	const parentId = entry.id;
-	if (entry.work?.kind === "moving") entry.work.arrived = true;
+	if (entry.work?.kind === "moving") {
+		entry.work.arrived = true;
+		entry.work.moved(nextId, entry.client);
+	}
 	host.entries.delete(parentId);
 	entry.id = nextId;
 	entry.turn = nextTurn(entry.turn, { kind: "end", turnId: entry.turn.turnId });
