@@ -148,10 +148,15 @@ export function userTurnStartIndex(messages: ReadonlyArray<unknown>, beforeIndex
  * first text directly after a tool result and shorter in trimmed code points than both the fixed cap and the
  * operator's prompt (with host `<system-reminder>` blocks removed), which catches short narration without inspecting
  * prose words. A turn that already changed state (`turnWrote`) lets a short closing line stand, since "Done, the typo
- * is fixed." answers it whatever the prompt's length. Asking once leaves the finish message's own reply segment in the
- * turn, so a second `finish` call sees that earlier reply and terminates.
+ * is fixed." answers it whatever the prompt's length. A one-word answer is as short as narration, so such text is
+ * `"short"` rather than no reply: `finish` asks whether it is the whole answer. Asking once leaves the finish message's
+ * own reply segment in the turn, so a second `finish` call sees that earlier reply and terminates.
  */
-export function finishReplyStands(messages: ReadonlyArray<unknown>, index: number, turnWrote = false): boolean {
+export function finishReplyStands(
+	messages: ReadonlyArray<unknown>,
+	index: number,
+	turnWrote = false,
+): boolean | "short" {
 	if (index < 0 || index >= messages.length) return false;
 	const turnStart = userTurnStartIndex(messages, index);
 	for (let cursor = index - 1; cursor >= turnStart; cursor -= 1) {
@@ -166,7 +171,13 @@ export function finishReplyStands(messages: ReadonlyArray<unknown>, index: numbe
 	if (besideLength >= SHORT_FINISH_REPLY_CAP) return true;
 	const promptRaw = userMessageText(messages[turnStart]);
 	const promptText = promptRaw === null ? "" : promptRaw.replace(SYSTEM_REMINDER_BLOCK, "").trim();
-	return besideLength >= [...promptText].length;
+	return besideLength >= [...promptText].length || "short";
+}
+
+/** Two replies that differ only in case or in the marks around them: a model asked about a short answer may repeat it. */
+function sameReply(left: string | undefined, right: string): boolean {
+	const bare = (text: string | undefined) => text?.replace(/^[\s*_`"'.!]+|[\s*_`"'.!]+$/gu, "").toLowerCase();
+	return bare(left) === bare(right);
 }
 
 /** One settled event of the final user turn that bears on its answer, in order. */
@@ -189,8 +200,8 @@ interface TurnAnswer {
 }
 
 /**
- * The final user turn's answer: its replies joined in order. Narration (text beside a tool call) and a written-out
- * call are never the answer, even in a turn with no reply; they ride in `narration` only. A citation check takes the
+ * The final user turn's answer: its replies joined in order, one said twice in a row counted once. Narration (text
+ * beside a tool call) and a written-out call are never the answer, even in a turn with no reply; they ride in `narration` only. A citation check takes the
  * answer so far as the checked answer, and the replies after it are merged with it once by
  * {@link answerAfterCitationCheck}.
  */
@@ -214,8 +225,8 @@ export function turnAnswer(entries: ReadonlyArray<TurnAnswerEntry>): TurnAnswer 
 		const reading = readAssistantMessage(entry.message);
 		if (reading === null) continue;
 		if (reading.failed) narration = "";
-		else if (reading.reply !== null) replies.push(reading.reply);
-		else if (reading.wrote) narration = reading.text;
+		else if (reading.reply === null) narration = reading.wrote ? reading.text : narration;
+		else if (!sameReply(replies.at(-1), reading.reply)) replies.push(reading.reply);
 	}
 	return { text: settle(), replied: replies.length > 0 || checked !== null, narration };
 }
