@@ -227,7 +227,7 @@ export function Home({ client }: { client: Client }) {
 		meta: { errorSurface: "inline" },
 		enabled: blank,
 		staleTime: 0,
-		refetchInterval: 5_000,
+		refetchInterval: 30_000,
 	});
 	const packStarters = hub.isSuccess ? hub.data.starters : [];
 	const fill = (prompt: string) => {
