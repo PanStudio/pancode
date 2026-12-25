@@ -2,17 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Value } from "typebox/value";
 import {
-	type RunLifecycleView,
-	runRecordLifecycle,
-	runRecordWord,
-} from "../../../../../src/core/views/run-lifecycle.js";
-import {
 	readDispatchHistory,
 	readRunHistoryEntries,
 	readRunHistoryEntry,
 	readRunInspection,
 } from "../../../../../src/domains/dispatch/index.js";
 import { Id } from "../../../contracts/common.js";
+import { type RunLifecycleView, runRecordLifecycle, runRecordWord } from "../../../contracts/fleet-events.js";
 import type { TraceIdentity, TraceRequest, TraceRun, TraceRunStatus } from "../../../contracts/traces.js";
 import { AppProblem } from "../../services/problem.js";
 import { type EncodedRunListCursor as Entry, parseRunListCursor } from "./storage.js";

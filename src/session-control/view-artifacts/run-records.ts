@@ -392,7 +392,7 @@ export class EvidenceArtifactProvider implements ArtifactProvider {
 }
 
 export function runTitle(env: RunEnvelope): string {
-	// The list leads with the outcome in the words the board and card use: `cancelled`, not the ledger's `canceled`.
+	// The list leads with the outcome in the words the board and card use.
 	return safeTitle(`${plainOutcomeLabel(runRecordWord(env))} · ${env.agentId} · ${env.task}`, env.id);
 }
 

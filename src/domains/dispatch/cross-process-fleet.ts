@@ -431,7 +431,8 @@ export function createCrossProcessFleet(deps: CrossProcessFleetDeps): CrossProce
 		ledger = readLedgerSnapshot(ledger, stateDir());
 		const live = new Set<string>();
 		for (const row of ledger.runs) {
-			if (row.status === "queued" || runRecordEnded(row)) continue;
+			// A `running` row is its owner's word that the run goes on; its end arrives in the feed or with the owner's exit.
+			if (row.status === "queued" || (row.status !== "running" && runRecordEnded(row))) continue;
 			live.add(row.id);
 			if (settled.has(row.id) || followed.has(row.id) || deps.isLocalRun(row.id)) continue;
 			const record = readRunOwnerRecord(stateDir(), row.id);
