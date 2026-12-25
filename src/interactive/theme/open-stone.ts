@@ -39,6 +39,8 @@ export interface StoneThing {
 	readonly share: number;
 	readonly kind: "worker" | "shell";
 	readonly waits: boolean;
+	/** The operator chose it; these stand in the place of its time, in the longest form that fits. */
+	readonly keys?: readonly string[] | undefined;
 }
 
 export interface OpenStoneFacts extends StoneFacts {
@@ -46,6 +48,9 @@ export interface OpenStoneFacts extends StoneFacts {
 	readonly things: readonly StoneThing[];
 	/** The last row on the left, `flush-overlap` and `has changes`, while no notice needs it. */
 	readonly foot: readonly [name: string, state: string] | null;
+	/** The key of the chosen tasks, and whether the last row is the chosen one. */
+	readonly tasksKey?: string | undefined;
+	readonly footChosen?: boolean;
 	/** `thinking high`, the level's long form. */
 	readonly thinking: string;
 	/** The size of the context window, `1M`. */
@@ -118,6 +123,7 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	const room = (y: number): number => Math.floor(middle) - height + y - 5;
 	const onLeft = (y: number, runs: readonly Run[]) => sheet.words(left + 2, y, runs);
 	const onRight = (y: number, runs: readonly Run[]) => sheet.words(right - 2 - wide(runs), y, runs);
+	const chosenMark = (y: number) => sheet.words(left, y, [["›", k.amber, true]]);
 	const centred = (y: number, runs: readonly Run[]) => sheet.words(middle - wide(runs) / 2, y, runs);
 	/** A slab grows from the outer edge towards the middle; its end is cut like the stone. */
 	const slab = (side: "left" | "right", y: number, share: number, tall: number, ink: Ink): void => {
@@ -143,16 +149,20 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	if (tasks) {
 		onLeft(y, [
 			[`${tasks.done} of ${tasks.total}`, k.ink, true],
-			[" tasks done", k.ink],
+			facts.tasksKey ? [`  ${facts.tasksKey}`, k.amber, true] : [" tasks done", k.ink],
 		]);
+		if (facts.tasksKey) chosenMark(y);
 		slab("left", y + 1, tasks.done / tasks.total, thick, k.work);
 		y += pitch;
 	}
-	const shown = things.slice(0, Math.floor((height - 4) / 2) - (tasks ? 1 : 0));
-	for (const { name, does, time, share, kind, waits } of shown) {
+	const rowsForThings = Math.floor((height - 4) / 2) - (tasks ? 1 : 0);
+	const from = Math.max(0, things.findIndex(({ keys }) => keys !== undefined) + 1 - rowsForThings);
+	const shown = things.slice(from, from + rowsForThings);
+	for (const { name, does, time, share, kind, waits, keys } of shown) {
 		// A long time gives way before the name does.
 		const least = Math.min(LEAST_SAID, visibleWidth(name));
-		const took = [time, time.replace(/ \d+ s$/u, "")].find((text) => room(y) - visibleWidth(text) - 2 >= least) ?? "";
+		const forms = keys ?? [time, time.replace(/ \d+ s$/u, "")];
+		const took = forms.find((text) => room(y) - visibleWidth(text) - 2 >= least) ?? keys?.at(-1) ?? "";
 		const free = room(y) - visibleWidth(took) - 2;
 		const called = cut(name, free);
 		const doing = small ? "" : cut(does, free - visibleWidth(called) - 2);
@@ -160,8 +170,9 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		onLeft(y, [
 			[called, k.ink, true],
 			[says && `  ${says}`, k.ink],
-			[`  ${took}`, k.mid],
+			[`  ${took}`, keys ? k.amber : k.mid, keys !== undefined],
 		]);
+		if (keys) chosenMark(y);
 		slab("left", y + 1, share, thick, waits ? k.youTop : kind === "worker" ? k.work : k.contextTop);
 		y += pitch;
 	}
@@ -185,8 +196,9 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 		const both = beside >= Math.min(LEAST_SAID, visibleWidth(name));
 		onLeft(last, [
 			[cut(name, both ? beside : wideRoom), k.ink, true],
-			[both ? ` ${state}` : "", k.ink],
+			[both ? ` ${state}` : "", facts.footChosen ? k.amber : k.ink, facts.footChosen === true],
 		]);
+		if (facts.footChosen) chosenMark(last);
 	}
 
 	const ink = yolo ? k.dark : k.ink;

@@ -58,6 +58,7 @@ export interface InteractiveInputRuntimeDeps {
 	/** Dismiss a visible inline ghost suggestion on closed-composer Esc (#55). */
 	dismissSuggestion?: () => boolean;
 	closeFooter?: () => boolean;
+	footerKey?: (data: string) => boolean;
 	hasStoppableCommand?: () => boolean;
 	explainSearchUnavailable?: () => void;
 	explainThinkingUnavailable?: () => void;
@@ -908,6 +909,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		...(deps.cancelSteerDraft ? { cancelSteerDraft: deps.cancelSteerDraft } : {}),
 		...(deps.dismissSuggestion ? { dismissSuggestion: deps.dismissSuggestion } : {}),
 		...(deps.closeFooter ? { closeFooter: deps.closeFooter } : {}),
+		...(deps.footerKey ? { footerKey: deps.footerKey } : {}),
 		closeGlance: () => {
 			if (!quickHelp?.isOpen()) return false;
 			quickHelp.close();

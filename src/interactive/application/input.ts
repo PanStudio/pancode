@@ -21,6 +21,7 @@ import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
 import { dockTop } from "../dock.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
+import type { FooterChoice } from "../footer/status-line.js";
 import type { VoiceChromeState } from "../footer/widgets.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
@@ -631,11 +632,43 @@ function wireFooterAndDockChrome(params: {
 				else scope.overlayLifecycle.openDecisionsOverlayState();
 				break;
 			}
+			case "open":
+				panelRouter.toggle(action.choice.kind === "tasks" ? "tasks" : "agents");
+				if (action.choice.kind === "worker") {
+					scope.appPresentation.dispatchBoard.selectRun(action.choice.id, { expandDetail: true });
+				}
+				tui.requestRender();
+				break;
+			case "stop":
+				stopRunningThing(scope, action.choice);
+				break;
 			case "deck-tab":
 			case "deck-close":
 				break;
 		}
 	});
+}
+
+function stopRunningThing(scope: ApplicationScope, { kind, id }: FooterChoice): void {
+	const { deps } = scope;
+	const failed = (error: unknown): void =>
+		scope.appPresentation.notify(
+			"error",
+			`Could not stop the ${kind}: ${error instanceof Error ? error.message : String(error)}`,
+			`footer:stop:${id}`,
+		);
+	try {
+		if (kind === "worker") deps.dispatch.abort(id);
+		else if (kind === "shell") deps.backgroundWork?.stop(id, "stopped by the operator");
+		else {
+			void deps.jobs
+				?.invoke({ action: "cancel", job_id: id })
+				.then((result) => result.kind === "error" && failed(result.message))
+				.catch(failed);
+		}
+	} catch (error) {
+		failed(error);
+	}
 }
 
 function draftClearedNoticeText(): string {
@@ -1008,6 +1041,7 @@ export function createAppInput(scope: ApplicationScope) {
 			return true;
 		},
 		dismissSuggestion: suggestionActions.dismissSuggestion,
+		footerKey: footer.handleKey,
 		closeFooter: () => {
 			if (!footer.isExpanded()) return false;
 			footer.setExpanded(false);
