@@ -7,7 +7,7 @@
  * commit is built with plumbing (`merge-tree --write-tree`, `commit-tree`), so
  * a conflict is found and reported before anything changes, and the only step
  * that touches the operator's checkout is `merge --ff-only`, which Git refuses
- * when it would overwrite a local change.
+ * when it would overwrite a local change and which is undone when it stops halfway.
  */
 
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -55,7 +55,7 @@ import {
 } from "./task-worktree-preview.js";
 import { protectedPathsChangedBetween, protectedPathsChangedByWorktreeBranch } from "./worktree-branch-diff.js";
 import { COMMIT_IDENTITY, commitWorktreePath, hostCommitIdentity } from "./worktree-commit.js";
-import { gitOperationInProgress, landingReceipt } from "./worktree-merge.js";
+import { gitOperationInProgress, landingReceipt, undoHalfMerge } from "./worktree-merge.js";
 
 export type TaskLandMode = "merge" | "squash";
 
@@ -415,10 +415,11 @@ export async function executeTaskLand(
 		if (git(plan.root, ["rev-parse", "HEAD"]) !== plan.destinationHead)
 			throw new Error(`${plan.destination} moved since it was planned; plan again`);
 		const landingBefore = captureWikiLandingBefore(plan.root);
+		const undo = undoHalfMerge(plan.root, landing);
 		const fastForwarded = run(plan.root, ["merge", "--ff-only", "--quiet", landing]);
 		if (fastForwarded.status !== 0)
 			throw new Error(
-				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; nothing changed on ${plan.destination}${source !== plan.tip ? `, and the worktree's work is committed on ${plan.branch}` : ""}`,
+				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; ${undo() || `nothing changed on ${plan.destination}`}, and the work is committed on ${plan.branch}; once that is settled, \`pancode fleet land ${plan.runId}${plan.mode === "squash" ? " --squash" : ""} --yes\` lands it`,
 			);
 		landed = landing;
 		wikiLanding = captureWikiLandingAfter(plan.root, landingBefore, expected);
