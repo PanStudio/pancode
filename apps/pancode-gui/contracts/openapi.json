@@ -1529,6 +1529,10 @@
 										"message": {
 											"type": "string",
 											"maxLength": 4096
+										},
+										"untested": {
+											"type": "boolean",
+											"const": true
 										}
 									},
 									"additionalProperties": false
