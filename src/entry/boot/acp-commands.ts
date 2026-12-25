@@ -316,7 +316,7 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 				.catch(() => undefined);
 		},
 		submitOperatorNote: (text) => {
-			void chat.submit(text).catch(() => undefined);
+			void chat.submit(text, { workerResult: true }).catch(() => undefined);
 		},
 		...(chat.operatorMemory ? { operatorMemory: chat.operatorMemory } : {}),
 	};

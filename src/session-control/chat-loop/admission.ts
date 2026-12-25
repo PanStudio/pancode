@@ -68,7 +68,12 @@ export function createChatLoopAdmission(
 		const hadPendingCreateAtTicket = (deps.session?.pendingCreate() ?? null) !== null;
 		const submitGenerationAtTicket = hadPendingCreateAtTicket ? undefined : state.submitGeneration;
 		const constraints = snapshotTurnConstraints(options.constraints);
-		options = { ...options, ...(constraints === undefined ? {} : { constraints }) };
+		options = {
+			...options,
+			...(constraints === undefined ? {} : { constraints }),
+			// Sent now off the queue, a worker's answer is still the worker's.
+			...(options.queued?.workerResult === true ? { workerResult: true } : {}),
+		};
 		// Capture before admission can await. Internal resubmits inherit the
 		// async scope; every independent public submit explicitly starts its own.
 		const hostRun = options.hostRun === undefined ? undefined : structuredClone(options.hostRun);

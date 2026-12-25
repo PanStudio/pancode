@@ -71,6 +71,8 @@ export interface InteractiveSlashSubmitExpansion {
 	template?: string;
 	/** See `SubmitExpansion.promptRefusal`. */
 	promptRefusal?: string;
+	/** See `ChatSubmitOptions.workerResult`. */
+	workerResult?: boolean;
 }
 
 type SlashChat = Pick<

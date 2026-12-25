@@ -6,6 +6,7 @@
  * records, and the chat admission that expands a line, installs a missing skill and submits it.
  */
 
+import { WORKER_RESULT_ORIGIN } from "../../core/turn-origin.js";
 import { installSkill } from "../../domains/hub/skills/marketplace.js";
 import { parseSlashCommand } from "../../session-control/slash-commands.js";
 import { dispatchSlashCommand } from "../../session-control/slash-dispatch.js";
@@ -65,6 +66,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			const willQueue = streaming || deps.chat.turnPhase().kind === "preparing";
 			const displayText = sub.display?.text ?? sub.text;
 			const displayNote = sub.display?.note;
+			const origin = sub.workerResult === true ? WORKER_RESULT_ORIGIN : undefined;
 			// A new idle prompt asks for what comes next, so the view returns to the live
 			// edge. A busy steer or second prompt behind preparation leaves a detached
 			// reader where they scrolled.
@@ -85,7 +87,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			if (willQueue) {
 				dismissStaged = deps.chatPanel.stagePendingUser(displayText, displayNote);
 			} else {
-				deps.chatPanel.appendUser(displayText, () => rowStatus);
+				deps.chatPanel.appendUser(displayText, () => rowStatus, origin);
 				if (displayNote !== undefined) {
 					appendOperatorAside(displayNote, {
 						appendReplayBlock: (renderBlock) =>
@@ -104,6 +106,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				acknowledgeAdmission = resolve;
 			});
 			const turn = deps.chat.submit(sub.text, {
+				...(sub.workerResult === true ? { workerResult: true } : {}),
 				...(sub.display ? { display: sub.display } : {}),
 				...(sub.images.length > 0 ? { images: sub.images } : {}),
 				...(sub.workingContextPaths.length > 0 ? { workingContextPaths: sub.workingContextPaths } : {}),
@@ -156,7 +159,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 					settled = "admitted";
 					clearStaged();
 					if (willQueue) {
-						deps.chatPanel.appendUser(displayText, () => "committed");
+						deps.chatPanel.appendUser(displayText, () => "committed", origin);
 						if (displayNote !== undefined) {
 							appendOperatorAside(displayNote, {
 								appendReplayBlock: (renderBlock) => deps.chatPanel.appendReplayBlock(renderBlock),
@@ -185,7 +188,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 						if (!willQueue) {
 							rowStatus = restored ? "refused-restored" : "refused";
 						} else if (!restored && draft !== undefined && deps.restoreRefusedDraft !== undefined) {
-							deps.chatPanel.appendUser(displayText, () => "refused");
+							deps.chatPanel.appendUser(displayText, () => "refused", origin);
 						}
 					}
 					deps.requestRender();

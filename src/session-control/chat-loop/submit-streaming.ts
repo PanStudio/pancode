@@ -4,7 +4,6 @@ import type { ChatSubmitOptions } from "../chat-loop.js";
 import type { QueueContinuation } from "../turn-queues.js";
 import { DEFAULT_STEERING_MODE, type SteeringMode } from "../turn-queues.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
-import { isWorkerShareNote } from "../worker-share.js";
 import type { ChatLoopScope } from "./scope.js";
 import { INTERRUPT_CANCEL_REASON, TRIAGE_INTERRUPT_REASON } from "./submit-turn.js";
 
@@ -128,7 +127,7 @@ export async function submitWhileStreaming(
 			// steering queue drains after every tool batch, so the text
 			// lands as a user message before the next model turn.
 			// The end-of-turn mode (ACP, or the navigator's slot toggle) keeps the after-this-run intent.
-			if (isWorkerShareNote(trimmed)) state.turnSharedWorkerNote = true;
+			if (options.workerResult === true) state.turnSharedWorkerNote = true;
 			// Inlined @file content is part of this text and reaches the model
 			// at the next slot without passing the fresh-prompt path, so its
 			// information-flow sources are labeled now, not when it lands.
@@ -143,7 +142,7 @@ export async function submitWhileStreaming(
 			const originOptions =
 				options.origin !== undefined
 					? { origin: options.origin, ...(options.operatorAuthored === true ? { operatorAuthored: true } : {}) }
-					: {};
+					: { workerResult: options.workerResult === true };
 			const entry =
 				mode === "end-of-turn"
 					? queues.queueFollowUp(text, options.display, {

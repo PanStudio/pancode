@@ -136,7 +136,13 @@ export function createChatEvents(scope: ChatPanelScope) {
 			const members = event.members ?? [];
 			if (members.length > 0) {
 				for (const member of members) {
-					transcript.push({ role: "user", text: member.displayText, at: stamp(), queued: true });
+					transcript.push({
+						role: "user",
+						text: member.displayText,
+						at: stamp(),
+						queued: true,
+						...(member.origin !== undefined ? { origin: member.origin } : {}),
+					});
 					const badge = queuedMemberBadge(member).replaceAll(` ${UNICODE_GLYPH.sep} `, ` ${GLYPH.sep} `);
 					transcript.push({
 						role: "replayBlock",

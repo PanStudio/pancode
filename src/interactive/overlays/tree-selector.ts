@@ -273,7 +273,7 @@ const TREE_ROLE_WORDS: Readonly<Record<string, string>> = {
 const TREE_ROLE_WIDTH = 11;
 
 function treeSpeaker(node: TreeSnapshotNode): string {
-	if (node.kind === "user") return userRowSpeaker(node.preview ?? "", node.origin);
+	if (node.kind === "user") return userRowSpeaker(node.origin);
 	return TREE_ROLE_WORDS[node.kind] ?? node.kind.replace(/_/gu, " ");
 }
 
