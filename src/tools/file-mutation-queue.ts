@@ -239,22 +239,22 @@ export async function publishFileAtomically(
 			await handle.close();
 		}
 		await options.beforeRename?.();
-		if (!directory.handle) await assertDirectoryUnchanged(directory, tempPath, published, filePath);
-		if (options.rename) await options.rename(join(directory.path, tempName), target);
-		else {
-			const source = tempPath;
-			let refusal: unknown;
-			const changed = await retryRefused(async () => {
-				// The holder may have been an editor saving the file. Its text stays, and the edit fails.
-				if (refusal && (await changedSince(previous, targetVia))) return true;
-				await rename(source, targetVia).catch((error: unknown) => {
-					refusal ??= error;
-					throw error;
-				});
-				return false;
+		const checked = directory;
+		const source = tempPath;
+		let refusal: unknown;
+		const changed = await retryRefused(async () => {
+			// The holder may have been an editor saving the file. Its text stays, and the edit fails.
+			if (refusal && (await changedSince(previous, targetVia))) return true;
+			// Before every try: a refused one leaves up to two seconds to put a link in the directory's place.
+			if (!checked.handle) await assertDirectoryUnchanged(checked, source, published, filePath);
+			const publish = options.rename?.(join(checked.path, tempName), target) ?? rename(source, targetVia);
+			await publish.catch((error: unknown) => {
+				refusal ??= error;
+				throw error;
 			});
-			if (changed) throw refusal;
-		}
+			return false;
+		});
+		if (changed) throw refusal;
 		tempPath = undefined;
 		recordAuthoredPublish(target, previous, published);
 		const result: AtomicPublishResult = {
