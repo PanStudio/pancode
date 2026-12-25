@@ -288,6 +288,8 @@ export interface DispatchBundleOptions {
 	 * has not yet. Absent, start() scans the ledger itself before it returns.
 	 */
 	bootRecovery?: WorktreeBootRecovery;
+	/** A TUI paints before its run ledger is read; absent, start() reads the ledger and rejects when it does not read. */
+	ledgerAfterFrame?: boolean;
 }
 
 /** A half-open route this dispatch was admitted to probe, keyed by its run id. */

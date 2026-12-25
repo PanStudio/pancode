@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { writeDiagnostic } from "../../core/diagnostics.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
@@ -24,14 +25,14 @@ import type { RunEnvelope } from "./types.js";
 interface StartupRecoveryDeps {
 	readonly options: DispatchBundleOptions | undefined;
 	trackDurableWrite<T>(operation: Promise<T>): Promise<T>;
+	openRunLedger(): RunRegistry;
 }
 
 export function createStartupRecovery(deps: StartupRecoveryDeps) {
-	const { options, trackDurableWrite } = deps;
+	const { options, trackDurableWrite, openRunLedger } = deps;
 	// The ledger scan, after restart worktree recovery (start()).
 	let startupRecovery: Promise<void> = Promise.resolve();
 	let startupRecovered = false;
-	let openLedger: (() => RunRegistry) | undefined;
 
 	/** Starts a boot recovery not yet started and settles once restart recovery has finished. */
 	async function awaitStartupRecovery(): Promise<void> {
@@ -66,8 +67,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 	 */
 	async function settleDeadRuns(where: (run: Readonly<RunEnvelope>) => boolean): Promise<void> {
 		await awaitStartupRecovery();
-		if (openLedger === undefined) return;
-		const ledger = openLedger();
+		const ledger = openRunLedger();
 		await reapLocalOrphans(findLocalOrphans(ledger).filter(({ row }) => where(row)));
 		const reservedRunIds = await discoverRecoverableDeliveryRunIds();
 		const recovery = recoverAbandonedRuns(ledger, { where, reservedRunIds });
@@ -75,17 +75,18 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 		if (recovery.abandoned > 0 || recovery.sealed > 0) await ledger.persist();
 	}
 
-	async function recoverStartupRuns(open: () => RunRegistry): Promise<void> {
+	async function recoverStartupRuns(): Promise<void> {
 		// A reader may have opened the ledger before this; a sibling may have
 		// settled a run since, and a scan or reconcile against that stale copy
 		// would settle the run, or the assignment it answers, as abandoned. A
 		// ledger that does not read skips both.
 		let runLedger: RunRegistry;
 		try {
-			runLedger = open();
+			runLedger = openRunLedger();
 			runLedger.reload();
 		} catch (error) {
-			reportDispatchDiagnostic("ledger recovery", error);
+			// The person reads this as a notice in a TUI, whose session goes on without workers.
+			writeDiagnostic(`No worker can start: ${error instanceof Error ? error.message : String(error)}\n`, "error");
 			return;
 		}
 		// Symphony P10: restart recovery from durable artifacts. Reap any local
@@ -222,10 +223,9 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 	}
 
 	/** Boot starts its worktree recovery after the first frame; the scan follows it, so abandoned rows observe the workers it terminated. */
-	function beginStartupRecovery(open: () => RunRegistry): Promise<void> {
-		openLedger = open;
+	function beginStartupRecovery(): Promise<void> {
 		const bootRecovery = options?.bootRecovery;
-		startupRecovery = bootRecovery ? bootRecovery.settled.then(() => recoverStartupRuns(open)) : recoverStartupRuns(open);
+		startupRecovery = bootRecovery ? bootRecovery.settled.then(recoverStartupRuns) : recoverStartupRuns();
 		void startupRecovery.then(() => {
 			startupRecovered = true;
 		});

@@ -30,6 +30,9 @@ export function createDispatchHost(rt: DispatchRuntime) {
 		// now wait on fsync off the main thread; give it the drain's allowance (#428).
 		stopAllowanceMs: () => rt.contract.contract.drainAllowanceMs?.() ?? 0,
 		async start() {
+			// A run ledger that does not read refuses this start, before any model is asked. A TUI has its screen up by
+			// the time the ledger is read, so its session goes on and only its dispatches are refused.
+			if (options?.ledgerAfterFrame !== true) rt.runs.requireLedger();
 			// The journal subscribes before anything can dispatch. It rides the
 			// domain's own progress and terminal channels, so it covers a run
 			// whose caller iterates the handle itself (every operator path) as

@@ -36,22 +36,32 @@ export function createDispatchBoot(context: DomainContext, options?: DispatchBun
 		while (durableWrites.size > 0) await Promise.allSettled([...durableWrites]);
 		await flushDeferredWrites();
 	}
-	const recovery = createStartupRecovery({ options, trackDurableWrite });
+	const recovery = createStartupRecovery({ options, trackDurableWrite, openRunLedger });
 	let ledger: RunRegistry | null = null;
+	let ledgerFailure: unknown;
 	let started: Promise<void> | null = null;
 
-	/** Opened by its first reader, at a launch the recovery after the first frame: every row of it is read and checked. */
+	/**
+	 * Opened by its first reader, at a TUI launch the recovery after the first frame: every row of it is read and
+	 * checked. A file that does not read is not tried again in this process; every call throws why.
+	 */
 	function openRunLedger(): RunRegistry {
-		ledger ??= openRunRegistry({
-			get maxRuns() {
-				return getEffectiveSettings()?.fleet?.history?.maxRuns ?? resolveGuardrail("maxDispatchRuns");
-			},
-			agentRoles: (agentId) =>
-				agentRunRoles(
-					agentId,
-					agentRoleFactsResolver((id) => agents?.getSpec(id) ?? null),
-				),
-		});
+		if (ledgerFailure !== undefined) throw ledgerFailure;
+		try {
+			ledger ??= openRunRegistry({
+				get maxRuns() {
+					return getEffectiveSettings()?.fleet?.history?.maxRuns ?? resolveGuardrail("maxDispatchRuns");
+				},
+				agentRoles: (agentId) =>
+					agentRunRoles(
+						agentId,
+						agentRoleFactsResolver((id) => agents?.getSpec(id) ?? null),
+					),
+			});
+		} catch (error) {
+			ledgerFailure = error;
+			throw error;
+		}
 		return ledger;
 	}
 
@@ -62,15 +72,22 @@ export function createDispatchBoot(context: DomainContext, options?: DispatchBun
 		// side-store lease from an earlier bundle is orphaned and must expire. Boot never waits on the admission lock
 		// for it (M-35): a held lock leaves the sweep to the first plan admission.
 		sweepDispatchReservationsAtStartup(now());
-		started = recovery.beginStartupRecovery(openRunLedger);
+		started = recovery.beginStartupRecovery();
 		return started;
 	}
 
 	return {
 		flushDurableWrites,
+		/** Null before start(), and in a TUI whose ledger does not read: no run is live there, so no reader misses a row. */
 		get ledger() {
-			return started === null ? null : openRunLedger();
+			try {
+				return started === null ? null : openRunLedger();
+			} catch {
+				// The recovery told the person, and openRunLedger() refuses each dispatch with the reason.
+				return null;
+			}
 		},
+		openRunLedger,
 		recovery,
 		start,
 		trackDurableWrite,
