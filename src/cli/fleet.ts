@@ -10,7 +10,7 @@
  *   pancode fleet code-steps <rootId> [--json]  deterministic code steps of one fleet root
  *   pancode fleet admission [status|drain|open] [--json]  read, close or reopen durable dispatch admission
  *   pancode fleet stop <fleetRootId>         stop a fleet root so it stays resumable with fleet run --resume
- *   pancode fleet cancel <runId>             cancel one worker run from any terminal
+ *   pancode fleet cancel <runId|fleetRootId> cancel one worker run, or a whole fleet root, from any terminal
  *
  * Playbooks are repo-owned policy (.pancode/playbooks/<name>.md); the fleet
  * runs them. Preflight fails with zero side effects: nothing is dispatched until the playbook

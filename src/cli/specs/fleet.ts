@@ -17,9 +17,9 @@ export const leaves = [
 	}),
 	defineCommandSpec({
 		path: ["fleet", "cancel"],
-		summary: "cancel one running worker run from any terminal",
+		summary: "cancel one running worker run, or a whole fleet root, from any terminal",
 		hidden: false,
-		usage: "fleet cancel <runId> [--json] [--reason <text>]",
+		usage: "fleet cancel <runId|fleetRootId> [--json] [--reason <text>]",
 		exit: { codes: [0, 1, 2, 75] },
 	}),
 	defineCommandSpec({

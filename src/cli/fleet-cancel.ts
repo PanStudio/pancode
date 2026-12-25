@@ -8,14 +8,13 @@
  *   owner's reconciler tick turns into an abort so the run seals `canceled`.
  *   When the owner is gone it terminates the orphaned worker's process group
  *   and settles the ledger row itself.
- * - `fleet stop <fleetRootId>` stops a fleet root so no further step starts
- *   and its running steps are canceled, leaving the root resumable with
- *   `fleet run --resume`.
+ * - `fleet stop <fleetRootId>`, or `fleet cancel` given a root id, stops a
+ *   fleet root so no further step starts and its running steps are canceled,
+ *   leaving the root resumable with `fleet run --resume`.
  *
  * Exit codes (C19): 0 when the action applied or the target had already sealed,
  * 75 while accepted and still settling, 1 when it failed or nothing matched,
- * 2 usage (including passing a fleet root id to `fleet cancel` or a worker run
- * id to `fleet stop`).
+ * 2 usage (including passing a worker run id to `fleet stop`).
  */
 
 import { hostname } from "node:os";
@@ -81,7 +80,10 @@ interface ParsedArgs {
 	reason: string | null;
 }
 
-function parseArgs(args: ReadonlyArray<string>, targetLabel: "<runId>" | "<fleetRootId>"): ParsedArgs | string {
+function parseArgs(
+	args: ReadonlyArray<string>,
+	targetLabel: "<runId|fleetRootId>" | "<fleetRootId>",
+): ParsedArgs | string {
 	let runId: string | undefined;
 	let json = false;
 	let reason: string | null = null;
@@ -267,7 +269,7 @@ function render(report: CancelReport, json: boolean): void {
 
 export async function runFleetCancel(args: ReadonlyArray<string>, options: FleetCancelOptions = {}): Promise<number> {
 	const settleWaitMs = options.settleWaitMs ?? OWNER_SETTLE_WAIT_MS;
-	const parsed = parseArgs(args, "<runId>");
+	const parsed = parseArgs(args, "<runId|fleetRootId>");
 	if (typeof parsed === "string") {
 		const json = args.includes("--json");
 		writeCliFailure({
@@ -280,16 +282,7 @@ export async function runFleetCancel(args: ReadonlyArray<string>, options: Fleet
 		return EXIT_CODES.notStarted;
 	}
 	const { runId, json, reason } = parsed;
-	if (runId.startsWith(FLEET_ROOT_PREFIX)) {
-		writeCliFailure({
-			path: CANCEL_PATH,
-			slug: "usage",
-			message: `'${runId}' is a fleet root; use 'pancode fleet stop ${runId}' to stop a fleet root`,
-			json,
-		});
-		if (!json) process.stderr.write(`${CANCEL_USAGE}\n`);
-		return EXIT_CODES.notStarted;
-	}
+	if (runId.startsWith(FLEET_ROOT_PREFIX)) return stopRoot(CANCEL_PATH, runId, json, reason, settleWaitMs);
 	if (!isCancelableRunId(runId)) {
 		// A malformed id is a usage error like any other bad argument: nothing was looked up or requested.
 		writeCliFailure({ path: CANCEL_PATH, slug: "usage", message: `invalid run id '${runId}'`, json });
@@ -379,7 +372,7 @@ export async function runFleetStop(args: ReadonlyArray<string>, options: FleetCa
 		if (!json) process.stderr.write(`${STOP_USAGE}\n`);
 		return EXIT_CODES.notStarted;
 	}
-	return stopRoot(runId, json, reason, settleWaitMs);
+	return stopRoot(STOP_PATH, runId, json, reason, settleWaitMs);
 }
 
 interface RootStopReport {
@@ -432,12 +425,18 @@ function renderRoot(report: RootStopReport, json: boolean): void {
  * to the steps it is running so the root stays resumable with `fleet run --resume`. Idempotent: a root that already
  * sealed exits 0 with its recorded outcome.
  */
-async function stopRoot(token: string, json: boolean, reason: string | null, settleWaitMs: number): Promise<number> {
+async function stopRoot(
+	path: typeof CANCEL_PATH | typeof STOP_PATH,
+	token: string,
+	json: boolean,
+	reason: string | null,
+	settleWaitMs: number,
+): Promise<number> {
 	ensurePancodeState();
 	const matches = matchFleetRootIds(token);
 	if (matches.length > 1) {
 		writeCliFailure({
-			path: STOP_PATH,
+			path,
 			slug: "ambiguous",
 			message: `'${token}' matches ${matches.length} fleet roots: ${matches.slice(0, 5).join(", ")}`,
 			json,
@@ -447,7 +446,7 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 	const rootId = matches[0];
 	if (rootId === undefined) {
 		writeCliFailure({
-			path: STOP_PATH,
+			path,
 			slug: "not_found",
 			message: `no fleet root matches '${token}'; run 'pancode fleet status' to list runs`,
 			json,
@@ -462,7 +461,7 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 	}
 	if (record === null) {
 		writeCliFailure({
-			path: STOP_PATH,
+			path,
 			slug: "not_found",
 			message: `fleet root ${rootId} has no readable root record to stop`,
 			json,
@@ -470,15 +469,15 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 		return 1;
 	}
 	if (record.host !== hostname()) {
-		return refuse(STOP_PATH, `fleet root ${rootId} belongs to host ${record.host}; run fleet stop there`, json);
+		return refuse(path, `fleet root ${rootId} belongs to host ${record.host}; run ${path.join(" ")} there`, json);
 	}
 	const initialState = fleetRootState(record, false);
 	if (initialState === "result_not_saved") {
-		return refuse(STOP_PATH, fleetRootResultNotSavedMessage(rootId, record.resultError), json);
+		return refuse(path, fleetRootResultNotSavedMessage(rootId, record.resultError), json);
 	}
 	if (initialState === "orphaned") {
 		return refuse(
-			STOP_PATH,
+			path,
 			`fleet root ${rootId}'s owner (pid ${record.pid}) is gone and the root never sealed (owner_gone); cancel its runs by run id`,
 			json,
 		);
@@ -492,12 +491,12 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 		const current = readFleetRootRecord(rootId);
 		const currentState = current !== null ? fleetRootState(current, false) : null;
 		if (currentState === "result_not_saved") {
-			return refuse(STOP_PATH, fleetRootResultNotSavedMessage(rootId, current?.resultError), json);
+			return refuse(path, fleetRootResultNotSavedMessage(rootId, current?.resultError), json);
 		}
 		if (currentState === "orphaned") {
 			// The owner died after the request and before sealing: nothing will apply it, so the stop failed.
 			return refuse(
-				STOP_PATH,
+				path,
 				`fleet root ${rootId}'s owner (pid ${record.pid}) exited before it sealed (owner_gone); cancel its runs by run id`,
 				json,
 			);
