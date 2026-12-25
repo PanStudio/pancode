@@ -23,6 +23,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { noteBlockingSpan } from "./blocking-span.js";
+import type { InternalGitPolicy } from "./internal-git.js";
 import { internalGitArgv } from "./internal-git.js";
 import { isSameOrDescendant } from "./path-containment.js";
 
@@ -33,8 +34,7 @@ import { isSameOrDescendant } from "./path-containment.js";
  * synchronously from the sync forms, {@link gitExecFile}, {@link gitSpawn} and {@link gitVia}, and as a rejection
  * from {@link gitExecFileAsync}.
  *
- * The typed git tool (`src/tools/safe-exec.ts`) is the agent's git and stays outside: it carries its own host config,
- * and its add and commit run the repository's hooks on purpose.
+ * Typed git inspection uses {@link gitVia}. Typed add and commit stay outside because they run repository hooks.
  *
  * @module
  */
@@ -206,6 +206,7 @@ export function gitVia<O extends { cwd?: string | undefined } | undefined, R>(
 	run: (file: string, args: ReadonlyArray<string>, options: O) => R,
 	args: ReadonlyArray<string>,
 	options: NoInfer<O>,
+	fallbackRead?: InternalGitPolicy["read"],
 ): R {
-	return run(resolveInternalGit(options?.cwd), internalGitArgv(args, options?.cwd), options);
+	return run(resolveInternalGit(options?.cwd), internalGitArgv(args, options?.cwd, fallbackRead), options);
 }
