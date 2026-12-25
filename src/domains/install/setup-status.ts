@@ -237,13 +237,15 @@ export function describeMissing(
 			return { sentence: `${unanswered}. Run: ${command}`, command };
 		}
 		case "model": {
-			const command = `pancode connections use ${missing.connection} --model <model>`;
-			if (missing.model === undefined)
+			if (missing.model === undefined) {
+				const command = `pancode connections use ${missing.connection} --model <model>`;
 				return { sentence: `Connection '${missing.connection}' has no chat model. Run: ${command}`, command };
+			}
 			const cause = `${missing.model} is not available on ${missing.connection}. Pick another`;
-			return options.inSession
-				? { sentence: `${cause} with /model.` }
-				: { sentence: `${cause}. Run: ${command}`, command };
+			if (options.inSession) return { sentence: `${cause} with /model.` };
+			// The route names the model, so changing the connection's default would leave it in place.
+			const command = `pancode routes set main ${missing.connection}/<model>`;
+			return { sentence: `${cause}. Run: ${command}`, command };
 		}
 		case "runtime":
 			return {
