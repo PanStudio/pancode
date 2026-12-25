@@ -326,12 +326,28 @@ export function redactSecretsPreservingMarkers(text: string, tally: RedactionTal
 		: out.replace(RESTORE_MARKER_RE, (w, ch: string) => markers[ch.charCodeAt(0) - 0xe100] ?? w);
 }
 
+const CLEAN_LEAF_MAX_CHARS = 128;
+const CLEAN_LEAVES_MAX = 8192;
+/** Short strings already read as holding no secret: every request's records repeat the ids, kinds and digests before it. */
+const cleanLeaves = new Set<string>();
+
+function redactLeaf(text: string, tally: RedactionTally): string {
+	if (cleanLeaves.has(text)) return text;
+	const before = tally.count;
+	const out = redactSecretsText(text, tally);
+	if (out === text && tally.count === before && text.length <= CLEAN_LEAF_MAX_CHARS) {
+		if (cleanLeaves.size >= CLEAN_LEAVES_MAX) cleanLeaves.clear();
+		cleanLeaves.add(text);
+	}
+	return out;
+}
+
 /**
  * Deep-redact every string in a JSON-shaped value. Arrays and plain objects
  * are walked; other object types (dates, buffers) pass through untouched.
  */
 export function redactSecretsDeep<T>(value: T, tally: RedactionTally): T {
-	if (typeof value === "string") return redactSecretsText(value, tally) as unknown as T;
+	if (typeof value === "string") return redactLeaf(value, tally) as unknown as T;
 	if (Array.isArray(value)) return value.map((item) => redactSecretsDeep(item, tally)) as unknown as T;
 	if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
 		return Object.fromEntries(
