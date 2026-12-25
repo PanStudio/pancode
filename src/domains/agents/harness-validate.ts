@@ -638,7 +638,7 @@ export function collectHarnessInput(workspaceRoot: string, options: CollectHarne
 			.filter((issue) => issue.origin === "project.local")
 			.map((issue) => ({
 				path: issue.path === localPath || issue.path === "(root)" ? "(file)" : issue.path,
-				message: issue.message.split(`${localPath}: `).join("").split(localPath).join(localDisplay),
+				message: `${issue.message.split(`${localPath}: `).join("").split(localPath).join(localDisplay)}${issue.line !== undefined ? ` (line ${issue.line})` : ""}`,
 			}));
 		try {
 			const snapshot = captureProjectSurface(workspaceRoot, "settings");
