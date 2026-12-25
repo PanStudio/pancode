@@ -44,7 +44,12 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		deadlineMs: () =>
 			getEffectiveSettings()?.fleet.limits.internalRunTimeoutMs ?? DEFAULT_SETTINGS.fleet.limits.internalRunTimeoutMs,
 		isLive: (run) => !rt.drain.draining && retryChainIsLive(run),
-		hold: (run, settled) => rt.control.trackMemberWork(run.runId, settled),
+		hold: (run, settled) => {
+			rt.control.trackMemberWork(run.runId, settled);
+			// Nothing runs while the request waits, so its slot goes to a queued sibling: the call that starts both
+			// reaches the main agent, who answers the request, only once each has started.
+			rt.runs.releaseMemberCapacityDurably(rt.control.controlRootOf(run.runId));
+		},
 		settle: (run, receipt, status, detail) =>
 			rt.runs.settleAssignmentDurably(
 				asAssignmentId(run.lineage.rootRunId),
