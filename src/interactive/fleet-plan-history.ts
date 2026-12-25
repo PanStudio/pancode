@@ -136,7 +136,7 @@ function fleetPlanFromRecord(record: FleetRunRecord): FleetPlanRunView {
 		}),
 	).length;
 	const ended = seal !== null || record.endedAt !== null;
-	const cancelled = seal?.outcome === "aborted";
+	const cancelled = seal?.outcome === "stopped";
 	const passed =
 		seal !== null
 			? seal.outcome === "succeeded"

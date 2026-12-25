@@ -39,8 +39,8 @@ interface FleetRootRow {
 	readonly stepCount: number;
 	readonly settledStepCount: number;
 	readonly state: FleetRootState;
-	/** The journal's own verdict from `fleet_sealed`; null until the root seals. */
-	readonly outcome: "succeeded" | "failed" | "aborted" | null;
+	/** The root's own verdict from `fleet_sealed`; null until the root seals. */
+	readonly outcome: FleetRootSeal["outcome"];
 	/** Why the seal did not verify, in `fleet verify`'s vocabulary; null when it verified or the root has none. */
 	readonly sealReason: FleetRootSeal["reason"];
 }

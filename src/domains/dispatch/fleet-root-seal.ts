@@ -44,8 +44,11 @@ export interface FleetRootSeal {
 	reason: "chain-mismatch" | `${"manifest" | "segment" | "object" | "seal"}-mismatch` | "unsealed" | null;
 	/** One sentence naming the failed check; null when verified or pending. */
 	detail: string | null;
-	/** The run's own verdict from `fleet_sealed`, as the journal states it; null until the root seals. */
-	outcome: "succeeded" | "failed" | "aborted" | null;
+	/**
+	 * The run's own verdict from `fleet_sealed`; null until the root seals. The journal's `aborted` reads `stopped`, the
+	 * word the fleet result and `fleet stop` have for the same end.
+	 */
+	outcome: "succeeded" | "failed" | "stopped" | null;
 	plannedStepCount: number;
 	steps: FleetRootStep[];
 }
@@ -60,7 +63,7 @@ export function inspectFleetRootSeal(rootId: string): FleetRootSeal | null {
 	const record = readFleetRun(rootId);
 	if (record === null) return null;
 	const journal = readFleetEventJournal(rootId);
-	let sealLine: { outcome: FleetRootSeal["outcome"]; manifestDigest: string } | null = null;
+	let sealLine: { outcome: "succeeded" | "failed" | "aborted"; manifestDigest: string } | null = null;
 	const kinds = new Map<string, "agent" | "code">();
 	for (const line of journal?.lines ?? []) {
 		if (line.type === "fleet_sealed") sealLine = line;
@@ -73,12 +76,13 @@ export function inspectFleetRootSeal(rootId: string): FleetRootSeal | null {
 		succeeded: entry.result.succeeded === true,
 		failureReason: typeof entry.result.failureReason === "string" ? entry.result.failureReason : null,
 	}));
+	const outcome: FleetRootSeal["outcome"] = sealLine?.outcome === "aborted" ? "stopped" : (sealLine?.outcome ?? null);
 	const base = {
 		rootId,
 		playbook: record.fleet,
 		startedAt: record.startedAt,
 		endedAt: record.endedAt,
-		outcome: sealLine?.outcome ?? null,
+		outcome,
 		plannedStepCount: record.stepIds.length,
 		steps,
 	};
