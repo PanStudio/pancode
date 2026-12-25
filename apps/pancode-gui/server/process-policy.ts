@@ -63,6 +63,7 @@ export async function startAcpChild(cwd: string, env: NodeJS.ProcessEnv = proces
 	const command = await resolvePancodeCommand(env);
 	return createStdioTransport(command.file, [...command.prefix, "acp", "--cwd", cwd, "--permission-timeout", "605s"], {
 		cwd,
+		outlivesParent: true,
 		env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
 	});
 }
