@@ -98,9 +98,16 @@ export function instructionFindings(text: string): string[] {
 				: !graded || hit[0] !== "CRITICAL",
 		);
 		if (hits.length === 0) return [];
-		const lines = [...new Set(hits.map((hit) => prose.slice(0, hit.index).split("\n").length))];
-		const more = lines.length - MAX_LINES_SHOWN;
-		const where = `${lines.length === 1 ? "line" : "lines"} ${lines.slice(0, MAX_LINES_SHOWN).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+		const lines = new Set<number>();
+		let line = 1;
+		let from = 0;
+		for (const { index } of hits) {
+			line += prose.slice(from, index).split("\n").length - 1;
+			from = index;
+			lines.add(line);
+		}
+		const more = lines.size - MAX_LINES_SHOWN;
+		const where = `${lines.size === 1 ? "line" : "lines"} ${[...lines].slice(0, MAX_LINES_SHOWN).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 		const shown = [...new Set(hits.map((hit) => hit[0].replace(/[^!-~]+/gu, " ").trim()))].slice(0, MAX_PHRASES_SHOWN);
 		const count = hits.length === 1 ? "" : ` (${hits.length} times)`;
 		return [`${where}: ${name}${count}, ${shown.map((text) => `"${text}"`).join(", ")}. ${why}`];
