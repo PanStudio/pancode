@@ -41,7 +41,7 @@ type TurnEvent =
 	| { readonly kind: "begin"; readonly turn: OpenTurn }
 	| { readonly kind: "record"; readonly recorded: Partial<RecordedTurn> }
 	| { readonly kind: "admit" }
-	/** The agent refused the crossed message, so it waits for a slot again, unless the person stopped it. */
+	/** The agent refused the message, so it waits for a slot again, unless the person stopped it. */
 	| { readonly kind: "put-back" }
 	/** `asked` comes before the request goes out: a job's turn can close in the same read as the reply. */
 	| { readonly kind: "stop"; readonly stop: "asked" | "unconfirmed" | "refused" }
@@ -64,7 +64,7 @@ export function heldTurn(turn: TurnLife, turnId: string | null): OpenTurn | unde
  *   idle       the turn             refused    refused  refused   refused    refused
  *   replaying  refused              replaying  refused  refused   replaying  idle
  *   queued     a job's, this behind refused    running  refused   refused    idle
- *   running    a job's, this behind refused    refused  refused   running    idle
+ *   running    a job's, this behind refused    refused  queued    running    idle
  *   crossed    a job's, this behind refused    refused  queued    crossed    idle
  *   scheduled  refused              refused    refused  scheduled scheduled  the one behind it, else idle
  *
@@ -83,7 +83,7 @@ export function nextTurn(turn: TurnLife, event: TurnEvent): TurnLife {
 			return turn.kind === "queued" ? { kind: "running", turnId: turn.turnId, message: turn } : turn;
 		case "put-back": {
 			const sent = turn.kind === "scheduled" ? turn.behind : turn;
-			if (sent?.kind !== "crossed" || sent.stop || !sent.message) return turn;
+			if ((sent?.kind !== "crossed" && sent?.kind !== "running") || sent.stop || !sent.message) return turn;
 			return turn.kind === "scheduled" ? { ...turn, behind: sent.message } : sent.message;
 		}
 		case "stop": {

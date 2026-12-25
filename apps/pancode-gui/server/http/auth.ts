@@ -130,7 +130,9 @@ export function auth(
 				context.header("X-Pancode-Client", client.clientId);
 			}
 		}
-		await next();
+		const client = context.get("pancodeClient");
+		const answered = client && clients.request(client, context.req.raw.signal);
+		await next().finally(answered);
 		// Re-asserted on the settled response so no downstream handler can weaken the
 		// policy by setting its own copy of one of these headers.
 		for (const [name, value] of Object.entries(SECURITY_HEADERS)) context.res.headers.set(name, value);

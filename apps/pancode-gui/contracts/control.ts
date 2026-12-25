@@ -53,13 +53,13 @@ export const SessionControlAction = Type.Union([
 ]);
 export type SessionControlAction = Static<typeof SessionControlAction>;
 
-/** Host-adjudicated session input control view scoped to the requesting viewer's bound host link. */
+/** Session input control as the requesting viewer's own host link sees it. */
 export const SessionControl = Type.Object(
 	{
 		sessionId: Id,
 		seq: Type.Integer({ minimum: 0 }),
 		state: SessionControlState,
-		/** Host-reported current holder link, or null while reserved/unknown/ended. */
+		/** Host-reported current holder link, or null while reserved/unknown/ended and for a viewer that may claim the task. */
 		holder: Type.Union([ControlLink, Type.Null()]),
 		/** Projection of holder into ClientIdentity shape; never an independent authority. */
 		controller: Type.Union([ClientIdentity, Type.Null()]),
@@ -69,7 +69,7 @@ export const SessionControl = Type.Object(
 		grantId: Type.Union([OpaqueId, Type.Null()]),
 		/** Live input-eligible target links reported by the host (linkId != holder). */
 		targets: Type.Array(ControlLink, { maxItems: 64 }),
-		/** Strictly host-reported permitted.reclaim for this viewer's bound link. */
+		/** The server's own answer: whether this viewer may claim the task now (`claimable` in `session-control.ts`). */
 		canReclaim: Type.Boolean(),
 		/** Strictly host-reported permitted.handover for this viewer's bound link. */
 		canHandover: Type.Boolean(),

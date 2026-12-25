@@ -4,6 +4,7 @@ import { holdsSession } from "../../../contracts/context-work.js";
 import type { SessionSnapshot } from "../../../contracts/sessions.js";
 import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
+import type { AcpClient } from "../client.js";
 
 /** Work that holds a session between its turns. */
 export type SessionWork =
@@ -16,7 +17,11 @@ export type SessionWork =
 	 * session's id, which moves this child to that id, and a switch's under the same id, after the old transcript
 	 * is cleared. `arrived` is set once either has happened.
 	 */
-	| { readonly kind: "moving" | "switching"; arrived: boolean };
+	| { readonly kind: "moving"; arrived: boolean; readonly moved: Moved }
+	| { readonly kind: "switching"; arrived: boolean };
+
+/** Told the new session's id before anyone else hears of it. */
+export type Moved = (sessionId: string, child: AcpClient) => void;
 
 interface SnapshotHost {
 	snapshot(id: string): SessionSnapshot;

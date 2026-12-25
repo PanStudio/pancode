@@ -41,7 +41,7 @@ import { type JobProjectionHost, jobChanged, seedJobs } from "./job-projection.j
 import { type RetirementHost, retire } from "./retirement.js";
 import { type SessionUpdateHost, update } from "./session-update.js";
 import { IDLE } from "./turn-life.js";
-import { failTurn, finishReplay, hasQueue } from "./turn-slots.js";
+import { admit, failTurn, finishReplay, hasQueue } from "./turn-slots.js";
 
 /** The Supervisor members starting and wiring one bound ACP child read and write. */
 interface OpenSessionHost extends SessionUpdateHost, JobProjectionHost, RetirementHost {
@@ -224,6 +224,9 @@ export async function openSession(
 			const frame = Value.Clean(AcpControlUpdateNotificationSchema, structuredClone(params));
 			if (checkSchema(AcpControlUpdateNotificationSchema, frame) && frame.sessionId === owned.id) {
 				host.onControlUpdate?.(owned.id, owned.client, frame.control.holder);
+				const waited = owned.unheld;
+				owned.unheld = frame.control.grantState === "reserved";
+				if (waited && !owned.unheld) admit(host);
 			}
 		});
 		// Each frame replaces the session's readouts whole. It is checked as sent, not cleaned first: cleaning would

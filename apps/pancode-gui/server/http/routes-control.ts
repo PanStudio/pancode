@@ -7,13 +7,14 @@ import type { EventHub } from "../services/event-hub.js";
 import { AppProblem, decodeRequestPath } from "../services/problem.js";
 import type { BoundHostGrant, SessionControls } from "../services/session-control.js";
 import { requestClient } from "./auth.js";
-import { problemResponse } from "./problem.js";
 import { register } from "./validate.js";
 
 declare module "hono" {
 	interface ContextVariableMap {
 		/** Host-verified `{ linkId, grantId }` captured at this request's admission; never refreshed after awaits. */
 		pancodeControlGrant?: BoundHostGrant;
+		/** Admits a session write, which can claim the task. `register` calls it once the route and its input are valid. */
+		pancodeAdmitWrite?: () => Promise<void>;
 	}
 }
 
@@ -69,11 +70,11 @@ export function controlGuard(
 		if (!rawSessionId || rawSessionId === "overview") return next();
 		const rest = match?.[2] ?? "";
 		if (viewerPaths.some((path) => path.test(rest))) return next();
-		try {
+		context.set("pancodeAdmitWrite", async () => {
 			const sessionId = decodeRequestPath(rawSessionId);
 			const owned = resolveOwned(sessionId);
 			// A runtime that does not offer host control has no holder to check against; the session takes the request.
-			if (!owned?.client.capabilities.control) return next();
+			if (!owned?.client.capabilities.control) return;
 			const capturedGrantId = parseGrantHeader(context.req.header("x-pancode-grant-id"));
 			const grant = await controls.admitOwned(
 				sessionId,
@@ -84,9 +85,7 @@ export function controlGuard(
 				{ requireApprove: permissionPath.test(rest) },
 			);
 			context.set("pancodeControlGrant", grant);
-		} catch (error) {
-			return problemResponse(error, context);
-		}
+		});
 		return next();
 	};
 }
