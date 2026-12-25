@@ -53,13 +53,17 @@ export function createChatLoopNotices(
 			return true;
 		};
 		const missing = requests.find((request) => !request.installed);
-		if (missing !== undefined)
+		if (missing !== undefined) {
+			const { name, unadopted, marketplaceRef } = missing;
 			return refuse(
-				missing.marketplaceRef === undefined
-					? `Skill "${missing.name}" is not installed or in the hub catalog; \`pancode hub components --kind skill\` lists what you can use.`
-					: `Skill "${missing.name}" is not installed; \`pancode hub install skill:${missing.name}\` installs it.`,
+				unadopted !== undefined
+					? `Skill "${name}" is not adopted yet; \`pancode interop adopt ${unadopted.host} --kind skill\` imports ${unadopted.filePath}.`
+					: marketplaceRef === undefined
+						? `Skill "${name}" is not installed or in the hub catalog; \`pancode hub components --kind skill\` lists what you can use.`
+						: `Skill "${name}" is not installed; \`pancode hub install skill:${name}\` installs it.`,
 				"skill-not-installed",
 			);
+		}
 		if (!requests.some((request) => request.name.trim() === "context-handoff")) return false;
 		// The file this request inlines is judged, not labeled: a refused request sends nothing, so it labels nothing.
 		const refusal = deps.refuseHandoffSkill?.(inlinedPaths) ?? null;
