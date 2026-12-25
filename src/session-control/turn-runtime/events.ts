@@ -141,6 +141,45 @@ function assessStreamGrowth(
 	scope.localRuntime.agent.abort();
 }
 
+/** What the host starts while the model still writes a call: the snapshot of a file write, the workers of a dispatch. */
+function createCallPreparation({ rt: { deps, state } }: AgentBuildScope) {
+	/** Whether this message's first call was announced as a file write. */
+	let writeExpected = false;
+	/** Whether this turn's calls started worker processes. */
+	let warmed = false;
+	return {
+		messageStarted(): void {
+			writeExpected = false;
+		},
+		written({ type, contentIndex, partial }: { type: string; contentIndex?: number; partial?: AgentMessage }): void {
+			if (type !== "toolcall_start" && type !== "toolcall_delta") return;
+			if (partial?.role !== "assistant" || !Array.isArray(partial.content)) return;
+			if (!writeExpected && type === "toolcall_delta") {
+				const first = partial.content.find((block) => block.type === "toolCall");
+				const [path, next] = isRecord(first?.arguments) ? Object.entries(first.arguments) : [];
+				// The path stands once the argument after it begins.
+				if (first !== undefined && path?.[0] === "path" && next !== undefined) {
+					writeExpected = true;
+					deps.expectWrite?.({ tool: first.name, args: { path: path[1] } });
+				}
+			}
+			const call = partial.content[contentIndex ?? 0];
+			if (call?.type !== "toolCall") return;
+			if (type === "toolcall_start" && call.name === ToolNames.Bash) renewRepositoryProbe();
+			if (call.name !== ToolNames.Dispatch || !turnAllowsTool(state.currentTurnConstraints, call.name)) return;
+			const { mode, tasks } = call.arguments ?? {};
+			const oneByOne = mode === "sequential" || mode === "pipeline" || !Array.isArray(tasks);
+			warmed = true;
+			deps.warmWorkers?.(oneByOne ? 1 : Math.max(1, tasks.length), partial.api);
+		},
+		/** Every call of the turn has settled: a worker still warm was for one that was refused, denied or stopped. */
+		turnEnded(): void {
+			if (warmed) deps.warmWorkers?.(0, "");
+			warmed = false;
+		},
+	};
+}
+
 export function createAgentEventHandler(
 	scope: AgentBuildScope,
 	calls: CallTelemetry,
@@ -154,11 +193,9 @@ export function createAgentEventHandler(
 	// Per streamed assistant message: how far each block was last checked for repetition. The prose filter
 	// hands every delta a fresh partial object, so the counters reset on the message lifecycle, not identity.
 	const repetitionCheck = { text: 0, thinking: 0 };
-	/** Whether this message's first call was announced as a file write. */
-	let writeExpected = false;
 	let text = streamedBlocks("text");
 	let thinkingText = streamedBlocks("thinking");
-	let warmed = false;
+	const callPreparation = createCallPreparation(scope);
 	const onAgentEvent = async (event: AgentEvent): Promise<void> => {
 		if (event.type === "agent_start") {
 			scope.runIdentity = deps.turnIdentity?.();
@@ -386,11 +423,9 @@ export function createAgentEventHandler(
 		// A call whose `tool_execution_end` was never emitted (a crashed
 		// mediator, a dropped frame) therefore stops suspending the watchdog
 		// at the turn that issued it instead of for the rest of the run.
-		if (publicEvent?.type === "turn_end") scope.toolsInFlight = 0;
-		// So has every dispatch call this turn wrote: a worker process still warm was for one refused, denied or stopped.
-		if (publicEvent?.type === "turn_end" && warmed) {
-			warmed = false;
-			deps.warmWorkers?.(0, "");
+		if (publicEvent?.type === "turn_end") {
+			scope.toolsInFlight = 0;
+			callPreparation.turnEnded();
 		}
 		if (publicEvent?.type === "message_update") {
 			const hasDelta = hasAssistantGenerationDelta(publicEvent.assistantMessageEvent);
@@ -427,7 +462,7 @@ export function createAgentEventHandler(
 		}
 		if (publicEvent) deps.emit(publicEvent);
 		if (enrichedEvent.type === "message_start") {
-			writeExpected = false;
+			callPreparation.messageStarted();
 			text = streamedBlocks("text");
 			thinkingText = streamedBlocks("thinking");
 			repetitionCheck.text = 0;
@@ -451,34 +486,7 @@ export function createAgentEventHandler(
 					: undefined;
 			if (extractedDelta !== undefined)
 				assessStreamGrowth(scope, repetitionCheck, assistantEvent.partial, extractedDelta, isThinkingDelta);
-			if (!writeExpected && assistantEvent.type === "toolcall_delta") {
-				const content = assistantEvent.partial?.content;
-				const call = Array.isArray(content) ? content.find((block) => block.type === "toolCall") : undefined;
-				const [first, next] = isRecord(call?.arguments) ? Object.entries(call.arguments) : [];
-				// The path stands once the argument after it begins.
-				if (call !== undefined && first?.[0] === "path" && next !== undefined) {
-					writeExpected = true;
-					deps.expectWrite?.({ tool: call.name, args: { path: first[1] } });
-				}
-			}
-			if (assistantEvent.type === "toolcall_start" || assistantEvent.type === "toolcall_delta") {
-				const { partial } = assistantEvent;
-				const content = partial?.content;
-				const call = Array.isArray(content) ? content[assistantEvent.contentIndex ?? 0] : undefined;
-				if (assistantEvent.type === "toolcall_start" && call?.type === "toolCall" && call.name === ToolNames.Bash)
-					renewRepositoryProbe();
-				if (
-					partial?.role === "assistant" &&
-					call?.type === "toolCall" &&
-					call.name === ToolNames.Dispatch &&
-					turnAllowsTool(state.currentTurnConstraints, call.name)
-				) {
-					const { mode, tasks } = call.arguments ?? {};
-					const oneByOne = mode === "sequential" || mode === "pipeline" || !Array.isArray(tasks);
-					warmed = true;
-					deps.warmWorkers?.(oneByOne ? 1 : Math.max(1, tasks.length), partial.api);
-				}
-			}
+			callPreparation.written(assistantEvent);
 			// Some adapters end every call block only when the stream ends, so the calls before a starting one are judged
 			// at its start: their arguments are complete by then, and the stop lands while the flood is still streaming.
 			// A call still marked as streaming its arguments (copilot-sdk's `partialJson`) is skipped until they are final.
