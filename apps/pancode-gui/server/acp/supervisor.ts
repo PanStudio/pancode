@@ -191,6 +191,8 @@ export class Supervisor {
 	}
 	/** Host control update invalidation hook, wired by the app to SessionControls. */
 	onControlUpdate?: (sessionId: string, child: AcpClient, holder: AcpSessionControlLink | null) => void;
+	/** The grant of whoever holds control now, for a message that waited for a slot. */
+	holderGrant?: (sessionId: string, child: AcpClient) => Promise<BoundHostGrant | null>;
 	/** Host child retirement hook so stale child links are purged on park/close/crash. */
 	onControlChildRetired?: (sessionId: string, child: AcpClient) => void;
 	/** Host child parked-wake hook so an unbound starter is released before the session becomes open. */
@@ -464,29 +466,36 @@ export class Supervisor {
 		const capturedControl = this.requireControl(entry, control);
 		entry.activeAt = performance.now();
 		const turnId = randomUUID();
-		const send = () => {
-			entry.client
-				.prompt(id, text, images, files, capturedControl)
-				.then(({ stopReason, usage, details }) =>
-					finish(this, entry, turnId, stopReason, usage, null, new Date().toISOString(), details),
-				)
-				.catch((error) => {
-					const problem = turnFailure(entry, error);
-					if (problem.problem.code !== "conflict" || !putBack(this, entry, turnId)) failTurn(this, entry, turnId, problem);
-				});
+		const send = async (waited: boolean) => {
+			try {
+				const grant = waited ? await this.presentGrant(entry, turnId) : capturedControl;
+				const { stopReason, usage, details } = await entry.client.prompt(id, text, images, files, grant);
+				finish(this, entry, turnId, stopReason, usage, null, new Date().toISOString(), details);
+			} catch (error) {
+				const problem = turnFailure(entry, error);
+				if (!putBack(this, entry, turnId, problem)) failTurn(this, entry, turnId, problem);
+			}
 		};
 		entry.prompt = new Promise<void>((done) => {
-			const message: QueuedTurn = { kind: "queued", turnId, admit: send, done };
+			const message: QueuedTurn = { kind: "queued", turnId, admit: () => void send(true), done };
 			// Past the limit the turn is recorded at once, so the request shows in the task, and sent when a slot frees.
 			if (runningTurns(this) >= this.turnCapacity) {
 				begin(this, entry, text, message, images.length, files.length);
 				this.waiting.push(entry);
 			} else {
 				begin(this, entry, text, { kind: "running", turnId, message }, images.length, files.length);
-				send();
+				void send(false);
 			}
 		});
 		return { turnId };
+	}
+	/** Control may have moved while a message waited, so it goes out with the grant of whoever holds it by now. */
+	private async presentGrant(entry: Entry, turnId: string) {
+		if (!entry.client.capabilities.control) return undefined;
+		const grant = await this.holderGrant?.(entry.id, entry.client);
+		// One the person stopped meanwhile must not reach the agent, which has not heard of it.
+		const turn = heldTurn(entry.turn, turnId);
+		return this.requireGrant(!turn || ("stop" in turn && turn.stop) ? undefined : (grant ?? undefined));
 	}
 	/** Keeps the task's newest 32 distinct notice texts. */
 	notice(entry: Entry, value: string) {
