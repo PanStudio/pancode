@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { type TurnAnswerEntry, turnAnswer } from "../core/answer-segments.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
@@ -910,7 +911,9 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 		if (written || isStdoutDead()) return;
 		written = true;
 		// Queued stream frames a slow reader never took leave a half-written line, so the result starts on its own.
-		const failed = writeStdoutAtExit(process.stdout.writableLength > 0 ? `\n${out.lines}` : out.lines);
+		const text = process.stdout.writableLength > 0 ? `\n${out.lines}` : out.lines;
+		// From 124, the timeout's, an exit code names what stopped the run from outside.
+		const failed = writeStdoutAtExit(text, exitCode >= EXIT_CODES.deadline);
 		if (failed !== null && out.exitCode === 0) process.exitCode = failed;
 	};
 	const finish = async (code: number): Promise<number> => {

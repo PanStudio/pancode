@@ -83,7 +83,8 @@ function readPersistedTailnetDevices(file: string, now: number): PersistedTailne
 		if (
 			!info.isFile() ||
 			info.isSymbolicLink() ||
-			info.nlink !== 1 ||
+			// None is left when the app replaces the file during the lstat; the read below opens the new one.
+			info.nlink > 1 ||
 			info.size > MAX_TAILNET_DEVICES_BYTES ||
 			(process.platform !== "win32" && (info.mode & 0o077) !== 0) ||
 			(process.getuid && info.uid !== process.getuid())

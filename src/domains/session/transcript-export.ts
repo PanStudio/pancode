@@ -23,6 +23,7 @@ import { pancodeProjectRoot } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { expandChainMessages } from "../../core/tool-surface.js";
+import { selfSentHeading } from "../../core/turn-origin.js";
 import { isRecord } from "../../core/type-guards.js";
 import { type DiffDocument, fromPlainTextDiff } from "../../core/views/diff-model.js";
 import { projectDiff, renderDiffViewModelPlain } from "../../core/views/diff-presentation.js";
@@ -45,7 +46,8 @@ interface TranscriptDiffOptions {
 }
 
 type TranscriptBlock =
-	| { kind: "request"; text: string; at: string }
+	/** `heading` is set on a message PanCode sent by itself, which is not one of the person's requests. */
+	| { kind: "request"; text: string; at: string; heading?: string }
 	| { kind: "response"; text: string; reasoning: boolean; model: string | null }
 	/** `changed` is the file a `write` or `edit` call named, as the call named it. */
 	| { kind: "tool"; name: string; args: string; viaGateway: boolean; changed: string | null }
@@ -314,8 +316,17 @@ export function transcriptBlocks(
 		if (entry.role === "user") {
 			// Middleware continuations are provider context, not the operator's words.
 			if (payload?.synthetic === true) continue;
-			turns += 1;
-			insertBlock({ kind: "request", text: messageText(entry).text, at: entry.timestamp }, `${entry.turnId}:request`);
+			const heading = selfSentHeading(typeof payload?.origin === "string" ? payload.origin : undefined);
+			if (heading === undefined) turns += 1;
+			insertBlock(
+				{
+					kind: "request",
+					text: messageText(entry).text,
+					at: entry.timestamp,
+					...(heading === undefined ? {} : { heading }),
+				},
+				`${entry.turnId}:request`,
+			);
 			continue;
 		}
 		if (entry.role === "assistant") {
@@ -395,7 +406,7 @@ export function renderTranscriptMarkdown(
 	const { blocks, turns } = transcriptBlocks(input, options);
 	const lines = [`# PanCode session ${input.sessionId}`, "", `Exported ${input.exportedAt}`, ""];
 	for (const block of blocks) {
-		if (block.kind === "request") lines.push("## Request", "", fenced(block.text, "text"), "");
+		if (block.kind === "request") lines.push(`## ${block.heading ?? "Request"}`, "", fenced(block.text, "text"), "");
 		if (block.kind === "response") {
 			lines.push("## PanCode", "");
 			if (block.model !== null) lines.push(fenced(`Model: ${block.model}`, "text"), "");
@@ -450,13 +461,13 @@ function renderPromptList(input: { exportedAt: string; cwd: string; sessions: Re
 			entries: session.entries,
 			leafTurnId: session.leafTurnId,
 		});
-		const requests = blocks.filter((block) => block.kind === "request");
+		const requests = blocks.flatMap((block) => (block.kind === "request" && block.heading === undefined ? [block] : []));
 		if (requests.length === 0) continue;
 		sessions += 1;
 		body.push(`## Session ${session.name ?? session.sessionId} · ${localMinute(requests[0]?.at ?? "").slice(0, 10)}`, "");
 		for (let index = 0; index < blocks.length; index += 1) {
 			const block = blocks[index];
-			if (block?.kind !== "request") continue;
+			if (block?.kind !== "request" || block.heading !== undefined) continue;
 			prompts += 1;
 			let model: string | null = null;
 			const changed = new Set<string>();
@@ -560,7 +571,8 @@ function renderTranscriptHtml(
 	const { blocks, turns } = transcriptBlocks(input, options);
 	const body: string[] = [];
 	for (const block of blocks) {
-		if (block.kind === "request") body.push(`<h2>Request</h2><div class="request">${escapeHtml(block.text)}</div>`);
+		if (block.kind === "request")
+			body.push(`<h2>${escapeHtml(block.heading ?? "Request")}</h2><div class="request">${escapeHtml(block.text)}</div>`);
 		if (block.kind === "response") {
 			body.push("<h2>PanCode</h2>");
 			if (block.model !== null) body.push(`<p class="meta">Model: ${escapeHtml(block.model)}</p>`);

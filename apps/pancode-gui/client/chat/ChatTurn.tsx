@@ -182,10 +182,10 @@ export const ChatTurnView = memo(function ChatTurnView({
 			aria-label={turnAriaLabel(turn, row)}
 			tabIndex={-1}
 		>
-			{/* The request is the operator's own words on a quiet ground. Who wrote it is announced, not
-			    printed; when and the copy action sit under it and surface on hover or focus. */}
+			{/* The request is the operator's own words on a quiet ground. Who wrote it is announced, and printed
+			    only when PanCode did; when and the copy action sit under it and surface on hover or focus. */}
 			<div className="chat-request">
-				<span className="sr-only">{request.heading}</span>
+				<span className={request.selfSent ? "chat-request__who" : "sr-only"}>{request.heading}</span>
 				{/* The operator's own text is never reinterpreted as Markdown. */}
 				{requestPreview === null ? (
 					<p className={`chat-request__prompt${request.missing ? " is-missing" : ""}`}>{request.text}</p>
@@ -402,7 +402,9 @@ const SegmentChunk = memo(function SegmentChunk({
 					case "steer":
 						return (
 							<div key={segment.item.id} className="chat-steer">
-								<span className="sr-only">You added while PanCode worked</span>
+								<span className={segment.item.heading ? "chat-request__who" : "sr-only"}>
+									{segment.item.heading ?? "You added while PanCode worked"}
+								</span>
 								{/* The operator's own text is never reinterpreted as Markdown. */}
 								<p className="chat-request__prompt">{segment.item.text}</p>
 							</div>

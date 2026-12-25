@@ -139,13 +139,19 @@ function narrativeId(timeline: readonly TimelineItem[], turnId: string, kind: Na
  * The operator's words in a turn: the prompt's chunks extend one item, and a steer or follow-up the run took in after
  * PanCode answered (any other item of the turn since) opens its own item at that place.
  */
-function userId(timeline: readonly TimelineItem[], turnId: string, identity: string): string {
+function userId(
+	timeline: readonly TimelineItem[],
+	turnId: string,
+	identity: string,
+	heading: string | undefined,
+): string {
 	const base = `${turnId}:user${identity}`;
 	let index = timeline.length - 1;
 	while (index >= 0 && timeline[index]?.turnId !== turnId) index -= 1;
 	const last = timeline[index];
 	if (last === undefined) return base;
-	if (last.kind === "user" && (last.id === base || last.id.startsWith(`${base}#`))) return last.id;
+	if (last.kind === "user" && last.heading === heading && (last.id === base || last.id.startsWith(`${base}#`)))
+		return last.id;
 	return `${base}#${(timeline.at(-1)?.sequence ?? 0) + 1}`;
 }
 
@@ -348,13 +354,15 @@ export function applySessionDelta(current: SessionSnapshot, event: SessionDelta)
 		case "turn.text":
 		case "turn.thought":
 		case "turn.user": {
-			const { turnId, text, origin, provenance } = event.payload,
+			const { turnId, text, origin, provenance, heading } = event.payload,
 				kind = event.type === "turn.text" ? "text" : event.type === "turn.thought" ? "thought" : "user";
 			const identity = provenanceKey(provenance);
 			if (kind !== "user") state = withoutBudgetBlock(state);
 			const id =
-				kind === "user" ? userId(state.timeline, turnId, identity) : narrativeId(state.timeline, turnId, kind, identity);
-			if (kind === "user" && origin === "replay" && id === `${turnId}:user${identity}`)
+				kind === "user"
+					? userId(state.timeline, turnId, identity, heading)
+					: narrativeId(state.timeline, turnId, kind, identity);
+			if (kind === "user" && heading === undefined && origin === "replay" && id === `${turnId}:user${identity}`)
 				state = {
 					...state,
 					turns: state.turns.map((turn) =>
@@ -370,6 +378,7 @@ export function applySessionDelta(current: SessionSnapshot, event: SessionDelta)
 					origin,
 					status: origin === "replay" || kind === "user" ? "completed" : "in_progress",
 					...(provenance ? { provenance } : {}),
+					...(heading === undefined ? {} : { heading }),
 				},
 				true,
 			);

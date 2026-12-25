@@ -27,14 +27,3 @@ export function jobChangeIsStructural(held: AcpJob | undefined, next: AcpJob): b
 		held.last?.outcome !== next.last?.outcome
 	);
 }
-
-/**
- * What the transcript calls a scheduled turn: which job and a prefix of the task the engine put on the wire. The
- * run count is not part of it. The turn opens while the occurrence is still being prepared, before the engine has
- * counted it, so a count here would be one behind; the job strip carries the canonical counts.
- */
-export function scheduledTurnPrompt(job: AcpJob): string {
-	if (job.delivery?.kind === "main_turn" && job.delivery.state === "running")
-		return `Scheduled loop ${job.jobId}: follow-up analysis`;
-	return `Scheduled loop ${job.jobId}: ${job.taskPreview}`;
-}

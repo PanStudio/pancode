@@ -15,9 +15,8 @@ export function forkParentSessionId(stateDir: string, sessionId: string): string
 		return (readSessionMeta(sessionId) as { parentSessionId?: string | null }).parentSessionId ?? null;
 	} catch (metaError) {
 		assertSafeId(sessionId, "session");
-		const forked = readCallJournalSync(telemetrySessionDirectory(stateDir, sessionId)).records.flatMap(({ record }) =>
-			record.k === "session.forked" ? [record.data.parentSessionId] : [],
-		);
+		const { records } = readCallJournalSync(telemetrySessionDirectory(stateDir, sessionId), ["session.forked"]);
+		const forked = records.flatMap(({ record }) => (record.k === "session.forked" ? [record.data.parentSessionId] : []));
 		if (forked.length !== 1 || forked[0] === undefined) throw metaError;
 		return forked[0];
 	}

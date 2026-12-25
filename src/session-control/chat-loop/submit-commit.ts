@@ -3,6 +3,7 @@
 
 import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
+import { selfSentHeading } from "../../core/turn-origin.js";
 import type { CompiledSessionPrompt } from "../../domains/prompts/compiler.js";
 import {
 	modelEndpointKey,
@@ -175,8 +176,10 @@ function appendSubmittedTurn(
 	if (options.requestContinuation !== true) {
 		state.operatorTurnsBefore = turnIndex + 1;
 		try {
-			// A mail turn with nothing to title (a receipt, a host notice) leaves the title and any call in flight alone.
-			if (options.titleText !== "") loop.semanticTitle.onOperatorTurn(options.titleText ?? operatorText);
+			// A person's words or a mail's subject title the session. Any other turn PanCode sent (a loop, a receipt, ended
+			// background work) leaves the title and any call in flight alone.
+			const title = options.titleText ?? (selfSentHeading(options.origin) === undefined ? operatorText : undefined);
+			if (title !== undefined && options.titleText !== "") loop.semanticTitle.onOperatorTurn(title);
 		} catch {
 			// Best-effort semantic titler never costs the submit.
 		}

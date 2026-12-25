@@ -337,7 +337,7 @@ export function observePhaseLabel(phase: string | undefined): string {
 export function observeBlockHeading(block: AcpAttachBlock): string {
 	switch (block.kind) {
 		case "request":
-			return "User";
+			return block.heading ?? "User";
 		case "response":
 			return block.model ? `Assistant · ${block.model}` : "Assistant";
 		case "tool":

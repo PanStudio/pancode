@@ -78,16 +78,14 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 			thinkingLevel,
 			message: describeMissing(first).sentence,
 		};
+	const gap = status.stage === "needs" ? status.missing[0] : undefined;
 	return {
 		state: model ? "ready" : "needs-model",
 		connectionId: status.route.connection,
 		model,
 		thinkingLevel,
 		// The files behind these facts can be a day old, so the gap is said and a task may still start.
-		message: !model
-			? "Choose a model for your saved connection."
-			: status.stage === "needs" && status.missing[0] !== undefined
-				? describeMissing(status.missing[0]).sentence
-				: "",
+		message: !model ? "Choose a model for your saved connection." : gap ? describeMissing(gap).sentence : "",
+		...(gap?.kind === "untested" ? { untested: true as const } : {}),
 	};
 }
