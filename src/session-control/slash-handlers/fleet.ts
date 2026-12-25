@@ -4,6 +4,7 @@
 import { bindPlaybookTask } from "../../domains/agents/playbook-task.js";
 
 import { acceptanceFromTaskFlags } from "../../domains/dispatch/task-acceptance.js";
+import { assertHandTarget } from "../../domains/user-tasks/hand-target.js";
 import { formatUserTaskHandoff } from "../../domains/user-tasks/handoff.js";
 import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
 import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../slash-command-types.js";
@@ -365,14 +366,13 @@ function runUserTaskCommand(command: SlashCommand, tasks: UserTaskCommands, ctx:
 		});
 		ctx.notice("success", `logged operator task ${task.id}: ${task.title}`);
 	} else if (command.kind === "tasks-hand") {
-		const current = tasks.currentSessionId();
-		const task = tasks.hand(command.id, command.sessionId);
+		const { sessionId } = command;
+		const other = sessionId !== tasks.currentSessionId() ? sessionId : undefined;
+		if (other !== undefined) assertHandTarget(process.cwd(), other);
+		const task = tasks.hand(command.id, sessionId);
 		// A hand to another session is delivered by that session's terminal, not as a turn here.
-		if (command.sessionId !== undefined && command.sessionId !== current) {
-			ctx.notice(
-				"success",
-				`handed operator task ${task.id} to session ${command.sessionId}; that session's terminal delivers it`,
-			);
+		if (other !== undefined) {
+			ctx.notice("success", `handed operator task ${task.id} to session ${other}; that session's terminal delivers it`);
 			return;
 		}
 		ctx.submitChat(formatUserTaskHandoff(task));

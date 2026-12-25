@@ -47,8 +47,6 @@ export interface PresentationScope {
 	localBashCancelledAt: number | null;
 	/** The last direct shell line, until a model turn settles after it; idle leads with it while it is the newest event. */
 	lastShell: ShellSettlement | null;
-	/** A compaction that stopped or failed since the last turn or shell line; the rail leads with it until either. */
-	lastCompactionStop: "cancelled" | "failed" | null;
 	dropCheck: NodeJS.Timeout | undefined;
 	transcriptView: ScrollView | undefined;
 

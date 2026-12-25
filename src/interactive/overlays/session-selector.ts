@@ -337,13 +337,18 @@ function titleMatches(title: string, tokens: readonly SearchToken[]): boolean {
 	return tokens.every((token) => lower.includes(token.lower) || fuzzyMatch(token.raw, title).matches);
 }
 
-/** A goal's own row: its title, then its state, reason, member count and, across folders, folder count. */
+/** A goal's own row: its title, then its open marker, reason, member count and, across folders, folder count. */
 function presentGoal(goal: PickerGoal, now: number, owners: OwnerSnapshot, currentCwd?: string): RenderedSessionRow {
 	const { row, members } = goal;
 	const single = members.length === 1 ? members[0] : undefined;
 	const folders = new Set(members.map((meta) => meta.cwd ?? ""));
+	const open = members.filter((meta) => owners.get(meta.id)).length;
+	const { glyph, word } = open > 0 ? SESSION_STATUS.open : SESSION_STATUS.closed;
+	// Parked is what the projection says when nothing in this terminal works on the goal; another one may have it open.
+	const parkedOpen = row.state === "Parked" && open > 0;
+	const reason = parkedOpen ? (single ? word : `${open} ${word}`) : sanitizeCallTargetText(row.reason) || row.state;
 	const strip = [
-		sanitizeCallTargetText(row.reason) || row.state,
+		`${glyph} ${reason}`,
 		members.length === 1 ? "1 session" : `${members.length} sessions`,
 		folders.size > 1 ? `${folders.size} folders` : "",
 		single ? folderLabel(single, currentCwd) : "",

@@ -702,6 +702,8 @@ function boundRawOutputDetails(
 ): Record<string, unknown> {
 	const bounded: Record<string, unknown> = {};
 	for (const [entryKey, entry] of Object.entries(details)) {
+		// Sent once, as the update's `diff` content.
+		if (entryKey === "textHunks") continue;
 		const safeKey = redactUrlCredentials(entryKey);
 		if (entryKey === "diffDoc" && isDiffDocumentCandidate(entry)) {
 			const doc = boundDiffDocument(entry, redactDiffOutput);

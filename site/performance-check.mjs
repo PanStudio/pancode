@@ -23,9 +23,11 @@ const { values } = parseArgs({
 	},
 });
 const browser = await chromium.launch({ executablePath: values.chrome ?? process.env.PANCODE_CHROME, headless: true });
+const paths = ["/", "/docs.html", "/docs/install.html", ...values.paths.split(",").filter(Boolean)];
 const results = [];
+const scroll = [];
 try {
-	for (const path of ["/", "/docs.html", "/docs/install.html", ...values.paths.split(",").filter(Boolean)]) {
+	for (const path of paths) {
 		const context = await browser.newContext({
 			viewport: { width: 390, height: 844 },
 			deviceScaleFactor: 2,
@@ -77,6 +79,66 @@ try {
 		}
 		await context.close();
 	}
+	// How evenly frames come while the page scrolls, reported and not enforced. ?plain is the docs page as it is without WebGL.
+	for (const path of [...paths, "/docs.html?plain", "/hub.html", "/research.html"])
+		for (const { width, height, deviceScaleFactor, rate } of [
+			{ width: 1440, height: 900, deviceScaleFactor: 1, rate: 1 },
+			{ width: 390, height: 844, deviceScaleFactor: 2, rate: 4 },
+		]) {
+			const context = await browser.newContext({
+				viewport: { width, height },
+				deviceScaleFactor,
+				reducedMotion: "no-preference",
+			});
+			const page = await context.newPage();
+			const session = await context.newCDPSession(page);
+			await session.send("Emulation.setCPUThrottlingRate", { rate });
+			await page.goto(`${values.url}${path}`, { waitUntil: "networkidle" });
+			await page.waitForTimeout(1000);
+			const distance = await page.evaluate(() => {
+				window.__pancodeScroll = { frames: [], tasks: [] };
+				const { frames, tasks } = window.__pancodeScroll;
+				new PerformanceObserver((list) => tasks.push(...list.getEntries())).observe({ type: "longtask" });
+				requestAnimationFrame(function tick(now) {
+					frames.push(now);
+					requestAnimationFrame(tick);
+				});
+				return document.documentElement.scrollHeight - innerHeight;
+			});
+			await session.send("Input.synthesizeScrollGesture", {
+				x: width / 2,
+				y: height / 2,
+				yDistance: -distance,
+				speed: 5000,
+				gestureSourceType: "mouse",
+			});
+			const metrics = await page.evaluate(() => {
+				const { frames, tasks } = window.__pancodeScroll;
+				const gaps = frames
+					.slice(1)
+					.map((now, i) => now - frames[i])
+					.sort((a, b) => a - b);
+				const scene = document.documentElement.classList.contains("live") && document.querySelector("canvas");
+				const gl = scene && document.createElement("canvas").getContext("webgl2");
+				return {
+					renderer: gl ? gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info").UNMASKED_RENDERER_WEBGL) : null,
+					pixels: scrollY,
+					frames: gaps.length,
+					median: gaps[Math.floor(gaps.length * 0.5)],
+					p95: gaps[Math.floor(gaps.length * 0.95)],
+					worst: gaps.at(-1),
+					// The clock is rounded to 0.1 ms, so a frame on time can read 16.8.
+					over16: gaps.filter((gap) => gap > 17).length,
+					over33: gaps.filter((gap) => gap > 33).length,
+					longTasks: tasks.map((task) => task.duration),
+				};
+			});
+			scroll.push({ path, viewport: `${width}x${height}`, ...metrics });
+			console.log(
+				`${path} at ${width}x${height}: scrolled ${metrics.pixels} px in ${metrics.frames} frames; median ${metrics.median.toFixed(1)} ms; p95 ${metrics.p95.toFixed(1)} ms; worst ${metrics.worst.toFixed(1)} ms; ${metrics.over16} over 16.7 ms; ${metrics.over33} over 33 ms; ${metrics.longTasks.length} long tasks`,
+			);
+			await context.close();
+		}
 } finally {
 	await browser.close();
 	const out = resolve(values.out);
@@ -87,7 +149,10 @@ try {
 			{
 				conditions:
 					"Local dev server, cold cache, 390px at DPR 2, 2 Mbps download, 100ms latency, 4x CPU slowdown. Lab observations; not field Core Web Vitals.",
+				scrollConditions:
+					"No network limit. One pass down the page at 5000 px per second; 390px at DPR 2 with 4x CPU slowdown, 1440px at DPR 1 without. A renderer named SwiftShader draws the scenes on the CPU: compare two builds, not machines.",
 				results,
+				scroll,
 			},
 			null,
 			2,

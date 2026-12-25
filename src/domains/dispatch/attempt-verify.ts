@@ -20,6 +20,7 @@ import { taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
 import { hasSharedWorktreeVenv } from "../../tools/task-worktree-dependencies.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
+import { activeRunAborted } from "./active-run-state.js";
 import { confinePackageCheck } from "./attempt-fold.js";
 import type { FinalizingAttempt, GradedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -91,7 +92,7 @@ async function runRefusedPackageChecks(
 	const sandbox = input.shellSandbox;
 	const earlyReason = skipHostChecks
 		? "host_checks_skipped"
-		: activeRun.aborted
+		: activeRunAborted(activeRun.state)
 			? "aborted"
 			: sandbox === undefined
 				? "no_sandbox"
@@ -136,7 +137,7 @@ async function runRefusedPackageChecks(
 	const ranResolvedChecks: ResolvedCheck[] = [];
 	const env = input.env ?? process.env;
 	for (const [i, entry] of cardEntries.entries()) {
-		if (activeRun.aborted) {
+		if (activeRunAborted(activeRun.state)) {
 			mark(entry.idx, "unattended", "aborted");
 			continue;
 		}
@@ -168,7 +169,7 @@ async function runRefusedPackageChecks(
 			shellSandbox: sandbox,
 		});
 		// Aborted, unexecuted or stale checks stay unrun and never reject the run.
-		if (activeRun.aborted) mark(entry.idx, "unattended", "aborted");
+		if (activeRunAborted(activeRun.state)) mark(entry.idx, "unattended", "aborted");
 		else if (check.notRun !== undefined) mark(entry.idx, "unattended", "not_run");
 		else {
 			ran.push(check);

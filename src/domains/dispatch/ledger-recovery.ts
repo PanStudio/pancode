@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { type OwnerIdentity, type OwnerState, ownerState } from "../../core/process-identity.js";
 import { yieldToEventLoop } from "../../core/timers.js";
+import { runRecordEnded } from "../../core/views/run-lifecycle.js";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import {
 	type AgentLedger,
@@ -28,7 +29,6 @@ import {
 	readFleetRootRecord,
 	writeFleetResult,
 } from "./fleet-root-record.js";
-import { isOpenRunRow } from "./orphan-recovery.js";
 import type { RunRegistry } from "./state.js";
 
 /**
@@ -74,7 +74,7 @@ export async function endRecoveredAttempts(
 		if (
 			row === undefined ||
 			!locator ||
-			isOpenRunRow(row) ||
+			!runRecordEnded(row) ||
 			row.sessionId === null ||
 			(row.owner !== undefined && stateOf(row.owner) !== "gone") ||
 			liveOwnerSessions.has(row.sessionId) ||
@@ -158,7 +158,7 @@ function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: Run
 			continue;
 		}
 		const row = runs.get(attempt.run) ?? undefined;
-		if (row !== undefined && isOpenRunRow(row)) {
+		if (row !== undefined && !runRecordEnded(row)) {
 			live = true;
 			continue;
 		}

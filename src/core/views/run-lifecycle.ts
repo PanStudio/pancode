@@ -9,13 +9,15 @@
  * Events arrive in two vocabularies, the engine's `run.*` and the GUI's `fleet.*` names for the same frames. A run
  * ends on its live terminal event (`run.completed`, `run.failed`) and settles on its `run.settled` record, which the
  * hub publishes once that record is on disk. The record is the run's outcome: it overrides what a live event said,
- * and nothing after it moves the run. Browser-safe: no imports.
+ * and nothing after it moves the run. A row of the run ledger is read through the same fold. Browser-safe: no imports.
+ *
+ * A run must never leave its end: no late frame, late heartbeat or second end revives a settled run or renames it.
  */
 
 export type RunLifecycleKind = "enqueued" | "started" | "progressed" | "aborted" | "ended" | "settled";
 type RunLifecyclePhase = "queued" | "running" | "cancelling" | "ended" | "settled";
 /** How a surface draws the run. A stop is not a failure: a canceled run reads `stopped`. */
-type RunLifecycleView = "queued" | "running" | "cancelling" | "done" | "failed" | "stopped";
+export type RunLifecycleView = "queued" | "running" | "cancelling" | "done" | "failed" | "stopped";
 
 export interface RunLifecycleEvent {
 	readonly kind: RunLifecycleKind;
@@ -71,6 +73,63 @@ export function runLifecycleEvent(topic: string, payload: unknown): RunLifecycle
 export function runOutcomeView(outcome: string): RunLifecycleView {
 	if (outcome === "succeeded") return "done";
 	return outcome === "canceled" || outcome === "cancelled" ? "stopped" : "failed";
+}
+
+/** The board's status for an ended run: the rarer outcomes read `failed`, with their detail beside it. */
+export function runEndStatus(outcome: string): "completed" | "failed" | "canceled" | "stalled" {
+	const view = runOutcomeView(outcome);
+	return view === "done" ? "completed" : view === "stopped" ? "canceled" : outcome === "stalled" ? "stalled" : "failed";
+}
+
+/** What a run ledger row says of its run. */
+export interface RunRecord {
+	readonly id: string;
+	/** A {@link RunRecordStatus}, or whatever a newer build wrote. */
+	readonly status: string;
+	readonly endedAt: string | null;
+	readonly outcome?: string | null;
+}
+
+/** The event that brings a run to where its row stands, and the outcome an ended row implies when it carries none. */
+const RECORD_STATUS = {
+	queued: ["enqueued", "failed"],
+	running: ["started", "failed"],
+	// A worker late on its heartbeat still runs.
+	stale: ["started", "failed"],
+	// A silent worker the watchdog is still stopping.
+	dead: ["aborted", "stalled"],
+	completed: ["settled", "succeeded"],
+	failed: ["settled", "failed"],
+	interrupted: ["settled", "canceled"],
+} as const satisfies Readonly<Record<string, readonly [RunLifecycleKind, string]>>;
+/** Every status this build writes on a ledger row. */
+export type RunRecordStatus = keyof typeof RECORD_STATUS;
+
+/** Whether this build knows a row's status. A row with another one belongs to a newer build. */
+export function runStatusKnown(status: string): status is RunRecordStatus {
+	return Object.hasOwn(RECORD_STATUS, status);
+}
+
+/** A ledger row's run, through the fold the live events take. A row with an end is over, whatever its status says. */
+export function runRecordLifecycle(run: RunRecord): RunLifecycle {
+	const [open, implied] = runStatusKnown(run.status) ? RECORD_STATUS[run.status] : (["started", "unknown"] as const);
+	const kind = run.endedAt !== null ? "settled" : open;
+	return reduceRunLifecycle(undefined, {
+		kind,
+		runId: run.id,
+		outcome: kind === "settled" ? (run.outcome ?? implied) : null,
+	});
+}
+
+/** Whether a ledger row's run is over. */
+export function runRecordEnded(run: RunRecord): boolean {
+	return !runLifecycleLive(runRecordLifecycle(run));
+}
+
+/** The one name of a ledger row's state: its outcome once it ended, and `stalled` while a silent worker is stopped. */
+export function runRecordWord(run: RunRecord): string {
+	const { outcome } = runRecordLifecycle(run);
+	return outcome ?? (run.status === "dead" ? "stalled" : runStatusKnown(run.status) ? run.status : "unknown");
 }
 
 /** Display labels for a settled run that declared partial work with kept changes (`worker_partial_work`). */

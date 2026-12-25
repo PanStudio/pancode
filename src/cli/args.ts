@@ -169,8 +169,9 @@ function parseRunLookup(flag: "--status" | "--result", value: string, alone: boo
 	else
 		parsed.diagnostics.push({
 			type: "error",
-			message:
-				flag === "--status"
+			message: value.startsWith("handle:")
+				? `${flag}: ${value.slice("handle:".length)} is not a run handle; copy the handle from the run_accepted line the submitting run wrote to stderr (32 hex digits, a dot, 32 hex digits)`
+				: flag === "--status"
 					? "--status takes key:<key> or handle:<handle>"
 					: "--result takes handle:<handle>, which the submitting run wrote to stderr; a key reads only --status",
 		});

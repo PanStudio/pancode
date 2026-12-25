@@ -12,6 +12,7 @@ import {
 import { mergeDestination, previewTaskWorktree, type TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { protectedPathsChangedByWorktreeBranch } from "../../tools/worktree-branch-diff.js";
 import { mutationReportFailures, resultContractAuthorship } from "../agents/result-contract-builder-report.js";
+import { activeRunAborted, moveActiveRun } from "./active-run-state.js";
 import type { FinalizingAttempt, VerifiedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { attendedMergeNeedsLandCard } from "./bundle-support.js";
@@ -66,7 +67,7 @@ export async function landAttemptWorktree(
 
 	if (
 		req.taskWorktree !== undefined &&
-		!activeRun.aborted &&
+		!activeRunAborted(activeRun.state) &&
 		(settling.finalOutcome === "succeeded" || failedVerification || cappedPartial || assuranceHeld)
 	) {
 		const authorship =
@@ -137,7 +138,7 @@ export async function landAttemptWorktree(
 			}
 		}
 		// Once the host starts applying to the source checkout it cannot promise to undo it (#20).
-		if (apply === "merge") activeRun.sealing = true;
+		if (apply === "merge") moveActiveRun(activeRun, { type: "seal" });
 		worktreeReceipt = await applyTaskWorktree({
 			worktree: req.taskWorktree,
 			apply,
@@ -271,8 +272,8 @@ export async function landAttemptWorktree(
 				try {
 					// A live claim reads as a running task to fleet land; the closing settle repeats this harmlessly.
 					await options?.beforeLandSnapshot?.(req.taskWorktree.root).catch(() => undefined);
-					if (activeRun.aborted) throw new Error("run canceled before landing");
-					activeRun.sealing = true;
+					if (activeRunAborted(activeRun.state)) throw new Error("run canceled before landing");
+					moveActiveRun(activeRun, { type: "seal" });
 					settleTaskWorktree(req.taskWorktree, preview);
 					const landed = await landHeldTaskBranch({
 						worktree: req.taskWorktree,
@@ -305,8 +306,8 @@ export async function landAttemptWorktree(
 							: `operator land refused: ${refused}. Branch ${req.taskWorktree.branch} is preserved; inspect it before landing.`,
 					};
 				}
-			} else if (card?.choice === "discard" && !activeRun.aborted) {
-				activeRun.sealing = true;
+			} else if (card?.choice === "discard" && !activeRunAborted(activeRun.state)) {
+				moveActiveRun(activeRun, { type: "seal" });
 				const discard = discardTaskWorktree(req.taskWorktree, preview);
 				if (discard.outcome === "discarded") {
 					worktreeDiscarded = true;

@@ -4,6 +4,7 @@
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { engineRetryDelayMs } from "../../engine/ai.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
+import { activeRunAborted } from "./active-run-state.js";
 import { asAssignmentId } from "./assignment.js";
 import { holdRetrySeat, suppressRetrySeat } from "./attempt-ledger.js";
 import type { NativeAttemptState } from "./attempt-state.js";
@@ -15,7 +16,6 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { decideRetry, type FailureClass, failureClassWords, type RetryDecision } from "./failure-classification.js";
 import { OBLIGATION_RETRY_LIMIT, type Obligation } from "./obligation.js";
-import { assignmentStatusForOutcome } from "./outcome.js";
 import * as recovery from "./recovery-candidates.js";
 import { getDispatchReservation } from "./reservation-store.js";
 import { nextChainTarget, type PlannedRetryRoute, planObligationRetry, planOverflowRetry } from "./retry-route-plan.js";
@@ -99,7 +99,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 	/** A reserved plan member owns its retry chain independently of the shared fleet root assignment. */
 	function retryChainIsLive(run: ActiveRun): boolean {
 		if (
-			run.aborted ||
+			activeRunAborted(run.state) ||
 			rt.control.cancellationFor(rt.control.controlRootOf(run.runId, run.lineage.rootRunId)).signal.aborted
 		)
 			return false;
@@ -417,13 +417,11 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			providerWait,
 		);
 		if (retry.scheduled) return true;
-		const currentStatus = assignments.get(assignment.id)?.status;
-		const terminalStatus = currentStatus === "canceled" ? "canceled" : assignmentStatusForOutcome(outcome);
 		rt.runs.settleAssignmentDurably(
 			assignment.id,
 			rt.control.controlRootOf(run.runId),
 			receipt,
-			terminalStatus,
+			outcome,
 			retry.settlementDetail,
 		);
 		return false;

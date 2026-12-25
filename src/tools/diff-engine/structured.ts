@@ -213,6 +213,20 @@ function isSecretLeafKey(leafKey: string): boolean {
 	return redactLinePreserving(`${leafKey}: "x"`).mutated;
 }
 
+/**
+ * Whether `text` holds a word {@link isSecretLeafKey} hides the value of, be it a key, a CSV header or a Terraform label.
+ * A plural (`tokens`) counts too, unless a number follows it, as in `maxTokens: 4096`.
+ */
+export function holdsSecretName(text: string): boolean {
+	const names = new Set<string>();
+	for (const [, name = "", count] of text.matchAll(/([\w.-]+)(["']?\s*[:=]\s*\d+(?![\w.-]))?/gu)) {
+		names.add(name);
+		if (count === undefined) names.add(name.replace(/s$/u, ""));
+	}
+	// One pass over every name: a large lockfile holds many thousands.
+	return redactLinePreserving([...names].map((name) => `${name}: "x"`).join("\n")).mutated;
+}
+
 function formatLeafValue(value: unknown, leafKey?: string): { text: string; safeForSpans: boolean } {
 	const isScalar =
 		typeof value === "string" || typeof value === "number" || typeof value === "boolean" || typeof value === "bigint";

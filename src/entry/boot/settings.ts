@@ -9,6 +9,7 @@ import type { ConfigContract } from "../../domains/config/contract.js";
 import { takeContainedYoloNotice } from "../../domains/install/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { SessionContract } from "../../domains/session/contract.js";
+import { headlessAutonomy } from "../../lib/autonomy/autonomy.js";
 import { readStagedLaunch } from "../../lib/mailbox/store.js";
 import type { clampThinkingLevel, selectModel } from "../../session-control/index.js";
 import type { BootOptions } from "../boot-options.js";
@@ -76,10 +77,8 @@ export function buildBootSettings(input: BootSettingsInput) {
 	// nothing reads, so `run --autonomy yolo` compiled and admitted at
 	// whatever settings.yaml said.
 	// The interactive `pancode --autonomy <level>` seeds the same override.
-	// yolo is a grant from a present human to the main agent. A headless run has
-	// no human to have granted it, so it runs at default unless its own command
-	// line says --autonomy yolo; a settings.yaml yolo does not carry over (D1).
-	const startupAutonomy = options.headless !== undefined ? (options.headless.autonomy ?? "default") : options.autonomy;
+	const startupAutonomy =
+		options.headless !== undefined ? headlessAutonomy(options.headless.autonomy) : options.autonomy;
 	if (
 		options.headless !== undefined &&
 		options.headless.autonomy === undefined &&

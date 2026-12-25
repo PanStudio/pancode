@@ -42,10 +42,11 @@ interface EvidenceInspectRecord extends EvidenceDetailSnapshot {
 
 export async function evidenceInspectRecord(
 	runId: string,
+	open: boolean,
 	now: () => number = Date.now,
 	stateDir: string = pancodeStateDir(),
 ): Promise<EvidenceInspectRecord> {
-	const run = await inspectRunEvidence(stateDir, runId);
+	const run = await inspectRunEvidence(stateDir, runId, open);
 	return { ...detailSnapshot(run, now), trustSummary: formatTrustSummary(run.trust), evidence: run };
 }
 
