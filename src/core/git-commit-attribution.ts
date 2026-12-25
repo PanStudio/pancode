@@ -987,37 +987,36 @@ function gitEnvironmentFingerprint(env: NodeJS.ProcessEnv): string {
 	return parts.sort().join("\0");
 }
 
-/** What the probe asks git, a question at a time, so a command that waits and a renewal that does not read one sequence. */
-function* repositoryProbeQuestions(cwd: string): Generator<string[], RepositoryProbe, string | null> {
-	if ((yield ["rev-parse", "--is-inside-work-tree"]) !== "true") return { kind: "outside" };
-	const customHooksPath = yield ["config", "--path", "--get", "core.hooksPath"];
-	if (customHooksPath === null) return { kind: "default", declaredDefaultHooksPath: null };
-	const commonDirectory = yield ["rev-parse", "--git-common-dir"];
-	const defaultHooksPath = commonDirectory === null ? null : resolve(cwd, commonDirectory, "hooks");
-	if (customHooksPath.length === 0 || resolve(cwd, customHooksPath) !== defaultHooksPath) {
-		return { kind: "custom", hooksPath: customHooksPath };
-	}
-	return { kind: "default", declaredDefaultHooksPath: defaultHooksPath };
-}
+/** What the probe asks git: whether `cwd` is in a work tree and its common directory, and the declared hooks path. */
+const PROBE_QUESTIONS = [
+	["rev-parse", "--is-inside-work-tree", "--git-common-dir"],
+	["config", "--path", "--get", "core.hooksPath"],
+];
 
-function probeRepositoryUncached(cwd: string, env: NodeJS.ProcessEnv): RepositoryProbe {
-	const questions = repositoryProbeQuestions(cwd);
-	let step = questions.next();
-	while (!step.done) step = questions.next(gitOutput(cwd, env, step.value));
-	return step.value;
+function repositoryProbeOf(
+	cwd: string,
+	[repository, hooksPath]: ReadonlyArray<string | null | undefined>,
+): RepositoryProbe {
+	const [inside, commonDirectory] = repository?.split(/\r?\n/u) ?? [];
+	if (inside !== "true" || commonDirectory === undefined) return { kind: "outside" };
+	if (hooksPath === null || hooksPath === undefined) return { kind: "default", declaredDefaultHooksPath: null };
+	const defaultHooksPath = resolve(cwd, commonDirectory, "hooks");
+	return hooksPath.length > 0 && resolve(cwd, hooksPath) === defaultHooksPath
+		? { kind: "default", declaredDefaultHooksPath: defaultHooksPath }
+		: { kind: "custom", hooksPath };
 }
 
 function cachedGitLookup<T>(
 	cache: Map<string, { at: number; value: T }>,
 	cwd: string,
 	env: NodeJS.ProcessEnv,
-	compute: (cwd: string, env: NodeJS.ProcessEnv) => T,
+	compute: () => T,
 ): T {
 	const now = Date.now();
 	const key = gitLookupKey(cwd, env);
 	const cached = cache.get(key);
 	if (cached !== undefined && now - cached.at < PROBE_CACHE_TTL_MS && now >= cached.at) return cached.value;
-	return keepGitLookup(cache, key, now, compute(cwd, env));
+	return keepGitLookup(cache, key, now, compute());
 }
 
 const gitLookupKey = (cwd: string, env: NodeJS.ProcessEnv): string => `${cwd}\0${gitEnvironmentFingerprint(env)}`;
@@ -1038,7 +1037,8 @@ let probeRenewal: Promise<void> | null = null;
 function probeRepository(cwd: string, env: NodeJS.ProcessEnv): RepositoryProbe {
 	// A copy: the caller goes on to add the managed hooks to this environment, and those would answer another question.
 	lastProbed = { cwd, env: { ...env } };
-	return cachedGitLookup(probeCache, cwd, env, probeRepositoryUncached);
+	const ask = (question: string[]): string | null => gitOutput(cwd, env, question);
+	return cachedGitLookup(probeCache, cwd, env, () => repositoryProbeOf(cwd, PROBE_QUESTIONS.map(ask)));
 }
 
 /**
@@ -1052,30 +1052,27 @@ export function renewRepositoryProbe(): void {
 	const key = gitLookupKey(cwd, env);
 	const at = Date.now();
 	if (at - (probeCache.get(key)?.at ?? 0) < PROBE_CACHE_TTL_MS / 2) return;
-	const ask = async (): Promise<void> => {
-		const questions = repositoryProbeQuestions(cwd);
-		let step = questions.next();
-		while (!step.done) {
-			const answer = gitExecFileAsync(step.value, { cwd, env, encoding: "utf8", timeout: 5_000 });
-			step = questions.next(await answer.then(({ stdout }) => stdout.trim()).catch(() => null));
-		}
-		if ((probeCache.get(key)?.at ?? 0) <= at) keepGitLookup(probeCache, key, at, step.value);
-	};
-	probeRenewal = ask().finally(() => {
-		probeRenewal = null;
-	});
-}
-
-function committerIdentUncached(cwd: string, env: NodeJS.ProcessEnv): string | null {
-	// Only an identity the operator configured counts; a guessed user@host is not a person to credit.
-	const raw = gitOutput(cwd, env, ["-c", "user.useConfigOnly=true", "var", "GIT_COMMITTER_IDENT"]);
-	if (raw === null) return null;
-	const human = raw.replace(/\s+\d+\s+[-+]\d{4}$/u, "");
-	return humanCoAuthorTrailer(human) === null ? null : human;
+	const ask = (question: string[]): Promise<string | null> =>
+		gitExecFileAsync(question, { cwd, env, encoding: "utf8", timeout: 5_000 }).then(
+			({ stdout }) => stdout.trim(),
+			() => null,
+		);
+	probeRenewal = Promise.all(PROBE_QUESTIONS.map(ask))
+		.then((answered) => {
+			if ((probeCache.get(key)?.at ?? 0) <= at) keepGitLookup(probeCache, key, at, repositoryProbeOf(cwd, answered));
+		})
+		.finally(() => {
+			probeRenewal = null;
+		});
 }
 
 function committerIdent(cwd: string, env: NodeJS.ProcessEnv): string | null {
-	return cachedGitLookup(committerCache, cwd, env, committerIdentUncached);
+	return cachedGitLookup(committerCache, cwd, env, () => {
+		// Only an identity the operator configured counts; a guessed user@host is not a person to credit.
+		const raw = gitOutput(cwd, env, ["-c", "user.useConfigOnly=true", "var", "GIT_COMMITTER_IDENT"]);
+		const human = raw?.replace(/\s+\d+\s+[-+]\d{4}$/u, "") ?? "";
+		return humanCoAuthorTrailer(human) === null ? null : human;
+	});
 }
 
 /**
