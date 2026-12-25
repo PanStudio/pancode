@@ -7,6 +7,7 @@ import {
 	PathBoundaryError,
 	pathBoundaryCovers,
 	resolvePathBoundary,
+	writeRootsCover,
 } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { maskCodeMembers } from "./code-members.js";
@@ -658,9 +659,10 @@ function inferredPathScope(req: DispatchRequest, cwd: string): DispatchPathScope
 /** Resolve every policy-bearing path projection for one dispatch request. */
 export function resolveDispatchPathScope(req: DispatchRequest): DispatchPathScope {
 	const cwd = req.cwd ?? process.cwd();
-	if (req.intent === undefined) return inferredPathScope(req, cwd);
+	const { intent } = req;
+	if (intent === undefined) return inferredPathScope(req, cwd);
 
-	const declaredProvenance = declaredIntentPathProvenance(req.intent);
+	const declaredProvenance = declaredIntentPathProvenance(intent);
 	const declaredPaths = declaredProvenance.map((entry) => entry.path);
 	const inferred = inferredPaths(req, cwd);
 	// A dropped token cannot be covered by a declaration, so it is always listed.
@@ -668,11 +670,13 @@ export function resolveDispatchPathScope(req: DispatchRequest): DispatchPathScop
 	// the same coverage test the notice has always applied, which is why
 	// "../src/store.js" under a declared "src/" stops reading as an omitted path.
 	const inferredOnlyPaths = [
-		...inferred.paths.filter((candidate) => !pathBoundaryCovers(declaredPaths, candidate)),
+		...inferred.paths.filter(
+			(candidate) => !pathBoundaryCovers(declaredPaths, candidate) && !writeRootsCover(intent.writeRoots, candidate),
+		),
 		...inferred.droppedTokens,
 	];
 	const writeEvidence = DECLARED_EVIDENCE.writeRoots;
-	const writeBoundaries = req.intent.writeRoots.map((root) => ({
+	const writeBoundaries = intent.writeRoots.map((root) => ({
 		path: resolvePathBoundary(cwd, root),
 		evidence: [cloneEvidence(writeEvidence)],
 	}));
