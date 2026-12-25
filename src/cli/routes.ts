@@ -49,7 +49,11 @@ import { discoverAgentRecipes } from "../domains/agents/index.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { routedAgents } from "../domains/agents/spec.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
-import { createLiveRouteOrderer, createMeasuredRouteOrderer } from "../domains/dispatch/index.js";
+import {
+	createLiveRouteOrderer,
+	createMeasuredRouteOrderer,
+	createRouteQuotaDenial,
+} from "../domains/dispatch/index.js";
 import { createExtensionsDomainModule } from "../domains/extensions/module.js";
 import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
@@ -566,7 +570,11 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 			const orderMeasured = createMeasuredRouteOrderer();
 			const registry = getRuntimeRegistry();
 			const options = {
-				...routeTableOptions(env),
+				...routeTableOptions(
+					env,
+					undefined,
+					env.providers === undefined ? undefined : createRouteQuotaDenial(env.providers),
+				),
 				connectionFor: routeConnectionLookup(env.settings.connections, (id) => registry.get(id)?.tier),
 				orderMeasured,
 			};

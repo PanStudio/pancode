@@ -24,7 +24,7 @@ export { planHostTab, probeHostTab } from "./host-tab.js";
 export { DISPATCH_INTENT_PATH_LIST_CAP } from "./intent.js";
 export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";
-export { createLiveRouteOrderer, createMeasuredRouteOrderer } from "./route-order.js";
+export { createLiveRouteOrderer, createMeasuredRouteOrderer, createRouteQuotaDenial } from "./route-order.js";
 export { runUsageFromCallRecords } from "./run-call-usage.js";
 export type {
 	FleetRunContext,

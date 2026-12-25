@@ -334,6 +334,16 @@ export function createLiveRouteOrderer(input: {
 	};
 }
 
+/** The quota check a route table shows as `quota`, over readings already held; one instance per table. */
+export function createRouteQuotaDenial(providers: ProvidersContract): (connectionId: string, model: string) => boolean {
+	const lookup = createLiveQuotaLookup({ providers, nowMs: Date.now() });
+	return (connectionId, model) => {
+		const connection = providers.getConnection(connectionId);
+		const runtime = connection === null ? null : providers.getRuntime(connection.runtime);
+		return connection !== null && runtime !== null && lookup(connection, runtime, model)?.state === "denied";
+	};
+}
+
 /**
  * Create a lazy, snapshot-consistent `orderMeasured` callback for route-explanation surfaces (`pancode routes --why`).
  * Reads settled run history from `stateDir` at most once per orderer instance.

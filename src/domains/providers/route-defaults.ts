@@ -681,13 +681,15 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 export function routeTableOptions(
 	options: Pick<PlanRoutesOptions, "settings" | "statuses" | "agents" | "knowledgeBase">,
 	breakers?: Parameters<typeof routeProbeSnapshot>[1],
+	quotaDenied?: RouteProbeSnapshot["quotaDenied"],
 ): {
 	agents?: ReadonlyArray<RouteInventoryAgent>;
 	probes?: RouteProbeSnapshot;
 	unusable: RouteUnusable;
 	canonicalizeModel?: (connectionId: string, model: string) => string;
 } {
-	const probes = options.statuses !== undefined ? routeProbeSnapshot(options.statuses, breakers) : undefined;
+	const probes =
+		options.statuses !== undefined ? routeProbeSnapshot(options.statuses, breakers, quotaDenied) : undefined;
 	// Without live probes, mirror `canonicalizeWireModelId`: a fresh cache snapshot (including `[]`) is exclusive (#66).
 	const registry = probes === undefined ? getRuntimeRegistry() : null;
 	const cachedById =
