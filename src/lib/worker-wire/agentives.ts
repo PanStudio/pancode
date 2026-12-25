@@ -174,7 +174,7 @@ const ContestBody = Type.Union([
 		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
 		/**
 		 * What one of a round's two coders does without, and when the other one has it: `always` in its prompt, once it
-		 * reads a file under `paths`, or as a skill it may load.
+		 * reads a file under `paths` (absent when they do not fit), or as a skill it may load.
 		 */
 		without: Type.Optional(
 			Type.Object(

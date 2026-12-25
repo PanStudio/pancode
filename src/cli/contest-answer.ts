@@ -121,6 +121,7 @@ function verdictOf(
 
 /** Whether a run read or changed a file the rule is for, which is when it gets the rule; undefined when its feed cannot tell. */
 function readsUnder(matchers: ReadonlyArray<RegExp>, { id, cwd }: RunEnvelope): boolean | undefined {
+	if (matchers.length === 0) return undefined;
 	const feed = readRunFeed(id, { tailBytes: Number.MAX_SAFE_INTEGER });
 	let told = feed.present && !feed.truncated;
 	for (const line of feed.lines) {
