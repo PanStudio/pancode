@@ -21,6 +21,7 @@ export const ENTRY_RENDER_CACHE = 128;
 /** What laying out a settled entry leaves on its segments; each is made again from the segment's text on demand. */
 const TEXT_LAYOUTS = {
 	unprojected: undefined,
+	scan: undefined,
 	prose: undefined,
 	secrets: undefined,
 	markdown: undefined,

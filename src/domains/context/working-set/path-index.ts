@@ -163,6 +163,8 @@ const LISTING_OPS = new Set<PathOp>(["grep", "find", "ls", "bash"]);
 interface PathIndexOptions {
 	/** Session working directory; relative arguments resolve against it. Null leaves them relative (normalized). */
 	cwd?: string | null;
+	/** False skips the listings' texts and leaves their `surfaced` empty, for a caller that never reads it. */
+	surfaced?: boolean;
 }
 
 /**
@@ -405,6 +407,7 @@ function toolResultObservation(
 		entryIndex: number;
 		turnIndex: number;
 		cwd: string | null;
+		options: PathIndexOptions | undefined;
 		calls: { get(id: string): ToolCallFacts | undefined };
 	},
 ): PathObservation | null {
@@ -425,7 +428,7 @@ function toolResultObservation(
 	const surfaced =
 		named !== null
 			? named.filter((item): item is string => typeof item === "string").map((item) => canonicalize(item, context.cwd))
-			: shouldParseSurfaced(op, args, isError)
+			: context.options?.surfaced !== false && shouldParseSurfaced(op, args, isError)
 				? surfacedPaths(op, args, toolResultText(obj?.result ?? entry.payload), path, context.cwd)
 				: [];
 	return {
@@ -466,7 +469,7 @@ export function createPathIndexBuilder(options?: PathIndexOptions): PathIndexBui
 	const cwd = usableCwd(options);
 	const calls = new Map<string, ToolCallFacts>();
 	const lookedUp = new Set<string>();
-	const recordingCalls = {
+	const recorded = {
 		get(id: string): ToolCallFacts | undefined {
 			lookedUp.add(id);
 			return calls.get(id);
@@ -509,7 +512,7 @@ export function createPathIndexBuilder(options?: PathIndexOptions): PathIndexBui
 				const members: ChainMember[] | null = expanded.length > 1 ? [] : null;
 				for (const child of expanded) {
 					if (child.role !== "tool_result") continue;
-					const observation = toolResultObservation(child, { entryIndex, turnIndex, cwd, calls: recordingCalls });
+					const observation = toolResultObservation(child, { entryIndex, turnIndex, cwd, options, calls: recorded });
 					if (observation) entryObservations.push(observation);
 					if (members !== null && child !== entry) members.push(chainMember(child, observation));
 				}

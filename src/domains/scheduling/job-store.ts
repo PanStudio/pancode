@@ -153,6 +153,8 @@ function validateRecord(value: unknown, owner: JobOwner): asserts value is JobRe
 
 export function createJobStore(options: { rootDir?: string } = {}): JobStore {
 	const root = options.rootDir ?? join(pancodeStateDir(), "jobs");
+	/** The last file written here. Its records were judged before they were written. */
+	let written = { path: "", body: "" };
 	const pathFor = (owner: JobOwner): string =>
 		join(root, `${sha256Hex(JSON.stringify([owner.sessionId, owner.cwd]))}.json`);
 	function read(owner: JobOwner): JobRecord[] {
@@ -166,6 +168,7 @@ export function createJobStore(options: { rootDir?: string } = {}): JobStore {
 			throw error;
 		}
 		const parsed: unknown = JSON.parse(raw);
+		if (written.path === path && written.body === raw) return (parsed as { jobs: JobRecord[] }).jobs;
 		if (!obj(parsed) || parsed.version !== 1 || !Array.isArray(parsed.jobs) || parsed.jobs.length > JOB_SESSION_LIMIT)
 			throw new Error("job: malformed session store");
 		const ids = new Set<string>();
@@ -205,6 +208,7 @@ export function createJobStore(options: { rootDir?: string } = {}): JobStore {
 					const body = JSON.stringify({ version: 1, jobs: rows });
 					if (Buffer.byteLength(body) > STORE_MAX_BYTES) throw new Error("job: session store too large");
 					safeResourceWrite(path, body, { mode: 0o600 });
+					written = { path, body };
 				},
 				{ timeoutMs: 100 },
 			);
