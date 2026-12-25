@@ -215,8 +215,10 @@ export async function askGoalLink(
 			);
 		const worktree = await git("rev-parse", "--show-toplevel");
 		if (!worktree) return `Not in a git repository: ${cwd}`;
-		const head = await git("symbolic-ref", "-q", "--short", "HEAD");
-		const trunk = (await git("branch", "--list", "--format=%(refname:short)", "main", "master")).split("\n")[0] || "main";
+		// Full names: a tag of the same name makes git's short form `heads/main`.
+		const head = (await git("symbolic-ref", "-q", "HEAD")).replace("refs/heads/", "");
+		const trunks = await git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/main", "refs/heads/master");
+		const trunk = trunks.split("\n").find((name) => name === "main" || name === "master") ?? "main";
 		const offer = head && head !== trunk ? [`${head} into ${trunk}`] : [];
 		const question = `Type "branch" or "branch into target" (${trunk} unless named).`;
 		const answer = await askOne(handler, "Branch", question, offer, true);
