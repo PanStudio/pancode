@@ -17,13 +17,26 @@ export function parseToolLimitList(flag: string, value: string): readonly string
 		return { error: `${flag} needs comma-separated capability names or * globs, or none` };
 	const unknown = names.find((name) => !canNameTool(name));
 	if (unknown !== undefined) {
-		const distance = (tool: string) => levenshtein(unknown.toLowerCase(), tool);
-		const nearest = [...ALL_TOOL_NAMES].sort((a, b) => distance(a) - distance(b)).slice(0, 3);
+		const nearest = nearestToolNames(unknown.toLowerCase());
 		return {
-			error: `${flag}: no tool is named ${unknown}; the nearest are ${nearest.join(", ")} (an MCP tool is mcp_<server>__<tool>, an extension tool extension_<id>__<tool>)`,
+			error: `${flag}: no tool is named ${unknown}${nearest.length > 0 ? `; did you mean ${nearest.join(" or ")}?` : ""} (an MCP tool is mcp_<server>__<tool>, an extension tool extension_<id>__<tool>)`,
 		};
 	}
 	return [...new Set(names)];
+}
+
+/**
+ * The tools a mistyped name may mean: every tool of the MCP server or extension it names, else the closest built-in
+ * tools that keep at least half its letters. Empty when nothing is close.
+ */
+function nearestToolNames(name: string): string[] {
+	const owner = /^((?:mcp|extension)_[a-z0-9][a-z0-9_-]*?)(?:__.*|_*)$/u.exec(name)?.[1];
+	if (owner !== undefined) return [`${owner}__*`];
+	const close = ALL_TOOL_NAMES.map((tool) => ({ tool, distance: levenshtein(name, tool) })).filter(
+		({ tool, distance }) => distance * 2 <= Math.min(name.length, tool.length),
+	);
+	const least = Math.min(...close.map(({ distance }) => distance));
+	return close.filter(({ distance }) => distance === least).map(({ tool }) => tool);
 }
 
 function canNameTool(entry: string): boolean {
