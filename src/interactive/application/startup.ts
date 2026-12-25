@@ -14,7 +14,7 @@ import { isRestartHandoff } from "../../core/restart-status.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { immediateSequence } from "../../core/timers.js";
+import { runInOwnTurn } from "../../core/timers.js";
 import { keepVerifiedPackages } from "../../core/verified-tree.js";
 import { welcomeSeen } from "../../core/welcome-seen.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
@@ -195,7 +195,7 @@ export function createAppStartup(scope: ApplicationScope) {
 	void shell.nextCommittedFrame().then((frame) => {
 		if (startupAbort.signal.aborted) return;
 		// One task per loop iteration, so a key typed after the first frame waits for one of them at most.
-		const afterPaint = immediateSequence();
+		const afterPaint = (task: () => void): void => void runInOwnTurn(task);
 		// The startup reload starts operator extension runtimes and commits the
 		// next extension and hook generation, walking every installed plugin
 		// again. Boot already committed a paired generation from the same

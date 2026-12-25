@@ -82,7 +82,11 @@ async function sealedReadAsync(directory: string, scope: TelemetryScopeFiles): P
  * state root.
  */
 export function readRunRecord(stateDir: string, runId: string): RunTelemetryV1 | null {
-	return runWhole(readRunRecordWithSealedRecords(stateDir, runId))?.run ?? null;
+	return runWhole(readRunRecordParts(stateDir, runId));
+}
+
+export function* readRunRecordParts(stateDir: string, runId: string): Parts<RunTelemetryV1 | null> {
+	return (yield* readRunRecordWithSealedRecords(stateDir, runId))?.run ?? null;
 }
 
 /**
