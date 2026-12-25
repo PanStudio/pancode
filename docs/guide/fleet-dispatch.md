@@ -1710,7 +1710,7 @@ collects the settled batches into it before the model call, as it does at the st
 any turn. The turn starts at once when the session is idle. It waits while a turn is
 running, a message is queued, a dialog is open or the composer holds a draft, and starts
 within about two seconds of those clearing
-([detached-batch-wake.ts](../../src/interactive/detached-batch-wake.ts)). It is an
+([detached-batch-wake.ts](../../src/session-control/detached-batch-wake.ts)). It is an
 ordinary turn under the session's permissions, budgets, cost caps and yolo pause. Each
 batch and each request wakes the agent at most once, and only a batch the session saw
 while it was still running can wake it. A batch that settles while its turn is still

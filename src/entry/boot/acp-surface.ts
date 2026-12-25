@@ -124,6 +124,7 @@ export async function runAcpSurface(
 		acpWorkerPermissions,
 		agents,
 		askUserBridge,
+		backgroundWork,
 		beforeShellEntryRecorded,
 		beginChatSettlement,
 		bindAcpHandoff,
@@ -369,6 +370,7 @@ export async function runAcpSurface(
 				}
 				return { ...expansion, images };
 			},
+			backgroundWork: { chat, dispatch, fleetRuns, backgroundWork },
 			bindJobNoticeSink: (sink) => jobHost.bindNoticeSink(sink),
 			// The read half of the terminal's /tasks, /decisions and /memory views.
 			board: () => {

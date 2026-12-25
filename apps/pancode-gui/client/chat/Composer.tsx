@@ -293,6 +293,11 @@ export const Composer = memo(function Composer({
 	useEffect(() => {
 		if (runningTurnId === null) setSettledTurns((count) => count + 1);
 	}, [runningTurnId]);
+	// The catalogue alone tells a command from a prompt, and it is read from the first slash on: a line sent sooner went
+	// to the agent as a prompt, so it is held for the answer.
+	const catalogUnread =
+		capabilities.isPending || (capabilities.data?.commands !== undefined && commandCatalog.data === undefined);
+	const [heldLine, setHeldLine] = useState<string | null>(null);
 	const slashFacts = useMemo(
 		() => ({ capabilities: capabilities.data, catalog: commandCatalog.data, paneAvailable: pane !== null }),
 		[capabilities.data, commandCatalog.data, pane],
@@ -870,6 +875,12 @@ export const Composer = memo(function Composer({
 		// A line naming a session action or a catalog command runs it instead of becoming a prompt.
 		// Anything else that starts with a slash, a prompt template say, still goes to the agent.
 		if (sessionState === "open" && current.text.trimStart().startsWith("/")) {
+			if (catalogUnread) {
+				if (commandCatalog.isError) void commandCatalog.refetch();
+				setSlashError(null);
+				setHeldLine(current.text);
+				return;
+			}
 			const exact = exactEntry(typedEntries, current.text);
 			if (exact?.kind === "alias") {
 				rememberPrompt(current.text);
@@ -917,6 +928,14 @@ export const Composer = memo(function Composer({
 			});
 		}
 	};
+
+	const catalogError = commandCatalog.error;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the catalogue's answer is the trigger; submit is this render's.
+	useEffect(() => {
+		if (heldLine === null || (catalogUnread && catalogError === null)) return;
+		setHeldLine(null);
+		if (store.snapshot().text === heldLine && !catalogUnread) submit();
+	}, [heldLine, catalogUnread, catalogError]);
 
 	const notice =
 		noticeForError(send.error ?? interrupt.error ?? drain.error) ??
@@ -1085,6 +1104,7 @@ export const Composer = memo(function Composer({
 							browse.current = null;
 							setActiveIndex(0);
 							setSlashError(null);
+							setHeldLine(null);
 							if (!event.target.value.startsWith("/")) setDismissed(null);
 							if (!send.isPending && !send.isIdle) send.reset();
 						}}

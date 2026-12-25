@@ -31,6 +31,8 @@ import type {
 	AttachQuestionScreenPort,
 	AttachScreenPorts,
 } from "../session-control/attach-host.js";
+import type { ChatLoop } from "../session-control/chat-loop.js";
+import type { BackgroundWorkSources } from "../session-control/detached-batch-wake.js";
 import type { MachineTurnProjectionHost } from "../session-control/job-turn-types.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
@@ -323,6 +325,19 @@ export interface PancodeAcpServerOptions {
 	 * wired no fleet, bus, or provider contract must observe.
 	 */
 	commands?: AcpCommandControl;
+	/** What the session can leave running. Its end wakes the agent; absent, a client only collects it with a prompt. */
+	backgroundWork?: BackgroundWorkSources & {
+		chat: Pick<
+			ChatLoop,
+			| "getSessionId"
+			| "machineTurnAvailable"
+			| "onEvent"
+			| "personActivity"
+			| "queuedMessages"
+			| "submitMachineTurn"
+			| "turnPhase"
+		>;
+	};
 	/**
 	 * Binds this ACP server as the live notice sink for conversation-owned jobs.
 	 * Notices cross as `session_info_update` with `_meta["pancode/notice"]` only

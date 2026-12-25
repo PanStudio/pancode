@@ -317,7 +317,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			if (moved !== null) return { ...refused(`the operator chose Land, but ${moved}`), branch: plan.branch };
 			const refusal = hostLandRefusal(landing, protectedNow());
 			if (refusal !== null) return { ...refused(`the operator chose Land, but ${refusal}`), branch: plan.branch };
-			await options?.beforeLandSnapshot?.(input.cwd).catch(() => undefined);
+			await options?.checkoutSnapshot?.(input.cwd).catch(() => undefined);
 			const remote = taskWorktreeRemote(landing.root, landing.runId);
 			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord, landing);
 			const result = await executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });

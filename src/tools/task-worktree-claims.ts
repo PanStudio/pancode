@@ -162,9 +162,12 @@ export function workHeldBy(claim: TaskWorktree): string | null {
 /** The command that shows what a kept worktree holds. `git log` shows none of the files a run left uncommitted. */
 export function inspectCommand(kept: Pick<TaskWorktree, "path" | "base" | "branch">): string {
 	try {
-		if (existsSync(kept.path) && git(kept.path, WORKING_TREE_STATUS).length > 0)
+		if (existsSync(kept.path)) {
 			// Double quotes are the ones cmd, PowerShell and Git Bash all take.
-			return `git -C ${process.platform === "win32" ? `"${kept.path}"` : shellJoin([kept.path])} status`;
+			const status = `git -C ${process.platform === "win32" ? `"${kept.path}"` : shellJoin([kept.path])} status`;
+			if (git(kept.path, WORKING_TREE_STATUS).length > 0) return status;
+			if (git(kept.path, ["rev-parse", "HEAD"]) === kept.base) return `${status} --ignored`;
+		}
 	} catch {
 		// Git cannot read the tree, so only the branch is left to show.
 	}
@@ -357,7 +360,10 @@ export function recoverTaskWorktrees(
  * since a worker that left its branch keeps its worktree at every launch.
  */
 function* mergedAndCleanSteps(canonical: string, claim: TaskClaim, tip: string | null): GitSteps<boolean> {
-	if ((JSON.parse(readFileSync(claim.ownerPath, "utf8")) as { state?: unknown }).state !== "settled") return false;
+	const marker = JSON.parse(readFileSync(claim.ownerPath, "utf8")) as Record<string, unknown>;
+	if (marker.state !== "settled") return false;
+	// The landing kept this worktree for files the status below never lists, and said so.
+	if (claimAccounted(marker)?.ignored?.some((entry) => existsSync(join(claim.path, entry)))) return false;
 	try {
 		if (tip !== null) yield [canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]];
 	} catch (error) {

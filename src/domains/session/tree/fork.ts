@@ -27,7 +27,7 @@ import { forkSessionLookbackMeta, type SessionLookbackContext, sameLookbackMeta 
 import { newTurnId, persistSessionMeta, type SessionManagerState, startSession } from "../manager.js";
 import { attachToMemberGoal } from "../thread-store.js";
 import { entryBelongsToPath } from "./active-path.js";
-import { activePinnedLeafTurnId } from "./navigator.js";
+import { activePinnedLeafTurnId, branchTurnId } from "./navigator.js";
 
 /**
  * Single-point fork-from-parent-turn orchestration. Closes the caller's
@@ -78,7 +78,7 @@ interface LinkedRecord {
 	id: string;
 	parentId: string | null;
 	timestamp: string;
-	treeKind: SessionTreeNode["kind"] | null;
+	kind: SessionTreeNode["kind"] | null;
 	raw: SessionEntry;
 }
 
@@ -87,7 +87,7 @@ function linkedRecordFromEntry(entry: SessionEntry): LinkedRecord {
 		id: entry.turnId,
 		parentId: entry.parentTurnId,
 		timestamp: entry.timestamp,
-		treeKind: entry.kind === "message" ? entry.role : null,
+		kind: entry.kind === "message" ? entry.role : null,
 		raw: entry,
 	};
 }
@@ -113,12 +113,12 @@ function traceAncestry(records: ReadonlyArray<LinkedRecord>, leafTurnId: string)
 
 function treeFromLinearPath(path: ReadonlyArray<LinkedRecord>): SessionTreeNode[] {
 	return path
-		.filter((record): record is LinkedRecord & { treeKind: SessionTreeNode["kind"] } => record.treeKind !== null)
+		.filter((record): record is LinkedRecord & { kind: SessionTreeNode["kind"] } => record.kind !== null)
 		.map((record) => ({
 			id: record.id,
 			parentId: record.parentId,
 			at: record.timestamp,
-			kind: record.treeKind,
+			kind: record.kind,
 		}));
 }
 
@@ -206,8 +206,9 @@ function forkSuccessorIndex(
 
 function branchEntriesFromParent(
 	parentMeta: SessionMeta,
-	leafTurnId: string,
+	chosenTurnId: string,
 ): {
+	leafTurnId: string;
 	parentCurrentPath: string;
 	entries: SessionEntry[];
 	tree: SessionTreeNode[];
@@ -216,6 +217,7 @@ function branchEntriesFromParent(
 	const records = readSessionFileEntries(parentCurrentPath).filter((entry) => !isSessionHeader(entry));
 	const parsed = collectSessionEntries(records, parentCurrentPath);
 	const linked = parsed.map(linkedRecordFromEntry);
+	const leafTurnId = branchTurnId(linked, chosenTurnId);
 	const path = traceAncestry(linked, leafTurnId);
 	const pathIds = new Set(path.map((record) => record.id));
 	const forkPointIndex = parsed.findIndex((entry) => entry.turnId === leafTurnId);
@@ -253,6 +255,7 @@ function branchEntriesFromParent(
 		return keep;
 	});
 	return {
+		leafTurnId,
 		parentCurrentPath,
 		entries,
 		tree: treeFromLinearPath(path),
@@ -277,7 +280,7 @@ export function forkFromState(input: ForkInput): ForkResult {
 	// instead of orphaning the caller (issue #93).
 	input.from.writer.flushAppends();
 	const branch = branchEntriesFromParent(parentMeta, input.parentTurnId);
-	const next = startForkChild(parentMeta, input.parentTurnId, branch, input.cwd, input.lookbackContext);
+	const next = startForkChild(parentMeta, branch, input.cwd, input.lookbackContext);
 	// Only now is the child known good: created, seeded, and stamped with its
 	// parent pointers. Close (and stamp endedAt on) the parent last, after the
 	// caller's hook, which is the parent's final chance to append.
@@ -311,8 +314,8 @@ export function forkSessionAtRest(
 		};
 		branch.entries.push(entry);
 	}
-	const next = startForkChild(parentMeta, parentTurnId, branch, input.cwd, input.lookbackContext);
-	return { next, parentMeta, nodes: branch.tree, parentTurnId };
+	const next = startForkChild(parentMeta, branch, input.cwd, input.lookbackContext);
+	return { next, parentMeta, nodes: branch.tree, parentTurnId: branch.leafTurnId };
 }
 
 function committedLeafTurnId(parentMeta: SessionMeta): string | undefined {
@@ -333,11 +336,11 @@ function committedLeafTurnId(parentMeta: SessionMeta): string | undefined {
 
 function startForkChild(
 	parentMeta: SessionMeta,
-	parentTurnId: string,
-	branch: { parentCurrentPath: string; entries: SessionEntry[]; tree: SessionTreeNode[] },
+	branch: { leafTurnId: string; parentCurrentPath: string; entries: SessionEntry[]; tree: SessionTreeNode[] },
 	cwd: string | undefined,
 	lookbackContext?: SessionLookbackContext,
 ): SessionManagerState {
+	const parentTurnId = branch.leafTurnId;
 	const parentTurnAt = branch.entries.find((entry) => entry.turnId === parentTurnId)?.timestamp;
 	if (!parentTurnAt) throw new Error("fork boundary timestamp unavailable");
 	// The copied name ledger and the child's live metadata must agree (#443).

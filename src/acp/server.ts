@@ -24,7 +24,7 @@ import { createAcpServerOpen } from "./server-open.js";
 import type { AcpHandshake, PancodeAcpServerOptions } from "./server-options.js";
 import { branchesWired, handoffWired, queueEditWired, shellWired } from "./server-options.js";
 import { installPermissionBridge } from "./server-permissions.js";
-import { registerAcpServerPrompt } from "./server-prompt.js";
+import { registerAcpServerPrompt, showUnaskedTurn } from "./server-prompt.js";
 import { createAcpServerReadouts } from "./server-readouts.js";
 import type { AcpServerScope } from "./server-scope.js";
 import { registerAcpServerShell } from "./server-shell.js";
@@ -36,6 +36,7 @@ import {
 	sendUpdate,
 	textContent,
 } from "./server-tool-updates.js";
+import { createAcpServerWake } from "./server-wake.js";
 import { ACP_TELEMETRY_UPDATE_NOTIFICATION, subscribeTelemetryUpdates } from "./telemetry-methods.js";
 import {
 	ACP_COMMANDS_INVOKE_METHOD,
@@ -279,10 +280,12 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	const control = createAcpServerControl(scope, attachObserver);
 	registerAcpServerShell(scope);
 	const machine = createAcpServerMachine(scope);
+	const wake = createAcpServerWake(scope);
 	const runPairTurn = registerAcpServerPrompt(scope);
 	const questions = options.interviews?.questions;
 	const unbindScreen = options.chat.bindAttachScreen?.({
 		runPairTurn,
+		showTurn: (text, origin) => showUnaskedTurn(scope, text, origin),
 		cancelTurn: (reason) => {
 			const id = scope.activeSessionId ?? scope.boundSessionId;
 			const session = id === null ? undefined : scope.sessions.get(id);
@@ -377,6 +380,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 			unsubscribeTelemetryUpdates?.();
 			detachInterviews?.();
 			detachElicitation?.();
+			wake?.dispose();
 			// Unbound first: a scheduled turn or job notice must be refused, never delivered where no client can see it.
 			machine.unbindMachineTurns?.();
 			events.unbindJobNotices();

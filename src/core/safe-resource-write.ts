@@ -165,6 +165,21 @@ export async function retryRefused<T>(attempt: () => T | Promise<T>): Promise<T>
 	}
 }
 
+/**
+ * A failed write in words about the file that was asked for: Node names the temporary file beside it, which nobody made.
+ * The error's code stays on the new error; any other failure comes back as it was.
+ */
+export function writeFailure(error: unknown, targetPath: string): unknown {
+	const { code, syscall, path: at } = (error ?? {}) as NodeJS.ErrnoException;
+	let why: string;
+	if (code === "ENOSPC") why = "the disk is full";
+	else if (code === "EROFS") why = "its file system is read-only";
+	else if ((code === "EACCES" || code === "EPERM") && (syscall === "open" || syscall === "mkdir"))
+		why = `the folder ${path.dirname(syscall === "mkdir" && at ? at : targetPath)} does not allow writing`;
+	else return error;
+	return Object.assign(new Error(`${targetPath} cannot be written: ${why} (${code})`, { cause: error }), { code });
+}
+
 export function safeResourceWrite(
 	targetPath: string,
 	contents: string | Uint8Array,
@@ -172,13 +187,13 @@ export function safeResourceWrite(
 ): SafeResourceWriteResult {
 	const dir = path.dirname(targetPath);
 	const durable = options.durable ?? true;
-	makeDirectorySync(dir);
 	const tempPath = tempPathFor(targetPath);
 	const buffer = bufferFrom(contents, options.encoding);
 	let tempExists = false;
 	let backupPath: string | undefined;
 
 	try {
+		makeDirectorySync(dir);
 		const fd = openSync(tempPath, "wx", writeMode(targetPath, options.mode));
 		tempExists = true;
 		try {
@@ -217,7 +232,8 @@ export function safeResourceWrite(
 			bytes: buffer.byteLength,
 			...(backupPath ? { backupPath } : {}),
 		};
-	} catch (err) {
+	} catch (error) {
+		const err = writeFailure(error, targetPath);
 		if (tempExists) {
 			try {
 				rmSync(tempPath, { force: true });
@@ -264,7 +280,6 @@ export async function safeResourceWriteAsync(
 	const dir = path.dirname(targetPath);
 	const durable = options.durable ?? true;
 	const buffer = bufferFrom(contents, options.encoding);
-	await makeDirectory(dir);
 	const tempPath = tempPathFor(targetPath);
 	let mode = options.mode;
 	if (mode === undefined) {
@@ -278,6 +293,7 @@ export async function safeResourceWriteAsync(
 	let tempExists = false;
 	let backupPath: string | undefined;
 	try {
+		await makeDirectory(dir);
 		const fd = await open(tempPath, "wx", mode);
 		tempExists = true;
 		try {
@@ -328,7 +344,8 @@ export async function safeResourceWriteAsync(
 		}
 		if (durable) await fsyncDirectoryAsync(dir);
 		return { path: targetPath, tempPath, bytes: buffer.byteLength, ...(backupPath ? { backupPath } : {}) };
-	} catch (error) {
+	} catch (cause) {
+		const error = writeFailure(cause, targetPath);
 		if (tempExists) {
 			try {
 				await rm(tempPath, { force: true });

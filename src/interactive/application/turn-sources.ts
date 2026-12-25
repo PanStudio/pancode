@@ -8,10 +8,9 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { nextOutputStyle } from "../../core/defaults.js";
-import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
+import { createBackgroundWorkWake } from "../../session-control/detached-batch-wake.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { appendNotice } from "../command-output.js";
-import { createDetachedBatchWake, detachedBatchDecisions } from "../detached-batch-wake.js";
 import { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
 import { renderContextOperationResult } from "../renderers/context-operation.js";
 import { createUserTasksInbox } from "../user-tasks-inbox.js";
@@ -55,29 +54,11 @@ export function createAppTurnSources(scope: ApplicationScope) {
 	// A detached batch or background shell that settles, or stops on a decision for the main agent,
 	// after its turn ended starts a turn of its own once the operator is not
 	// mid-draft, so its results never wait for someone to type.
-	const rawDetachedBatchWake = createDetachedBatchWake({
-		openBatches: () => [
-			...openDetachedBatchViews(deps.dispatch),
-			...uncollectedFleetRootViews(deps.fleetRuns),
-			...(deps.backgroundWork?.views() ?? []),
-		],
-		pendingDecisions: () => detachedBatchDecisions(deps.dispatch),
+	const detachedBatchWake = createBackgroundWorkWake(deps, {
 		chat: deps.chat,
 		operatorIdle: () => operatorIdle(scope),
 		showTurn: showMachineTurn,
-		...(deps.fleetRuns !== undefined ? { onUnsavedNotified: deps.fleetRuns.markCollected } : {}),
 	});
-	// Poke only on finish so a shell that settled inside its own turn stays with the turn-end nudge (#58).
-	const unsubscribeBackgroundWake = deps.backgroundWork?.subscribe((_shell, change) => {
-		if (change === "finished") rawDetachedBatchWake.poke();
-	});
-	const detachedBatchWake = {
-		poke: () => rawDetachedBatchWake.poke(),
-		dispose: () => {
-			unsubscribeBackgroundWake?.();
-			rawDetachedBatchWake.dispose();
-		},
-	};
 	// Alt+O from the composer and focused cards: one tier cycle (FX-13).
 	const cycleOutputStyle = (): void => {
 		const settings = deps.getSettings?.();

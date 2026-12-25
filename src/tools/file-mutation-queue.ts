@@ -6,7 +6,7 @@ import { type FileHandle, lstat, open, readlink, realpath, rename, stat, unlink 
 import { basename, dirname, join } from "node:path";
 import { makeDirectory } from "../core/make-directory.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
-import { retryRefused } from "../core/safe-resource-write.js";
+import { retryRefused, writeFailure } from "../core/safe-resource-write.js";
 import { type AuthoredFileIdentity, recordAuthoredPublish } from "../core/session-authored-files.js";
 
 const fileMutationQueues = new Map<string, Promise<void>>();
@@ -224,8 +224,9 @@ export async function publishFileAtomically(
 		});
 		if (previous && !previous.isFile()) throw new Error(`Refusing directory or non-file target: ${filePath}`);
 		const tempName = `.pancode-publish-${randomUUID()}.tmp`;
-		tempPath = join(directory.via, tempName);
-		const handle = await open(tempPath, "wx", previous ? previous.mode & 0o7777 : 0o666);
+		const temp = join(directory.via, tempName);
+		const handle = await open(temp, "wx", previous ? previous.mode & 0o7777 : 0o666);
+		tempPath = temp;
 		let after: FileIdentity;
 		let published: AuthoredFileIdentity;
 		try {
@@ -273,7 +274,8 @@ export async function publishFileAtomically(
 				result.durabilityWarning = `Published, but directory fsync was unavailable or failed: ${String(error)}`;
 			}
 		return result;
-	} catch (error) {
+	} catch (cause) {
+		const error = writeFailure(cause, filePath);
 		let cleanup = "";
 		if (tempPath) {
 			try {

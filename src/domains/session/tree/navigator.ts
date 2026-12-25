@@ -88,6 +88,21 @@ function pickMeta(meta: SessionMeta): TreeSnapshot["meta"] {
 }
 
 /**
+ * The turn a branch goes on from when a person chooses `turnId`: the results of a tool batch hang below the answer that
+ * asked for it, so choosing that answer or a row of the batch takes the whole batch. Without its result a call reads as
+ * cut off while it ran. `rows` are in ledger order, a parent before its children.
+ */
+export function branchTurnId(
+	rows: Iterable<{ id: string; parentId: string | null; kind: string | null }>,
+	turnId: string,
+): string {
+	let leaf = turnId;
+	for (const row of rows)
+		if (row.parentId === leaf && (row.kind === "tool_call" || row.kind === "tool_result")) leaf = row.id;
+	return leaf;
+}
+
+/**
  * Compute the natural leaf of a tree: the most recent node with no children.
  * Timestamp ties break toward the later node in append order, since nodes
  * append in creation order and ISO timestamps only carry millisecond
