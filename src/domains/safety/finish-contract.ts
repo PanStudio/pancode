@@ -323,7 +323,7 @@ function assessmentScope(input: FinishContractInput): AssessmentScope {
 }
 
 /**
- * The package scripts only the operator's acceptance admits as checks (`npm run custom`), declared to the fold so
+ * The package scripts only the operator's acceptance admits as checks (`npm run custom`, through any runner), declared to the fold so
  * their freshness is read with every other check's.
  */
 function acceptanceScriptChecks(input: FinishContractInput, root: string): DeclaredVerifierCommand[] {
