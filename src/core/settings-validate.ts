@@ -469,7 +469,7 @@ function rosterRoute(walk: Walk, path: string, rawRoute: unknown): string | stri
 			const peerId = target.connection.slice("acp:".length);
 			if (!peerId || !externalIds.has(peerId)) issues.add(path, `unknown external agent '${peerId}'`);
 		} else if (!settings.connections.some((entry) => entry.id === target.connection)) {
-			issues.add(path, `unknown connection '${target.connection}'`);
+			issues.unknownConnection(path, target.connection);
 		}
 	}
 	return typeof rawRoute === "string" ? rawRoute.trim() : rawRoute.map((item: string) => item.trim());

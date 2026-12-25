@@ -128,6 +128,7 @@ export interface SettingsLayerIssue {
 	message: string;
 	kind?: NonNullable<SettingsIssue["kind"]>;
 	line?: number;
+	unknownConnection?: string;
 	notice?: true;
 }
 
@@ -1621,8 +1622,7 @@ function downgradeProjectRemovedConnections(
 	}
 	for (const issue of validation.issues) {
 		if (!issue.path.startsWith("routes.") && !issue.path.startsWith("routeSets.")) continue;
-		const match = /^unknown connection '([^']+)'$/u.exec(issue.message);
-		const connectionId = match?.[1];
+		const connectionId = issue.unknownConnection;
 		if (connectionId === undefined || !userIds.has(connectionId) || effectiveIds.has(connectionId)) continue;
 		note(issue.path, connectionId, "route is skipped in this checkout");
 	}
@@ -1749,6 +1749,7 @@ function validateLayerStack(
 			origin,
 			path: issue.path,
 			message: issue.message,
+			...(issue.unknownConnection !== undefined ? { unknownConnection: issue.unknownConnection } : {}),
 			...(issue.notice ? { notice: true } : {}),
 			...(line !== undefined ? { line } : {}),
 		});

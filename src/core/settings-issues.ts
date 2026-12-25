@@ -31,6 +31,8 @@ export interface SettingsIssue {
 	unknownKey?: true;
 	/** Closest valid dotted key path when an unknown key looks like a typo. */
 	suggestedKey?: string;
+	/** The connection id the value names and the settings do not define. */
+	unknownConnection?: string;
 	/** True when the offending entry was skipped with a notice instead of rejecting the whole file. */
 	notice?: true;
 }
@@ -123,9 +125,7 @@ export class SettingsChangeError extends SettingsValidationError {
 
 /** One issue of a refused value, with the step after it when the message alone names none. */
 export function refusedIssue(issue: SettingsIssue): string {
-	const next = /^unknown connection '[^']*'$/u.test(issue.message)
-		? "; `pancode connections` lists the configured ones"
-		: "";
+	const next = issue.unknownConnection !== undefined ? "; `pancode connections` lists the configured ones" : "";
 	return `${issue.path}: ${issue.message}${next}`;
 }
 
@@ -254,6 +254,10 @@ export class Issues {
 
 	add(path: string, message: string): void {
 		this.list.push({ path, message });
+	}
+
+	unknownConnection(path: string, id: string): void {
+		this.list.push({ path, message: `unknown connection '${id}'`, unknownConnection: id });
 	}
 
 	addNotice(path: string, message: string): void {
