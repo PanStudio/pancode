@@ -80,9 +80,11 @@ export function projectWorkerEventForStdout(event: AgentEvent | PancodeWorkerEve
 		case "message_start":
 			return { ...frame, message: withoutContent(frame.message) };
 		case "message_end":
-			return { ...frame, message: withoutTextHunks(frame.message) };
-		case "tool_execution_end":
-			return { ...frame, result: withoutTextHunks(frame.result) };
+		case "tool_execution_end": {
+			const key = frame.type === "message_end" ? "message" : "result";
+			const slim = withoutTextHunks(frame[key]);
+			return slim === frame[key] ? event : { ...frame, [key]: slim };
+		}
 		case "turn_end": {
 			const { toolResults: _toolResults, ...rest } = frame;
 			return rest;
