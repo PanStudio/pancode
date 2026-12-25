@@ -97,9 +97,13 @@ export async function fitSubmittedTurn(
 	}
 	const forceNow = process.env.PANCODE_FORCE_COMPACT === "1";
 	const paintCompaction = prepareCompactionPaint();
+	// Every submit waits here, and an Esc that queued while the turn was prepared is read in this wait: it cancels the
+	// turn, and no compaction that never began is reported.
+	let compacting = false;
 	try {
 		await paintCompaction();
 		if (!admissionCurrent()) return null;
+		compacting = true;
 		await context.runAutoCompact(
 			agentRuntime,
 			forceNow,
@@ -128,7 +132,7 @@ export async function fitSubmittedTurn(
 				`[PanCode] auto-compaction failed: ${compactCommandHint(deps.headless === true, deps.session?.current()?.id)} retries, ${routeCommandHint(deps.headless === true)} picks another route. This turn goes on without it${size && `, ${size}`}. ${compactionFailureReason(err)}.`,
 				"warning",
 			);
-		} else {
+		} else if (compacting) {
 			emitNotice(`[PanCode] auto-compaction cancelled${size && `; ${size}`}`);
 		}
 		if (aborted) {
