@@ -160,6 +160,7 @@ export function createRegistryAdmission(reg: RegistryScope) {
 			},
 			...(deps.sessionCodeConsent?.pending() === true ? { sessionCodeConsentPending: true } : {}),
 			...(deps.hookDrift !== undefined && (deps.principal ?? "main") === "main" ? { hookDrift: deps.hookDrift } : {}),
+			operatorAnswers: deps.operatorAttends?.() === true && deps.unattendedAsks?.() !== true,
 		});
 		return { admission, level, dispatchPlan, planScale };
 	};

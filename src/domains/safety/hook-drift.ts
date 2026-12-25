@@ -4,11 +4,13 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
 import {
+	byPlace,
 	diffGitHookFiles,
 	type GitHookChange,
 	type GitHookFile,
 	type GitHooksFingerprint,
 	gitHookEntryId,
+	takesListedRepository,
 } from "../../core/sandbox/git-hooks-fingerprint.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -34,6 +36,8 @@ import type { ClassifierCall } from "./action-classifier.js";
  * file and key.
  */
 export const GIT_HOOKS_CHANGED_RULE_ID = "git-hooks-changed";
+/** The ask before the first contained git command of a workspace whose separate git dir the operator has not vouched for. */
+export const SEPARATE_GIT_DIR_RULE_ID = "separate-git-dir";
 
 /** Files the card names before it says how many more there are. */
 const REPORT_MAX_FILES = 5;
@@ -51,9 +55,12 @@ export interface GitHookDriftGuard {
 	/**
 	 * Added or changed hook files since the baseline, or null when there are
 	 * none. A `silent` check neither tells `onDrift` nor counts what it saw as
-	 * reported, for a caller whose drift asks nothing (yolo).
+	 * reported, for a caller whose drift asks nothing (yolo). `runsIn` is the
+	 * folder git starts in, when that is known: in a repository the walk
+	 * covered whole, a walk limit hid nothing git could run, and git runs
+	 * nothing a bare repository elsewhere came with.
 	 */
-	check(options?: { silent?: boolean }): GitHookDriftReport | null;
+	check(options?: { silent?: boolean; runsIn?: string }): GitHookDriftReport | null;
 	/** The operator allowed a drift ask: the files it named, as it saw them, join the baseline. */
 	accept(report: GitHookDriftReport): void;
 	/** An approved git control write landed: hook files at or below `targets` join the baseline as they are now. */
@@ -92,9 +99,10 @@ function displayPath(file: string, workspace: string): string {
  * config `changed core.fsmonitor in .git/config ('./watch.sh')`.
  */
 export function describeGitHookChange(change: GitHookChange, workspace: string): string {
+	const how = change.kind === "found" ? "in a bare repository from before the session:" : change.kind;
 	if (change.key !== undefined) {
 		const value = change.kind !== "removed" && change.firstLine.length > 0 ? ` ('${change.firstLine}')` : "";
-		return sanitizeCallTargetText(`${change.kind} ${change.key} in ${displayPath(change.path, workspace)}${value}`);
+		return sanitizeCallTargetText(`${how} ${change.key} in ${displayPath(change.path, workspace)}${value}`);
 	}
 	const facts = [
 		change.size < 0 ? "unreadable" : `${change.size} bytes`,
@@ -102,52 +110,67 @@ export function describeGitHookChange(change: GitHookChange, workspace: string):
 		...(change.firstLine.length > 0 ? [`'${change.firstLine}'`] : []),
 	];
 	// A planted file names itself and writes its own first line, so both are neutralized for display.
-	return sanitizeCallTargetText(`${change.kind} ${displayPath(change.path, workspace)} (${facts.join(", ")})`);
+	return sanitizeCallTargetText(`${how} ${displayPath(change.path, workspace)} (${facts.join(", ")})`);
 }
 
-function summarize(changes: ReadonlyArray<GitHookChange>, workspace: string): string {
+function describeChanges(changes: ReadonlyArray<GitHookChange>, workspace: string): string {
 	const named = changes.slice(0, REPORT_MAX_FILES).map((change) => describeGitHookChange(change, workspace));
 	const more = changes.length > REPORT_MAX_FILES ? `; and ${changes.length - REPORT_MAX_FILES} more` : "";
-	return `git hook files or executable git config changed since the session started or the operator last accepted them, and this git command would run them outside the sandbox: ${named.join("; ")}${more}`;
+	return `${named.join("; ")}${more}`;
 }
 
 /** The transcript notice for changes a check saw for the first time. */
 export function gitHookDriftNotice(changes: ReadonlyArray<GitHookChange>, workspace: string): string {
-	const named = changes.slice(0, REPORT_MAX_FILES).map((change) => describeGitHookChange(change, workspace));
-	const more = changes.length > REPORT_MAX_FILES ? `; and ${changes.length - REPORT_MAX_FILES} more` : "";
-	return `[safety] git hook files or executable git config changed during this session: ${named.join("; ")}${more}. A hook runs outside the sandbox, so the next git command the agent runs outside it asks you first, and PanCode's own git operations run with hooks off.`;
+	return `[safety] There are git hook files or executable git config here that you have not accepted: ${describeChanges(changes, workspace)}. A hook runs outside the sandbox, so the next git command the agent runs outside it that could run one asks you first, and PanCode's own git operations there run with hooks off.`;
 }
 
 function changeKey(change: GitHookChange): string {
 	return `${gitHookEntryId(change)}\0${change.kind}\0${change.hash}`;
 }
 
-function realOrSelf(entry: string): string {
+export function realOrResolved(entry: string): string {
 	try {
 		return realpathSync(entry);
 	} catch {
-		return entry;
+		return path.resolve(entry);
 	}
 }
 
 /** Impure: the guard, its baseline the given one or one taken now. */
 export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGuard {
-	const start = (deps.baseline ?? deps.fingerprint()).files;
-	const baseline = new Map(start);
+	const { files: start, nestedBare } = deps.baseline ?? deps.fingerprint();
+	// A clone can bring a bare repository with hooks and programs of its own, which nobody has seen yet.
+	const baseline = new Map([...start].filter(([id]) => !nestedBare.has(id)));
+	/** Tells what the clone brought from what a command added; a hook taken away and put back is still an added one. */
+	const named = (change: GitHookChange): GitHookChange => {
+		const id = gitHookEntryId(change);
+		const first = nestedBare.has(id) && change.kind === "added" ? start.get(id) : undefined;
+		if (first === undefined) return change;
+		const same = first.hash === change.hash && first.executable === change.executable;
+		return { ...change, kind: same ? "found" : "changed" };
+	};
+	const limit = (entry: GitHookFile | undefined): boolean => entry?.kind === "unread" && entry.key !== undefined;
 	const reported = new Set<string>();
 	const detected = new Map<string, GitHookChange>();
 	return {
 		check(options) {
-			const current = deps.fingerprint().files;
+			const now = deps.fingerprint();
+			const current = now.files;
 			// A removed hook adds no code; drift is what git would now run that the operator has not seen.
-			const changes = diffGitHookFiles(baseline, current).filter((change) => change.kind !== "removed");
+			let changes = diffGitHookFiles(baseline, current)
+				.filter((change) => change.kind !== "removed")
+				.map((change) => (now.nestedBare.has(gitHookEntryId(change)) ? named(change) : change));
+			if (changes.length > 0 && options?.runsIn !== undefined && takesListedRepository(options.runsIn, now)) {
+				changes = changes.filter((change) => change.kind !== "found" && !limit(current.get(gitHookEntryId(change))));
+			}
 			if (changes.length === 0) return null;
-			const summary = summarize(changes, deps.workspace);
+			const summary = `the operator has not accepted these git hook files or executable git config, and this git command could run them outside the sandbox: ${describeChanges(changes, deps.workspace)}`;
 			const silent = options?.silent === true;
 			const fresh = silent ? [] : changes.filter((change) => !reported.has(changeKey(change)));
 			for (const change of changes) {
 				if (!silent) reported.add(changeKey(change));
-				detected.set(gitHookEntryId(change), change);
+				const id = gitHookEntryId(change);
+				if (change.kind !== "found" && !limit(current.get(id))) detected.set(id, change);
 			}
 			if (fresh.length > 0) {
 				try {
@@ -169,9 +192,9 @@ export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGua
 		},
 		refresh(targets) {
 			if (targets.length === 0) return;
-			const scopes = [...new Set(targets.flatMap((target) => [path.resolve(target), realOrSelf(target)]))];
+			const scopes = [...new Set(targets.flatMap((target) => [path.resolve(target), realOrResolved(target)]))];
 			const inScope = (file: string): boolean => {
-				const forms = [file, realOrSelf(file)];
+				const forms = [file, realOrResolved(file)];
 				return scopes.some((scope) => forms.some((form) => isSameOrDescendant(form, scope)));
 			};
 			const current = deps.fingerprint().files;
@@ -187,35 +210,22 @@ export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGua
 		configDrift(dir) {
 			if (deps.config === undefined) return [];
 			const current = deps.config(dir);
-			const changes: GitHookChange[] = [];
-			for (const [id, file] of current) {
-				const prior = baseline.get(id);
-				if (prior !== undefined && prior.hash === file.hash) continue;
-				const change: GitHookChange = {
-					path: file.path,
-					kind: prior === undefined ? "added" : "changed",
-					...(file.key !== undefined ? { key: file.key } : {}),
-					size: file.size,
-					firstLine: file.firstLine,
-					executable: file.executable,
-					hash: file.hash,
-				};
-				changes.push(change);
-				detected.set(id, change);
-			}
-			return changes.sort((a, b) => a.path.localeCompare(b.path) || (a.key ?? "").localeCompare(b.key ?? ""));
+			const changes = diffGitHookFiles(new Map([...baseline].filter(([id]) => current.has(id))), current);
+			for (const change of changes) detected.set(gitHookEntryId(change), change);
+			return changes;
 		},
 		executableConfig(dir) {
 			return deps.config === undefined ? [] : [...deps.config(dir).values()];
 		},
 		sessionChanges() {
-			const changes = new Map(
-				diffGitHookFiles(start, deps.fingerprint().files).map((change) => [gitHookEntryId(change), change]),
-			);
-			for (const [id, change] of detected) if (!changes.has(id)) changes.set(id, change);
-			return [...changes.values()].sort(
-				(a, b) => a.path.localeCompare(b.path) || (a.key ?? "").localeCompare(b.key ?? ""),
-			);
+			const current = deps.fingerprint().files;
+			// A walk limit is no hook that changed.
+			const changes = diffGitHookFiles(start, current).filter((change) => {
+				const id = gitHookEntryId(change);
+				return !limit(current.get(id) ?? start.get(id));
+			});
+			const ids = new Set(changes.map(gitHookEntryId));
+			return [...changes, ...[...detected].flatMap(([id, change]) => (ids.has(id) ? [] : [change]))].sort(byPlace);
 		},
 	};
 }
