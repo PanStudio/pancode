@@ -254,19 +254,6 @@ function climbLines(theme: PancodeTheme, facts: ContestFacts, width: number): st
 	];
 }
 
-/** What a contest that picks no winner found, in the words and cells `show` prints. */
-function answerRows(theme: PancodeTheme, { answer }: ContestFacts, width: number): string[] {
-	if (answer === undefined) return [];
-	const [header = [], ...rows] = answer.table;
-	const columns = header.map((label, at) => ({ label, priority: header.length - at }));
-	return [
-		sectionRule(theme, width, "Result"),
-		...(answer.verdict === undefined ? [] : wrapPaths(theme.fg("body", answer.verdict), width)),
-		...tableRows(theme, { header: true, columns, rows }, width),
-		"",
-	];
-}
-
 /** What an open round waits for. */
 function roundMeta({ state, candidates }: RoundFacts): string | undefined {
 	if (state === "vote") return "waits for your vote";
@@ -318,7 +305,6 @@ export function contestDetail(
 			[
 				{ label: "rounds", value: played ?? `${playing?.round} of ${roundsPlanned} is running` },
 				{ label: "decided by", value: pick },
-				...(facts.without !== undefined ? [{ label: "without", value: facts.without }] : []),
 				...(gates.length > 0 ? [{ label: "gates", value: gates.join(", ") }] : []),
 				{ label: "budget", value: limitsText(facts) },
 			],
@@ -327,7 +313,6 @@ export function contestDetail(
 		...(note === null ? [] : wrapPaths(theme.fg("warning", note), width)),
 		"",
 		...climbLines(theme, facts, width),
-		...answerRows(theme, facts, width),
 	];
 	const table = coderTable(theme, facts, view);
 	let cursorRow = 0;
