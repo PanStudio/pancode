@@ -18,6 +18,7 @@ import { resolveJsPackageManager } from "../../core/js-toolchain.js";
 import { buildSafeToolEnv, resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
 import { parseTomlDocument, tomlTableAt } from "../../core/toml.js";
 import { isVerificationScriptName } from "../../core/verification-scripts.js";
+import { resolvePython3Command } from "../../lib/programs/resolve.js";
 
 /**
  * Readers for the toolchain declarations a repository carries: Cargo, CMake
@@ -239,9 +240,11 @@ export function pythonInterpreter(workspaceRoot: string, launcher: string[]): st
 		return path.join(process.env.VIRTUAL_ENV, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
 	}
 	const env = buildSafeToolEnv();
+	// `spawnProjectCommand` starts whichever of python.exe, python3.exe and py.exe is there under this name.
+	if (process.platform === "win32") return resolvePython3Command({ env }) === null ? null : "python";
 	for (const name of ["python", "python3"]) {
 		for (const directory of (env.PATH ?? "/usr/bin:/bin").split(path.delimiter)) {
-			const candidate = path.resolve(workspaceRoot, directory, process.platform === "win32" ? `${name}.exe` : name);
+			const candidate = path.resolve(workspaceRoot, directory, name);
 			try {
 				if (!statSync(candidate).isFile()) continue;
 				accessSync(candidate, constants.X_OK);

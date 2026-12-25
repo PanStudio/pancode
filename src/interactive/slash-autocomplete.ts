@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { quotedFileArg } from "../core/quoted-file-arg.js";
 import { SETTINGS_AREAS } from "../core/settings-areas.js";
 import { lettersInOrder, listedPrompts, promptRowWords, renderArgsSpec } from "../core/views/slash-words.js";
 import { type ExtensionCommandRow, resolveExtensionCommands } from "../domains/extensions/operator-commands.js";
@@ -405,27 +406,6 @@ function genericTokenRange(line: string, cursor: number): { start: number; end: 
 	return { start, end };
 }
 
-function quotedReferenceText(raw: string, quote: '"' | "'"): string {
-	const body = raw.startsWith(quote) ? raw.slice(1) : raw;
-	const withoutClose = body.endsWith(quote) ? body.slice(0, -1) : body;
-	let decoded = "";
-	let escaped = false;
-	for (const character of withoutClose) {
-		if (escaped) {
-			decoded += character;
-			escaped = false;
-			continue;
-		}
-		if (character === "\\") {
-			escaped = true;
-			continue;
-		}
-		decoded += character;
-	}
-	if (escaped) decoded += "\\";
-	return decoded;
-}
-
 function fileReferenceContext(lines: string[], cursorLine: number, cursorCol: number): FileReferenceContext | null {
 	const line = lines[cursorLine] ?? "";
 	const cursor = Math.max(0, Math.min(cursorCol, line.length));
@@ -433,29 +413,14 @@ function fileReferenceContext(lines: string[], cursorLine: number, cursorCol: nu
 		if (line[start] !== "@" || (start > 0 && !/\s/u.test(line[start - 1] ?? ""))) continue;
 		const quote = line[start + 1] === '"' || line[start + 1] === "'" ? (line[start + 1] as '"' | "'") : null;
 		let end = start + 1;
-		let escaped = false;
 		if (quote) {
-			end += 1;
-			while (end < line.length) {
-				const character = line[end] ?? "";
-				end += 1;
-				if (escaped) {
-					escaped = false;
-					continue;
-				}
-				if (character === "\\") {
-					escaped = true;
-					continue;
-				}
-				if (character === quote) break;
-			}
+			end = quotedFileArg(line, start + 2, quote).end;
 		} else {
 			while (end < line.length && !/\s/u.test(line[end] ?? "")) end += 1;
 		}
 		if (cursor < start + 1 || cursor > end) continue;
-		const rawQuery = line.slice(start + 1, cursor);
 		return {
-			query: quote ? quotedReferenceText(rawQuery, quote) : rawQuery,
+			query: quote ? quotedFileArg(line.slice(0, cursor), start + 2, quote).value : line.slice(start + 1, cursor),
 			prefix: line.slice(start, cursor),
 			replacement: { start, end },
 		};

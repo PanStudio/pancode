@@ -8,7 +8,7 @@ import { subscribePersistedTelemetry } from "../call-journal.js";
 import { telemetryProcessId } from "../process-journal.js";
 import type { AccountQuota } from "../read-model-quota.js";
 import { foldAccountQuota, quotaAccount } from "../read-model-quota.js";
-import type { QuotaWindowScan } from "../read-model-sources.js";
+import type { RecordSpan } from "../read-model-sources.js";
 import { sessionAccountQuotaWindow } from "../read-model-sources.js";
 import { repeatsNewestReading } from "./reports.js";
 
@@ -218,22 +218,12 @@ export function createProcessFollower(deps: ProcessFollowDeps): ProcessFollower 
 }
 
 interface QuotaWindowNode {
-	journal: {
-		records: TelemetryRecord[];
-		windowScan?: { records: TelemetryRecord[]; scan: QuotaWindowScan };
-	};
+	journal: { span: RecordSpan };
 	accountQuota: readonly TelemetryRecord[];
 }
 
 export function mergeNodeAccountQuota(node: QuotaWindowNode, processQuota: Iterable<TelemetryRecord>): boolean {
-	const journal = node.journal;
-	// A live journal grows by pushing onto the same array; a seed merge replaces it and the scan starts over.
-	if (journal.windowScan?.records !== journal.records)
-		journal.windowScan = {
-			records: journal.records,
-			scan: { scanned: 0, from: Number.POSITIVE_INFINITY, last: undefined },
-		};
-	const window = sessionAccountQuotaWindow(journal.records, journal.windowScan.scan);
+	const window = sessionAccountQuotaWindow(node.journal.span);
 	const records = new Map(node.accountQuota.map((record) => [record.id, record]));
 	for (const record of processQuota) {
 		const at = Date.parse(record.t);

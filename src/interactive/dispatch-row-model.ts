@@ -27,6 +27,7 @@ import type { RouteFirstOutput } from "./footer/silence-note.js";
 import type { CommitPlacement } from "./renderers/worker-answer.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
 import { fitUnits, GLYPH, pancodeTheme, spinnerFrame, toolCategory, verbText } from "./theme/index.js";
+import { shortSessionId } from "./theme/labels.js";
 import { finishedActionFault, workerActionParts } from "./worker-activity.js";
 
 export type DispatchBoardStatus = TelemetryRunSummary["status"];
@@ -110,6 +111,8 @@ export interface DispatchBoardRow {
 	completion?: { toolCalls?: number; refusedCalls?: number; guardedCalls?: number; contract?: string };
 	/** Read back from the run ledger because it settled before this PanCode process started (J2-F16). */
 	earlier?: true;
+	/** The session that owns the run when it is not this one, null when its id is not recorded; absent on history. */
+	otherSession?: string | null;
 	/** When the run settled, or started while it has not; what the board orders settled runs by, newest first. */
 	settledAtMs?: number;
 	/** Dead-host failover hops recorded on this run's chain. */
@@ -547,7 +550,7 @@ export function completedRunFailure(
 }
 
 /** Who started a run, in words, because the row's glyph only implies it. */
-export function runOriginWords(row: Pick<DispatchBoardRow, "requestOrigin">): string | null {
+function runOriginWords(row: Pick<DispatchBoardRow, "requestOrigin">): string | null {
 	switch (row.requestOrigin) {
 		case "user":
 			return "by you";
@@ -560,6 +563,22 @@ export function runOriginWords(row: Pick<DispatchBoardRow, "requestOrigin">): st
 		default:
 			return null;
 	}
+}
+
+/** Whose run this is: the session a cancel of it reaches. */
+export function runOwnerWords(row: Pick<DispatchBoardRow, "otherSession">): string {
+	if (row.otherSession === undefined) return "this session";
+	return row.otherSession === null ? "another session" : `session #${shortSessionId(row.otherSession)}`;
+}
+
+/** The `started` row of a run's facts: its session when that is not this one, who asked for it, whether it is history. */
+export function runStartedUnits(theme: PancodeTheme, row: DispatchBoardRow): string[] {
+	const origin = runOriginWords(row);
+	return [
+		...(row.otherSession === undefined ? [] : [theme.fg("attention", `in ${runOwnerWords(row)}`)]),
+		...(origin === null ? [] : [theme.fg("body", origin)]),
+		...(row.earlier === true ? [theme.fg("annotation", "recorded in an earlier session")] : []),
+	];
 }
 
 function parseOptionalDetail(value: unknown): string | null {

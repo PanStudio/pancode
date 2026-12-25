@@ -208,6 +208,7 @@ function foldCouncilGroup(
 		elapsed: formatElapsed(elapsedMs),
 		...(selectedInGroup !== undefined ? { selectedRunId: selectedInGroup } : {}),
 		...(rows.length > 0 && rows.every((row) => row.earlier === true) ? { earlier: true as const } : {}),
+		...(rows[0]?.otherSession !== undefined ? { otherSession: rows[0].otherSession } : {}),
 	};
 }
 

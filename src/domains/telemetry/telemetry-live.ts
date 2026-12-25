@@ -21,7 +21,8 @@ import { cacheReport } from "./read-model-cache.js";
 import { costReport, economyReport, pricedSpendRows, processQuantity } from "./read-model-cost.js";
 import { callRecords, callsReport, sessionRevision, sessionTelemetry } from "./read-model-reports.js";
 import { runEnqueued, runsReport, runTelemetry, runTelemetryAt } from "./read-model-runs.js";
-import type { JournalSource, QuotaWindowScan, SessionSource } from "./read-model-sources.js";
+import type { JournalSource, RecordSpan, SessionSource } from "./read-model-sources.js";
+import { joinSpans, spanRecords } from "./read-model-sources.js";
 import { timeline } from "./read-model-timeline.js";
 import { whyStopped } from "./read-model-why-stopped.js";
 import type { TelemetryScopeFiles } from "./seal.js";
@@ -209,7 +210,9 @@ export function telemetryView(
 interface Owned {
 	runId: string | undefined;
 	present: boolean;
+	/** The records a reader goes back to; `span` counts them all. */
 	records: TelemetryRecord[];
+	span: RecordSpan;
 	modes: Mode[];
 	skipped: number;
 	damaged: number;
@@ -218,8 +221,6 @@ interface Owned {
 	snapshot?: { version: number; source: JournalSource };
 	/** The origin of the newest batch or cold read, which the session's lifecycle reads (#434 §6.1). */
 	writer?: ClockOrigin;
-	/** How far the account-quota window has read `records`. */
-	windowScan?: { records: TelemetryRecord[]; scan: QuotaWindowScan };
 }
 interface Node {
 	sessionId: string;
@@ -259,6 +260,7 @@ function owned(owner: string): Owned {
 		runId: owner.startsWith("run:") ? owner.slice(4) : undefined,
 		present: false,
 		records: [],
+		span: spanRecords([]),
 		modes: [],
 		skipped: 0,
 		damaged: 0,
@@ -273,6 +275,7 @@ function journalOf(entry: Owned | undefined): JournalSource {
 	const source: JournalSource = {
 		present: entry.present,
 		records: entry.records.slice(),
+		span: entry.span,
 		modes: entry.modes.slice(),
 		skipped: entry.skipped,
 		damaged: entry.damaged,
@@ -283,13 +286,51 @@ function journalOf(entry: Owned | undefined): JournalSource {
 	return source;
 }
 
+/**
+ * Session records no read of the live view goes back to. They stay on disk for the CLI's decisions, side-surface and
+ * artifact reads; held here they were over half of what a long session's journal kept on the heap (#434).
+ */
+const UNREAD_KINDS: ReadonlySet<TelemetryRecord["k"]> = new Set<TelemetryRecord["k"]>([
+	"agent.status_changed",
+	"bus.traced",
+	"call.timing_captured",
+	"completion.evaluated",
+	"memory.observation_recorded",
+	"memory.step_decided",
+	"prompt.prefix_captured",
+	"surface.settled",
+	"tool.decided",
+]);
+
+/** What the live view keeps of an owner's records: those a reader goes back to, without the evidence only disk serves. */
+function kept(entry: Owned, records: readonly TelemetryRecord[]): TelemetryRecord[] {
+	return records.flatMap((record): TelemetryRecord[] => {
+		if (entry.runId === undefined && UNREAD_KINDS.has(record.k)) return [];
+		if (record.k === "call.started") {
+			const { objects: _objects, ...data } = record.data;
+			return [{ ...record, data }];
+		}
+		if (record.k === "call.settled") {
+			const { objects: _objects, ...data } = record.data;
+			const { receipt: _receipt, ...cache } = data.cache;
+			return [{ ...record, data: { ...data, cache } }];
+		}
+		if (record.k === "context.snapshotted") {
+			const { promptSegments: _segments, promptHash: _hash, toolSignature: _tools, ...data } = record.data;
+			return [{ ...record, data }];
+		}
+		return [record];
+	});
+}
+
 /** Fold one written batch as a cold read of its lines would; a run journal keeps only its run's records. */
 function append(entry: Owned, event: Extract<PersistedTelemetry, { kind: "appended" }>): readonly TelemetryRecord[] {
 	const runId = entry.runId;
 	const records = runId === undefined ? event.records : event.records.filter((record) => record.ctx.runId === runId);
 	entry.present = true;
 	entry.writer = event.origin;
-	for (const record of records) entry.records.push(record);
+	entry.records.push(...kept(entry, records));
+	entry.span = joinSpans(entry.span, spanRecords(records));
 	entry.modes.push(...event.modes);
 	entry.version += 1;
 	return records;
@@ -297,7 +338,8 @@ function append(entry: Owned, event: Extract<PersistedTelemetry, { kind: "append
 
 /** The cold read ends at the cut, where the batches published since begin, so it goes in front of them. */
 function merge(entry: Owned, cold: JournalSource): void {
-	entry.records = [...cold.records, ...entry.records];
+	entry.records = [...kept(entry, cold.records), ...entry.records];
+	entry.span = joinSpans(spanRecords(cold.records), entry.span);
 	entry.modes = [...cold.modes, ...entry.modes];
 	entry.skipped += cold.skipped;
 	entry.damaged += cold.damaged;

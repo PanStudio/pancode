@@ -1059,6 +1059,7 @@ async function runJudgedCheck(
 				...(options?.workspaceRoot !== undefined ? { workspaceRoot: options.workspaceRoot } : {}),
 				timeoutMs: check.timeoutMs,
 				maxOutputBytes: JUDGED_CHECK_MAX_OUTPUT_BYTES,
+				projectCommand: true,
 				env: verifyCheckEnv(numeric?.seed !== undefined ? { [numeric.seed.env]: numeric.seed.value } : undefined),
 				...(options?.signal !== undefined ? { signal: options.signal } : {}),
 				...(options?.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
@@ -1352,6 +1353,7 @@ export async function recordPerfBaseline(
 			workspaceRoot: catalogRoot,
 			timeoutMs: check.timeoutMs,
 			maxOutputBytes: JUDGED_CHECK_MAX_OUTPUT_BYTES,
+			projectCommand: true,
 			env: verifyCheckEnv(),
 			...(options?.signal !== undefined ? { signal: options.signal } : {}),
 		});

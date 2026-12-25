@@ -309,3 +309,8 @@ export function keyName(id: string): string {
 		});
 	return [...modifiers, key].join("+");
 }
+
+/** The four characters every surface names a session by, so one read here is found again in the thread header. */
+export function shortSessionId(id: string): string {
+	return id.replace(/^t_/u, "").slice(0, 4);
+}

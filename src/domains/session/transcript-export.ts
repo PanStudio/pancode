@@ -27,6 +27,7 @@ import { isRecord } from "../../core/type-guards.js";
 import { type DiffDocument, fromPlainTextDiff } from "../../core/views/diff-model.js";
 import { projectDiff, renderDiffViewModelPlain } from "../../core/views/diff-presentation.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
+import { hideFileSecrets } from "../../tools/diff-engine/keyed-secrets.js";
 import { displayToolCall } from "../../tools/gateway-display.js";
 import type { MessageEntry, SessionEntry } from "./entries.js";
 import { HANDOFF_NOTE_CUSTOM_TYPE, HANDOFF_SEED_CUSTOM_TYPE, isHandoffNoteData, isHandoffSeedData } from "./handoff.js";
@@ -60,8 +61,27 @@ interface TranscriptExportInput {
 	leafTurnId: string | null;
 }
 
-function clip(text: string, max: number): string {
-	return text.length <= max ? text : `${text.slice(0, max)}\n… ${text.length - max} more characters`;
+function clip(text: string, max: number, cut = 0): string {
+	return text.length <= max ? text : `${text.slice(0, max)}\n… ${text.length - max + cut} more characters`;
+}
+
+const charsIn = (value: unknown): number =>
+	typeof value === "string"
+		? value.length
+		: value !== null && typeof value === "object"
+			? Object.values(value).reduce((sum: number, item) => sum + charsIn(item), 0)
+			: 0;
+
+const shownArgs = new WeakMap<object, string>();
+/** A call's arguments without the secrets it writes into a file. An attached terminal reads every call again on each change. */
+function argsText(args: object): string {
+	let text = shownArgs.get(args);
+	if (text === undefined) {
+		const safe = hideFileSecrets(args, MAX_ARGS_CHARS);
+		text = clip(JSON.stringify(safe, null, 2), MAX_ARGS_CHARS, charsIn(args) - charsIn(safe));
+		shownArgs.set(args, text);
+	}
+	return text;
 }
 
 function messageText(entry: MessageEntry): { text: string; reasoning: boolean } {
@@ -321,7 +341,7 @@ export function transcriptBlocks(
 			const block: TranscriptBlock = {
 				kind: "tool",
 				...shown,
-				args: clip(JSON.stringify(callArgs ?? {}, null, 2), MAX_ARGS_CHARS),
+				args: argsText(isRecord(callArgs) ? callArgs : {}),
 				changed:
 					FILE_CHANGE_TOOLS.has(call.toolName) && isRecord(callArgs) && typeof callArgs.path === "string"
 						? callArgs.path
