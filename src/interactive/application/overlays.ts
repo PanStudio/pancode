@@ -95,7 +95,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 		},
 		onToolResumed: (toolCallId) => statusController.noteToolResumed(toolCallId),
 		onToolJudging: (toolCallId) => statusController.noteToolJudging(toolCallId),
-		onOverlayClosed: () => ambientSurfaces?.refresh(),
+		onOverlayClosed: () => {
+			statusController.noteApprovals();
+			ambientSurfaces?.refresh();
+		},
 		getDispatchRows: () => dispatchBoardStore.workerRows(),
 		// A hand from the overlay submits its own turn; the inbox is told first so it never delivers that hand again.
 		app: {
@@ -159,7 +162,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 			}
 		},
 		suspendTerminalAsync,
-		onOperatorParked: () => desktopNotifications.approvalParked(),
+		onOperatorParked: () => {
+			statusController.noteApprovals();
+			desktopNotifications.approvalParked();
+		},
 		onAskUserRoundOpened: (roundId, questions, origin) =>
 			scope.sessionFile.observeAskUserOpened(roundId, questions, origin),
 		onAskUserRoundClosed: (roundId) => scope.sessionFile.observeAskUserClosed(roundId),
@@ -271,13 +277,10 @@ export function createAppOverlays(scope: ApplicationScope) {
 				deps.chat.resetForSession(null);
 			};
 			try {
-				// A busy /new cancels the run first. Say so, and give back any message typed
-				// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-				if (deps.chat.isStreaming()) {
-					notify("info", "/new: canceling the active run before starting a new session", "session:new");
-					unsent.push(...deps.chat.clearQueuedFollowUps());
-				}
-				const settlement = settleChatBeforeSessionSwitch(deps.chat);
+				// A busy /new cancels the run first. Give back any message typed meanwhile:
+				// resetForSession drops the queues, so it vanished silently (p7/A2).
+				unsent.push(...deps.chat.clearQueuedFollowUps());
+				const settlement = settleChatBeforeSessionSwitch(deps.chat, notify, "new");
 				if (settlement) await settlement;
 				unsent.push(...deps.chat.clearQueuedFollowUps());
 				await session.createAsync({

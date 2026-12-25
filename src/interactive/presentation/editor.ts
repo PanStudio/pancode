@@ -22,13 +22,12 @@ export function createPresentationEditor(scope: PresentationScope) {
 	let compactKeysDoorCounted = false;
 	const editorChrome: EditorChrome = {
 		...harnessEditorChrome(harnessFacts),
-		isStreaming: () => deps.chat.isStreaming(),
 		...(deps.isAwaitingApproval ? { isAwaitingApproval: deps.isAwaitingApproval } : {}),
 		...(deps.isApprovalSteerFocused ? { isApprovalSteerFocused: deps.isApprovalSteerFocused } : {}),
 		...(deps.getApprovalSteerTarget ? { getApprovalSteerTarget: deps.getApprovalSteerTarget } : {}),
 		...(deps.getPermissionInspection ? { getPermissionInspection: deps.getPermissionInspection } : {}),
 		...(deps.getPermissionTerms ? { getPermissionTerms: deps.getPermissionTerms } : {}),
-		getTurnPreparation: () => deps.chat.turnPreparation().phase,
+		getTurnPhase: () => deps.chat.turnPhase(),
 		getDraftOperator: draftOperator,
 		getSteerRecipient: (token) => {
 			try {

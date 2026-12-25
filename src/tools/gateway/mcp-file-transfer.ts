@@ -70,7 +70,7 @@ function downloadBodyMs(bytes: number): number {
 	return 30_000 + Math.ceil(bytes / (256 * 1024)) * 1000;
 }
 
-async function abortable<T>(pending: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+export async function abortable<T>(pending: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
 	if (signal === undefined) return pending;
 	signal.throwIfAborted();
 	return new Promise((resolve, reject) => {

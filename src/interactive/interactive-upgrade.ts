@@ -42,7 +42,19 @@ export interface InteractiveUpgradeFlowDeps {
 export interface InteractiveUpgradeFlow {
 	start(): void;
 	isRunning(): boolean;
+	/** The version an installer is replacing this copy with right now, or null. */
+	installing(): string | null;
 }
+
+/**
+ * Nothing but a second Ctrl+C, pressed after PanCode said what it breaks, stops an installer that is replacing this
+ * copy: it has no time limit of its own, so a hung one needs that way out. Every other phase leaves nothing half done.
+ */
+type UpgradePhase =
+	| { readonly kind: "idle" }
+	/** Checking the release or waiting for an answer. */
+	| { readonly kind: "busy" }
+	| { readonly kind: "installing"; readonly to: string };
 
 const UPGRADE_NOW = "Upgrade now";
 const NOT_NOW = "Not now";
@@ -60,10 +72,10 @@ const AFTER_QUIT = "Install after quit";
  * are named on the approval because none is package-manager-owned.
  */
 export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): InteractiveUpgradeFlow {
-	let active = false;
+	let phase: UpgradePhase = { kind: "idle" };
 
 	const start = (): void => {
-		if (active) {
+		if (phase.kind !== "idle") {
 			deps.notify("info", "An upgrade check is already in progress.", "lifecycle:upgrade-running");
 			return;
 		}
@@ -75,7 +87,7 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 			);
 			return;
 		}
-		active = true;
+		phase = { kind: "busy" };
 		void (async () => {
 			try {
 				const plan = deps.plan
@@ -208,11 +220,13 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 					`Upgrading PanCode to ${plan.available}; do not close this process while the package manager is running.`,
 					"lifecycle:upgrade-running",
 				);
+				phase = { kind: "installing", to: plan.available };
 				const result = await (deps.run ?? runApprovedSelfUpgrade)({
 					plan,
 					signal: deps.signal,
 					cwd: deps.cwd ?? process.cwd(),
 				});
+				phase = { kind: "busy" };
 				deps.signal.throwIfAborted();
 				deps.dismissUpdateHint();
 				const restartNotice = `PanCode ${result.to} is installed. Restart before the next turn; your current session is saved and available through /resume.`;
@@ -240,10 +254,14 @@ export function createInteractiveUpgradeFlow(deps: InteractiveUpgradeFlowDeps): 
 				deps.notify("error", failure, "lifecycle:upgrade-failed");
 				deps.record?.("error", failure);
 			} finally {
-				active = false;
+				phase = { kind: "idle" };
 			}
 		})();
 	};
 
-	return { start, isRunning: () => active };
+	return {
+		start,
+		isRunning: () => phase.kind !== "idle",
+		installing: () => (phase.kind === "installing" ? phase.to : null),
+	};
 }

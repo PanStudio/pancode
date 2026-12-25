@@ -342,6 +342,8 @@ function readRecord(path: string): WriterSetRecord | null {
 		if (!validRecord(value)) throw new Error("invalid schema");
 		return value;
 	} catch (error) {
+		// Only the owner writes its record, without fsync: a power cut that lost the text ended the owner too (#112).
+		if (error instanceof SyntaxError) return null;
 		throw new Error(
 			`writer set record is unreadable at ${path}: ${error instanceof Error ? error.message : String(error)}; remove it once no PanCode process writes in that checkout`,
 		);
