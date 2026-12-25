@@ -17,24 +17,6 @@ const TIMER_RESOLUTION_MS = 1;
 export const MAX_FRAME_RATE = 1_000 / TIMER_RESOLUTION_MS;
 export const DEFAULT_FRAME_RATE = 60;
 
-/** Longest a scheduled frame waits for a command to start or a request to leave, and how soon it asks again. */
-const FRAME_HOLD_MAX_MS = 24;
-const FRAME_HOLD_POLL_MS = 2;
-let heldUntil = 0;
-
-/**
- * The model waits for PanCode: no scheduled frame is drawn until `releaseFrames`, or for `FRAME_HOLD_MAX_MS`. A frame
- * takes 2 ms of the thread the command or the request needs; after either has left, the same frame costs nobody anything.
- * A keystroke draws at once as always.
- */
-export function holdFrames(): void {
-	heldUntil = performance.now() + FRAME_HOLD_MAX_MS;
-}
-
-export function releaseFrames(): void {
-	heldUntil = 0;
-}
-
 export interface FrameClockTimerHandle {
 	unref?(): void;
 }
@@ -181,10 +163,6 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 	const onTimer = (): void => {
 		timer = null;
 		if (!pending) return;
-		if (performance.now() < heldUntil) {
-			timer = scheduleTimer(onTimer, FRAME_HOLD_POLL_MS);
-			return;
-		}
 		const nowMs = getNow();
 		if (scheduledDeadline - nowMs >= TIMER_RESOLUTION_MS) {
 			// Early timer wakeup: keep the deadline grid intact and wait out the remainder.
@@ -201,12 +179,10 @@ export function createFrameClock(options: FrameClockOptions = {}): FrameClock {
 		const nowMs = getNow();
 		if (!emittedThisTurn && nowMs - lastEmitEndAt >= periodMs) {
 			anchor(nowMs);
-			if (performance.now() >= heldUntil) {
-				emit(nowMs);
-				return;
-			}
+			emit(nowMs);
+			return;
 		}
-		arm(true);
+		arm();
 	};
 
 	const arm = (fromEmit = false): void => {
