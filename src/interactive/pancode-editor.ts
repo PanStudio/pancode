@@ -6,7 +6,6 @@ import {
 	copyMark,
 	Editor,
 	getKeybindings,
-	leadingCopyMark,
 	stripTerminalSequences,
 	type TUI,
 	TuiMainScreen,
@@ -45,14 +44,15 @@ import {
 	composerMode,
 	emptyPromptFor,
 	FAKE_CURSOR_START,
+	ghostSuggestionText,
 	renderEmptyPrompt,
-	renderGhostSuggestion,
 } from "./pancode-editor-model.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
+import { boxInk, drawBox } from "./theme/box.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { edgeRow, editorTheme, fitPathLabel, GLYPH, onRaisedTheme, padAnsi, pancodeTheme } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
-import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
+import { createMenuPainter } from "./theme/yolo-surface.js";
 
 /** Fewest rows the `@` viewer takes before the list gives up rows to it. */
 const FILE_VIEW_MIN_ROWS = 6;
@@ -73,7 +73,7 @@ export class PancodeEditor extends Editor {
 	private bracketedPasteActive = false;
 	private revision = 0;
 	private renderedSkinEpoch = skinEpoch();
-	private readonly surfacePainters = new Map<string, (line: string) => string>();
+	private menuPainter: { width: number; paint: (line: string) => string } | null = null;
 	private renderedTopHidden = 0;
 	private renderedBottomHidden = 0;
 	private surfaceCache: { key: string; lines: string[] } | null = null;
@@ -558,7 +558,7 @@ export class PancodeEditor extends Editor {
 
 	private voice: ComposerVoice | null = null;
 
-	/** What this box has to say; it draws no frame, so the footer's lower row says it. */
+	/** What this box has to say. Its rules carry no words, so the footer's lower row says it. */
 	composerVoice(): ComposerVoice | null {
 		return this.voice;
 	}
@@ -995,23 +995,9 @@ export class PancodeEditor extends Editor {
 		return docked.frame.handleDockMouse?.({ ...event, x, y, width, height });
 	}
 
-	private paintComposerBody(
-		lines: readonly string[],
-		width: number,
-		baseRole: "inputText" | "menuOption" = "inputText",
-	): string[] {
-		const theme = pancodeTheme();
-		const key = `${baseRole}:${width}`;
-		let paint = this.surfacePainters.get(key);
-		if (paint === undefined) {
-			if (this.surfacePainters.size >= 4) this.surfacePainters.clear();
-			paint = createComposerSurfacePainter(theme, width, baseRole);
-			this.surfacePainters.set(key, paint);
-		}
-		return lines.map((line) => {
-			const mark = leadingCopyMark(line);
-			return mark === undefined ? paint(line) : `${mark}${paint(line.slice(mark.length))}`;
-		});
+	private paintMenu(lines: readonly string[], width: number): string[] {
+		if (this.menuPainter?.width !== width) this.menuPainter = { width, paint: createMenuPainter(pancodeTheme(), width) };
+		return lines.map(this.menuPainter.paint);
 	}
 
 	override invalidate(): void {
@@ -1053,14 +1039,14 @@ export class PancodeEditor extends Editor {
 	private renderComposer(width: number, imageRows: number): string[] {
 		if (this.renderedSkinEpoch !== skinEpoch()) {
 			this.renderedSkinEpoch = skinEpoch();
-			this.surfacePainters.clear();
+			this.menuPainter = null;
 			this.invalidate();
 		}
 		this.voice = null;
 		this.renderedGhostVisible = false;
 		this.lastRenderWidth = width;
-		// The bar and wrap need a few columns; narrower would overflow the stack.
-		if (width < 3) return [" ".repeat(Math.max(0, width))];
+		// The mark and wrap need a few columns; narrower would overflow the stack.
+		if (width < 5) return [" ".repeat(Math.max(0, width))];
 		const docked = dockTop(this.dockHost);
 		const completing = this.isShowingAutocomplete();
 		if (!completing) {
@@ -1070,9 +1056,9 @@ export class PancodeEditor extends Editor {
 			this.fileView = null;
 		}
 		if (docked !== null && !docked.keepComposer) {
-			return this.paintComposerBody(this.renderDock(docked, width, imageRows), width, "menuOption");
+			return this.paintMenu(this.renderDock(docked, width, imageRows), width);
 		}
-		const theme = pancodeTheme();
+		const ink = boxInk(pancodeTheme());
 		const frame = this.readFrame();
 		const { text, mode, steer, compactDoor } = frame;
 		const room = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
@@ -1087,7 +1073,6 @@ export class PancodeEditor extends Editor {
 				: null;
 		const visibleGhost = ghost !== null && canFitGhostSuggestion(ghost, room) ? ghost : null;
 		this.renderedGhostVisible = visibleGhost !== null;
-		const attention = mode === "CONFIRM" || (this.chrome.getYoloMode?.() ?? null) !== null;
 		let surfaceKey: string | null = null;
 		if (docked === null && !completing) {
 			const cursor = this.getCursor();
@@ -1096,7 +1081,6 @@ export class PancodeEditor extends Editor {
 				width,
 				skinEpoch(),
 				mode,
-				attention,
 				steer,
 				this.dockHost.terminal?.rows,
 				this.revision,
@@ -1137,12 +1121,10 @@ export class PancodeEditor extends Editor {
 						: steer.queued
 							? `${steer.agentId} is queued and can take a message once it starts.`
 							: `Message for ${steer.agentId}${GLYPH.ellipsis}`
-					: emptyPromptFor(mode);
+					: emptyPromptFor(mode, compactDoor);
 			if (compactDoor) this.chrome.onCompactKeysDoorShown?.();
-			drafted[0] =
-				visibleGhost !== null
-					? renderGhostSuggestion(drafted[0], room, theme, visibleGhost)
-					: renderEmptyPrompt(drafted[0], room, theme, prompt, compactDoor);
+			const words = visibleGhost === null ? prompt : ghostSuggestionText(visibleGhost);
+			drafted[0] = renderEmptyPrompt(drafted[0], room, words, ink.dim);
 		}
 		const most = docked !== null ? APPROVAL_DRAFT_ROWS : this.fileViewOpen ? 2 : MAX_DRAFT_ROWS;
 		if (drafted.length > most) {
@@ -1152,26 +1134,15 @@ export class PancodeEditor extends Editor {
 			this.renderedBottomHidden += drafted.length - end;
 			drafted = drafted.slice(start, end);
 		}
-		// The same bar a sent prompt has in the chat, in the padding column, so a copied draft is only its text.
-		const bar = theme.fg(attention ? "attentionRail" : "composerRail", GLYPH.userBar);
-		const box = this.paintComposerBody(
-			drafted.map((line) => {
-				const mark = leadingCopyMark(line) ?? "";
-				return `${mark}${bar}${line.slice(mark.length + 1)}`;
-			}),
-			width,
-		);
+		const box = drawBox(drafted, width, ink);
 		if (docked !== null) {
 			const draft = steerFocused || text.length > 0 ? box : [];
-			return [
-				...this.paintComposerBody(this.renderApproval(docked, width, draft, steerFocused), width, "menuOption"),
-				...draft,
-			];
+			return [...this.paintMenu(this.renderApproval(docked, width, draft, steerFocused), width), ...draft];
 		}
 		this.voice = this.speak(width, completing, frame);
 		if (completing) {
 			const menu = this.renderSuggestions(lines.slice(border + 1), box.length, width);
-			return [...this.paintComposerBody(menu, width, "menuOption"), ...box];
+			return [...this.paintMenu(menu, width), ...box];
 		}
 		if (surfaceKey !== null) this.surfaceCache = { key: surfaceKey, lines: box };
 		return box;

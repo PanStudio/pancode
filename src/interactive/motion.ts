@@ -17,8 +17,6 @@ export const MOTION_SWEEP_MS = 260;
 
 /** Wall-clock 50 ms post-stall clamp for closed-form exponential spring decay so a pause cannot teleport a transition. */
 const MAX_DT_SECONDS = 0.05;
-const SPRING_REST_DELTA = 0.04;
-const SPRING_REST_VELOCITY = 0.1;
 
 function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
 	const sampleX = (u: number): number => ((1 - 3 * x2 + 3 * x1) * u + (3 * x2 - 6 * x1)) * u * u + 3 * x1 * u;
@@ -40,38 +38,6 @@ function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t: number
 
 /** Canonical PanCode easing: `cubic-bezier(0.2, 0.7, 0.2, 1)`. */
 export const easePancode = cubicBezier(0.2, 0.7, 0.2, 1);
-
-export interface SpringState {
-	value: number;
-	velocity: number;
-}
-
-/**
- * Advance a critically damped spring one step toward `target`. Returns `true` while still moving and
- * snaps cleanly to `target` with zero velocity once settled.
- */
-export function stepSpring(
-	state: SpringState,
-	target: number,
-	dtSeconds: number,
-	visualDurationSeconds = MOTION_BASE_MS / 1_000,
-): boolean {
-	const dt = Math.max(0, Math.min(MAX_DT_SECONDS, dtSeconds));
-	if (dt === 0)
-		return Math.abs(state.value - target) > SPRING_REST_DELTA || Math.abs(state.velocity) > SPRING_REST_VELOCITY;
-	const omega = (2 * Math.PI) / (Math.max(0.001, visualDurationSeconds) * 1.2);
-	const offset = state.value - target;
-	const decay = Math.exp(-omega * dt);
-	const nextVelocity = state.velocity + omega * offset;
-	state.value = target + (offset + nextVelocity * dt) * decay;
-	state.velocity = (state.velocity - omega * nextVelocity * dt) * decay;
-	if (Math.abs(state.value - target) <= SPRING_REST_DELTA && Math.abs(state.velocity) <= SPRING_REST_VELOCITY) {
-		state.value = target;
-		state.velocity = 0;
-		return false;
-	}
-	return true;
-}
 
 /** Motion (one-shot and continuous) stays off under reduced motion, NO_COLOR, screen reader, ASCII, dumb TERM, or SSH. */
 export function tuiMotionAllowed(env: NodeJS.ProcessEnv = process.env): boolean {

@@ -84,11 +84,11 @@ Each palette entry has three projections in [theme-token-hex.ts](../../src/core/
 - **Action Scarcity**: The azure `action` accent marks live work and a pending operator decision. Settled rows and idle borders stay green or neutral.
 - **Budgeting**: Max one non-neutral token per chip; max one status token per framed card.
 - **Status Colors Mean Status**: `success`, `warning` and `error` mark outcomes and conditions only. Categorical color, such as context meter categories, shell flags and code ink, uses brand, `tool`, `info`, `reason` or `agent`, so a healthy screen never shows amber or red.
-- **Yolo Surface**: Under `yolo` autonomy only the composer and its docked menus change. They paint on the `yoloSurface` background with ivory input text, azure command hints and `attentionRail` rails; autonomy and `YOLO` status live in the footer status bar and deck rather than on the composer rails. Errors, warnings and selection keep their normal colors ([yolo-surface.ts](../../src/interactive/theme/yolo-surface.ts), [editor-rails.ts](../../src/interactive/editor-rails.ts)).
+- **Yolo Surface**: The composer, its menus and its cards look the same at every autonomy level; autonomy and `YOLO` status live in the footer.
 
 ### 1.3 Composer Rails
 
-The composer is framed by a top and a bottom rail. Both are drawn with bold `━` in the `composerRail` role (`attentionRail` under `yolo` autonomy or `CONFIRM` mode). The rails hold still at rest. Where terminal motion is allowed, a switch between `composerRail` and `attentionRail` cross-fades once, and a parked approval or interview sends one light pass along them ([editor-rails.ts](../../src/interactive/editor-rails.ts)).
+The composer stands between two thin rules that carry no words, no keys and no state. The draft follows a `›` mark in the first column, starts in the third column like the transcript's text, and shows at most six lines; a longer one scrolls inside them ([pancode-editor.ts](../../src/interactive/pancode-editor.ts)). What the rails below used to say belongs to the footer.
 
 | Rail | Content |
 | :--- | :--- |

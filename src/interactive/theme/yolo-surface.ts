@@ -3,19 +3,15 @@
 import { GLYPH } from "../../core/glyphs.js";
 import { extractAnsiCode, visibleWidth } from "../../engine/tui.js";
 import { padAnsi } from "./rules.js";
-import { type PancodeTheme, type SemanticRole, SGR_RESET } from "./tokens.js";
+import { type PancodeTheme, SGR_RESET } from "./tokens.js";
 
-/** A static composer surface; cached rows preserve inline colors and explicit backgrounds. */
-export function createComposerSurfacePainter(
-	theme: PancodeTheme,
-	width: number,
-	baseRole: SemanticRole = "inputText",
-): (line: string) => string {
+/** Paints the rows of an open menu; cached rows preserve inline colors and explicit backgrounds. */
+export function createMenuPainter(theme: PancodeTheme, width: number): (line: string) => string {
 	const rows = new Map<string, string>();
 	return (line: string): string => {
 		const cached = rows.get(line);
 		if (cached !== undefined) return cached;
-		const painted = theme.base(baseRole, padAnsi(line, width));
+		const painted = theme.base("menuOption", padAnsi(line, width));
 		if (rows.size >= 64) rows.clear();
 		rows.set(line, painted);
 		return painted;
