@@ -60,10 +60,13 @@ function blocksOperation(kind: PathPolicyKind, operation: PathPolicyOperation): 
 interface PathPolicyOperationIndex {
 	literalPaths: ReadonlySet<string>;
 	patternEntries: ReadonlyArray<PathPolicyEntry>;
+	/** Targets, as resolved and as written, that no pattern entry matched: a search's walk judges the same tree each time. */
+	unmatched: Set<string>;
 }
 
 type PathPolicyIndex = Record<PathPolicyOperation, PathPolicyOperationIndex>;
 
+const UNMATCHED_TARGETS_MAX = 8_192;
 const policyIndexCache = new WeakMap<CompiledPathPolicy, PathPolicyIndex>();
 
 function buildOperationIndex(
@@ -82,7 +85,7 @@ function buildOperationIndex(
 			patternEntries.push(entry);
 		}
 	}
-	return { literalPaths, patternEntries };
+	return { literalPaths, patternEntries, unmatched: new Set() };
 }
 
 function policyIndex(policy: CompiledPathPolicy): PathPolicyIndex {
@@ -159,7 +162,8 @@ export function evaluatePathPolicy(
 	const resolvedTarget = canonicalizeRawPath(expanded, cwd, memo) ?? canonicalizeExistingPath(lexicalTarget, memo);
 	const index = policyIndex(policy)[operation];
 	const literalHit = hasBlockingAncestor(resolvedTarget, index.literalPaths);
-	if (!literalHit && index.patternEntries.length === 0) return { kind: "allow" };
+	const target = `${resolvedTarget}\0${targetPath}`;
+	if (!literalHit && (index.patternEntries.length === 0 || index.unmatched.has(target))) return { kind: "allow" };
 	const normalizedResolvedTarget = normalizeSeparators(resolvedTarget);
 	const rootPrefix = policy.root.endsWith(path.sep) ? policy.root : `${policy.root}${path.sep}`;
 	const relativeTarget =
@@ -184,6 +188,10 @@ export function evaluatePathPolicy(
 			matchedPath: entry.path,
 			policyKind: entry.kind,
 		};
+	}
+	if (!literalHit) {
+		if (index.unmatched.size >= UNMATCHED_TARGETS_MAX) index.unmatched.clear();
+		index.unmatched.add(target);
 	}
 	return { kind: "allow" };
 }
