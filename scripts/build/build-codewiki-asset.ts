@@ -8,15 +8,14 @@
  * This runs the same model-free, deterministic indexer as `pancode context
  * index` (tree-sitter wasm plus regex fallbacks; byte-identical across runs)
  * and serializes the result straight into dist/assets/. The file set is what
- * `npm pack --dry-run` reports plus the members of dist/assets/source.pack, so
+ * `pnpm pack --dry-run` reports plus the members of dist/assets/source.pack, so
  * every entry names a file the installed package actually contains or `read`
- * opens from the pack. Asking npm costs a few seconds per build and keeps
- * npm's own dependency tree out of this repository. It never reads or writes
+ * opens from the pack. The release packs with the same command, and it only lists:
+ * npm's dry run compresses the whole package to name its files. It never reads or writes
  * `.pancode/`: a found, cached, or checked-in index would describe some
  * other tree, and `state.json` carries timestamps and mtimeMs fingerprints
- * that must never enter the tarball. Run by scripts/build/build.ts after tsup and
- * the source pack, so the grammars it loads are the vendored ones and the pack
- * membership is final. Stored gzipped: code_nav inflates it once per process,
+ * that must never enter the tarball. Run by scripts/build/build.ts after
+ * the source pack, so the pack membership is final. Stored gzipped: code_nav inflates it once per process,
  * and the 5 MB of JSON costs under 1 MB on disk.
  */
 import { execFileSync } from "node:child_process";
@@ -28,22 +27,24 @@ import { listPackedSources } from "../../src/core/source-pack.js";
 import { serializeCodewiki } from "../../src/domains/context/codewiki/artifact.js";
 import { buildCodewiki } from "../../src/domains/context/codewiki/indexer.js";
 import { detectProjectProfile } from "../../src/domains/session/workspace/project-type.js";
+import { pnpmArgv } from "../ci/pnpm.mjs";
 import { buildVerbose, reportBuildStage } from "./build-output.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const target = join(root, "dist", "assets", "codemap.json.gz");
 const startedAt = performance.now();
 
+const [pnpm, packArgs] = pnpmArgv(["pack", "--dry-run", "--json"]);
 const report = JSON.parse(
-	execFileSync("npm", ["pack", "--dry-run", "--json"], {
+	execFileSync(pnpm, packArgs, {
 		cwd: root,
 		encoding: "utf8",
 		maxBuffer: 64 * 1024 * 1024,
-		// npm is a .cmd on Windows, which execFile cannot start without a shell.
+		// pnpm is a .cmd on Windows, which execFile cannot start without a shell.
 		shell: process.platform === "win32",
 		stdio: ["ignore", "pipe", "ignore"],
 	}),
-)[0] as { files: { path: string }[] };
+) as { files: { path: string }[] };
 const packed = new Set([...report.files.map((file) => file.path), ...listPackedSources(root)]);
 
 const profile = detectProjectProfile(root);
