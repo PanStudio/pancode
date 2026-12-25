@@ -87,7 +87,8 @@ function verdictOf(
 ): Pick<ContestAnswer, "result" | "verdict"> {
 	if (runs === 0) return { result: "too-few-runs", verdict: "Nothing to compare: in no round did both coders start." };
 	if (given?.yes === 0 && given.known === runs) {
-		const how = when === "offered" ? `offered in ${runs} of ${runs} runs, loaded in none` : "none read a file it is for";
+		const how =
+			when === "offered" ? `offered in ${runs} of ${runs} runs, loaded in none` : "no run read a file it is for";
 		const verdict = `The run never touched ${unit}: ${how}. The numbers below say nothing about it.`;
 		return { result: "never-touched", verdict };
 	}
@@ -95,16 +96,21 @@ function verdictOf(
 	if (high === 0)
 		return {
 			result: "never-passes",
-			verdict: `Neither side passed in any of ${runs} rounds, so this says nothing about ${unit}: the task or the check is too hard.`,
+			verdict: `Neither side ever passed, so this says nothing about ${unit}: the task or the check is too hard.`,
 		};
 	const counts = `${passed} of ${runs} passed with it, ${without} of ${runs} without`;
 	if (differs(high, low, runs)) {
 		const result = passed > without ? "helps" : "hurts";
-		return { result, verdict: `${unit} ${result}: ${counts}.` };
+		// Once run records are gone, this is all that is left of a unit no run ever touched.
+		const untold = when === "offered" ? "loaded it" : "read a file it is for";
+		const doubt = given?.yes === 0 ? ` No record says that a run ${untold}.` : "";
+		return { result, verdict: `${unit} ${result}: ${counts}.${doubt}` };
 	}
 	const gap = smallestGap(high, low, runs);
 	const shows =
-		gap === undefined ? "3 rounds or fewer never show one" : `${runs} rounds show only a gap of ${gap} or more`;
+		gap === undefined
+			? "3 rounds or fewer can never show a difference"
+			: `${runs} rounds show only a gap of ${gap} or more`;
 	return runs < ENOUGH_ROUNDS
 		? { result: "too-few-runs", verdict: `Too few runs to tell: ${counts}. ${shows}; the default is ${ENOUGH_ROUNDS}.` }
 		: {
@@ -236,10 +242,13 @@ export function contestAnswer(view: ContestView, facts: ReadonlyArray<RoundFacts
 	const answer: ContestAnswer = {
 		...(without !== undefined && first && second ? verdictOf(without, first, second.passed) : {}),
 		rows,
-		table: [
-			["", ...(without === undefined ? [] : [HEADING[without.given]]), "passed", "tokens", "time", "cost"],
-			...lines.map(({ cells }) => cells),
-		],
+		table:
+			compared.length === 0
+				? []
+				: [
+						["", ...(without === undefined ? [] : [HEADING[without.given]]), "passed", "tokens", "time", "cost"],
+						...lines.map(({ cells }) => cells),
+					],
 	};
 	const leftOut = played.length - compared.length;
 	if (leftOut > 0 && compared.length > 0)

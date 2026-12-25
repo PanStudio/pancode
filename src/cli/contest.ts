@@ -213,8 +213,12 @@ export function roundLine(facts: RoundFacts, form: ContestForm): string {
 	const { state, winner, candidates } = facts;
 	if (state === "running") return "running";
 	if (state === "vote") return `waits for your vote on ${listed(candidates.map((each) => each.name))}`;
-	if (state === "compared")
-		return `${listed(candidates.map((each) => `${each.name} ${hasPassed(each) ? "passed" : "did not pass"}`))}${facts.why === undefined ? "" : `; ${facts.why}`}`;
+	if (state === "compared") {
+		// One that never started has no route, and the detail says why.
+		const played = candidates.filter((each) => each.route !== undefined);
+		const ended = played.map((each) => `${each.name}: ${hasPassed(each) ? "passed" : "did not pass"}`).join(", ");
+		return [ended, facts.why].filter(Boolean).join("; ");
+	}
 	const who = candidates.find((each) => each.name === winner);
 	if (state === "kept") {
 		const gain = facts.gain === undefined ? "" : `, ${formatGain(facts.gain)}`;
