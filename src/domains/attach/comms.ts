@@ -172,7 +172,7 @@ function formatCommsTaskContext(tasks: AttachTasks): string {
 function blockLine(block: AttachBlock): string | null {
 	switch (block.kind) {
 		case "request":
-			return `Operator: ${flat(block.text, 600)}`;
+			return `${block.heading === undefined ? "Operator" : flat(block.heading, 120)}: ${flat(block.text, 600)}`;
 		case "response":
 			return block.reasoning || block.text.trim().length === 0 ? null : `Panos: ${flat(block.text, 900)}`;
 		case "tool":
@@ -353,7 +353,9 @@ export function createCommsManager(deps: CommsManagerDeps): CommsManager {
 				...(taskContext.length > 0 ? [taskContext] : []),
 				// The status says working or idle; this says on what, which a check-in during a run is asking about.
 				...(latest !== undefined
-					? [`The session's latest request, which that status is about: ${flat(latest.text, 300)}`]
+					? [
+							`The session's latest request${latest.heading === undefined ? "" : ` (${flat(latest.heading, 120)})`}, which that status is about: ${flat(latest.text, 300)}`,
+						]
 					: []),
 				...(since.length > 0 ? [`Since the session context was written:\n${since}`] : []),
 				...(recall !== null ? [`Memory that may bear on this:\n${flat(recall, RECALL_MAX_CHARS)}`] : []),

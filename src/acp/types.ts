@@ -634,7 +634,7 @@ const attachId = Type.String({ minLength: 1, maxLength: 128 });
 const attachNonNegInt = Type.Integer({ minimum: 0 });
 
 const AcpAttachBlockSchema = Type.Union([
-	Type.Object({ kind: Type.Literal("request"), text: Type.String() }, closed),
+	Type.Object({ kind: Type.Literal("request"), text: Type.String(), heading: Type.Optional(Type.String()) }, closed),
 	Type.Object(
 		{
 			kind: Type.Literal("response"),
