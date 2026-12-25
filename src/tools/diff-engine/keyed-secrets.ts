@@ -106,7 +106,8 @@ const PROSE_VALUE_RE = /^(?!<?https?:)(?:\S*[^\s;,(){}](?=\s*$)|(?=\S*\d)(?=\S*[
 const COMMENT_RE = /^\s*(?:#|;|\/\/|--|\*)/u;
 /** An INI or TOML table header. */
 const TABLE_HEADER_RE = /^\[{1,2}[\w."' -]+\]{1,2}\s*(?:[#;].*)?$/u;
-const KUBERNETES_SECRET_RE = /^\s*["']?kind["']?\s*:\s*["']?Secret\b/mu;
+/** Its indentation ends at the line: a `\s*` there reads a run of blank lines again from each one, 68 s on 300 KB. */
+const KUBERNETES_SECRET_RE = /^[^\S\n\r\u2028\u2029]*["']?kind["']?\s*:\s*["']?Secret\b/mu;
 
 /** Which names in `text` are secret. A Kubernetes Secret holds nothing but secrets under its `data` and `stringData`. */
 function nameRule(text: string, data: boolean): (name: string, value: string) => boolean {
