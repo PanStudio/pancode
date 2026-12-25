@@ -13,6 +13,7 @@ import { readSettings } from "../../core/config.js";
 import { GLYPH } from "../../core/glyphs.js";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { renderUsdSum } from "../../core/telemetry/render.js";
+import type { SurfaceState } from "../../core/views/surface-state.js";
 import {
 	buildWorkerViewState,
 	findPositiveRetry,
@@ -20,7 +21,6 @@ import {
 	type WorkerSummaryFacts,
 	type WorkerTransitionSegment,
 	type WorkerViewState,
-	type WorkerViewSurfaceState,
 } from "../../core/views/worker-view-model.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { compromisedSuccess } from "../../domains/dispatch/gate-verdict.js";
@@ -606,9 +606,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 		let terminalSinceMs: number | null = null;
 		let lastEmittedTitle: string | null = null;
 		let wasAwaitingApproval = false;
-		let currentLaneStatus: WorkerViewSurfaceState = awaitingStart
-			? "working"
-			: (snapshot?.state.header.state ?? "failed");
+		let currentLaneStatus: SurfaceState = awaitingStart ? "working" : (snapshot?.state.header.state ?? "failed");
 		const tabMarkPump: TabMarkPump | null =
 			laneMode !== null ? createTabMarkPump(laneMode.selfId, process.env, { reassertAfterUncertain: true }) : null;
 
@@ -714,7 +712,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 		const autoClose = createLaneAutoClose(laneMode, runEnded, () => finish());
 
 		const syncLaneState = (): void => {
-			const nextStatus: WorkerViewSurfaceState = awaitingStart ? "working" : (snapshot?.state.header.state ?? "failed");
+			const nextStatus: SurfaceState = awaitingStart ? "working" : (snapshot?.state.header.state ?? "failed");
 			currentLaneStatus = nextStatus;
 			if (runEnded()) {
 				cancelArmed = false;

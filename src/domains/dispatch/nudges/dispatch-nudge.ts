@@ -6,6 +6,7 @@ import { dispatchTargetsScout, isReadOnlyCall } from "../../../core/read-only-ca
 import { renderCalls } from "../../../core/telemetry/render.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { turnCanCallTool } from "../../../core/turn-constraints.js";
+import { runRecordEnded, runRecordWord } from "../../../core/views/run-lifecycle.js";
 import { expandPath } from "../../../tools/path-utils.js";
 import {
 	type MiddlewareEffect,
@@ -21,7 +22,7 @@ import { fleetRootResultNotSavedMessage, isFleetRootId } from "../fleet-root-rec
 import type { FleetRunLauncher } from "../fleet-run-launcher.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../ownership.js";
 import { readRunResultFacts } from "../run-result-facts.js";
-import { isTerminalRunEnvelope, type RunOutcome } from "../types.js";
+import type { RunOutcome } from "../types.js";
 import { dispatchMutatedParentWorkspace } from "../workspace-mutation.js";
 
 /**
@@ -407,7 +408,7 @@ export function openDetachedBatchViews(
 			if (row === null) {
 				terminal += 1;
 				incrementTerminalOutcome(terminalOutcomes, "missing");
-			} else if (isTerminalRunEnvelope(row)) {
+			} else if (runRecordEnded(row)) {
 				terminal += 1;
 				incrementTerminalOutcome(terminalOutcomes, row.outcome ?? "unknown");
 			}
@@ -482,7 +483,7 @@ export function batchesCollectedElsewhere(
 		const runs = record.runs.map((run) => {
 			const assignment = dispatch.assignments?.getStored(run.assignmentId) ?? null;
 			const row = dispatch.getRun(assignment?.terminalRunId ?? run.runId);
-			const outcome = row === null ? "ledger row missing" : (row.outcome ?? row.status);
+			const outcome = row === null ? "ledger row missing" : runRecordWord(row);
 			const runId = row?.id ?? run.runId;
 			const facts = readRunResultFacts(runId);
 			return {

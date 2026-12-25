@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { sumRunSpend } from "../core/telemetry/pricing.js";
 import { renderPricingSum } from "../core/telemetry/render.js";
+import { yieldToInput } from "../core/timers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { readFleetEventJournal } from "../domains/dispatch/fleet-event-journal.js";
 import { inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
@@ -9,7 +10,6 @@ import { dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { FleetRunRecord, RunRegistry } from "../domains/dispatch/state.js";
 import { listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
 import type { FleetPlanRunView, FleetPlanStepView } from "./fleet-plan-runs.js";
-import { idleTurn } from "./fleet-run-history.js";
 
 /** Plans a restarted board shows. The record directory holds every root the machine ever ran. */
 const DURABLE_PLAN_LIMIT = 12;
@@ -198,7 +198,7 @@ export function primeDurableFleetPlans(
 	cwd: string,
 	worktreeRoot?: string,
 	onArrive?: () => void,
-	nextTurn: () => Promise<void> = idleTurn,
+	nextTurn: () => Promise<void> = () => yieldToInput(true),
 ): boolean {
 	const stateDir = pancodeStateDir();
 	const current = primedPlans;

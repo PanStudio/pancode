@@ -28,8 +28,9 @@ export function runEvidence(
 	runId: string,
 	record: RunTelemetryV1 | null,
 	gates: ReadonlyArray<GateReview> = [],
+	open = false,
 ): RunEvidence {
-	const read = readRunTrust(record, gates);
+	const read = readRunTrust(record, gates, open);
 	const integrity = read.integrity;
 	const verified = integrity.state === "verified";
 	const settled = record?.settled ?? null;
@@ -179,10 +180,14 @@ function storedQuality(record: RunTelemetryV1 | null): RunEvidence["quality"] {
 	return { verdict, failedValidations, baselines };
 }
 
-/** One run's evidence read from its run scope beneath the state root, with the review gates decided about it. */
-export async function inspectRunEvidence(stateDir: string, runId: string): Promise<RunEvidence> {
+/**
+ * One run's evidence read from its run scope beneath the state root, with the review gates decided about it. `open` as
+ * `inspectRunTrustStatus` takes it.
+ */
+export async function inspectRunEvidence(stateDir: string, runId: string, open = false): Promise<RunEvidence> {
 	const read = await readRunRecordWithScopeRecordsAsync(stateDir, runId);
-	return runEvidence(runId, read?.run ?? null, readRunGateIndex(stateDir)(runId, read === null ? null : read.sealed));
+	const gates = readRunGateIndex(stateDir)(runId, read === null ? null : read.sealed);
+	return runEvidence(runId, read?.run ?? null, gates, open);
 }
 
 /**

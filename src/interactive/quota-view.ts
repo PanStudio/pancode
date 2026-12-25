@@ -379,8 +379,8 @@ const RECORDED_OUTCOME: Record<RunOutcome, { status: DispatchBoardStatus; label?
 	succeeded: { status: "completed" },
 	failed: { status: "failed" },
 	timed_out: { status: "failed", label: "timed out" },
-	stalled: { status: "stale", label: "stalled" },
-	canceled: { status: "aborted", label: "canceled" },
+	stalled: { status: "stalled" },
+	canceled: { status: "canceled" },
 	denied_by_policy: { status: "failed", label: "denied by policy" },
 	spawn_failed: { status: "failed", label: "spawn failed" },
 };

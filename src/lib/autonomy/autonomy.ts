@@ -29,6 +29,14 @@ export type AutonomyLevel = (typeof AUTONOMY_LEVELS)[number];
 
 export const DEFAULT_AUTONOMY_LEVEL: AutonomyLevel = "default";
 
+/**
+ * A headless run's level. Yolo is a grant from a present human, so only the run's own command line gives it; a
+ * settings.yaml yolo does not carry over (D1).
+ */
+export function headlessAutonomy(flag: AutonomyLevel | undefined): AutonomyLevel {
+	return flag ?? DEFAULT_AUTONOMY_LEVEL;
+}
+
 /** Position on the dial: a lower rank asks for more confirmation. */
 export function autonomyRank(level: AutonomyLevel): number {
 	return AUTONOMY_LEVELS.indexOf(level);

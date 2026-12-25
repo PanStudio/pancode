@@ -675,10 +675,12 @@ interface RunTrustInspection {
  * A persisted run's trust, from the read model's run DTO: its settled facts, its seal verdict and, under a seal that
  * verifies, the assessment the producer sealed with it, so every reader of the DTO sees the same completion, review
  * and grounding axes (bt-20). A scope whose seal fails is failed integrity even when the damage hides its run.settled
- * from the journal reader (#434).
+ * from the journal reader (#434). `open` is the run ledger's word that the run has not ended, which a scope that is
+ * missing or unsettled cannot tell.
  */
 export function inspectRunTrustStatus(
 	record: (Pick<RunTelemetryV1, "row" | "settled" | "seal"> & Partial<Pick<RunTelemetryV1, "assessment">>) | null,
+	open = false,
 ): RunTrustInspection {
 	if (record === null || record.settled === null) {
 		if (record?.seal?.status === "failed") {
@@ -700,7 +702,14 @@ export function inspectRunTrustStatus(
 				}),
 			};
 		}
-		const integrity: RunIntegrity = { state: "unsealed", reason: "the run has not settled" };
+		const integrity: RunIntegrity = {
+			state: "unsealed",
+			reason: open
+				? "the run is pending"
+				: record === null
+					? "its telemetry is not on this host"
+					: "the run has not settled",
+		};
 		return { integrity, status: adaptRunTrustStatus(null, integrity) };
 	}
 	const integrity = runIntegrityOfSeal(record.seal);

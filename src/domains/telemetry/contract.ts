@@ -69,7 +69,7 @@ export interface TelemetryRunSummary {
 	modelId?: string;
 	runtimeId?: string;
 	runtimeKind?: RunKind;
-	status: "enqueued" | "running" | "completed" | "failed" | "aborted" | "dead" | "stale" | "cancelling" | "retrying";
+	status: "enqueued" | "running" | "completed" | "failed" | "canceled" | "stalled" | "stale" | "cancelling" | "retrying";
 	agentAudience?: AgentAudience;
 	requestOrigin?: DispatchRequestOrigin;
 	/** Who asked for the work a failover attempt continues. Display only. */

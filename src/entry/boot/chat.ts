@@ -144,6 +144,7 @@ interface BootChatInput {
 	readCurrentSessionEntries: () => ReadonlyArray<SessionEntry>;
 	readOrchTurnToolCallBudget: typeof readOrchTurnToolCallBudget;
 	releasePancodeLoadedModelsOnExit: typeof releasePancodeLoadedModelsOnExit;
+	buildResumedMessages: ReturnType<typeof prepareBootReplay>;
 	replayCurrentSession: typeof replayCurrentSession;
 	resolveEffectiveAutonomy: () => AutonomyLevel;
 	resumedSessionAtBoot: boolean;
@@ -243,6 +244,30 @@ function wireBackgroundShellLifecycle(deps: {
 }
 
 /**
+ * The resumed session's replay, built on a loop turn before the one that builds the chat loop and the application
+ * together. The returned `buildMessages` hands it over once, for the same entries and leaf, and `startBootChat` builds
+ * and reports it itself otherwise. The boot's shutdown hooks keep the function, so it lets the transcript go.
+ */
+export function prepareBootReplay(
+	session: SessionContract | undefined,
+	readEntries: () => ReadonlyArray<SessionEntry>,
+	replay: typeof replayCurrentSession,
+): NonNullable<Parameters<typeof replayCurrentSession>[0]["buildMessages"]> {
+	const id = session?.current()?.id;
+	let prepared: ReturnType<typeof replayCurrentSession> | null = null;
+	try {
+		if (session && id !== undefined) prepared = replay({ session, chat: { resetForSession() {} }, readEntries }, id);
+	} catch {
+		// The replay that seeds the chat loop fails the same way and says so.
+	}
+	return (entries, leaf) => {
+		const held = prepared;
+		prepared = null;
+		return held?.entries === entries && held.leafTurnId === leaf ? held.messages : undefined;
+	};
+}
+
+/**
  * Stage P12: the chat loop over everything wired before it, its settlement and shutdown, the resumed transcript
  * replay, and the run helpers the surfaces share (context init, run IO capture, the session extension host).
  */
@@ -289,6 +314,7 @@ export function startBootChat(input: BootChatInput) {
 		readCurrentSessionEntries,
 		readOrchTurnToolCallBudget,
 		releasePancodeLoadedModelsOnExit,
+		buildResumedMessages,
 		replayCurrentSession,
 		resolveEffectiveAutonomy,
 		resumedSessionAtBoot,
@@ -587,7 +613,8 @@ export function startBootChat(input: BootChatInput) {
 				// holds the abandoned branch after the pinned turn, and replaying it
 				// unfiltered seeds the provider with turns the next append does not
 				// parent onto.
-				replayCurrentSession({ session, chat, readEntries: () => resumedEntries }, resumedMeta.id, "leaf", leafTurnId);
+				const ports = { session, chat, readEntries: () => resumedEntries, buildMessages: buildResumedMessages };
+				replayCurrentSession(ports, resumedMeta.id, "leaf", leafTurnId);
 			} catch (err) {
 				chat.resetForSession(leafTurnId);
 				bootStderr(

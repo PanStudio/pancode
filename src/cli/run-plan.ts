@@ -6,10 +6,11 @@
  */
 
 import type { PancodeSettings } from "../core/config.js";
-import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
+import { applyCallRoutes, type CallRouteFlags, mainRoute } from "../core/route-layers.js";
 import { sandboxAvailability } from "../core/sandbox/availability.js";
 import { ALL_TOOL_NAMES } from "../core/tool-names.js";
 import { type TurnConstraints, turnAllowsTool, turnDelegatesTool } from "../core/turn-constraints.js";
+import { headlessAutonomy } from "../lib/autonomy/autonomy.js";
 import { isHeadlessHostExcludedTool, isWorkerSurfaceExcludedTool } from "../tools/policy.js";
 import { type RunCliArgs, requestedRunLimits } from "./args.js";
 import type { RunLimitsV2 } from "./modes/run-json-schema-v2.js";
@@ -54,20 +55,14 @@ export function buildRunPlan(
 	const requested = requestedRunLimits(parsed);
 	const limits = runLimitsV2(requested);
 	const answers = parsed.answersFile !== undefined;
-	const routed = applyCallRoutes(settings, {
-		...(parsed.routes !== undefined ? { routes: parsed.routes } : {}),
-		...(parsed.routeSet !== undefined ? { routeSet: parsed.routeSet } : {}),
-		...(parsed.model !== undefined ? { model: parsed.model } : {}),
-		...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
-	});
-	const main = mainRoute(routed);
+	const main = mainRoute(settings);
 	return {
 		route: {
 			connection: main?.connection ?? null,
 			model: main?.model ?? null,
 			thinking: main?.thinkingLevel ?? "off",
 		},
-		autonomy: parsed.autonomy ?? settings.safety.autonomy,
+		autonomy: headlessAutonomy(parsed.autonomy),
 		readOnly: parsed.readOnly,
 		tools: ALL_TOOL_NAMES.filter(
 			(name) => turnAllowsTool(constraints, name) && !isHeadlessHostExcludedTool(name, answers),
@@ -97,30 +92,38 @@ export function buildRunPlan(
 }
 
 /**
- * `--require-priced` under `--dry-run` (CLI-P16): the refusal the real run's preflight would write, or undefined.
- * Same reach as `runHeadlessMainAgent`: the main routes under `--no-delegate`, else the worker routes too. Declaring
- * the route's pricing is the fix, so it is C17 `not_configured` (SPEC 6.9).
+ * The settings the run would route by, or the refusal its own start would write: an unknown `--model`, or under
+ * `--require-priced` (CLI-P16) a route without pricing, with the reach of `runHeadlessMainAgent`: the main routes under
+ * `--no-delegate`, else the worker routes too. Declaring the route's pricing is the fix, so that one is C17
+ * `not_configured` (SPEC 6.9).
  */
-export async function dryRunPricingRefusal(
+export async function planRunSettings(
 	parsed: RunCliArgs,
-	settings: Readonly<PancodeSettings>,
-): Promise<RunRefusal | undefined> {
-	if (parsed.requirePriced !== true) return undefined;
-	const [{ loadDomains }, { ConfigDomainModule }, { ProvidersDomainModule }, { unpricedRunRoutes }] = await Promise.all([
-		import("../core/domain-loader.js"),
-		import("../domains/config/module.js"),
-		import("../domains/providers/module.js"),
-		import("../domains/providers/unpriced-routes.js"),
-	]);
-	const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
+	saved: Readonly<PancodeSettings>,
+	flags: CallRouteFlags,
+): Promise<{ settings: PancodeSettings } | { refusal: string; slug?: RunRefusal["slug"] }> {
+	if (parsed.model === undefined && parsed.requirePriced !== true) return { settings: applyCallRoutes(saved, flags) };
+	const [{ loadDomains }, { createConfigDomainModule }, { ProvidersDomainModule }, { unpricedRunRoutes }, resolver] =
+		await Promise.all([
+			import("../core/domain-loader.js"),
+			import("../domains/config/module.js"),
+			import("../domains/providers/module.js"),
+			import("../domains/providers/unpriced-routes.js"),
+			import("../domains/providers/resolver.js"),
+		]);
+	const loaded = await loadDomains([createConfigDomainModule(saved), ProvidersDomainModule]);
 	try {
+		const providers = loaded.getContract("providers");
+		if (providers === undefined) return { refusal: "providers domain unavailable" };
+		const { settings, notices, error } = await resolver.resolveCallRoutes(saved, flags, providers);
+		for (const notice of notices) process.stderr.write(`PanCode: ${notice}\n`);
+		if (error !== undefined) return { refusal: `pancode run: ${error}\n` };
+		if (parsed.requirePriced !== true) return { settings };
 		const delegating = parsed.constraints?.delegation !== "forbidden";
-		const unpriced = unpricedRunRoutes(settings, loaded.getContract("providers"), delegating ? "delegating" : "main");
-		if (unpriced.length === 0) return undefined;
-		return {
-			slug: "not_configured",
-			message: unpricedRoutesRefusalMessage(unpriced, delegating),
-		};
+		const unpriced = unpricedRunRoutes(settings, providers, delegating ? "delegating" : "main");
+		return unpriced.length === 0
+			? { settings }
+			: { refusal: unpricedRoutesRefusalMessage(unpriced, delegating), slug: "not_configured" };
 	} finally {
 		await loaded.stop();
 	}
