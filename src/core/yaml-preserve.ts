@@ -119,10 +119,18 @@ function hasAlias(document: Document): boolean {
 /**
  * YAML text for `next`, edited into `existing` when that text parses cleanly
  * as a mapping. An absent, unparseable, aliased or non-mapping document is
- * rendered fresh, because there is no layout worth keeping.
+ * rendered fresh, because there is no layout worth keeping. A byte order mark and the file's line ending stay.
  */
 export function renderYamlPreservingLayout(existing: string | null | undefined, next: unknown): string {
-	const text = existing !== undefined && existing !== null && existing.trim().length > 0 ? existing : null;
+	const bom = existing?.startsWith("\uFEFF") ? "\uFEFF" : "";
+	const lines = existing?.slice(bom.length).replace(/\r\n/gu, "\n") ?? "";
+	const rendered = renderInto(lines.trim().length > 0 ? lines : null, next);
+	// The line ending most of the file uses, for a file that mixes both.
+	const crlf = (existing?.length ?? 0) - bom.length - lines.length;
+	return `${bom}${crlf * 2 > lines.split("\n").length - 1 ? rendered.replace(/\n/gu, "\r\n") : rendered}`;
+}
+
+function renderInto(text: string | null, next: unknown): string {
 	const options: RenderOptions = { indentSeq: detectIndentSeq(text), lineWidth: 0 };
 	if (text === null) return freshText(next, options);
 	const document = parseDocument(text);

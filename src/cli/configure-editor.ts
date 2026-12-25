@@ -3,10 +3,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { parse } from "yaml";
 import { settingsPath, withSettingsLock } from "../core/config.js";
-import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "../core/defaults.js";
+import { SETTINGS_SCAFFOLD_YAML } from "../core/defaults.js";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
 import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
-import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { writeUserSettings } from "../core/settings-file-write.js";
 import { SettingsChangeError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import type { ConfigurePrompts } from "./configure-prompts.js";
@@ -67,7 +67,7 @@ export async function editSettings(prompts: ConfigurePrompts): Promise<boolean> 
 			const current = existsSync(file) ? readFileSync(file, "utf8") : null;
 			if (current !== original)
 				throw new Error("Settings changed while the editor was open. Reopen the editor to keep those changes.");
-			safeResourceWrite(file, draft, { encoding: "utf8", mode: SETTINGS_FILE_MODE, backup: original !== null });
+			writeUserSettings(file, draft, { backup: original !== null });
 		});
 		prompts.output.write(`Settings saved to ${file}${original === null ? "" : `; previous file: ${file}.bak`}\n`);
 		return true;

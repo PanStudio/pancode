@@ -216,6 +216,11 @@ export function redactCommandOutputSecrets(text: string, tally?: RedactionTally)
 	});
 }
 
+/** Whether a name gives its value away as a secret, as `DB_PASSWORD` and `apiKey` do and `maxTokens` does not. */
+export function isSecretName(name: string): boolean {
+	return !METRIC_KEYS.has(name) && isSecretUrlParamName(name);
+}
+
 const QUOTED_MARKER = "[redacted]";
 const WHOLE_MARKER_RE = /^\[redacted(?::[a-z-]+)?\]$/u;
 const QUOTED_ASSIGNMENT_MARKER = "[redacted:assignment]";
@@ -225,7 +230,7 @@ const QUOTED_ASSIGNMENT_MARKER = "[redacted:assignment]";
  * they stop at whitespace, so a space inside the quotes left the rest of the secret in the text.
  */
 function redactWholeQuotedSecrets(text: string, tally?: RedactionTally): string {
-	const quoted = redactQuotedSecrets(text, (name) => !METRIC_KEYS.has(name) && isSecretUrlParamName(name));
+	const quoted = redactQuotedSecrets(text, isSecretName);
 	if (quoted === text) return text;
 	const parts = quoted.split(QUOTED_MARKER);
 	const added = parts.length - text.split(QUOTED_MARKER).length;

@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { validateStoreProjectId } from "@pancode/store/paths";
 import { parse as parseYaml } from "yaml";
-import { DEFAULT_SETTINGS, type PancodeSettings, SETTINGS_FILE_MODE } from "./defaults.js";
+import { DEFAULT_SETTINGS, type PancodeSettings } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import { keepConnectionOrigins, markUserConnections } from "./project-connection-urls.js";
 import {
@@ -23,9 +23,9 @@ import {
 	targetWithDefaultModel,
 } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
-import { safeResourceWrite } from "./safe-resource-write.js";
 import { setAtPath, settingPathKeys } from "./session-routing.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
+import { writeUserSettings } from "./settings-file-write.js";
 import {
 	formatSettingsFailure,
 	issuesKind,
@@ -288,10 +288,7 @@ function persistSettings(document: unknown): void {
 	} catch {
 		// No readable file yet, so there is no layout to keep; render it fresh.
 	}
-	safeResourceWrite(path, renderYamlPreservingLayout(existing, document), {
-		encoding: "utf8",
-		mode: SETTINGS_FILE_MODE,
-	});
+	writeUserSettings(path, renderYamlPreservingLayout(existing, document));
 }
 
 /**

@@ -353,6 +353,7 @@ function redactSecretFlags(value: string): string {
 }
 
 export function isSecretUrlParamName(name: string): boolean {
+	if (!QUOTED_SECRET_WORD_RE.test(name)) return false;
 	const words = name.replace(URL_PARAM_WORD_BREAK_RE, "_").toLowerCase().split(URL_PARAM_WORD_SEPARATOR_RE);
 	return SECRET_URL_PARAM_NAME_RE.test(words.filter((w) => w.length > 0).join("_"));
 }

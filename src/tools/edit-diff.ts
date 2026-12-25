@@ -3,14 +3,11 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import * as Diff from "diff";
-import { CODE_EXTENSION } from "../core/test-paths.js";
 import { isRecord } from "../core/type-guards.js";
 import type { DiffDocument } from "../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../core/views/diff-rows.js";
-import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
-import { redactSecretString } from "../lib/secrets/redaction.js";
 import { hasBinaryNul, redactMultilinePemBlocks } from "./diff-engine/budget.js";
-import { holdsSecretName } from "./diff-engine/structured.js";
+import { holdsSecretName, isDataFile, maskKeyedLines } from "./diff-engine/keyed-secrets.js";
 import { generateDiffDocument } from "./diff-engine.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
@@ -706,44 +703,26 @@ export function formatDiffFilePath(cwd: string, targetPath: string): string {
 const MAX_TEXT_HUNK_BYTES = 64 * 1024;
 const MAX_TEXT_HUNK_EDITS = 2_000;
 
-/** Files whose secret names are mostly variables and words. Every other file, `.env` and `.tfvars` included, is data. */
-const CODE_OR_PROSE = new RegExp(
-	`${CODE_EXTENSION.source}|\\.(?:[ch]pp|h|css|scss|html?|vue|svelte|sql|lua|bash|zsh|mdx?|markdown|rst|adoc|tex)$`,
-	"u",
-);
-/** A name given a value that stays open past its line, which the line rules of the scrub cannot follow. */
-const OPEN_VALUE = /(?<![\w.-])([\w.-]+)["']?\s*[:=]\s*(?:\w{0,2}(?:"""|''')|(["'`])(?:(?!\2).)*$)/gmu;
-
 /**
- * Whether plain text could show a value the diff engine hides by its key. Data names its secrets in ways only a parser
- * follows (a block scalar, a list, a key above the region), so one secret name anywhere in it is enough.
+ * The changed regions, with secrets hidden as in the diff document. Data names its secrets in ways only a parser follows,
+ * so a data file that holds one secret name anywhere sends none and keeps its text answer.
  */
-function mayShowKeyedSecret(text: string, filePath = ""): boolean {
-	if (!CODE_OR_PROSE.test(filePath)) return holdsSecretName(text);
-	return holdsSecretName(Array.from(text.matchAll(OPEN_VALUE), (match) => match[1]).join("\n"));
-}
-
-/** The changed regions, scrubbed as a call's arguments are, or none when a keyed secret could show ({@link mayShowKeyedSecret}). */
-function textHunksOf(before: string, after: string, filePath?: string): TextHunk[] {
+function textHunksOf(before: string, after: string, filePath = ""): TextHunk[] {
 	if (hasBinaryNul(before) || hasBinaryNul(after)) return [];
 	const [old = "", next = ""] = [before, after].map((text) => redactMultilinePemBlocks(normalizeToLF(text)));
-	if (mayShowKeyedSecret(old, filePath) || mayShowKeyedSecret(next, filePath)) return [];
+	if (isDataFile(filePath) && (holdsSecretName(old) || holdsSecretName(next))) return [];
 	const patch = Diff.structuredPatch("", "", old, next, "", "", { context: 3, maxEditLength: MAX_TEXT_HUNK_EDITS });
 	const cut = (text: string) => {
-		const lines = text.split(/(?<=\n)/u);
-		return (start: number, count: number): string => {
-			if (count === 0) return "";
-			// The line above joins the scrub, for a name there whose value opens the region.
-			const from = Math.max(start - 2, 0);
-			const scrubbed = redactCommandOutputSecrets(redactSecretString(lines.slice(from, start - 1 + count).join("")));
-			return scrubbed.slice(start - 1 > from ? scrubbed.indexOf("\n") + 1 : 0);
-		};
+		const masked = maskKeyedLines(text, filePath);
+		const total = lineCount(text);
+		return (start: number, count: number): string =>
+			Array.from({ length: count }, (_, i) => `${masked.line(start - 1 + i)}${start + i < total ? "\n" : ""}`).join("");
 	};
 	const [oldLines, newLines] = [cut(old), cut(next)];
 	const hunks = (patch?.hunks ?? []).flatMap((hunk) => {
 		const oldText = oldLines(hunk.oldStart, hunk.oldLines);
 		const newText = newLines(hunk.newStart, hunk.newLines);
-		// The scrub hid the only change.
+		// The mask hid the only change.
 		return oldText === newText ? [] : [{ oldText, newText }];
 	});
 	return Buffer.byteLength(JSON.stringify(hunks), "utf8") > MAX_TEXT_HUNK_BYTES ? [] : hunks;

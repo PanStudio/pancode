@@ -20,6 +20,7 @@
 import { readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { GLYPH, UNICODE_GLYPH } from "../core/glyphs.js";
+import { ownDiff } from "../core/views/diff-model.js";
 import { projectDiff } from "../core/views/diff-presentation.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { mutationFacts, readEdits } from "../session-control/approval-request-facts.js";
@@ -164,7 +165,7 @@ function plannedDiff(
 	if (isNotebookPath(path)) {
 		const diffDoc = editNotebook(content, edits, cells, path).diff?.diffDoc;
 		if (diffDoc === undefined) return "";
-		const view = projectDiff(diffDoc, "detailed");
+		const view = projectDiff(ownDiff(diffDoc), "detailed");
 		return renderDiffViewModel(view, Number.MAX_SAFE_INTEGER, { color: false }).join("\n");
 	}
 	const applied = applyEditsToNormalizedContent(content, edits, path);

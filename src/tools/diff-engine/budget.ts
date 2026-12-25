@@ -45,7 +45,7 @@ const PEM_BODY_LINE_RE = /^(?:(?=[A-Za-z0-9+/=]{4,}$)[A-Za-z0-9+/]+={0,2}|(?:Pro
  * never shift.
  */
 export function redactMultilinePemBlocks(text: string): string {
-	if (!text.includes("-----BEGIN ")) return text;
+	if (!text.includes("PRIVATE KEY")) return text;
 	const lines = text.split("\n");
 	const out = [...lines];
 	let mutated = false;
@@ -54,6 +54,14 @@ export function redactMultilinePemBlocks(text: string): string {
 	while (i < lines.length) {
 		const line = lines[i] ?? "";
 		if (!PEM_BEGIN_RE.test(line)) {
+			// An END whose BEGIN is gone: the body is the full lines above it, of which only the last may be short.
+			if (PEM_END_RE.test(line)) {
+				for (let k = i - 1; k >= 0 && PEM_BODY_LINE_RE.test((lines[k] ?? "").trim()); k -= 1) {
+					if (out[k] === PEM_REDACTED_MARKER || (k < i - 1 && (lines[k] ?? "").trim().length < 32)) break;
+					out[k] = PEM_REDACTED_MARKER;
+					mutated = true;
+				}
+			}
 			i += 1;
 			continue;
 		}

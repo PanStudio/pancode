@@ -131,7 +131,17 @@ export function startConfigWatcher(cb: WatcherCallback, workspaceRoot = process.
 		() => trustDir,
 		(f) => f === null || f === trustRecordFile(),
 	);
-	const dirWatchers = [projectDirWatcher, projectParentWatcher, trustDirWatcher];
+	// A linked settings.yaml changes in the folder of the file it names, where a save lands too.
+	const linkedFile = (): string => {
+		const real = resolveExisting(path);
+		return dirname(real) === resolveExisting(dirname(path)) ? "" : real;
+	};
+	const linkedDirWatcher = createOptionalDirWatcher(
+		() => linkedFile() && dirname(linkedFile()),
+		(f) => f === null || f === basename(linkedFile()),
+		{ recheckOnUnmatched: false },
+	);
+	const dirWatchers = [projectDirWatcher, projectParentWatcher, trustDirWatcher, linkedDirWatcher];
 	const attachDirs = (notify: boolean) => {
 		for (const w of dirWatchers) w.attach(notify);
 	};
