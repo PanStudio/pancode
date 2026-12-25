@@ -210,21 +210,6 @@ function validDigestOrZero(digest: unknown): string {
 	return typeof digest === "string" && SHA256_HEX_RE.test(digest) ? digest : ZERO_SHA256_HEX;
 }
 
-/** OpenSSH stderr messages that establish a transport/link drop rather than a remote command signal exit. */
-const SSH_LINK_LOSS_STDERR =
-	/^(?!\[worker\]|kex_exchange_identification:)(?!.*no matching host key)(?:.*\b(?:timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset|software caused connection abort|connection timed out|operation timed out|connection closed by|connection to \S+(?:\s+port\s+\d+)?\s+(?:closed|timed out)|network is unreachable|network is down|host is down|host is unreachable|no route to host|packet_write_wait|ssh_packet_write_poll|ssh_dispatch_run_fatal|corrupted mac|mux_client_read_packet)|disconnected from\b)/iu;
-
-function isSshLinkLossStderr(stderrTail: string | undefined): boolean {
-	if (!stderrTail) return false;
-	for (const rawLine of stderrTail.split(/\r?\n/u)) {
-		const line = rawLine.trim();
-		if (line.length === 0) continue;
-		if (line.startsWith("[worker]")) continue;
-		if (SSH_LINK_LOSS_STDERR.test(line)) return true;
-	}
-	return false;
-}
-
 function remoteEnvAssignments(host: SshHostEndpoint): string {
 	const labels = (host.labels ?? []).map((label) => label.trim()).filter((label) => label.length > 0);
 	const labelAssignment = labels.length > 0 ? ` PANCODE_WORKER_LABELS=${shellQuote(labels.join(","))}` : "";
@@ -243,13 +228,13 @@ function resolveSshConnectionLifecycle(
 function workerSpecForSshHost(
 	host: SshHostEndpoint,
 	spec: WorkerSpec,
-	detach?: NonNullable<WorkerSpec["detach"]>,
+	detach: NonNullable<WorkerSpec["detach"]>,
 ): WorkerSpec {
 	// A dev-root owner token means nothing on another host's registry and must not leave this machine.
 	const { devRootOwner: _local, ...portable } = spec;
 	return {
 		...portable,
-		...(detach !== undefined ? { detach } : {}),
+		detach,
 		connection: {
 			...spec.connection,
 			lifecycle: resolveSshConnectionLifecycle(host.residency, spec.connection.lifecycle),
@@ -770,105 +755,6 @@ function computeReconnectDelayWithJitter(baseDelayMs: number, maxDelayMs: number
 	const capped = Math.min(maxDelayMs, Math.max(50, baseDelayMs));
 	const jitter = Math.floor(Math.random() * Math.min(500, Math.max(1, Math.floor(capped * 0.25))));
 	return Math.min(maxDelayMs, capped + jitter);
-}
-
-function spawnNonDetachableSshWorker(
-	host: SshHostEndpoint,
-	sshBinary: string,
-	spec: WorkerSpec,
-	spawnOpts: WorkerTransportSpawnOptions | undefined,
-	opts: SshTransportOptions | undefined,
-): SpawnedWorker {
-	const cwd = spawnOpts?.cwd ?? process.cwd();
-	const sshSpec = workerSpecForSshHost(host, spec);
-	let remoteAttestation: WorkerAttestation | null = null;
-	let remoteCleanup: Promise<string | null> | null = null;
-	let cancellationRequested = false;
-	let abortedByHost = false;
-	let channelFailureTriggeredCleanup = false;
-	let settled = false;
-
-	const killRemote = (): void => {
-		if (settled || remoteCleanup !== null) return;
-		cancellationRequested = true;
-		if (remoteAttestation === null) return;
-		remoteCleanup = killRemoteWorkerGroup(host, remoteAttestation.pid, remoteAttestation.processGroupId, sshBinary);
-	};
-
-	const {
-		cwd: _consumedCwd,
-		onAnnounce,
-		onForcedKill: _ignoredForcedKill,
-		onChannelFailure,
-		...forwarded
-	} = spawnOpts ?? {};
-
-	const worker = spawnWorkerProcess(sshBinary, buildSshArgs(host, buildRemoteWorkerCommand(host, cwd)), sshSpec, {
-		...(opts?.shutdownGraceMs !== undefined ? { shutdownGraceMs: opts.shutdownGraceMs } : {}),
-		...forwarded,
-		env: process.env,
-		admitClock: spawnOpts?.now ?? Date.now,
-		onAnnounce: (attestation) => {
-			remoteAttestation = attestation;
-			if (cancellationRequested) killRemote();
-			onAnnounce?.(attestation);
-		},
-		onForcedKill: () => {
-			abortedByHost = true;
-			killRemote();
-		},
-		onChannelFailure: (fact) => {
-			if (!fact.afterExit) {
-				channelFailureTriggeredCleanup = true;
-				killRemote();
-			}
-			onChannelFailure?.(fact);
-		},
-	});
-
-	const promise = worker.promise.then(async (result) => {
-		const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
-		const preStartFailure =
-			unrequested && remoteAttestation === null && (result.exitCode === 255 || result.signal !== null);
-		const isLinkLoss =
-			unrequested &&
-			remoteAttestation !== null &&
-			(result.signal !== null || (result.exitCode === 255 && isSshLinkLossStderr(result.stderrTail)));
-		if (isLinkLoss) killRemote();
-		settled = true;
-		const failure = await remoteCleanup;
-		if (!failure && !preStartFailure && !isLinkLoss) return result;
-		const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
-		const [channelFailure, note] = isLinkLoss
-			? [
-					"ssh_link" as const,
-					`[worker] SSH link to host '${host.id}' (${host.host}) lost (${cause}); ${failure === null ? "remote worker group terminated" : `${failure} (remote worker may still be running)`}`,
-				]
-			: preStartFailure
-				? [
-						"ssh_connect" as const,
-						`[worker] SSH connection to host '${host.id}' (${host.host}) failed before worker started (${cause})`,
-					]
-				: [undefined, `[worker] ${failure}`];
-		return {
-			...result,
-			exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-			...(channelFailure !== undefined ? { channelFailure: result.channelFailure ?? channelFailure } : {}),
-			...(failure !== null ? { remoteCleanupIncomplete: true } : {}),
-			stderrTail: [result.stderrTail, note].filter(Boolean).join("\n"),
-		};
-	});
-
-	return {
-		...worker,
-		abort() {
-			if (settled) return;
-			abortedByHost = true;
-			killRemote();
-			worker.abort();
-		},
-		promise,
-	};
 }
 
 function buildDeliveryHandle(input: {
@@ -1819,11 +1705,9 @@ export function createSshWorkerTransport(host: SshHostEndpoint, opts?: SshTransp
 		kind: "ssh",
 		host: identity,
 		spawn(spec, spawnOpts) {
-			const detachRunId = spec.telemetryContext?.runId;
-			if (detachRunId === undefined) {
-				return spawnNonDetachableSshWorker(host, sshBinary, spec, spawnOpts, opts);
-			}
-			return spawnDetachableSshWorker(host, sshBinary, spec, detachRunId, spawnOpts, opts);
+			const runId = spec.telemetryContext?.runId;
+			if (runId === undefined) throw new Error("an SSH worker needs a run id: its delivery is kept under it");
+			return spawnDetachableSshWorker(host, sshBinary, spec, runId, spawnOpts, opts);
 		},
 	};
 }
