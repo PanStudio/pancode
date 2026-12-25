@@ -54,6 +54,8 @@ export interface WinnerConfirmationSummary {
 export interface PlanSummary {
 	topology: string;
 	members: PlanMember[];
+	/** The plan's lines for the tasks admission refused (`task 2 refused: unknown agent recipe: nosuch`). */
+	refused?: string[];
 	/** The one task every member runs, when they share it. */
 	sharedTask: string | null;
 	/** The session cost line, in words; null when every route is unpriced, as the session limit never holds those. */
@@ -65,6 +67,7 @@ export interface PlanSummary {
 }
 
 const HEAD = /^dispatch plan: topology=(\S+) tasks=(\d+)/u;
+const REFUSED = /^tasks? \d+(?:, \d+)* refused: .+$/u;
 const TASK =
 	/^\s+\d+\.(?: role=(\S+))? agent=(\S+)(?: connection=(\S+))?(?: model=(\S+))?.*? task_preview=("(?:[^"\\]|\\.)*")/u;
 const COUNCIL = /^\s+council label=(\S+)/u;
@@ -95,7 +98,12 @@ export function readDispatchPlan(text: string): PlanSummary | null {
 	let deadline: string | null = null;
 	let winnerConfirmation: WinnerConfirmationSummary | null = null;
 	const members: PlanMember[] = [];
+	const refused: string[] = [];
 	for (const line of lines) {
+		if (REFUSED.test(line)) {
+			refused.push(line);
+			continue;
+		}
 		const head = HEAD.exec(line);
 		if (head) {
 			topology = head[1] ?? null;
@@ -192,7 +200,7 @@ export function readDispatchPlan(text: string): PlanSummary | null {
 	const sharedTask = first !== null && members.every((member) => member.task === first) ? first : null;
 	// An unpriced route is exempt from the session cost limit, so a plan of only unpriced routes has nothing to count.
 	const unpriced = members.every((member) => pricing(member.limits) === "unpriced");
-	return { topology, members, sharedTask, cost: unpriced ? null : cost, deadline };
+	return { topology, members, refused, sharedTask, cost: unpriced ? null : cost, deadline };
 }
 
 /** How many workers approving this card starts: the dispatch plan's task count, or 1 for any other card. */

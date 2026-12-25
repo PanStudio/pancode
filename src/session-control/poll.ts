@@ -13,7 +13,7 @@
  */
 
 import { formatRouteTarget, parseRouteTarget } from "../core/routes.js";
-import { POLL_TASK_LEAD } from "../core/views/approval-words.js";
+import { POLL_DIRECTIVE_OPENING, POLL_TASK_LEAD } from "../core/views/approval-words.js";
 import {
 	COUNCIL_BALLOT_VERDICT_MAX_BYTES,
 	COUNCIL_SEAT_NOT_RUN_WORDS,
@@ -66,8 +66,8 @@ export function pollChoiceProblem(choice: string): string | undefined {
 /** The ask every participant receives, before the council's own vote directive is appended. */
 function renderPollQuestion(options: PollCommandOptions): string {
 	const parts = [
-		`${POLL_TASK_LEAD} Answer from your own judgment, independently; do not search the workspace unless the question is about it.`,
-		`Question: ${options.question}`,
+		`${POLL_TASK_LEAD}${options.question}`,
+		`${POLL_DIRECTIVE_OPENING} Answer from your own judgment, independently; do not search the workspace unless the question is about it.`,
 	];
 	if (options.options !== undefined && options.options.length > 0) {
 		parts.push(

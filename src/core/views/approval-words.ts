@@ -82,9 +82,33 @@ export function actionClassWords(actionClass: string, workers = 1): string {
 	return ACTION_CLASS_WORDS[actionClass] ?? actionClass.replaceAll("_", " ");
 }
 
+/** Each refusal once with the task numbers it covers, in the order the tasks were asked: `tasks 2, 3 rejected: <reason>`. */
+export function rejectedTaskLines(
+	rejected: ReadonlyArray<{ readonly position: number; readonly message: string }>,
+	verb = " rejected",
+): string[] {
+	const positions = new Map<string, number[]>();
+	for (const task of [...rejected].sort((a, b) => a.position - b.position))
+		positions.set(task.message, [...(positions.get(task.message) ?? []), task.position]);
+	return [...positions].map(
+		([message, tasks]) => `${tasks.length === 1 ? "task" : "tasks"} ${tasks.join(", ")}${verb}: ${message}`,
+	);
+}
+
+/** The same lines for a person, without the reason's code or the advice after it, which are the agent's. */
+export function refusedTaskLines(rejected: Parameters<typeof rejectedTaskLines>[0]): string[] {
+	const reasons = rejected.map(({ position, message }) => ({
+		position,
+		message: message.replace(/^[a-z]+(?:_[a-z]+)+: /u, "").replace(/(?:; |\. )[\s\S]*$/u, ""),
+	}));
+	return rejectedTaskLines(reasons, " refused");
+}
+
 /** A dispatch plan as its headline reads it: the shape, who runs, and the one task they share, if any. */
 interface DispatchPlanHeadlineFacts {
 	topology: string;
+	/** `refusedTaskLines` of the tasks the call named and the plan leaves out. */
+	refused?: ReadonlyArray<string>;
 	/** `label` is the council label or role the plan gives a worker, when it has one. */
 	members: ReadonlyArray<{ label: string | null; agent: string }>;
 	sharedTask: string | null;
@@ -110,12 +134,33 @@ export function dispatchPlanAct(plan: DispatchPlanHeadlineFacts | null): string 
 	return n > 1 ? `to start ${n} workers` : "to start a worker";
 }
 
-/** The line `/poll` opens every ballot's task with; a poll runs as a council, so this is what tells the two apart. */
-export const POLL_TASK_LEAD = "You are one participant in an opinion poll.";
+/** What `/poll` opens every ballot's task with; a poll runs as a council, so this is what tells the two apart. */
+export const POLL_TASK_LEAD = "Opinion poll: ";
+/** The first words of what a poll's task tells the participant, after the question. */
+export const POLL_DIRECTIVE_OPENING = "You are one of its participants.";
+/** The first line of every vote member's ballot directive, after the task the council was given. */
+export const COUNCIL_VOTE_DIRECTIVE_OPENING =
+	"This council round is a vote. Do the work the task asks for, then cast one ballot on it.";
 
 /** What a person calls a council run, from the task its members got or from the group id that starts with this word. */
 export function councilWord(taskOrGroup: string): "poll" | "council" {
 	return taskOrGroup.startsWith(POLL_TASK_LEAD) || taskOrGroup.startsWith("poll-") ? "poll" : "council";
+}
+
+/** What a council or a poll was asked, without what PanCode tells its members after it. */
+export function councilQuestion(task: string): string {
+	const poll = task.startsWith(POLL_TASK_LEAD);
+	const asked = poll ? task.slice(POLL_TASK_LEAD.length) : task;
+	const told = poll ? POLL_DIRECTIVE_OPENING : COUNCIL_VOTE_DIRECTIVE_OPENING;
+	const at = asked.indexOf(told);
+	if (at > 0) return asked.slice(0, at).trimEnd();
+	// A preview can end inside those words. On one line, where a sentence may start like them, one word is no proof.
+	for (let shown = told.length - 1; shown > 0; shown -= 1) {
+		const before = asked.slice(0, -shown - 1);
+		if (asked.endsWith(`${told.slice(0, shown)}…`) && (before.endsWith("\n") || (shown > 5 && before.endsWith(" "))))
+			return before.trimEnd();
+	}
+	return asked;
 }
 
 /**
@@ -124,6 +169,10 @@ export function councilWord(taskOrGroup: string): "poll" | "council" {
  * pins this sentence beside the answer keys and a council card must say what the council would be asked.
  */
 export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
+	return [dispatchPlanShape(plan), ...(plan.refused ?? [])].join("; ");
+}
+
+function dispatchPlanShape(plan: DispatchPlanHeadlineFacts): string {
 	if (plan.winnerConfirmation !== undefined) {
 		const c = plan.winnerConfirmation;
 		return `Land ${c.branch} onto ${c.destination ?? "current branch"} (${c.mergeMode ?? "merge"})${c.subject ? `: ${c.subject}` : ""}`;
@@ -131,10 +180,11 @@ export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
 	const count = plan.members.length;
 	const workers = `${count} ${count === 1 ? "worker" : "workers"}`;
 	const labels = plan.members.map((member) => member.label ?? member.agent).join(", ");
-	const task = plan.sharedTask;
+	const word = councilWord(plan.sharedTask ?? "") === "poll" ? "Poll" : "Council";
+	const task = plan.sharedTask === null ? null : councilQuestion(plan.sharedTask);
 	switch (plan.topology) {
 		case "council":
-			return `${councilWord(task ?? "") === "poll" ? "Poll" : "Council"} of ${count} (${labels}) answers${task !== null ? `: ${task}` : " the same task"}`;
+			return `${word} of ${count} (${labels}) answers${task !== null ? `: ${task}` : " the same task"}`;
 		case "compete": {
 			const judges = plan.members.filter((m) => m.label !== null && JUDGE_LABEL.test(m.label));
 			const on = task !== null ? `: ${task}` : " the same task";
