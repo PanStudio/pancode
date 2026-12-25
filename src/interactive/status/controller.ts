@@ -162,7 +162,8 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	const notify = (prev: AgentStatus, next: AgentStatus, force = false): void => {
 		const at = now();
 		emitPhaseTransition(prev, next, at);
-		const phaseChanged = prev.phase !== next.phase;
+		// An end under an approval card moves only the covered phase, and its reader must not miss it to the throttle.
+		const phaseChanged = prev.phase !== next.phase || prev.coveredPhase !== next.coveredPhase;
 		if (!force && !phaseChanged && at - lastNotifyAt < STATUS_EMIT_THROTTLE_MS) return;
 		lastNotifyAt = at;
 		for (const listener of listeners) listener(next);

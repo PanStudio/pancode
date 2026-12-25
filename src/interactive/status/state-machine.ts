@@ -298,6 +298,14 @@ function underApproval(status: AgentStatus): AgentStatus {
 }
 
 /**
+ * The turn that is over, whether an approval card covers its end or not; null while one runs. Each turn's end is one
+ * summary object, so a reader that acts once per turn compares it with the last one it took.
+ */
+export function finishedTurn(status: AgentStatus): TurnSummary | null {
+	return (status.coveredPhase ?? status.phase) === "ended" ? (status.summary ?? null) : null;
+}
+
+/**
  * The next step belongs to a person: an approval card or an interview is open. Silence here is not evidence about the
  * agent, so it never reaches the watchdog, and the time it takes is the operator's rather than the turn's work.
  */
