@@ -86,6 +86,7 @@ export function createChatLoopTurnContext(
 		memoryCommitBridge: deps.memoryCommitBridge,
 		getReadySkillCount: deps.getReadySkillCount,
 		...(deps.pinnedContext ? { pinnedContext: deps.pinnedContext } : {}),
+		runLimits: (runtime) => deps.runLimits?.(runtime.runtimeResolution, state.currentTurnConstraints) ?? "",
 		...(deps.getRouteSources ? { getRouteSources: deps.getRouteSources } : {}),
 		getPendingHandoff: () => {
 			const fold = budgetContinuity();

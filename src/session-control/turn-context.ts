@@ -22,7 +22,7 @@ import type { ReasoningDrops } from "./reasoning-drops.js";
 
 import type { BackendCacheVerdict, BackendCompletionTimings } from "../core/cache-telemetry.js";
 import type { PancodeSettings } from "../core/config.js";
-import { hostFramedTexts, systemReminderBlock } from "../core/reminder-framing.js";
+import { hostFramedTexts, systemReminderBlock, undeliveredBlock } from "../core/reminder-framing.js";
 import type { PendingSkillToolPolicy } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { CallSettled } from "../core/telemetry/schemas.js";
@@ -159,6 +159,8 @@ export interface TurnContextDeps {
 	getReadySkillCount?: (() => number) | undefined;
 	/** The extensions' pinned context blocks, sent in the message tail whenever context lacks their current value. */
 	pinnedContext?: (() => ReadonlyArray<PinnedContextBlock>) | undefined;
+	/** The limits line of the running turn, which its first message carries; empty when it has none. */
+	runLimits?: ((agentRuntime: AgentRuntime) => string) | undefined;
 	/** Live source of each active route for the attended prompt; absent for headless runs. */
 	getRouteSources?: (() => Readonly<Record<string, string>>) | undefined;
 	/**
@@ -351,9 +353,10 @@ export interface TurnContext {
 	 */
 	pinnedContextDelta(agentRuntime: AgentRuntime): string[];
 	/**
-	 * Between tool batches, append the pinned context blocks the context no
-	 * longer carries at their current value (a hook changed one, or a
-	 * compaction dropped it) as a host-framed tail; true when it appended.
+	 * Between tool batches, append the pinned context blocks and the run's
+	 * limits line the context no longer carries at their current value (a hook
+	 * changed one, or a compaction dropped it) as a host-framed tail; true when
+	 * it appended.
 	 */
 	appendPinnedContext(agentRuntime: AgentRuntime): boolean;
 	postToolContinuationGuard(
@@ -727,6 +730,9 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 
 		appendPinnedContext(agentRuntime): boolean {
 			const delta = pinnedDelta(agentRuntime);
+			const limits = deps.runLimits?.(agentRuntime) ?? "";
+			if (limits.length > 0 && undeliveredBlock(limits, hostFramedTexts(agentRuntime.agent.state.messages)).length > 0)
+				delta.push(limits);
 			if (delta.length === 0) return false;
 			// A context-only tail, like a deferred reminder: the cached prefix keeps its bytes (#423).
 			const message: AgentMessage = { role: "user", content: systemReminderBlock(delta), timestamp: Date.now() };
