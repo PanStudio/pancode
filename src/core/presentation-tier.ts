@@ -63,12 +63,9 @@ export interface TierPolicy {
 	/** Facts of the selected Fleet Runs run; `all` shows every fact the run has. */
 	boardFacts: readonly BoardFact[] | "all";
 	hintRow: boolean;
-	tips: boolean;
 	/** Lowest notice level the footer notice row shows; alerts ignore it. */
 	noticeFloor: NoticeFloor;
 	dashboardRows: number;
-	/** Launchpad fact rows, brand excluded. */
-	welcomeRows: number;
 	/** Physical rows of the exit summary for a terminal this many rows tall. */
 	exitRows: (terminalRows: number) => number;
 	pickerDetail: PickerDetail;
@@ -116,10 +113,8 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		boardColumns: BASE_COLUMNS,
 		boardFacts: ["doing", "task"],
 		hintRow: false,
-		tips: false,
 		noticeFloor: "warning",
 		dashboardRows: 2,
-		welcomeRows: 1,
 		exitRows: () => 5,
 		pickerDetail: "status",
 		listDescriptions: "focused",
@@ -156,10 +151,8 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		boardColumns: TOKEN_COLUMNS,
 		boardFacts: ["doing", "task", "slots", "started"],
 		hintRow: true,
-		tips: true,
 		noticeFloor: "info",
 		dashboardRows: 4,
-		welcomeRows: 5,
 		exitRows: () => 12,
 		pickerDetail: "facts",
 		listDescriptions: "all",
@@ -196,10 +189,8 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		boardColumns: [...TOKEN_COLUMNS, "cost", "host", "account"],
 		boardFacts: "all",
 		hintRow: true,
-		tips: true,
 		noticeFloor: "info",
 		dashboardRows: 6,
-		welcomeRows: 8,
 		exitRows: (terminalRows) => Math.max(1, Math.min(terminalRows - 2, 24)),
 		pickerDetail: "pane",
 		listDescriptions: "all",
