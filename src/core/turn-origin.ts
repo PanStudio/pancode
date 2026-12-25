@@ -79,3 +79,16 @@ export function turnOriginFromMetadata(metadata: Readonly<Record<string, unknown
 		...(typeof template === "string" && template.length > 0 ? { template } : {}),
 	};
 }
+
+/**
+ * The label over a user-role message in a conversation a model summarizes, so a summary never says the person asked
+ * for what an agent or PanCode wrote. Letters and spaces only, which is what the summarizer's splitter takes, and
+ * never the origin itself: it carries ids that mean nothing to a later reader.
+ */
+export function userRowLabel(row: { origin?: unknown; operatorAuthored?: unknown; synthetic?: unknown }): string {
+	if (row.synthetic === true) return "Sent by PanCode";
+	const origin = typeof row.origin === "string" && row.operatorAuthored !== true ? row.origin : undefined;
+	if (origin === WORKER_RESULT_ORIGIN) return "Worker result";
+	if (selfSentHeading(origin) === undefined) return "User";
+	return origin?.startsWith("mail from ") ? "Mail" : "Sent by PanCode";
+}

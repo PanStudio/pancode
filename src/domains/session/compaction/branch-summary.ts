@@ -13,6 +13,7 @@
  * in compaction.ts, adapted to PanCode's SessionEntry union.
  */
 
+import { userRowLabel } from "../../../core/turn-origin.js";
 import { displayToolCall, gatewayChainPlan, isGatewayChain } from "../../../tools/gateway-display.js";
 import type { MessageEntry, SessionEntry } from "../entries.js";
 import {
@@ -190,7 +191,7 @@ export function serializeConversation(
 			switch (entry.role) {
 				case "user":
 					if (text.length === 0) break;
-					parts.push(`[User]: ${clipMessage(text, messageMax)}`);
+					parts.push(`[${userRowLabel(payloadObject(entry.payload) ?? {})}]: ${clipMessage(text, messageMax)}`);
 					break;
 				case "assistant": {
 					const calls = assistantToolCallsText(entry, messageMax).trim();
