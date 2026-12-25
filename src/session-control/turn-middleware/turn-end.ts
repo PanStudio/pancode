@@ -61,15 +61,20 @@ export function createTurnEnd(
 	const { applyTurnEndReminder, pairedReminderPersists, announceAssessment, notifyOperator, applyRequestContinuation } =
 		appliers;
 
+	/** The last declared hooks' run, which a stopped turn leaves going and the next turn's start waits for. */
+	let ending: Promise<unknown> = Promise.resolve();
 	const runOwedHooks = async (priorEffects: ReadonlyArray<MiddlewareEffect>): Promise<typeof NO_HOOK_RESULT> => {
 		const owed = scope.owedEnd;
 		if (owed === null) return NO_HOOK_RESULT;
 		scope.owedEnd = null;
-		return runMiddlewareTurnHookAsync(owed.input, priorEffects, true);
+		const run = runMiddlewareTurnHookAsync(owed.input, priorEffects, true);
+		ending = run;
+		return run;
 	};
 
 	const endTurn: TurnMiddleware["endTurn"] = async (token) => {
-		if (token !== undefined && scope.owedEnd?.token !== token) return;
+		if (token === undefined) await ending;
+		else if (scope.owedEnd?.token !== token) return;
 		// No run is left to apply an effect to.
 		suppressUnentered((await runOwedHooks([])).firings, new Set());
 	};

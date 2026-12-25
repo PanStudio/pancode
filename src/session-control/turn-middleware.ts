@@ -130,7 +130,8 @@ export interface TurnMiddleware {
 	): Promise<boolean>;
 	/**
 	 * The started turn is over without a `fireTurnEnd` that ended it (it failed, was stopped, or never ran): run the
-	 * declared `turn_end` hooks it still owes. With a `token` only the turn that submit started ends.
+	 * declared `turn_end` hooks it still owes, after any still running. With a `token` only the turn that submit started
+	 * ends.
 	 */
 	endTurn(token?: number): Promise<void>;
 	fireCompactionHook(
@@ -359,8 +360,6 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 		},
 
 		async awaitTurnStart(agentRuntime, promptText, pendingSkillRequestCount = 0, userTurnId): Promise<TurnStartGate> {
-			// A superseded submit may still owe its turn's end, which comes before this start.
-			await endTurn();
 			const input = turnStartInput(agentRuntime, promptText, pendingSkillRequestCount, false, userTurnId);
 			const { effects, firings } = deps.middleware?.hasAwaitedHook?.("turn_start")
 				? await runMiddlewareTurnHookAsync(input, [], true)
