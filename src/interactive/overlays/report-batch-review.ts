@@ -426,8 +426,8 @@ function renderSendingBody(state: BatchRenderState, head: string[], w: number): 
 			if (done.kind === "error") lines.push(...warn(`${i + 1}/${total} ${title}: Not sent (${done.message})`));
 			else if (done.outcome.kind === "stopped") lines.push(...note(`${i + 1}/${total} ${title}: Stopped (kept as draft)`));
 			else if (done.outcome.result.status === "failed")
-				lines.push(...warn(`${i + 1}/${total} ${title}: ${sentLine(done.outcome.result)}`));
-			else lines.push(...plainRows(`${i + 1}/${total} ${title}: ${sentLine(done.outcome.result)}`, w));
+				lines.push(...warn(`${i + 1}/${total} ${title}: ${sentLine(done.outcome)}`));
+			else lines.push(...plainRows(`${i + 1}/${total} ${title}: ${sentLine(done.outcome)}`, w));
 		} else if (i === state.sendingIndex) {
 			lines.push(...plainRows(`Sending ${i + 1} of ${total}: ${title}${GLYPH.ellipsis}`, w));
 		} else {
@@ -466,11 +466,11 @@ function renderDoneBody(state: BatchRenderState, head: string[], w: number, rows
 		} else if (item.outcome.kind === "stopped") {
 			doc.push(...plainRows(`${title} (${item.draft.id}): Nothing sent (kept as draft).`, w));
 		} else if (item.outcome.result.status === "failed") {
-			doc.push(...warn(`${title} (${item.draft.id}): ${sentLine(item.outcome.result)}`));
+			doc.push(...warn(`${title} (${item.draft.id}): ${sentLine(item.outcome)}`));
 			doc.push(...note(`  Retry with /report send ${item.draft.id}`));
 		} else {
 			anySucceeded = true;
-			doc.push(...plainRows(`${title}: ${sentLine(item.outcome.result)}`, w));
+			doc.push(...plainRows(`${title}: ${sentLine(item.outcome)}`, w));
 		}
 	}
 	for (const item of finished.forgotten) {

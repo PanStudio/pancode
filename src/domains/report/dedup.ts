@@ -265,7 +265,9 @@ function verdictFor(matches: ReadonlyArray<RelatedIssue>, installed: string, lat
 		(latestTriple[0] > installedTriple[0] || latestTriple[1] - installedTriple[1] > 2);
 	return {
 		kind: "create",
-		upgradeHint: behind ? `You are on ${installed}; the latest is ${latest}. \`pancode upgrade\` first may help.` : null,
+		upgradeHint: behind
+			? `You are on ${installed}; the latest is ${latest}. \`pancode upgrade\` may already fix it.`
+			: null,
 	};
 }
 

@@ -439,15 +439,15 @@ interface ReportFlowDeps extends SendDeps {
 	) => Promise<DuplicateChoice>;
 }
 
-export type ReportFlowOutcome =
-	| {
-			kind: "sent";
-			result: SendResult;
-			draft: ReportDraft;
-			rendered: RenderedReport;
-			verdict: RelatedVerdict;
-	  }
-	| { kind: "stopped"; draft: ReportDraft; verdict: RelatedVerdict };
+interface SentReportOutcome {
+	kind: "sent";
+	result: SendResult;
+	draft: ReportDraft;
+	rendered: RenderedReport;
+	verdict: RelatedVerdict;
+}
+
+export type ReportFlowOutcome = SentReportOutcome | { kind: "stopped"; draft: ReportDraft; verdict: RelatedVerdict };
 
 /**
  * The send step every surface runs after the reporter pressed send: search, ask about a match, then file, add to the
@@ -553,8 +553,15 @@ export async function runReportSend(
 	};
 }
 
-/** One line for the outcome of a send, shared by the CLI and the TUI's last step. */
-export function sentLine(result: SendResult): string {
+/** The outcome of a send in one line, shared by every surface, and a second one when the reporter's version is far behind. */
+export function sentLine({ result, verdict }: Pick<SentReportOutcome, "result" | "verdict">): string {
+	const line = resultLine(result);
+	return result.status !== "failed" && verdict.kind === "create" && verdict.upgradeHint !== null
+		? `${line}\n${verdict.upgradeHint}`
+		: line;
+}
+
+function resultLine(result: SendResult): string {
 	switch (result.status) {
 		case "sent":
 			return `Sent: ${result.url}`;

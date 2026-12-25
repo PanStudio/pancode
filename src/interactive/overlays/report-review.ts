@@ -452,14 +452,14 @@ function renderReportReviewStep(state: ReviewRenderState, width: number, rows: n
 				return {
 					lines: [
 						...lines,
-						...warn(sentLine(outcome.result)),
+						...warn(sentLine(outcome)),
 						...note(`The draft is kept; /report send ${outcome.draft.id} tries again.`),
 					],
 				};
 			return {
 				lines: [
 					...lines,
-					...plainRows(sentLine(outcome.result), w),
+					...plainRows(sentLine(outcome), w),
 					...wrapTextWithAnsi(REPORT_THANKS, w),
 					...note("/report status lists it."),
 				],

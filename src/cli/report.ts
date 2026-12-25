@@ -724,7 +724,7 @@ async function confirmAndSend(
 		plan = { ...plan, rendered: outcome.rendered };
 		emit(outcome.result);
 	} else {
-		io.out(`${sentLine(outcome.result)}\n`);
+		io.out(`${sentLine(outcome)}\n`);
 		if (outcome.result.status !== "failed")
 			io.out(`${REPORT_THANKS}\npancode report status shows it; nothing more is sent without you.\n`);
 	}
@@ -1132,14 +1132,14 @@ async function sendBatch(io: Io, args: SendBatchArgs): Promise<number> {
 				anyFailed = true;
 				jsonResults.push(outcome.result);
 				if (!args.json) {
-					io.out(`${sentLine(outcome.result)}\n`);
+					io.out(`${sentLine(outcome)}\n`);
 					fail(io, outcome.result.reason);
 				}
 			} else {
 				anySucceeded = true;
 				item.plan = { ...item.plan, rendered: outcome.rendered };
 				jsonResults.push(outcome.result);
-				if (!args.json) io.out(`${sentLine(outcome.result)}\n`);
+				if (!args.json) io.out(`${sentLine(outcome)}\n`);
 			}
 		} catch (error) {
 			anyFailed = true;

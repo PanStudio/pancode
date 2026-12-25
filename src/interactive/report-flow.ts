@@ -342,7 +342,7 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 		}
 		const outcome = done.outcome;
 		if (outcome.kind === "stopped") deps.notify("info", `report: nothing sent; ${REPORT_DRAFT_SAVED}`, "report:stopped");
-		else deps.notify(outcome.result.status === "failed" ? "warning" : "success", `report: ${sentLine(outcome.result)}`);
+		else deps.notify(outcome.result.status === "failed" ? "warning" : "success", `report: ${sentLine(outcome)}`);
 	};
 
 	const announceBatch = (summary: ReportBatchDone): void => {

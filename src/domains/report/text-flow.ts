@@ -297,7 +297,7 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 			const state = outboxEntry(deps.stateDir, outcome.draft.id)?.state ?? "draft";
 			return {
 				level: result.status === "failed" ? "error" : "success",
-				text: result.status === "failed" ? sentLine(result) : `${sentLine(result)}\n${REPORT_THANKS}`,
+				text: result.status === "failed" ? sentLine(outcome) : `${sentLine(outcome)}\n${REPORT_THANKS}`,
 				report: { draftId: outcome.draft.id, state },
 			};
 		},
@@ -396,10 +396,10 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 						lines.push(`${item.draft.id}: stopped (${duplicateHint || "duplicate match"})`);
 					} else if (outcome.result.status === "failed") {
 						anyFailed = true;
-						lines.push(`${item.draft.id}: ${sentLine(outcome.result)}`);
+						lines.push(`${item.draft.id}: ${sentLine(outcome)}`);
 					} else {
 						anySucceeded = true;
-						lines.push(`${item.draft.id}: ${sentLine(outcome.result)}`);
+						lines.push(`${item.draft.id}: ${sentLine(outcome)}`);
 					}
 				} catch (error) {
 					anyFailed = true;
