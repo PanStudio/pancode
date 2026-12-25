@@ -71,15 +71,7 @@ export async function fitSubmittedTurn(
 	state: Pick<ChatLoopSubmitState, "disposed" | "submitGeneration">,
 	input: SubmitFitInput,
 ): Promise<SubmitFit | null> {
-	const {
-		context,
-		deps,
-		emitAdmissionNotice,
-		emitNotice,
-		moveTurn,
-		prepareCompactionPaint,
-		recordCanceledBeforeAdmission,
-	} = loop;
+	const { context, deps, emitAdmissionNotice, emitNotice, prepareCompactionPaint, recordCanceledBeforeAdmission } = loop;
 	const {
 		options,
 		owner,
@@ -105,7 +97,6 @@ export async function fitSubmittedTurn(
 	const forceNow = process.env.PANCODE_FORCE_COMPACT === "1";
 	const paintCompaction = prepareCompactionPaint();
 	try {
-		moveTurn("compaction_started");
 		await paintCompaction();
 		if (!admissionCurrent()) return null;
 		await context.runAutoCompact(
@@ -148,8 +139,6 @@ export async function fitSubmittedTurn(
 			});
 			return null;
 		}
-	} finally {
-		moveTurn("compaction_ended");
 	}
 
 	if (!admissionCurrent()) return null;
@@ -203,7 +192,6 @@ export async function fitSubmittedTurn(
 		!requestFits(firstInput, fitReserve(firstInput), admission.effectiveWindow)
 	) {
 		const paintOverflow = prepareCompactionPaint();
-		moveTurn("compaction_started");
 		let failure: string | undefined;
 		let canceled = false;
 		await paintOverflow()
@@ -226,8 +214,7 @@ export async function fitSubmittedTurn(
 			.catch((error: unknown) => {
 				canceled = error instanceof Error && error.name === "AbortError";
 				failure = error instanceof Error ? error.message : String(error);
-			})
-			.finally(() => moveTurn("compaction_ended"));
+			});
 		if (generation !== state.submitGeneration || state.disposed) return null;
 		// An operator cancel is not an admission failure: record it like the
 		// pre-admission cancels above and leave no window-exceeded notice.

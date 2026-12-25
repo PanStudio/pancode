@@ -56,9 +56,15 @@ export function createChatLoopBus(loop: ChatLoopAfterComposition, state: ChatLoo
 			if (typeof payload?.stepTool === "string")
 				state.stepPolicyStop = typeof payload.template === "string" ? { template: payload.template } : {};
 		}) ?? null;
+	// Every submit prepares a possible compaction, so only a summary or checkpoint that really began names the phase.
+	const unsubscribeCompactionPhase = [
+		deps.bus?.subscribe("compaction.started", () => loop.moveTurn("compaction_started")),
+		deps.bus?.subscribe("compaction.ended", () => loop.moveTurn("compaction_ended")),
+	];
 	return {
 		stepPipeline,
 		stepStarts,
+		unsubscribeCompactionPhase,
 		unsubscribeConfigNextTurn,
 		unsubscribeConfigReload,
 		unsubscribePluginsReload,
