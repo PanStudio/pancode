@@ -344,6 +344,8 @@ export interface DispatchPreparationOptions {
 	hostRun?: { readonly runId: string; readonly lineage: Readonly<RunLineage> };
 	signal?: AbortSignal;
 	deadlineAt?: number;
+	/** One of several members admitted at once; its siblings' runs count into its wait for a slot. */
+	batched?: boolean;
 	/** A parallel batch's shared-prefix groups, keyed by prefix; absent outside a staggered batch. */
 	prefixGroups?: Map<string, DispatchPrefixGroup>;
 }

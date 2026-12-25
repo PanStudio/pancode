@@ -110,20 +110,23 @@ export async function dispatchBatch(
 	// ones still waiting.
 	const refused = new AbortController();
 	const failures: unknown[] = [];
-	const signal = preparation?.signal ? AbortSignal.any([preparation.signal, refused.signal]) : refused.signal;
+	const member: DispatchPreparationOptions = {
+		...preparation,
+		batched: reqs.length > 1,
+		...(prefixGroups ? { prefixGroups } : {}),
+		signal: preparation?.signal ? AbortSignal.any([preparation.signal, refused.signal]) : refused.signal,
+	};
 	const members = await Promise.allSettled(
 		reqs.map((req) =>
-			dispatch(req, undefined, { ...preparation, ...(prefixGroups ? { prefixGroups } : {}), signal }, settlement).catch(
-				(error: unknown) => {
-					failures.push(error);
-					refused.abort(new AdmissionCanceledError());
-					throw error;
-				},
-			),
+			dispatch(req, undefined, member, settlement).catch((error: unknown) => {
+				failures.push(error);
+				refused.abort(new AdmissionCanceledError());
+				throw error;
+			}),
 		),
 	);
-	const handles = members.flatMap((member, index) =>
-		member.status === "fulfilled" ? [{ ...member.value, agentId: reqs[index]?.agentId ?? "" }] : [],
+	const handles = members.flatMap((admitted, index) =>
+		admitted.status === "fulfilled" ? [{ ...admitted.value, agentId: reqs[index]?.agentId ?? "" }] : [],
 	);
 	if (failures.length > 0) {
 		// Held followers start (and are aborted unless detached) at once rather than waiting out the cap.

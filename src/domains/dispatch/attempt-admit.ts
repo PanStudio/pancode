@@ -437,8 +437,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		initialPlacement.host.id,
 	);
 	if (coolingRerouted !== null) req = coolingRerouted;
-	const metadataDeadlineAt =
-		req.assignmentDeadlineAt ?? Date.parse(requestedAt) + (req.routingIntent?.deadlineMs ?? 60_000);
+	const metadataDeadlineAt = req.assignmentDeadlineAt ?? Date.parse(requestedAt) + (req.runWallMs ?? 60_000);
 	const admittedPlacement = coolingRerouted !== null ? previewHost(req) : initialPlacement;
 	const lifecycle = await rt.lifecycle.resolveLifecycle(
 		req,

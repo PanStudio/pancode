@@ -346,13 +346,6 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 						isReservationMemberHeld(req.reservation.ownerId, req.reservation.memberId, (error) =>
 							reportDispatchDiagnostic("read reservation member state", error),
 						))));
-		const requestedAt = Date.parse(timing.requestedAt ?? timing.queuedAt);
-		const routingDeadlineAt =
-			req.routingIntent?.deadlineMs === undefined || req.routingIntent.deadlineMs === null
-				? undefined
-				: requestedAt + req.routingIntent.deadlineMs;
-		const deadlineAt = req.assignmentDeadlineAt ?? routingDeadlineAt;
-		if (deadlineAt !== undefined) req.assignmentDeadlineAt = deadlineAt;
 		// A plan's queued members keep their wave order and their reserved peak.
 		const plan =
 			req.reservation === undefined
@@ -365,7 +358,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 			assignmentId,
 			hostId,
 			...(endpoint !== null && endpoint !== undefined ? { endpointKey: endpoint.key } : {}),
-			...(deadlineAt === undefined ? {} : { deadlineAt }),
+			...(req.assignmentDeadlineAt === undefined ? {} : { deadlineAt: req.assignmentDeadlineAt }),
 			...plan,
 			// The attempt that starts a member still owns its held reservation
 			// member, which admission transfers into the member's lease. Its retries
@@ -378,13 +371,11 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		});
 		timing.admittedAt = new Date(admitted.admittedAt).toISOString();
 		// The run's wall clock starts once it holds its slot, never extending past any hard deadline the call carried.
-		if (req.runWallMs !== undefined) {
-			const hardDeadlineAt = Math.min(
+		if (req.runWallMs !== undefined)
+			req.assignmentDeadlineAt = Math.min(
+				admitted.admittedAt + req.runWallMs,
 				req.assignmentHardDeadlineAt ?? Number.POSITIVE_INFINITY,
-				routingDeadlineAt ?? Number.POSITIVE_INFINITY,
 			);
-			req.assignmentDeadlineAt = Math.min(admitted.admittedAt + req.runWallMs, hardDeadlineAt);
-		}
 		return admitted.lease;
 	}
 
