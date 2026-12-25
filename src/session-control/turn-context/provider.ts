@@ -137,21 +137,31 @@ export function createTurnContextProvider(shared: TurnContextAfterBudget) {
 			// walking every message again; a check after an attempt starts observes afresh (SC-6).
 			let attemptStarted = false;
 			const settled = (): MessageListDigests | undefined => (attemptStarted ? undefined : history);
-			// The A4 count (overflowFitTokens) decides whether the request fits; the fit line's reserve is A5's, read at that count.
-			const a4Fits = (view: LiveBudgetView): boolean => {
-				const input = shared.overflowFitTokens(agentRuntime, undefined, view.inputTokens ?? 0, settled());
-				const reserve = view.outputReserveTokens === null ? null : resolveFitOutputReserve(agentRuntime, input);
-				return requestFits(input, reserve, view.effectiveWindow);
-			};
-			// The view's figures, or with a measured anchor the anchored count admission sends on (bt3 drv-rv5).
-			const fitFigures = (view: LiveBudgetView): { input: number | null; reserve: number | null } => {
+			// The view's figures, or with a measured anchor the anchored count admission sends on (bt3 drv-rv5). Until an
+			// attempt starts the guard has one view and one history, so they are counted once.
+			let decided: { anchored: boolean; input: number | null; reserve: number | null } | undefined;
+			const fitFigures = (view: LiveBudgetView): NonNullable<typeof decided> => {
+				if (decided !== undefined && !attemptStarted) return decided;
 				const anchored = shared.anchoredInputTokens(agentRuntime, settled());
-				if (anchored === null) return { input: view.inputTokens, reserve: view.outputReserveTokens };
-				const reserve = view.outputReserveTokens === null ? null : resolveFitOutputReserve(agentRuntime, anchored);
-				return { input: anchored, reserve };
+				const input = anchored ?? view.inputTokens;
+				const reserve =
+					anchored === null || view.outputReserveTokens === null
+						? view.outputReserveTokens
+						: resolveFitOutputReserve(agentRuntime, anchored);
+				const figures = { anchored: anchored !== null, input, reserve };
+				if (!attemptStarted) decided = figures;
+				return figures;
 			};
 			const viewFits = (view: LiveBudgetView): boolean => {
 				const { input, reserve } = fitFigures(view);
+				return requestFits(input, reserve, view.effectiveWindow);
+			};
+			// The A4 count (overflowFitTokens) decides whether the request fits; with a measured anchor it is the anchored
+			// count above. The fit line's reserve is A5's, read at that count.
+			const a4Fits = (view: LiveBudgetView): boolean => {
+				if (fitFigures(view).anchored) return viewFits(view);
+				const input = shared.overflowFitTokens(agentRuntime, undefined, view.inputTokens ?? 0, settled());
+				const reserve = view.outputReserveTokens === null ? null : resolveFitOutputReserve(agentRuntime, input);
 				return requestFits(input, reserve, view.effectiveWindow);
 			};
 			const compact = async (requireFit: boolean): Promise<void> => {

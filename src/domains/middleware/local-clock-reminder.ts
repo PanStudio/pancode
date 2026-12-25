@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { operatorCalendar } from "../../core/format-time.js";
+import { dateLocal, operatorCalendar } from "../../core/format-time.js";
 import type { MiddlewareHookRegistration } from "./runtime.js";
 import type { MiddlewareEffect } from "./types.js";
 
@@ -30,9 +30,17 @@ export function createLocalClockReminderRegistration(): MiddlewareHookRegistrati
 		hooks: ["turn_start", "after_tool"],
 		evidence: "clock:operator-local",
 		evaluate(input): ReadonlyArray<MiddlewareEffect> {
-			const clock = clockText(Date.now());
+			const now = Date.now();
+			// A nested gateway capability is the same call the outer occurrence reports. The date alone comes from a kept
+			// formatter; the full clock builds three, too much for every tool call.
+			if (
+				input.hook !== "turn_start" &&
+				(announcedDate === null || input.metadata?.nested === true || announcedDate === dateLocal(now))
+			)
+				return NONE;
+			const clock = clockText(now);
+			announcedDate = clock.date;
 			if (input.hook === "turn_start") {
-				announcedDate = clock.date;
 				return [
 					{
 						kind: "inject_reminder",
@@ -41,9 +49,6 @@ export function createLocalClockReminderRegistration(): MiddlewareHookRegistrati
 					},
 				];
 			}
-			// A nested gateway capability is the same call the outer occurrence reports.
-			if (announcedDate === null || announcedDate === clock.date || input.metadata?.nested === true) return NONE;
-			announcedDate = clock.date;
 			return [
 				{
 					kind: "annotate_tool_result",

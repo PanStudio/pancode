@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { findSessionDir } from "../../engine/session.js";
 import type { BoardDataset, BoardFactsStore, BoardFigure, BoardQuery } from "./types.js";
 
@@ -11,13 +12,20 @@ export const BOARD_FIGURES_MAX = 200;
 const BOARD_DATASETS_MAX = 100;
 const STORE_FILE = "board-facts.json";
 
+/** The session directory found last: finding one looks into every workspace's folder, and each tool call asks again. */
+let found: { stateDir: string; sessionId: string; dir: string } | null = null;
+
 /** The session's board facts file, beside its transcript; null when the session has no directory. */
 export function boardFactsFile(sessionId: string): string | null {
-	try {
-		return join(findSessionDir(sessionId), STORE_FILE);
-	} catch {
-		return null;
+	const stateDir = pancodeStateDir();
+	if (found?.sessionId !== sessionId || found.stateDir !== stateDir || !existsSync(found.dir)) {
+		try {
+			found = { stateDir, sessionId, dir: findSessionDir(sessionId) };
+		} catch {
+			return null;
+		}
 	}
+	return join(found.dir, STORE_FILE);
 }
 
 export function emptyBoardFacts(): BoardFactsStore {
