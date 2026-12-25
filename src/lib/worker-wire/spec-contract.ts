@@ -1263,6 +1263,7 @@ const WORKER_SANDBOX_KEYS = new Set([
 	"writableRoots",
 	"readOnlyPaths",
 	"gitWritablePaths",
+	"refusedGitDirs",
 	"readableRoots",
 	"network",
 	"passEnv",
@@ -1298,6 +1299,8 @@ function validateWorkerSandbox(value: unknown): void {
 	for (const key of ["writableRoots", "readOnlyPaths", "gitWritablePaths", "readableRoots"] as const) {
 		readAbsolutePaths(sandbox[key], `WorkerSpec.sandbox.${key}`);
 	}
+	if (sandbox.refusedGitDirs !== undefined)
+		readAbsolutePaths(sandbox.refusedGitDirs, "WorkerSpec.sandbox.refusedGitDirs");
 	if (typeof sandbox.network !== "boolean") throw new Error("WorkerSpec.sandbox.network must be a boolean");
 	for (const key of ["passEnv", "secretEnv"] as const) {
 		if (sandbox[key] !== undefined) readStringArray(sandbox[key], `WorkerSpec.sandbox.${key}`);

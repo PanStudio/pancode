@@ -20,7 +20,7 @@ import {
 	type WorkerEgressSpec,
 	type WorkerSandboxSpec,
 } from "./types.js";
-import { readTaskWorktreeGitLayout } from "./worktree-git.js";
+import { declinedGitDirs, readTaskWorktreeGitLayout } from "./worktree-git.js";
 
 interface WorkerSandboxPolicyInput {
 	mode: SandboxMode;
@@ -29,7 +29,7 @@ interface WorkerSandboxPolicyInput {
 	cwd: string;
 	/** Canonical dispatch write boundaries; exact files and trailing-slash subtrees. */
 	writeBoundaries: ReadonlyArray<string>;
-	taskWorktree?: { path: string; branch: string };
+	taskWorktree?: { path: string; branch: string; root?: string };
 	/** Compete candidate's isolated worktree path, when running as a compete candidate. */
 	competeWorktree?: { path: string };
 	/** Whether a sandboxed worker command may reach the network. */
@@ -120,6 +120,7 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 				? [...input.writeBoundaries]
 				: [...new Set([input.cwd, ...(input.threadRoots ?? [])])];
 	const layout = readTaskWorktreeGitLayout(isolatedWorktree ?? input.cwd);
+	const refused = declinedGitDirs(input.taskWorktree?.root ?? isolatedWorktree ?? input.cwd);
 	const passEnv = input.env?.passEnv ?? [];
 	const secretEnv = input.env?.secretNames ?? [];
 	const readableRoots = [
@@ -148,11 +149,13 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 		// every sandboxed command in a run with file write roots failed.
 		readOnlyPaths: [
 			...new Set([
+				...refused,
 				...protectedRoots.flatMap(protectedInside),
 				...protectedRoots.flatMap((root) => protectedDistInside(root, input.writeBoundaries, input.cwd)),
 				...(input.dependencyRoots ?? []),
 			]),
 		],
+		...(refused.length > 0 ? { refusedGitDirs: refused } : {}),
 		gitWritablePaths: [],
 		readableRoots: [...new Set(readableRoots)],
 		network: input.network,

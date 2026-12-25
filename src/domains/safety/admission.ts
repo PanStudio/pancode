@@ -996,8 +996,8 @@ function separateGitDirAsk(
 				short: `${tool} needs operator approval: this folder's repository is kept in another folder`,
 				detail: `${reason} Allow only if you set it up that way.`,
 				hints: [
-					"Approving runs this call and lets commands in the sandbox write that git dir for the rest of this session.",
-					"A no keeps that git dir read-only for the rest of this session without asking again. This command still runs, and the git tool still commits there.",
+					"Approving lets commands in the sandbox write that git dir for the rest of this session.",
+					"A no keeps that git dir read-only for the rest of this session without asking again. Other command approvals still apply. The git tool can still commit there outside the sandbox.",
 				],
 			},
 			true,

@@ -3,6 +3,8 @@
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { expandHome } from "../expand-home.js";
+import { withoutRepositoryEnv } from "../internal-git.js";
+import { gitExecFileSync } from "../internal-git-run.js";
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { shellQuote } from "../shell-quote.js";
 
@@ -69,9 +71,9 @@ export function gitCommonDir(gitDir: string): string {
 }
 
 /** Impure: `gitDir` without a `commondir`, else the dir that one names, or null when it names none. */
-function namedCommonDir(gitDir: string): string | null {
+export function namedCommonDir(gitDir: string): string | null {
 	const pointer = path.join(gitDir, "commondir");
-	if (!pathExists(pointer)) return gitDir;
+	if (readOr(false, () => lstatSync(pointer, { throwIfNoEntry: false }) === undefined)) return gitDir;
 	const text = readFollowedFile(pointer);
 	return text === null ? null : pointedDir(gitDir, text);
 }
@@ -178,23 +180,25 @@ export function coreWorktrees(gitDir: string): string[] {
 	);
 }
 
-/**
- * Impure: whether `gitDir` names the work tree at `top` back, in its `gitdir`
- * file as a linked worktree's does, or in core.worktree as a submodule's does.
- * A contained command can write a `.git` that names any repository, but not
- * this end of it.
- */
+/** Only Git knows which includes and worktree scope are active and which assignment wins. */
 function pointsBack(gitDir: string, top: string): boolean {
-	const linked = linkedWorkTree(gitDir);
-	const real = realDir(top);
-	const named = [...(linked === null ? [] : [linked]), ...coreWorktrees(gitDir)];
-	return real !== null && named.some((workTree) => realDir(workTree) === real);
+	return readOr(false, () => {
+		const [scope, origin, value] = gitExecFileSync(
+			["--git-dir", gitDir, "config", "--show-scope", "--show-origin", "--type=path", "-z", "--get", "core.worktree"],
+			{ cwd: top, env: withoutRepositoryEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 },
+		).split("\0");
+		if ((scope !== "local" && scope !== "worktree") || !origin?.startsWith("file:") || !value) return false;
+		const source = origin.slice(5);
+		const file = realpathSync.native(path.isAbsolute(source) ? source : `${top}/${source}`);
+		const checkout = realpathSync.native(path.isAbsolute(value) ? value : `${gitDir}/${value}`);
+		return !isSameOrDescendant(file, top) && checkout === top;
+	});
 }
 
 /** The work tree a linked worktree's admin dir names in its `gitdir` file. */
 function linkedWorkTree(gitDir: string): string | null {
-	const dotGit = (readFollowedFile(path.join(gitDir, "gitdir")) ?? "").replace(/[\r\n]+$/u, "");
-	return path.basename(dotGit) === ".git" ? path.resolve(gitDir, path.dirname(dotGit)) : null;
+	const dotGit = (readRegularFile(path.join(gitDir, "gitdir")) ?? "").replace(/[\r\n]+$/u, "");
+	return path.basename(dotGit) === ".git" ? pointedDir(gitDir, path.dirname(dotGit)) : null;
 }
 
 /** A work tree whose `.git` names a git dir that does not name it back: `git init --separate-git-dir` leaves one, or mv. */
@@ -219,23 +223,24 @@ function enclosingWorkspaces(root: string): HeldGitDirs[] {
 	return [...firstGitDirs].flatMap(([workspace, held]) => (isStrictDescendant(root, workspace) ? [held] : []));
 }
 
-/**
- * Impure: the git dirs the repository of `root` has now. They are its own when
- * all lie in `root`, or when the `.git` is a folder or its git dir points back,
- * and the common dir holds that git dir. A `.git` that is a link, or that leads
- * to no whole repository, gives none.
- */
+/** A workspace can forge both sides of a backlink inside itself, including a .git directory borrowing an ancestor. */
 function gitDirsNow(root: string): HeldGitDirs {
 	const top = gitRepositoryTop(root);
 	const dotGit = top === null ? null : path.join(top, ".git");
 	const gitDir = dotGit !== null && endsGitSearch(dotGit) ? dotGitTarget(dotGit) : null;
 	if (top === null || dotGit === null || gitDir === null) return { own: [root], separate: null };
-	const commonDir = gitCommonDir(gitDir);
+	const commonDir = namedCommonDir(gitDir);
+	if (commonDir === null) return { own: [root], separate: null };
 	const gitDirs = [gitDir, commonDir];
 	const folder = isDirectory(dotGit);
-	const held = isSameOrDescendant(gitDir, commonDir) && (folder || pointsBack(gitDir, top));
-	if (held || gitDirs.every((dir) => isSameOrDescendant(dir, root))) return { own: [root, ...gitDirs], separate: null };
 	if (!folder && realDir(dotGit) !== null) return { own: [root], separate: null };
+	const held =
+		gitDir === commonDir
+			? folder || pointsBack(gitDir, top)
+			: !isSameOrDescendant(gitDir, top) &&
+				path.dirname(gitDir) === path.join(commonDir, "worktrees") &&
+				linkedWorkTree(gitDir) === top;
+	if (held || gitDirs.every((dir) => isSameOrDescendant(dir, root))) return { own: [root, ...gitDirs], separate: null };
 	return { own: [root], separate: { workTree: top, gitDirs: [...new Set(gitDirs)] } };
 }
 
@@ -258,9 +263,22 @@ export function separateGitDir(workspace: string): SeparateGitDir | null {
 export function answerSeparateGitDir(workspace: string, allowed: boolean): void {
 	const root = realDir(workspace) ?? path.resolve(workspace);
 	const { own, separate } = firstGitDirs.get(root) ?? { own: [], separate: null };
-	if (separate === null) return;
+	if (separate === null || separate.declined) return;
 	const answered = { own: [...own, ...separate.gitDirs], separate: null };
 	firstGitDirs.set(root, allowed ? answered : { own, separate: { ...separate, declined: true } });
+}
+
+/** A decline follows nested workers even after the workspace pointer changes. */
+export function declinedGitDirs(workspace: string): string[] {
+	const root = realDir(workspace) ?? path.resolve(workspace);
+	return [...firstGitDirs].flatMap(([parent, { separate }]) =>
+		separate?.declined && isSameOrDescendant(root, parent) ? separate.gitDirs : [],
+	);
+}
+
+/** A narrower or later writable mount must never reopen a refused store. */
+export function outsideRefusedGitDirs(entry: string, refused?: ReadonlyArray<string>): boolean {
+	return !refused?.some((dir) => isSameOrDescendant(entry, dir));
 }
 
 /** Impure: what an operator needs to know to answer, both folders named, and what ends the question. */
@@ -291,6 +309,7 @@ export function separateGitDirText({ workTree, gitDirs }: SeparateGitDir): strin
 export function gitDirAdmitted(workspace: string, dir: string): boolean {
 	rememberGitDirs(workspace);
 	const root = realDir(workspace) ?? path.resolve(workspace);
+	if (!outsideRefusedGitDirs(dir, declinedGitDirs(root))) return false;
 	const within = (held: ReadonlyArray<string>): boolean => held.some((entry) => isSameOrDescendant(dir, entry));
 	const enclosing = enclosingWorkspaces(root);
 	if (enclosing.length === 0) return within(firstGitDirs.get(root)?.own ?? [root]);
@@ -311,7 +330,7 @@ interface TaskWorktreeGitLayout {
 
 /**
  * Resolve a linked worktree's Git directories from its `.git` file and the
- * admin directory's `commondir`, without spawning Git. Returns null for a
+ * admin directory's `commondir`. Returns null for a
  * checkout whose `.git` is a directory or unreadable, or names a git dir
  * {@link gitDirAdmitted} refuses: a worker reads and writes what this returns.
  */
@@ -320,7 +339,8 @@ export function readTaskWorktreeGitLayout(worktreePath: string): TaskWorktreeGit
 	rememberGitDirs(worktreePath);
 	const adminDir = realDir(dotGit) === null ? dotGitTarget(dotGit) : null;
 	if (adminDir === null) return null;
-	const commonDir = gitCommonDir(adminDir);
+	const commonDir = namedCommonDir(adminDir);
+	if (commonDir === null) return null;
 	return [adminDir, commonDir].every((dir) => gitDirAdmitted(worktreePath, dir)) ? { adminDir, commonDir } : null;
 }
 
@@ -340,6 +360,7 @@ export function readTaskWorktreeGitLayout(worktreePath: string): TaskWorktreeGit
  */
 export function taskWorktreeGitWritablePaths(layout: TaskWorktreeGitLayout, branch: string): string[] {
 	const branchDir = path.posix.dirname(branch);
+	if (branchDir.split("/").includes("..")) throw new Error("sandbox: invalid Git branch directory");
 	const refDir = branchDir === "." ? "" : branchDir;
 	return [
 		path.join(layout.commonDir, "objects"),

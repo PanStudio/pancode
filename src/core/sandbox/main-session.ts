@@ -22,7 +22,7 @@ import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { expandHome } from "../expand-home.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
-import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
+import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
 import { safeResourceWrite } from "../safe-resource-write.js";
 import { currentThreadLayer } from "../settings-layers.js";
 import { renderCount } from "../telemetry/render.js";
@@ -87,12 +87,15 @@ import {
 import {
 	configCoreValues,
 	coreWorktrees,
+	declinedGitDirs,
 	dotGitTarget,
 	gitCommonDir,
 	gitConfigPath,
 	gitDirAdmitted,
 	gitRepositoryTop,
 	isDirectory,
+	namedCommonDir,
+	outsideRefusedGitDirs,
 	pathExists,
 	readFollowedFile,
 	readRegularFile,
@@ -500,7 +503,7 @@ function cachedLayoutHolds(cached: CachedGitLayout): boolean {
 	return (
 		watchedStatsHold(cached.watched) &&
 		dotGitTarget(cached.dotGit) === cached.gitDir &&
-		gitCommonDir(cached.gitDir) === cached.commonDir
+		namedCommonDir(cached.gitDir) === cached.commonDir
 	);
 }
 
@@ -567,7 +570,9 @@ export function mainSandboxGitLayout(
 	const cached = gitLayoutCache.get(cacheKey);
 	// The operator can vouch for a refused git dir at any time.
 	const vouched = cached?.layout.refusedDirs?.some((dir) => gitDirAdmitted(root, dir)) === true;
-	if (cached !== undefined && !vouched && cachedLayoutHolds(cached)) return cached.layout;
+	const declined = throughLink ? [] : declinedGitDirs(root);
+	const revoked = cached?.layout.mountDirs.some((dir) => !outsideRefusedGitDirs(dir, declined));
+	if (cached !== undefined && !vouched && !revoked && cachedLayoutHolds(cached)) return cached.layout;
 	const watched = new Set<string>();
 	for (const entry of scratchRoots) watched.add(path.resolve(entry));
 	const top = gitRepositoryTop(root, watched);
@@ -706,10 +711,14 @@ export function mainSandboxGitLayout(
 		addModules(path.join(commonDir, "modules"), depth);
 	};
 
-	const commonDir = gitCommonDir(gitDir);
+	// Only the fingerprint may speculate about a broken pointer. A writable mount needs a real target.
+	const commonDir = throughLink ? gitCommonDir(gitDir) : namedCommonDir(gitDir);
+	if (commonDir === null) return undefined;
 	watched.add(commonDir);
 	addRepository(commonDir, 0);
-	const mounts = (dir: string): boolean => throughLink || gitDirAdmitted(root, dir);
+	const admitted = (dir: string): boolean => throughLink || gitDirAdmitted(root, dir);
+	const refusedDirs = [...new Set([gitDir, commonDir])].filter((dir) => !admitted(dir));
+	const mounts = (dir: string): boolean => outsideRefusedGitDirs(dir, refusedDirs) && admitted(dir);
 	// A planted `commondir` is gone after the command that wrote it, and then git runs the hooks of the git dir itself.
 	if (!mounts(commonDir)) addRepository(gitDir, 0);
 	// A linked worktree's own git dir lies under the common dir's worktrees and is already covered.
@@ -734,11 +743,11 @@ export function mainSandboxGitLayout(
 		readOnlyPaths: unique(readOnlyPaths),
 		absentHooks: unique(absentHooks).filter((hooks) => mounts(path.dirname(hooks))),
 		absentFiles: unique(absentFiles).filter((file) => mounts(path.dirname(file))),
-		refusedDirs: unique([gitDir, commonDir]).filter((dir) => !mounts(dir)),
+		refusedDirs,
 		...guard,
 		hooksDirs: unique(hooksDirs),
 		unread: unique([...unread, ...guard.unread]),
-		removableWorktrees: unique(removableWorktrees),
+		removableWorktrees: unique(removableWorktrees).filter(mounts),
 	};
 	storeGitLayoutCache(cacheKey, { layout, dotGit, gitDir, commonDir }, watched);
 	return layout;
@@ -757,7 +766,7 @@ export function mainSandboxGitControlPaths(workspace: string): string[] {
 }
 
 /**
- * Pure: the writable roots are the workspace, the scratch roots, the sandbox
+ * The writable roots are the workspace, the scratch roots, the sandbox
  * cache and the workspace repository's git dirs, and nothing else. Each other root's .git
  * and every .pancode are re-bound read-only as the worker policy does, the
  * git layout keeps its hooks and config read-only, and so are PanCode's own
@@ -767,6 +776,10 @@ export function mainSandboxGitControlPaths(workspace: string): string[] {
  */
 export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSandboxPolicy {
 	const git = input.git;
+	const refused = [
+		...new Set([...(git?.refusedDirs ?? []), ...declinedGitDirs(input.sourceCheckout ?? input.workspace)]),
+	];
+	const writable = (dir: string) => outsideRefusedGitDirs(dir, refused);
 	const writableRoots = [
 		...new Set([
 			input.workspace,
@@ -774,7 +787,7 @@ export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSan
 			...(input.sandboxCache !== undefined ? [input.sandboxCache] : []),
 			...(git?.mountDirs ?? []),
 		]),
-	];
+	].filter(writable);
 	const workspaceProtected =
 		git === undefined ? protectedInside(input.workspace) : [path.join(input.workspace, ".pancode")];
 	return {
@@ -784,18 +797,19 @@ export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSan
 				...workspaceProtected,
 				...input.scratchRoots.flatMap(protectedInside),
 				...(git?.readOnlyPaths ?? []),
+				...refused,
 				...(git?.absentHooks ?? []),
 				...(git?.absentFiles ?? []),
 				...input.pancodeDirs,
 			]),
 		],
-		absentGitHooks: git?.absentHooks ?? [],
-		absentGitFiles: git?.absentFiles ?? [],
+		absentGitHooks: git?.absentHooks.filter(writable) ?? [],
+		absentGitFiles: git?.absentFiles.filter(writable) ?? [],
 		...(git?.removableWorktrees !== undefined && git.removableWorktrees.length > 0
-			? { removableGitWorktrees: git.removableWorktrees }
+			? { removableGitWorktrees: git.removableWorktrees.filter(writable) }
 			: {}),
 		...(git !== undefined ? { gitDirs: git.mountDirs } : {}),
-		...(git?.refusedDirs !== undefined && git.refusedDirs.length > 0 ? { refusedGitDirs: git.refusedDirs } : {}),
+		...(refused.length > 0 ? { refusedGitDirs: refused } : {}),
 		pancodeDirs: [...input.pancodeDirs],
 		network: true,
 		secretRoots: {
@@ -810,37 +824,29 @@ export function resolveMainSandboxPolicy(input: MainSandboxPolicyInput): MainSan
 	};
 }
 
-/**
- * Pure: whether a contained command can write `target`. bwrap mounts the
- * writable roots, then the read-only paths, then the sandbox cache, and the
- * last mount covering a path decides; anything none covers is the read-only
- * root.
- */
-function sandboxWritable(
-	target: string,
-	policy: Pick<MainSandboxPolicy, "writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots">,
-): boolean {
-	let writable = false;
-	const layers: Array<[ReadonlyArray<string>, boolean]> = [
-		[policy.writableRoots, true],
-		[policy.readOnlyPaths, false],
-		[lateWritablePaths(policy), true],
-	];
-	for (const [roots, canWrite] of layers) {
-		if (roots.some((root) => !relativePathEscapes(path.relative(root, target)))) writable = canWrite;
-	}
-	return writable;
+type SandboxWritePaths = Pick<
+	MainSandboxPolicy,
+	"writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots" | "refusedGitDirs"
+>;
+
+/** Refused stores stay read-only even inside the late cache bind. */
+function sandboxWritable(target: string, policy: SandboxWritePaths): boolean {
+	const covers = (root: string): boolean => isSameOrDescendant(target, root);
+	return (
+		outsideRefusedGitDirs(target, policy.refusedGitDirs) &&
+		(lateWritablePaths(policy).some(covers) || (policy.writableRoots.some(covers) && !policy.readOnlyPaths.some(covers)))
+	);
 }
 
 /** The writable paths bound after the read-only ones: the sandbox cache, then a confined integration's own roots. */
 function lateWritablePaths(
-	policy: Pick<MainSandboxPolicy, "sandboxCache" | "lateWritableRoots" | "ownScratch">,
+	policy: Pick<MainSandboxPolicy, "sandboxCache" | "lateWritableRoots" | "ownScratch" | "refusedGitDirs">,
 ): string[] {
 	return [
 		...(policy.sandboxCache !== undefined ? [policy.sandboxCache] : []),
 		...(policy.lateWritableRoots ?? []),
 		...(policy.ownScratch !== undefined ? [policy.ownScratch] : []),
-	];
+	].filter((dir) => outsideRefusedGitDirs(dir, policy.refusedGitDirs));
 }
 
 function envHas(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -862,7 +868,7 @@ function mainSandboxCacheEnv(
 	cache: string,
 	npmUserConfig?: string,
 	env: NodeJS.ProcessEnv = process.env,
-	policy?: Pick<MainSandboxPolicy, "writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots">,
+	policy?: SandboxWritePaths,
 	corepackHome?: string,
 ): Record<string, string> {
 	const pnpmHome = env.PNPM_HOME;
@@ -906,7 +912,7 @@ export function mainSandboxNpmUserConfig(
 	cache: string,
 	masks: ReadonlyArray<SandboxMaskedPath>,
 	home: string,
-	policy: Pick<MainSandboxPolicy, "writableRoots" | "readOnlyPaths" | "sandboxCache" | "lateWritableRoots">,
+	policy: SandboxWritePaths,
 ): string | undefined {
 	const npmrc = physicalSandboxPath(path.join(home, ".npmrc"));
 	if (!masks.some((mask) => mask.path === npmrc)) return undefined;
@@ -1179,6 +1185,7 @@ function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = 
 	const physical = physicalSandboxPath(raw);
 	if (physical === (canonicalizePath("/tmp") ?? "/tmp")) return undefined;
 	if (lstatSync(physical, { throwIfNoEntry: false })?.isDirectory() !== true) return undefined;
+	if (!outsideRefusedGitDirs(physical, policy.refusedGitDirs)) return undefined;
 	if (!policy.writableRoots.some((root) => physicalSandboxPath(root) === physical)) return undefined;
 	return physical;
 }
@@ -1201,7 +1208,7 @@ export function mainSandboxInvocationSpec(
 	return {
 		command,
 		cwd,
-		writableRoots: policy.writableRoots,
+		writableRoots: policy.writableRoots.filter((dir) => outsideRefusedGitDirs(dir, policy.refusedGitDirs)),
 		readOnlyPaths: policy.readOnlyPaths,
 		network: policy.network,
 		maskedPaths,
@@ -1600,11 +1607,16 @@ function resolveMainSandboxMaskBundle(
 					availability.backend,
 					discardRoots,
 				);
+	const cache = physicalPolicy.sandboxCache;
+	// A writable reveal after the read-only binds would reopen a refused store.
+	const overlapsStore =
+		cache !== undefined &&
+		physicalPolicy.refusedGitDirs?.some((store) => isSameOrDescendant(cache, store) || isSameOrDescendant(store, cache));
 	const homeCacheMask =
 		policy.privateHomeCache === true && availability.backend === "bwrap"
 			? privateHomeCacheMask([policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots], cwd, {
 					homeHidden: homeReads !== undefined,
-					revealWritable: physicalPolicy.sandboxCache !== undefined ? [physicalPolicy.sandboxCache] : [],
+					revealWritable: cache !== undefined && !overlapsStore ? [cache] : [],
 					revealReadOnly: ownReadOnly,
 				})
 			: null;

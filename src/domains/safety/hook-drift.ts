@@ -159,7 +159,7 @@ export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGua
 			// A removed hook adds no code; drift is what git would now run that the operator has not seen.
 			let changes = diffGitHookFiles(baseline, current)
 				.filter((change) => change.kind !== "removed")
-				.map(named);
+				.map((change) => (now.nestedBare.has(gitHookEntryId(change)) ? named(change) : change));
 			if (changes.length > 0 && options?.runsIn !== undefined && takesListedRepository(options.runsIn, now)) {
 				changes = changes.filter((change) => change.kind !== "found" && !limit(current.get(gitHookEntryId(change))));
 			}
