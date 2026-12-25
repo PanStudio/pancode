@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { canonicalProjectRoot } from "../core/project-root.js";
-import { isSafeId } from "../core/safe-id.js";
 import { acceptanceFromTaskFlags, TaskAcceptanceError } from "../domains/dispatch/task-acceptance.js";
+import { assertHandTarget } from "../domains/user-tasks/hand-target.js";
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
 import {
 	createUserTasksStore,
@@ -12,8 +11,6 @@ import {
 	type UserTasksStore,
 	UserTasksStoreError,
 } from "../domains/user-tasks/store.js";
-import { readSessionMeta } from "../engine/session.js";
-import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
 import { helpRequested, leafUsage } from "./lib/help.js";
 import { jsonDocument, writeCliFailure } from "./lib/json-out.js";
@@ -263,31 +260,14 @@ function runReorder(store: UserTasksStore, rest: ReadonlyArray<string>, json: bo
 	printTasks(store.reorder(id, reorderPlacement(flags)), json);
 }
 
-/** Where the session works, from its live record or, once it saved a turn, its metadata; null when there is no such session. */
-function sessionCwd(id: string): string | null {
-	const live = liveSessionView(id);
-	if (live !== null && ownerOnThisHost(live) !== "gone") return live.record.cwd;
-	try {
-		return readSessionMeta(id).cwd;
-	} catch {
-		// Neither open nor saved, or its metadata cannot be read, so no terminal can resume it.
-		return null;
-	}
-}
-
-/** The session a hand names. Only a session of this project reads this inbox, so any other would leave the task waiting. */
+/** The session a hand names. */
 function sessionFlag(path: ReadonlyArray<string>, raw: string | undefined): string | undefined {
 	if (raw === undefined) return undefined;
 	const session = raw.trim();
 	if (session.length === 0 || /\s/u.test(session)) {
 		throw new CliUsageError(path, "usage", "--session requires a session id without whitespace");
 	}
-	const cwd = isSafeId(session) ? sessionCwd(session) : null;
-	if (cwd === null || canonicalProjectRoot(cwd) !== canonicalProjectRoot(process.cwd()))
-		throw new UserTasksStoreError(
-			"not_found",
-			`this project has no session ${session}; 'pancode session list' shows the open ones and 'pancode session history' the saved ones, by full id`,
-		);
+	assertHandTarget(process.cwd(), session);
 	return session;
 }
 
