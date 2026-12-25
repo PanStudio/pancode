@@ -306,7 +306,12 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	let editorChrome: EditorChrome = {
 		getYoloMode: () =>
 			yoloModeReadout(
-				{ autonomy: settings.safety.autonomy, yoloConfinement: effectiveYoloConfinement(settings.safety) },
+				{
+					autonomy: settings.safety.autonomy,
+					yoloConfinement: effectiveYoloConfinement(settings.safety),
+					// No probe has run yet, so the setting is the only fact about the sandbox boot holds.
+					...(settings.safety.sandbox === "off" ? { osSandbox: false } : {}),
+				},
 				GLYPH.sep,
 			),
 		getSubmitKeyLabel: () => keybindings.getKeys("tui.input.submit")[0] ?? "Enter",

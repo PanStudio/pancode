@@ -299,7 +299,9 @@ function autonomyFacts(snapshot: ExitSummarySnapshot, tier: OutputStyle): string
 			);
 		if (total > 0) facts.push(countLabel(total, "open decision"));
 		if (tierPolicy(tier).evidence) {
-			facts.push(confinementWord(report.confinement), `${formatCount(report.usage.tokens)} cap tokens`);
+			// The report does not say whether an OS sandbox held the visit's commands, so only the opt-out has a word here.
+			const word = confinementWord(report.confinement, undefined);
+			facts.push(...(word === "" ? [] : [word]), `${formatCount(report.usage.tokens)} cap tokens`);
 			if (total === 0) facts.push("no open decisions");
 		}
 		if (tierPolicy(tier).provenance) {
