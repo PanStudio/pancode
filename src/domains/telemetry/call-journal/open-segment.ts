@@ -24,8 +24,10 @@ import {
 	EMPTY_TELEMETRY_CHAIN,
 	encodeTelemetryLine,
 	scanTelemetrySegment,
+	scanTelemetrySegmentParts,
 	telemetryChainHead,
 } from "../../../core/telemetry/segment.js";
+import { runInTurns } from "../../../core/telemetry/turns.js";
 import type { JournalPosition, WrittenTelemetry } from "../call-journal.js";
 import type { ScopeFileEntry } from "../seal.js";
 import {
@@ -88,7 +90,7 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		bytes = Buffer.alloc(0);
 	}
-	let scan = scanTelemetrySegment(bytes);
+	let scan = await runInTurns(scanTelemetrySegmentParts(bytes));
 	const first = scan.rows[0]?.kind;
 	if (bytes.length > 0 && first !== "header" && first !== "damaged") {
 		// Another installation may own a newer segment format. Never truncate or retire it (#434).

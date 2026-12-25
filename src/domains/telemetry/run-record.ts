@@ -12,7 +12,8 @@ import { withinStateRoot, withinStateRootAsync } from "../../core/state-boundary
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import { telemetryJournalFiles, telemetryRunDirectory, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
-import { type SegmentScan, scanTelemetrySegment } from "../../core/telemetry/segment.js";
+import { type SegmentScan, scanTelemetrySegment, scanTelemetrySegmentParts } from "../../core/telemetry/segment.js";
+import { type Parts, runInTurns, runWhole } from "../../core/telemetry/turns.js";
 import type { CallJournalRead } from "./call-journal.js";
 import { callJournalReadOfScans, readCallJournal, readCallJournalSync } from "./call-journal.js";
 import { runTelemetry } from "./read-model-runs.js";
@@ -37,15 +38,18 @@ type SealedRead = { read: CallJournalRead; seal: SealVerdict; scans: SegmentScan
  * scan, and a journal listing (`names`, read after the scope; null when the directory went away) that differs from
  * the scope read's means a rotation raced it, which that read retries.
  */
-function sealedReadOf(scope: TelemetryScopeFiles, names: readonly string[] | null): SealedRead | null {
+function* sealedReadOf(scope: TelemetryScopeFiles, names: readonly string[] | null): Parts<SealedRead | null> {
 	if (scope.manifest === null || names === null) return null;
 	if (telemetryJournalFiles([...names]).join("\n") !== scope.segments.map(({ name }) => name).join("\n")) return null;
-	const scans = scope.segments.map(({ bytes }) => scanTelemetrySegment(bytes));
-	return { read: callJournalReadOfScans(scans), seal: verifyTelemetryScope(scope, scans), scans };
+	const scans: SegmentScan[] = [];
+	for (const { bytes } of scope.segments) scans.push(yield* scanTelemetrySegmentParts(bytes));
+	yield;
+	const seal = verifyTelemetryScope(scope, scans);
+	yield;
+	return { read: callJournalReadOfScans(scans), seal, scans };
 }
 
-function sealedRead(directory: string, scope: TelemetryScopeFiles): SealedRead | null {
-	if (scope.manifest === null) return null;
+function sealedRead(directory: string, scope: TelemetryScopeFiles): Parts<SealedRead | null> {
 	let names: string[] | null;
 	try {
 		names = readdirSync(directory);
@@ -65,7 +69,7 @@ async function sealedReadAsync(directory: string, scope: TelemetryScopeFiles): P
 		// As in `sealedRead`.
 		names = null;
 	}
-	return sealedReadOf(scope, names);
+	return runInTurns(sealedReadOf(scope, names));
 }
 
 /**
@@ -73,17 +77,17 @@ async function sealedReadAsync(directory: string, scope: TelemetryScopeFiles): P
  * state root.
  */
 export function readRunRecord(stateDir: string, runId: string): RunTelemetryV1 | null {
-	return readRunRecordWithSealedRecords(stateDir, runId)?.run ?? null;
+	return runWhole(readRunRecordWithSealedRecords(stateDir, runId))?.run ?? null;
 }
 
 /**
  * The run's DTO, as `readRunRecord`, beside the records its verified seal authenticates from that same read; `sealed`
- * is null unless the seal verifies. A reader needing both reads the scope once.
+ * is null unless the seal verifies. A reader needing both reads the scope once. Its first part reads every file.
  */
-export function readRunRecordWithSealedRecords(
+export function* readRunRecordWithSealedRecords(
 	stateDir: string,
 	runId: string,
-): { run: RunTelemetryV1; sealed: readonly TelemetryRecord[] | null } | null {
+): Parts<{ run: RunTelemetryV1; sealed: readonly TelemetryRecord[] | null } | null> {
 	assertSafeId(runId, "run");
 	const directory = telemetryRunDirectory(stateDir, runId);
 	if (!withinStateRoot(stateDir, directory)) return null;
@@ -94,8 +98,9 @@ export function readRunRecordWithSealedRecords(
 		// No run directory: the run never opened a journal on this host.
 		return null;
 	}
-	const sealed = sealedRead(directory, scope);
+	const sealed = yield* sealedRead(directory, scope);
 	if (sealed === null) return { run: record(runId, readCallJournalSync(directory), scope), sealed: null };
+	yield;
 	return {
 		run: record(runId, sealed.read, scope, sealed.seal),
 		sealed: sealed.seal.status === "verified" ? sealed.read.records.map(({ record }) => record) : null,

@@ -69,6 +69,32 @@ export const buildIdPlugin = {
 	},
 };
 
+/**
+ * Serves the sha256 of the route history fold, bundled alone, as src/domains/telemetry/fold-code.ts: the fold's cache
+ * holds across every build that folds a run with the same code. This bundle takes none of the outer build's options
+ * and minifies its paths away, so the same source gives the same hash in every checkout.
+ */
+const foldCodePlugin: Plugin = {
+	name: "pancode-fold-code",
+	setup(build) {
+		build.onLoad({ filter: /[\\/]src[\\/]domains[\\/]telemetry[\\/]fold-code\.ts$/ }, async () => {
+			const fold = await build.esbuild.build({
+				entryPoints: ["src/domains/telemetry/route-history.ts"],
+				bundle: true,
+				write: false,
+				minify: true,
+				platform: "node",
+				format: "esm",
+				target: "node24",
+			});
+			const digest = createHash("sha256")
+				.update(fold.outputFiles[0]?.contents ?? "")
+				.digest("hex");
+			return { contents: `export const foldCode: string | null = "${digest}";\n`, loader: "ts" };
+		});
+	},
+};
+
 /** The id the most recent build carries; `onSuccess` writes it to dist/build.json. */
 export function currentBuildId(): string {
 	return buildId;
@@ -358,6 +384,7 @@ export default defineConfig({
 		...(process.argv.includes("--watch") ? [] : [chunkMergePlugin()]),
 		requireBannerPlugin,
 		buildIdPlugin,
+		foldCodePlugin,
 	],
 	format: ["esm"],
 	target: "node24",
