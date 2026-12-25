@@ -9,6 +9,8 @@ import { routeConnectionLookup } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { createRoutingNoticeGate } from "../../core/session-routing.js";
+import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
+import { readLayeredSettings } from "../../core/settings-layers.js";
 import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/settings-schema.js";
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
@@ -27,6 +29,7 @@ import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
 import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS } from "../../domains/session/workspace/index.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { resizeImage } from "../../lib/image/image-resize.js";
+import { redactAllSecrets } from "../../lib/secrets/redact.js";
 import {
 	createCollectivesViewService,
 	resolveSessionCollectivesScope,
@@ -47,6 +50,9 @@ function acpStartupHints(
 	memoryEnabled: boolean,
 ): Array<{ level: "info" | "warning"; text: string }> {
 	const hints = contextDomain ? [...contextDomain.startupHints()] : [];
+	// The config domain writes this on stderr, which a client keeps only as a crash tail. The message can quote a value.
+	const skipped = formatSettingsLayerWarning(readLayeredSettings(process.cwd()));
+	if (skipped !== null) hints.push({ level: "warning", text: redactAllSecrets(skipped) });
 	if (attended && memoryEnabled) {
 		const notice = pendingDistillationNotice(pancodeDataDir());
 		if (notice !== null) hints.push({ level: "info", text: notice });

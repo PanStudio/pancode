@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { issuesKind, SettingsValidationError, settingsFailureHeadline } from "../core/settings-issues.js";
+import { redactAllSecrets } from "../lib/secrets/redact.js";
 import type { AcpErrorDetail } from "./types.js";
 import { ACP_ERROR_META_KEY } from "./types.js";
 
@@ -126,8 +127,8 @@ export function sessionNotActive(sessionId: string, message: string): AcpRequest
 
 /**
  * The answer when a domain could not load the operator's settings file, else null. An issue's own message can quote the
- * value, and an unknown key can be a pasted one, so only a key of PanCode's and the line go on the wire; the whole
- * diagnosis goes to stderr and to `pancode doctor`.
+ * value, so only the file, the line and the key go on the wire, a secret pasted as a key masked; the whole diagnosis
+ * goes to stderr and to `pancode doctor`.
  */
 export function settingsRefusal(err: unknown): AcpRequestError | null {
 	const cause = err instanceof Error ? err.cause : undefined;
@@ -138,7 +139,7 @@ export function settingsRefusal(err: unknown): AcpRequestError | null {
 	const where =
 		kind !== "schema" || first === undefined
 			? ""
-			: `: ${first.unknownKey === true ? "an unknown key" : first.path}${first.line !== undefined ? ` on line ${first.line}` : ""}${more > 0 ? ` and ${more} more` : ""}`;
+			: `: ${first.unknownKey === true ? "unknown key " : ""}${redactAllSecrets(first.path)}${first.file !== undefined ? ` in ${first.file}:${first.line}` : ""}${more > 0 ? ` and ${more} more` : ""}`;
 	return new AcpRequestError(
 		-32603,
 		`${settingsFailureHeadline(kind)}${where}. Run \`pancode doctor\` for the repair, then restart the agent from your editor.`,
