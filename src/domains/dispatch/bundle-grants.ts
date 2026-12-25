@@ -18,6 +18,7 @@ import {
 } from "../../tools/task-land.js";
 import { taskWorktreeRemote } from "../../tools/task-worktree.js";
 import { allowedWorktreeParents } from "../../tools/worktree-root.js";
+import { activeRunAborted, moveActiveRun } from "./active-run-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { operatorContainedYolo } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -201,7 +202,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		if (operator === undefined || !operator.available()) return null;
 		// Contained yolo never waits on a card: the merge stays withheld, its branch preserved, as headless.
 		if (operatorContainedYolo(withLiveAutonomy(getEffectiveSettings()))) return null;
-		if (run.aborted) return null;
+		if (activeRunAborted(run.state)) return null;
 		if (releaseSlotWhenAlone) {
 			// The worker has exited and nothing runs on its lease, but the assignment holds a slot until settlement.
 			// Release it so a lone dispatch is not queued behind an idle slot. Keep the slot when a sibling is queued or
@@ -219,7 +220,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		// The worker has exited, so its heartbeat and pid say nothing about this run. Mark the run as waiting on the
 		// operator and vouch for it with the orchestrator pid so the watchdog and peers do not treat it as stale or dead.
 		const workerPid = rt.runs.ledger?.get(run.runId)?.pid ?? null;
-		run.awaitingOperator = true;
+		moveActiveRun(run, { type: "card-opened" });
 		rt.runs.ledger?.update(run.runId, {
 			status: "running",
 			pid: process.pid,
@@ -229,7 +230,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		try {
 			return await mergeCardQueue(async () => {
 				// A card queued behind others can outlive its run.
-				if (run.aborted) return null;
+				if (activeRunAborted(run.state)) return null;
 				// An attended operator decides in their own time, like a permission prompt: a card that settled itself
 				// after two minutes vanished with no word on screen. Esc and run cancel still settle on the safe default.
 				return open({ ask: operator.ask, signal });
@@ -239,7 +240,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			reportDispatchDiagnostic(`${label} for ${run.runId}`, error);
 			return null;
 		} finally {
-			run.awaitingOperator = false;
+			moveActiveRun(run, { type: "card-closed" });
 			rt.runs.ledger?.update(run.runId, { pid: workerPid, outcomeDetail: null });
 		}
 	};

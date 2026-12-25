@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { writeShutdownNotice } from "../../core/termination.js";
+import { moveActiveRun } from "./active-run-state.js";
 import { AdmissionCanceledError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
@@ -59,13 +60,12 @@ export function createDrainMachine(rt: DispatchRuntime) {
 			while (rt.runs.active.size > 0 || dispatching.size > 0) {
 				const runs = Array.from(rt.runs.active.values());
 				for (const run of runs) {
-					if (canceled.has(run.runId) || run.sealing) continue;
+					if (canceled.has(run.runId) || run.state.at === "sealing") continue;
 					canceled.add(run.runId);
-					rt.runs.emitRunAborted(run, "dispatch_drain");
-					run.aborted = true;
+					if (moveActiveRun(run, { type: "abort", reason: null })) rt.runs.emitRunAborted(run, "dispatch_drain");
 					rt.control.cancellationFor(rt.control.controlRootOf(run.runId)).abort(new AdmissionCanceledError());
 					rt.grants.grantBroker.revokeRun(run.runId, "the owning session is shutting down");
-					if (run.workerExited) continue;
+					if (run.state.at !== "working") continue;
 					try {
 						run.abort();
 					} catch {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { moveActiveRun } from "./active-run-state.js";
 import { gradeAttemptResult } from "./attempt-grade.js";
 import { landAttemptWorktree } from "./attempt-land.js";
 import { sealAttemptReceipt } from "./attempt-seal.js";
@@ -25,7 +26,7 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 				await landAttemptWorktree(rt, attempt, verifiedSettlement),
 			);
 			landedSettlement.refreshCancellation();
-			activeRun.sealing = true;
+			moveActiveRun(activeRun, { type: "seal" });
 			return await sealAttemptReceipt(rt, attempt, landedSettlement);
 		} catch (error) {
 			await rt.runs.failFinalization(finalizing, attempt, error);

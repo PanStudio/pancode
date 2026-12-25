@@ -4,6 +4,7 @@
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { sumFactSums, sumRunSpend } from "../../core/telemetry/pricing.js";
 import { rawDurationMs } from "../../core/timers.js";
+import { activeRunPhase } from "./active-run-state.js";
 import { type LedgerAssignment, projectLedgerAssignments, runOnBoard } from "./agent-ledger.js";
 import { type AttemptLedgerSeat, endAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
@@ -360,7 +361,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			let heartbeat: "alive" | "stale" | "dead" | "n/a" = "n/a";
 			if (run.isDetached?.() === true) {
 				heartbeat = "alive";
-			} else if (run.heartbeatAt && Number.isFinite(heartbeatMonotonicAt(run.heartbeatAt))) {
+			} else if (run.state.at === "working" && run.heartbeatAt && Number.isFinite(heartbeatMonotonicAt(run.heartbeatAt))) {
 				const rawMonotonic = heartbeatMonotonicAt(run.heartbeatAt);
 				const heartbeatMonotonic = rt.heartbeat.effectiveHeartbeatMonotonic(run, rawMonotonic, tickMonotonic);
 				if (run.runtimeKind === "acp-delegation") {
@@ -381,7 +382,7 @@ export function createRunTable(rt: DispatchRuntime) {
 				task: run.task,
 				...(run.budget !== undefined ? { budget: run.budget } : {}),
 				runtimeKind: run.runtimeKind,
-				outcomePhase: run.stallKilled ? "terminating" : run.aborted ? "aborting" : "running",
+				outcomePhase: activeRunPhase(run.state),
 				heartbeat,
 				lineage: publishedLineage(run.lineage, run.hostRun),
 				startedAt: run.startedAt,

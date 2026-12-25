@@ -4,6 +4,7 @@
 import { resolveGuardrail } from "../../core/guardrails.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { forkParentSessionId } from "../session/fork-journal.js";
+import { activeRunStoppable } from "./active-run-state.js";
 import { AdmissionCanceledError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -181,7 +182,7 @@ export function createControlRoots(rt: DispatchRuntime) {
 		// retries are already refused; a run on its merge card has no worker left.
 		// Aborting again would relabel or cancel work that holds no endpoint slot.
 		const current = currentAssignmentRun(controlRoot);
-		if (current !== null && (current.aborted || current.stallKilled || current.awaitingOperator === true)) return;
+		if (current !== null && !activeRunStoppable(current.state)) return;
 		try {
 			rt.contract.contract.abort(controlRoot, { cause: "capacity", detail });
 		} catch (error) {

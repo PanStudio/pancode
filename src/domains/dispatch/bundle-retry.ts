@@ -4,6 +4,7 @@
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { engineRetryDelayMs } from "../../engine/ai.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
+import { activeRunAborted } from "./active-run-state.js";
 import { asAssignmentId } from "./assignment.js";
 import { holdRetrySeat, suppressRetrySeat } from "./attempt-ledger.js";
 import type { NativeAttemptState } from "./attempt-state.js";
@@ -99,7 +100,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 	/** A reserved plan member owns its retry chain independently of the shared fleet root assignment. */
 	function retryChainIsLive(run: ActiveRun): boolean {
 		if (
-			run.aborted ||
+			activeRunAborted(run.state) ||
 			rt.control.cancellationFor(rt.control.controlRootOf(run.runId, run.lineage.rootRunId)).signal.aborted
 		)
 			return false;
