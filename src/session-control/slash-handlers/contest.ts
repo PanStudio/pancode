@@ -154,10 +154,13 @@ function contestRequest(form: ContestForm, parsed: ParsedArgs, args: CommandArgs
 	} else if (wantsScore) throw new Error("--check, --metric and --direction need --pick check");
 	if (form === "climb" && rounds === undefined) throw new Error("say how many rounds to try with --rounds <n>");
 	if (gain !== undefined && !(gain > 0)) throw new Error(`--min-gain takes a percentage such as 5%, not ${minGain}`);
+	if (without !== undefined && pick !== "none")
+		throw new Error("--without compares how often each coder passes and picks no winner");
+	if (pick === "none" && !parsed.flagValues.has("--gate"))
+		throw new Error(
+			`${without === undefined ? "--pick none" : "--without"} needs a --gate <id>: the check that decides whether a coder passed`,
+		);
 	if (without !== undefined) {
-		if (pick !== "none") throw new Error("--without compares how often each coder passes and picks no winner");
-		if (!parsed.flagValues.has("--gate"))
-			throw new Error("--without needs a --gate <id>: the check that decides whether a coder passed");
 		if (routes.length > 1)
 			throw new Error(`--without runs one coder with it and without it; got ${routes.length} --coder`);
 	} else if (form === "climb" ? routes.length > LETTERS.length : routes.length < 2 || routes.length > LETTERS.length)
@@ -309,7 +312,7 @@ export const CONTEST_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		contestArgs(
 			[
-				{ name: "--pick", takesValue: true, values: ["vote", "judge", "check"] },
+				{ name: "--pick", takesValue: true, values: ["vote", "judge", "check", "none"] },
 				{ name: "--without", takesValue: true, valueName: "file#section" },
 			],
 			{

@@ -346,11 +346,11 @@ const candidateChoices = (round: RoundFacts): string =>
 		"none",
 	].join("|");
 
-/** The coders of the arenas in `views` by the rounds they won, and how many rounds still wait for a vote. */
+/** The coders of the arenas in `views` that pick winners by the rounds they won, and how many rounds wait for a vote. */
 export function standingsOf(views: ReadonlyArray<ContestView>) {
 	const rows = new Map<string, { coder: string; won: number; tied: number; rounds: number }>();
 	let waiting = 0;
-	for (const view of views.filter((each) => each.settings.form === "arena")) {
+	for (const view of views.filter(({ settings }) => settings.form === "arena" && settings.pick !== "none")) {
 		for (const round of view.rounds.map((each) => roundFacts(view, each))) {
 			if (round.state === "vote") waiting += 1;
 			else
