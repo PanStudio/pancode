@@ -265,6 +265,16 @@ async function seedFromHead(ctx: StagingContext, repo: Repository, deadline: num
 	return "head";
 }
 
+/** True when anything, of any type, is at `rel` under `root`. A link there is not followed: it may lead to another computer. */
+export function occupied(root: string, rel: string): boolean {
+	try {
+		lstatSync(path.join(root, rel));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * The operator tells Git not to look at some files (`assume-unchanged`, `skip-worktree`), such as a config with local
  * values. A copied index that kept the mark would hide the agent's change to one from every snapshot. A sparse checkout
@@ -273,7 +283,7 @@ async function seedFromHead(ctx: StagingContext, repo: Repository, deadline: num
 async function clearUnwatched(ctx: StagingContext, repo: Repository, deadline: number): Promise<void> {
 	const call = objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile: ctx.indexFile });
 	const marked = splitNul((await runGit(["ls-files", "-s", "-v", "-z"], call)).stdout)
-		.filter((line) => /^[a-zS] /u.test(line) && existsSync(path.join(repo.root, line.slice(line.indexOf("\t") + 1))))
+		.filter((line) => /^[a-zS] /u.test(line) && occupied(repo.root, line.slice(line.indexOf("\t") + 1)))
 		.map((line) => `${line.slice(2)}\0`);
 	if (marked.length > 0) await runGit(["update-index", "-z", "--index-info"], { ...call, input: marked.join("") });
 }
