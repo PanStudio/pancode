@@ -313,9 +313,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				canDisplay: () => {
 					if ((scope.overlayLifecycle?.getState() ?? "closed") !== "closed") return false;
 					if (tui instanceof TuiAltScreen && tui.isSearchFocused) return false;
-					if ([scope.contextBoard, footer.focusOwner].some((rail) => rail?.isFocused() === true)) {
-						return false;
-					}
+					if (scope.contextBoard?.isFocused() === true) return false;
 					if (scope.arcade?.isOpen() === true) return false;
 					if (deps.chat.turnPhase().kind !== "idle") return false;
 					if (scope.editorSubmit?.hasActiveEditorBash() === true) return false;

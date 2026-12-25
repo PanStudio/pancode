@@ -16,15 +16,8 @@
  * emitted line is width-clamped.
  */
 
-import { formatElapsed } from "../../core/format-time.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
-import { visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
-import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { fitFooterText } from "../footer-panel.js";
-import { actionKeyLabel } from "../keybinding-manager.js";
 import type { TurnStopReason } from "../status/index.js";
-import type { PancodeTheme, PancodeToken } from "../theme/index.js";
-import { GLYPH, pancodeTheme, sectionRule } from "../theme/index.js";
 
 export interface NotificationInput {
 	level: NotificationLevel;
@@ -105,20 +98,6 @@ export type NoticeSupersedeScope = "helper" | "work";
 const WORK_NOTICE_KEY = /^(?:helper|run-failed|route-move|fleet-run):/u;
 
 const SEVERITY: Record<NotificationLevel, number> = { error: 4, warning: 3, success: 2, info: 1 };
-
-function notificationGlyph(level: NotificationLevel): string {
-	if (level === "error") return GLYPH.error;
-	if (level === "warning") return GLYPH.warn;
-	if (level === "success") return GLYPH.ok;
-	return GLYPH.info;
-}
-
-function notificationToken(level: NotificationLevel): PancodeToken {
-	if (level === "error") return "error";
-	if (level === "warning") return "warning";
-	if (level === "success") return "success";
-	return "info";
-}
 
 /**
  * Classify a plain notice string into a level. Boot hints arrive as plain
@@ -575,73 +554,4 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			return entries.some((entry) => isLive(entry, current) && entry.level !== "info");
 		},
 	};
-}
-
-/**
- * Expanded notices panel for the dashboard. The entry count is capped so a
- * noisy boot cannot take over the dashboard, but every included notice wraps
- * in full: this is the detail surface that the compact notice points toward.
- */
-export function formatNotificationPanel(
-	entries: ReadonlyArray<Notification>,
-	width: number,
-	options: {
-		maxRows?: number;
-		dismissKeyLabel?: string;
-		theme?: PancodeTheme;
-		/** Notices that already left the footer, listed under the live ones with their age. */
-		ended?: ReadonlyArray<Notification>;
-		now?: number;
-	} = {},
-): string[] {
-	const visibleEntries = entries.filter((entry) => !isSuppressedTuiNotice(entry));
-	const ended = options.ended ?? [];
-	if (visibleEntries.length === 0 && ended.length === 0) return [];
-	const theme = options.theme ?? pancodeTheme();
-	const sep = ` ${GLYPH.sep} `;
-	const maxRows = Math.max(1, options.maxRows ?? 4);
-	// The manager spells a disabled dismiss `unbound; see /help`: the panel then names no key rather than that phrase.
-	const dismiss =
-		options.dismissKeyLabel === undefined
-			? actionKeyLabel("pancode.notifications.dismiss")
-			: options.dismissKeyLabel.startsWith("unbound")
-				? null
-				: options.dismissKeyLabel;
-	const meta = [
-		visibleEntries.length > 0 ? `${visibleEntries.length} ${visibleEntries.length === 1 ? "notice" : "notices"}` : "",
-		ended.length > 0 ? `${ended.length} earlier` : "",
-	]
-		.filter(Boolean)
-		.join(sep);
-	const lines: string[] = [sectionRule(theme, width, "Notices", { meta })];
-	const row = (entry: Notification, token: PancodeToken, suffix: string): void => {
-		const glyph = theme.fg(notificationToken(entry.level), notificationGlyph(entry.level));
-		const prefix = `${glyph} `;
-		const prefixWidth = visibleWidth(prefix);
-		// Same redaction as the compact line; only the one-line flattening is skipped.
-		const wrapped = wrapTextWithAnsi(
-			theme.fg(token, `${redactSecretString(entry.text)}${suffix}`),
-			Math.max(1, width - prefixWidth),
-		);
-		lines.push(
-			...wrapped.map((line, index) => fitFooterText(`${index === 0 ? prefix : " ".repeat(prefixWidth)}${line}`, width)),
-		);
-	};
-	// Each live notice says when it ends, so a warning never reads as a permanent claim.
-	const lifetime = (entry: Notification): string => {
-		if (options.now === undefined) return "";
-		if (entry.expiresAt === null) return `${sep}stays until resolved`;
-		return `${sep}clears in ${formatElapsed(Math.ceil(Math.max(0, entry.expiresAt - options.now) / 1000) * 1000)}`;
-	};
-	for (const entry of visibleEntries.slice(0, maxRows)) row(entry, "notice", lifetime(entry));
-	for (const entry of ended) {
-		const age = options.now === undefined ? "" : `${sep}${formatElapsed(Math.max(0, options.now - entry.addedAt))} ago`;
-		row(entry, "annotation", age);
-	}
-	const overflow = visibleEntries.length - maxRows;
-	const hint = [overflow > 0 ? `+${overflow} more` : "", dismiss === null ? "" : `${dismiss} dismiss`]
-		.filter(Boolean)
-		.join(sep);
-	if (visibleEntries.length > 0 && hint) lines.push(fitFooterText(theme.fg("keyboardHint", hint), width));
-	return lines;
 }

@@ -13,9 +13,7 @@ import { waitingOperatorTasks } from "../../domains/user-tasks/watch.js";
 import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { pantermTabTitle } from "../../lib/panterm/thread-tabs.js";
 import { createBackgroundCallTracker } from "../background-calls.js";
-import { dockTop } from "../dock.js";
-import type { FleetBand } from "../footer/fleet-band.js";
-import { createFleetBand } from "../footer/fleet-band.js";
+import { createFleetFailureReview } from "../footer/fleet-band.js";
 import type { Notification } from "../footer/notifications.js";
 import { routeAppliedNoticeKey } from "../footer/notifications.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
@@ -276,22 +274,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 			if (payload.tool === "tasks") harnessFacts.bump();
 		}),
 	];
-	const fleetBand: FleetBand = createFleetBand({
-		facts: harnessFacts,
-		isDockOpen: () =>
-			dockTop(deps.tui) !== null || (deps.getOverlayState !== undefined && deps.getOverlayState() !== "closed"),
-		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
-		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
-		onExpiry: () => {
-			if (scope.tickersStopped) return;
-			scope.footer?.refresh();
-			requestRender();
-		},
-		...(deps.now ? { now: deps.now } : {}),
-	});
-	scope.fleetBandRef = fleetBand;
 	const unsubscribeStatusFacts = (): void => {
-		fleetBand.dispose?.();
 		unsubscribeStatus?.();
 		unsubscribeTitle();
 		unsubscribeSessionSwitch();
@@ -304,7 +287,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		backgroundCalls,
 		currentAgentStatus,
 		dismissContextBootstrapNotices,
-		fleetBand,
+		failureReview: createFleetFailureReview(harnessFacts),
 		harnessFacts,
 		notifications,
 		notify,

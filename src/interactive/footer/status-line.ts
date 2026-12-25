@@ -16,7 +16,6 @@ import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, stripTerminalSequences } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
 import { rowNeedsInput } from "../activity-marks.js";
 import { contextActivityWords } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
@@ -52,11 +51,11 @@ const clean = (value: string): string => {
 	return sanitized;
 };
 
-export function isMainBusy(status: AgentStatus): boolean {
+function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
 }
 
-export function contextOccupancyFrom(state: FooterDashboardRenderState): ContextOccupancyFacts {
+function contextOccupancyFrom(state: FooterDashboardRenderState): ContextOccupancyFacts {
 	const ledger = state.context.ledger;
 	const hasLedgerTotal = ledger != null && (ledger.usedTokens > 0 || state.context.used !== null);
 	return {
@@ -67,21 +66,6 @@ export function contextOccupancyFrom(state: FooterDashboardRenderState): Context
 		breakdown: state.context.breakdown ?? null,
 		ledger: ledger ?? null,
 	};
-}
-
-export function footerRateSpeed(state: FooterDashboardRenderState): string | null {
-	const newest = state.throughput ? null : state.telemetry.kind === "ready" ? state.telemetry.speed : null;
-	const settled =
-		newest !== null &&
-		state.context.budget?.historical !== true &&
-		newest.connectionId === (state.session.connectionId ?? newest.connectionId) &&
-		newest.modelId === (state.session.modelId ?? newest.modelId)
-			? newest
-			: null;
-	const rate = state.throughput ? state.throughput.tokensPerSecond : settled?.tokensPerSecond;
-	const estimated = state.throughput ? state.throughput.estimated === true : settled?.estimated === true;
-	if (typeof rate !== "number" || !Number.isFinite(rate) || rate <= 0) return null;
-	return `${tokensPerSecondText(rate, estimated)} tok/s`;
 }
 
 function newestFirst(notices: ReadonlyArray<Notification>): Notification[] {

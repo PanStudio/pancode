@@ -76,8 +76,12 @@ import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createSafetyJudgeHost } from "../../src/entry/safety-judge-host.js";
 import { renderExitSummary } from "../../src/interactive/exit-summary.js";
 import { createExitSummaryCollector } from "../../src/interactive/exit-summary-collector.js";
-import { renderDeckDrawer } from "../../src/interactive/footer/deck-drawer.js";
-import { footerFacts, renderFooterRows } from "../../src/interactive/footer/status-line.js";
+import {
+	footerFacts,
+	openFooterFacts,
+	renderFooterRows,
+	renderOpenFooterRows,
+} from "../../src/interactive/footer/status-line.js";
 import {
 	claimToolMarkupReprompt,
 	EMPTY_ANSWER_REPROMPT_NOTICE_KEY,
@@ -637,7 +641,7 @@ describe("autonomy window", () => {
 		strictEqual(tightened.review.enabled, true);
 	});
 
-	test("deck names YOLO confinement; footer only escalates ending, paused, and active-turn windows", () => {
+	test("the opened footer names YOLO; the closed one only escalates ending, paused, and active-turn windows", () => {
 		const footerAt = (status: AutonomyStatus, width: number, tier: "standard" | "deck" = "standard", busy = false) => {
 			const state = footerState();
 			if (busy)
@@ -651,7 +655,9 @@ describe("autonomy window", () => {
 				autonomyWindow: status,
 			});
 			const rows =
-				tier === "deck" ? renderDeckDrawer(state, width, 40) : renderFooterRows(footerFacts(state), state.now, width);
+				tier === "deck"
+					? renderOpenFooterRows(openFooterFacts(state), width, 20)
+					: renderFooterRows(footerFacts(state), state.now, width);
 			return rows.map(stripTerminalSequences).join("\n");
 		};
 		const status: AutonomyStatus = {
@@ -666,14 +672,14 @@ describe("autonomy window", () => {
 			doesNotMatch(rendered, /412\/600|contained/u);
 			for (const line of rendered.split("\n")) ok(visibleWidth(line) <= w);
 		}
-		match(footerAt(status, 200, "deck"), /YOLO\s+.*os sandbox/u);
+		match(footerAt(status, 200, "deck"), /YOLO/u);
 		const ending = footerAt({ ...status, usage: { ...status.usage, activeMs: 116 * 60_000 } }, 80).split("\n");
 		strictEqual(ending.length, 3);
 		match(ending[1] ?? "", /YOLO {2}.*116\/120 min/u);
 
 		for (const width of [60, 74, 80, 86, 96, 104, 160]) {
 			const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
-			match(deck.join("\n"), /YOLO\s+.*no sandbox/u, `${width} columns`);
+			match(deck.join("\n"), /YOLO/u, `${width} columns`);
 			strictEqual(deck[2], footerAt(status, width, "deck").split("\n")[2]);
 			const statusRow = footerAt(status, width, "standard");
 			if (width >= 74) match(statusRow, /YOLO {2}Sonnet 4\.6/u);

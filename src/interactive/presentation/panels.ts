@@ -13,6 +13,7 @@ import type { TUI } from "../../engine/tui.js";
 import { createAssistantGenerationTiming, liveThroughput } from "../../session-control/assistant-generation-timing.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
+import { dockTop } from "../dock.js";
 import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-history.js";
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
 import type { ToolTallySnapshot } from "../footer/widgets.js";
@@ -97,7 +98,10 @@ export function createPresentationPanels(scope: PresentationScope) {
 	if (deps.startsResumed === true) banner.collapseToSessionHeader();
 	const renderTrace = getActiveRenderTrace();
 	const fleetOwnsLiveProgress = (): boolean =>
-		scope.fleetBandRef?.isVisible() === true || deps.getOverlayState?.() === "dispatch-board";
+		deps.getOverlayState?.() === "dispatch-board" ||
+		(dockTop(deps.tui) === null &&
+			(deps.getOverlayState?.() ?? "closed") === "closed" &&
+			scope.factsStage.harnessFacts.liveDispatchRows().some((row) => row.foreign !== true && row.earlier !== true));
 	const chatPanel = factories.createChatPanel({
 		getRunConnection: () => deps.chat.lastRunSnapshot?.()?.connectionId ?? null,
 		getRunModel: () => deps.chat.lastRunSnapshot?.()?.wireModelId ?? null,

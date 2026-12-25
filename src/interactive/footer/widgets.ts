@@ -11,7 +11,6 @@ import type { TaskBoardSnapshot } from "../../domains/session/task-board.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
 import type { ContextActivitySnapshot } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
-import { fitFooterText } from "../footer-panel.js";
 import type { TurnSummary } from "../status/index.js";
 import { GLYPH, padAnsi } from "../theme/index.js";
 
@@ -131,16 +130,6 @@ export interface ShellSettlement {
 	killed: boolean;
 	/** The line never ran, or the runner failed around it. */
 	error: boolean;
-}
-
-/**
- * The `visibleWidth` guard looks redundant against `truncateToWidth`, which
- * measures internally, but it is not: dropping it pads wide-char truncations
- * with a trailing space and strips a bare ANSI reset at width 0. Both are
- * visible output, so the extra measurement stays.
- */
-export function fitDashboardLine(line: string, width: number): string {
-	return fitFooterText(line, width, GLYPH.ellipsis);
 }
 
 /**
