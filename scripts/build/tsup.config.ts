@@ -71,10 +71,14 @@ export const buildIdPlugin = {
 
 /**
  * Serves the sha256 of `entry`, bundled alone, as the module `filter` names: a cache of what that code derives holds
- * across every build that carries the same code. This bundle takes none of the outer build's options and minifies its
- * paths away, so the same source gives the same hash in every checkout.
+ * across every build that carries the same code. This bundle takes none of the outer build's options, so the same source
+ * gives the same hash in every checkout.
+ *
+ * `shortNames` moves the hash with any edit to a file the entry reaches, because esbuild deals them by the letters of
+ * whole files. The route history fold takes them all the same: a bundle with lazy modules otherwise carries its
+ * node_modules paths, which differ between checkouts.
  */
-const codeHashPlugin = (filter: RegExp, constant: string, entry: string): Plugin => ({
+const codeHashPlugin = (filter: RegExp, constant: string, entry: string, shortNames: boolean): Plugin => ({
 	name: `pancode-code-hash-${constant}`,
 	setup(build) {
 		build.onLoad({ filter }, async () => {
@@ -82,7 +86,9 @@ const codeHashPlugin = (filter: RegExp, constant: string, entry: string): Plugin
 				entryPoints: [entry],
 				bundle: true,
 				write: false,
-				minify: true,
+				minifyWhitespace: true,
+				minifySyntax: true,
+				minifyIdentifiers: shortNames,
 				platform: "node",
 				format: "esm",
 				target: "node24",
@@ -384,8 +390,8 @@ export default defineConfig({
 		...(process.argv.includes("--watch") ? [] : [chunkMergePlugin()]),
 		requireBannerPlugin,
 		buildIdPlugin,
-		codeHashPlugin(/[\\/]telemetry[\\/]fold-code\.ts$/, "foldCode", "src/domains/telemetry/route-history.ts"),
-		codeHashPlugin(/[\\/]session[\\/]listing-code\.ts$/, "listingCode", "src/domains/session/listing-scan.ts"),
+		codeHashPlugin(/[\\/]telemetry[\\/]fold-code\.ts$/, "foldCode", "src/domains/telemetry/route-history.ts", true),
+		codeHashPlugin(/[\\/]session[\\/]listing-code\.ts$/, "listingCode", "src/domains/session/listing-scan.ts", false),
 	],
 	format: ["esm"],
 	target: "node24",
