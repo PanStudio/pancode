@@ -1630,6 +1630,7 @@ function downgradeProjectRemovedConnections(
 			origin: connectionsOrigin,
 			path,
 			message: `connection '${value}' from user settings is not in this file's connections list; ${effect}`,
+			notice: true,
 		});
 	};
 	const fleet = isRecord(merged.fleet) ? merged.fleet : {};
@@ -1748,6 +1749,7 @@ function validateLayerStack(
 				origin: sources.connections,
 				path: "connections",
 				message: PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS,
+				notice: true,
 			});
 		const removed = downgradeProjectRemovedConnections(merged, user.blob, validation, sources.connections);
 		downgraded = removed.paths;
