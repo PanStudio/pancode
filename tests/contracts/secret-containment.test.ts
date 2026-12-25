@@ -3028,7 +3028,7 @@ async function headlessStdout(
 			handler({ type: "turn_end", message, toolResults: [] });
 			handler({ type: "agent_end", messages: [message] });
 		},
-		whenSettled: async () => {},
+		whenIdle: async () => {},
 		lastRunSnapshot: () => null,
 		isStreaming: () => false,
 	};

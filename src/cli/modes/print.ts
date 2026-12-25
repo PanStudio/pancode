@@ -473,7 +473,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			async () => {
 				await chat.submit(options.prompt, Object.keys(submitOptions).length > 0 ? submitOptions : undefined);
 				// A triage stop interrupts this submit and delivers its message as a run of its own (bt-41).
-				await chat.whenSettled();
+				await chat.whenIdle();
 				const schema = options.outputSchema;
 				if (schema === undefined) return;
 				// SPEC 6.8: the host judges only an answer the run would otherwise print; any other ending keeps its cause.
@@ -486,7 +486,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 					requestContinuation: true,
 					constraints: structuredRepairConstraints(options.constraints),
 				});
-				await chat.whenSettled();
+				await chat.whenIdle();
 				structuredVerdict = structuredAnswerReady() ? await validateStructuredAnswer(schema, structuredCandidate()) : null;
 			},
 		);
