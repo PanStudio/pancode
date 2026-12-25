@@ -50,7 +50,14 @@ import { type ExtensionFact, extensionFactsKey } from "./extension-facts.js";
 import type { FleetBand } from "./fleet-band.js";
 import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
-import { footerFacts, footerMoves, renderFooterRows } from "./status-line.js";
+import {
+	footerFacts,
+	footerMoves,
+	openFooterFacts,
+	openFooterRoom,
+	renderFooterRows,
+	renderOpenFooterRows,
+} from "./status-line.js";
 import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot, WorkspaceFacts } from "./widgets.js";
 import { fitDashboardLine } from "./widgets.js";
 
@@ -128,7 +135,9 @@ export interface FooterDashboardDeps {
 	getBackgroundShells?: () => ReadonlyArray<BackgroundShell>;
 	/** Stop the running background command the operator picked in that row. */
 	stopBackgroundShell?: (id: string) => void;
-	/** A card or a menu owns the keyboard, so the deck stays shut. */
+	/** Alt+U found the screen too small for the opened footer. */
+	onNoRoom?: () => void;
+	/** A card or a menu needs the rows the opened footer would take. */
 	isSurfaceOpen?: () => boolean;
 	/** The decision a docked card waits for; it opens the footer's point. */
 	getAsk?: () => StoneAsk | null;
@@ -847,6 +856,10 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	// Output style purity (#56): Expanded Footer is opened/closed strictly by explicit operator action
 	// (`Alt+U` / `Ctrl+G u` / click), never auto-opened by `detailed` and never reset on tier switches.
 	let explicitDeckOpen = false;
+	/** Alt+U opened the footer into the whole stone; a screen too small for it, or a card there, shows the bar. */
+	let opened = false;
+	const openRoom = (width: number): number | null =>
+		opened && !surfaceOpen() ? openFooterRoom(width, terminalRows()) : null;
 	let activeBoard: ExpandedFooterBoard = "details";
 	let deckFocused = false;
 	let pressLandedInDeck = false;
@@ -938,8 +951,10 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			cachedProjected = uiKey !== null ? { snapshot, second, uiKey, state: current } : null;
 		}
 		const said = footerFacts(current);
-		lastTimeKind = footerMoves(said) ? "step" : hasTimed ? "second" : "none";
-		const bodyRows = renderFooterRows(said, now, width);
+		const room = openRoom(width);
+		lastTimeKind = room === null && footerMoves(said) ? "step" : hasTimed ? "second" : "none";
+		const bodyRows =
+			room === null ? renderFooterRows(said, now, width) : renderOpenFooterRows(openFooterFacts(current), width, room);
 		let nextExpiry: number | null = null;
 		const nextHits: FooterHitSpan[] = [];
 		const panelRowStart = 0;
@@ -979,7 +994,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		if (disposed) return;
 		view.markDirty();
 	};
-	const isExpanded = (): boolean => {
+	const columns = (): number => deps.getTerminalColumns?.() ?? process.stdout.columns ?? 80;
+	const isExpanded = (): boolean => openRoom(columns()) !== null;
+	const isDeckShown = (): boolean => {
 		const width = deps.getTerminalColumns?.() ?? process.stdout.columns ?? 80;
 		const rows = terminalRows();
 		if (surfaceOpen()) return false;
@@ -987,7 +1004,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		return desiredDeckOpen();
 	};
 	const setExpanded = (expanded: boolean): void => {
-		explicitDeckOpen = expanded;
+		opened = expanded;
+		if (!expanded) explicitDeckOpen = false;
 		if (!expanded && deckFocused) {
 			deckFocused = false;
 			focusChangedHandler?.();
@@ -1038,7 +1056,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	};
 	const focusOwner = createExpandedFooterFocusOwner({
 		isFocused: () => deckFocused,
-		isExpanded,
+		isExpanded: isDeckShown,
 		canFocus: canFocusDeck,
 		focus: focusDeck,
 		blur: blurDeck,
@@ -1108,11 +1126,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		isExpanded,
 		setExpanded,
 		toggleExpanded() {
-			if (isExpanded()) {
-				setExpanded(false);
-			} else if (!focusDeck()) {
-				setExpanded(true);
-			}
+			const fits = openFooterRoom(columns(), terminalRows()) !== null;
+			if (!fits) deps.onNoRoom?.();
+			setExpanded(fits && !isExpanded());
 			return isExpanded() ? "open" : "closed";
 		},
 		setActionHandler(handler) {

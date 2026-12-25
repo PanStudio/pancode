@@ -224,8 +224,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 			prev.modelRequest === next.modelRequest &&
 			(prev.activeTools?.length ?? 0) === (next.activeTools?.length ?? 0) &&
 			(prev.activeTools ?? []).every((item, idx) => item === next.activeTools?.[idx]) &&
-			lastBumpedSecond === Math.floor(performance.now() / 1_000) &&
-			scope.footer?.isExpanded() !== true
+			lastBumpedSecond === Math.floor(performance.now() / 1_000)
 		) {
 			return;
 		}

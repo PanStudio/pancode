@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What PanCode's footer says: the session's facts as the words of `stone.ts`, each in the one place it has there.
- * The left end holds the tasks and, while there is one, the most urgent thing PanCode has to say.
+ * What PanCode's footer says: the session's facts as the words of `stone.ts` and, opened, of `open-stone.ts`, each in
+ * the one place it has there. The left end holds the most urgent thing PanCode has to say while there is one.
  */
 
+import { formatCount } from "../../core/format-time.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
+import { COST_NOT_MEASURED } from "../../core/telemetry/render.js";
 import { terminalBackground } from "../../core/terminal-background.js";
 import { asciiOnly, colorDepth } from "../../core/terminal-preferences.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
@@ -26,7 +28,8 @@ import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
 import { GLYPH, pancodeTheme } from "../theme/index.js";
 import { modelNames } from "../theme/labels.js";
-import { drawStone, type StoneAsk, type StoneFacts } from "../theme/stone.js";
+import { drawOpenStone, LEAST_OPEN_ROWS, type OpenStoneFacts } from "../theme/open-stone.js";
+import { drawStone, type StoneAsk, type StoneColours, type StoneFacts } from "../theme/stone.js";
 import { approvalWaitWords, dockedWorkerApprovalRun } from "../worker-activity.js";
 import type { ContextOccupancyFacts } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
@@ -35,6 +38,9 @@ import type { Notification } from "./notifications.js";
 
 /** A yolo window with less than this left is nearly used up. */
 const WINDOW_ENDING_MS = 5 * 60_000;
+/** The header, the input box and the least of the chat above the opened footer, and the width its words need. */
+const ROWS_ABOVE = 9;
+const LEAST_OPEN_COLS = 60;
 
 const cleanCache = new Map<string, string>();
 const clean = (value: string): string => {
@@ -107,6 +113,12 @@ function turnClock(ms: number): string {
 		? `${minutes} min ${two(seconds % 60)} s`
 		: `${Math.floor(minutes / 60)} h ${two(minutes % 60)} min`;
 }
+
+/** `42 s` as `42s`, `3 min 05 s` as `3:05` and `1 h 05 min` as `1h05`, for the large figures. */
+const clockFigures = (clock: string): string =>
+	clock
+		.replace(/ min(?: (\d+) s)?$/u, (_, seconds?: string) => (seconds ? `:${seconds}` : ""))
+		.replace(/ ([sh]) ?/u, "$1");
 
 /** What keeps the next prompt from an answer. */
 function routeFault(state: FooterDashboardRenderState): string | null {
@@ -229,21 +241,24 @@ function workerAsk(state: FooterDashboardRenderState): StoneAsk | null {
 
 const LEVEL_WORDS: Readonly<Record<string, string>> = { off: "no thinking", on: "thinks" };
 
+const activeWorkers = (state: FooterDashboardRenderState): DispatchBoardRow[] =>
+	state.dispatchRows.filter((row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status));
+const runningShells = (state: FooterDashboardRenderState) =>
+	(state.backgroundShells ?? []).filter((shell) => shell.state === "running");
+/** How long the turn at work has run. */
+const turnMs = ({ now, status }: FooterDashboardRenderState): number => (status.since > 0 ? now - status.since : 0);
+
 export function footerFacts(state: FooterDashboardRenderState): StoneFacts {
-	const { now, status, session, thinking } = state;
+	const { status, session, thinking } = state;
 	const board = state.agent.taskBoard ? taskBoardCounts(state.agent.taskBoard) : null;
 	const tasks = board !== null && board.open > 0 ? { done: board.completed, total: board.total } : null;
-	const workers = state.dispatchRows.filter(
-		(row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status),
-	).length;
-	const shells = (state.backgroundShells ?? []).filter((shell) => shell.state === "running").length;
 	const { used, contextWindow } = contextOccupancyFrom(state);
 	const yolo = session.autonomy === "yolo" ? yoloFacts(state) : null;
 	return {
 		tasks,
 		notice: leftNotice(state, tasks !== null),
-		running: workers + shells + (state.loops?.length ?? 0),
-		clock: isMainBusy(status) ? turnClock(status.since > 0 ? now - status.since : 0) : null,
+		running: activeWorkers(state).length + runningShells(state).length + (state.loops?.length ?? 0),
+		clock: isMainBusy(status) ? turnClock(turnMs(state)) : null,
 		ask: state.ask ?? (yolo?.paused ? PAUSED : workerAsk(state)),
 		model: modelNames(session.modelId),
 		level: !session.modelId || !thinking || thinking.quiet ? "" : (LEVEL_WORDS[thinking.label] ?? thinking.label),
@@ -253,20 +268,86 @@ export function footerFacts(state: FooterDashboardRenderState): StoneFacts {
 	};
 }
 
+/** Workers and shells: the one that waits for the operator first, then the newest. */
+function runningThings(state: FooterDashboardRenderState): OpenStoneFacts["things"] {
+	const { now } = state;
+	const things = [
+		...activeWorkers(state).map((row) => ({
+			name: clean(row.council?.label ?? row.agentId),
+			does: clean(row.taskSummary ?? ""),
+			kind: "worker" as const,
+			waits: rowNeedsInput(row),
+			ms: row.status === "enqueued" ? 0 : row.startedAtMs === undefined ? row.elapsedMs : now - row.startedAtMs,
+			queued: row.status === "enqueued",
+		})),
+		...runningShells(state).map((shell) => ({
+			name: clean(shell.command),
+			does: "",
+			kind: "shell" as const,
+			waits: false,
+			ms: now - shell.startedAt,
+			queued: false,
+		})),
+	].sort((a, b) => Number(b.waits) - Number(a.waits) || a.ms - b.ms);
+	const longest = Math.max(1, isMainBusy(state.status) ? turnMs(state) : 0, ...things.map(({ ms }) => ms));
+	return things.map(({ ms, queued, ...thing }) => ({
+		...thing,
+		time: queued ? "queued" : turnClock(ms),
+		share: ms / longest,
+	}));
+}
+
+/** The loops and how often they run or, without one, the branch and whether it has changes. */
+function lastWords({ loops = [], workspace }: FooterDashboardRenderState): OpenStoneFacts["foot"] {
+	const every = [...new Set(loops.map(({ spec }) => spec.intervalMs))]
+		.sort((a, b) => a - b)
+		.map((ms) => turnClock(ms).replace(/ 00 \w+$/u, ""));
+	if (every.length > 0) return [loops.length === 1 ? "loop" : `${loops.length} loops`, `every ${every.join(", ")}`];
+	const at = workspace.branch ?? workspace.detachedAt;
+	const changes = workspace.dirty === null ? "" : workspace.dirty ? "has changes" : "has no changes";
+	return at ? [clean(at), changes] : null;
+}
+
+export function openFooterFacts(state: FooterDashboardRenderState): OpenStoneFacts {
+	const facts = footerFacts(state);
+	const { level } = facts;
+	const { contextWindow } = contextOccupancyFrom(state);
+	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
+	const cost = state.telemetry.kind === "ready" ? state.telemetry.cost : null;
+	return {
+		...facts,
+		things: runningThings(state),
+		foot: lastWords(state),
+		thinking: level === "" || Object.values(LEVEL_WORDS).includes(level) ? level : `thinking ${level}`,
+		window: contextWindow ? formatCount(contextWindow).replace(".0", "") : "",
+		week: weekly?.used ?? null,
+		cost: cost === COST_NOT_MEASURED ? null : cost,
+		figures: clockFigures(facts.clock ?? ""),
+	};
+}
+
+/** The rows a screen gives the opened footer; null where it is too small for it. */
+export function openFooterRoom(cols: number, rows: number): number | null {
+	const room = Math.min(Math.ceil(rows / 2), rows - ROWS_ABOVE);
+	return cols < LEAST_OPEN_COLS || room < LEAST_OPEN_ROWS ? null : room;
+}
+
 /** The light crosses the finished part once per flow; without motion it stands. */
 export function footerMoves(facts: StoneFacts): boolean {
 	return facts.clock !== null && facts.ask === null && (facts.tasks?.done ?? 0) > 0 && continuousMotionAllowed();
 }
 
-export function renderFooterRows(facts: StoneFacts, now: number, width: number): string[] {
+function footerColours(): StoneColours {
 	const depth = colorDepth();
-	const colours = {
-		light: terminalBackground() === "light",
-		ground: null,
-		depth,
-		shape: !asciiOnly() && (depth === "truecolor" || depth === "256"),
-	};
+	const shape = !asciiOnly() && (depth === "truecolor" || depth === "256");
+	return { light: terminalBackground() === "light", ground: null, depth, shape };
+}
+
+export const renderOpenFooterRows = (facts: OpenStoneFacts, width: number, room: number): string[] =>
+	drawOpenStone(facts, width, room, footerColours());
+
+export function renderFooterRows(facts: StoneFacts, now: number, width: number): string[] {
 	// It enters and leaves dark, so the start of the next crossing is no jump.
 	const glint = footerMoves(facts) ? ((now % MOTION_FLOW_MS) / MOTION_FLOW_MS) * 1.8 - 0.4 : undefined;
-	return drawStone(facts, Math.max(1, Math.floor(width)), colours, glint);
+	return drawStone(facts, Math.max(1, Math.floor(width)), footerColours(), glint);
 }

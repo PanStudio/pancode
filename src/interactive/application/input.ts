@@ -1008,6 +1008,12 @@ export function createAppInput(scope: ApplicationScope) {
 			return true;
 		},
 		dismissSuggestion: suggestionActions.dismissSuggestion,
+		closeFooter: () => {
+			if (!footer.isExpanded()) return false;
+			footer.setExpanded(false);
+			tui.requestRender();
+			return true;
+		},
 		explainThinkingUnavailable: () => notify("info", "Thinking is not adjustable on this model", "keyboard:thinking"),
 		explainSearchUnavailable: () =>
 			notify("info", "PanCode transcript search requires fullscreen; use your terminal's Find", "keyboard:search"),

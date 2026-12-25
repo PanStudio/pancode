@@ -57,6 +57,7 @@ export interface InteractiveInputRuntimeDeps {
 	cancelSteerDraft?: () => boolean;
 	/** Dismiss a visible inline ghost suggestion on closed-composer Esc (#55). */
 	dismissSuggestion?: () => boolean;
+	closeFooter?: () => boolean;
 	hasStoppableCommand?: () => boolean;
 	explainSearchUnavailable?: () => void;
 	explainThinkingUnavailable?: () => void;
@@ -906,6 +907,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		explainEscapeGuard: () => deps.explainEscapeGuard?.(),
 		...(deps.cancelSteerDraft ? { cancelSteerDraft: deps.cancelSteerDraft } : {}),
 		...(deps.dismissSuggestion ? { dismissSuggestion: deps.dismissSuggestion } : {}),
+		...(deps.closeFooter ? { closeFooter: deps.closeFooter } : {}),
 		closeGlance: () => {
 			if (!quickHelp?.isOpen()) return false;
 			quickHelp.close();

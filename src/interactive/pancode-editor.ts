@@ -19,8 +19,10 @@ import {
 	dockAdaptiveRows,
 	dockBodyRows,
 	dockCanvasRows,
+	dockFooterRows,
 	dockGrowthRows,
 	dockTop,
+	FOOTER_ROWS,
 	MAX_DRAFT_ROWS,
 	MIN_EDITOR_ROWS,
 } from "./dock.js";
@@ -964,13 +966,15 @@ export class PancodeEditor extends Editor {
 	}
 
 	/**
-	 * The rows drawn past the box at rest. They lie over the last rows of the chat, so a growing draft or an open menu
-	 * moves nothing on the page. A decision keeps those rows in view, because they are what it is about.
+	 * The rows drawn past the box and the footer at rest. They lie over the last rows of the chat, so a growing draft, an
+	 * open menu or the opened footer moves nothing on the page. A decision keeps those rows in view, because they are
+	 * what it is about.
 	 */
 	coveredRows(): number {
 		const docked = dockTop(this.dockHost);
 		const decides = docked?.approval === true || docked?.canvas === true || docked?.frame.dockAwaitingInput?.() === true;
-		return decides ? 0 : Math.max(0, this.renderedRows - MIN_EDITOR_ROWS);
+		if (decides) return 0;
+		return Math.max(0, this.renderedRows - MIN_EDITOR_ROWS) + Math.max(0, dockFooterRows(this.dockHost) - FOOTER_ROWS);
 	}
 
 	override render(width: number, imageRows = 0): string[] {
