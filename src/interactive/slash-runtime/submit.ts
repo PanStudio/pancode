@@ -274,13 +274,12 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			const submitted = typedSkillLine(expanded, text);
 			signal?.throwIfAborted();
 			const uninstalled = submitted.pendingSkillRequests.find((request) => !request.installed);
-			// A request this session refuses after the install would have changed the operator's packs for nothing.
-			if (uninstalled && deps.chat.refuseSkillRequests?.(submitted.pendingSkillRequests, submitted.workingContextPaths))
-				return;
-			if (uninstalled && !uninstalled.marketplaceRef) {
-				deps.io.stderr(`Skill "${uninstalled.name}" is not installed and no local marketplace entry is available.\n`);
-				return;
-			}
+			// A request this session refuses after the install would have changed the operator's packs for nothing, so one
+			// the catalog can install is judged as installed.
+			const offered = submitted.pendingSkillRequests.map((request) =>
+				request.marketplaceRef === undefined ? request : { ...request, installed: true },
+			);
+			if (uninstalled && deps.chat.refuseSkillRequests?.(offered, submitted.workingContextPaths)) return;
 			if (uninstalled) {
 				try {
 					const res = await deps.openAskUser(

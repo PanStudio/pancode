@@ -37,7 +37,7 @@ import {
 } from "../domains/dispatch/intent.js";
 import { resolveDispatchPathScope } from "../domains/dispatch/path-scope.js";
 import type { RunResult } from "../domains/dispatch/types.js";
-import { councilVoterPersona } from "./dispatch-arguments.js";
+import { councilMemberPersona } from "./dispatch-arguments.js";
 import { newGateGroupId, PARENT_CANCEL, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
 import {
 	consumeGateSensitiveDispatchEvents,
@@ -136,6 +136,9 @@ function boundedCouncilBriefing(parts: ReadonlyArray<BriefingPart>): BuiltBriefi
 /** Every member's briefing opens with this, whatever recipe it runs as. */
 const COUNCIL_MEMBER_FRAMING =
 	"[council] You are advising a council read-only: read and search the code, then answer the question. Do not edit files, run builds or commit; no write tool is available in this seat.";
+/** A recipe's own terminal shape is JSON for the agent that dispatched it; a council's readers want the answer. A vote's ballot says its own. */
+const COUNCIL_PROSE_FRAMING =
+	"Your recipe's own result shape does not apply to this run: reply in plain prose, never JSON.";
 
 function recordCouncilRoundOnBoard(
 	board: CouncilBoard | null,
@@ -343,7 +346,13 @@ export async function runCouncil(
 						if (down.has(member.label)) return [member.label, null] as const;
 						// A seated coder or architect argues from its perspective; it must not try to edit and fail.
 						// The original briefing counts against the seat's cap; each peer keeps its label or failure status.
-						const peerParts: BriefingPart[] = [{ kind: "framing", lead: COUNCIL_MEMBER_FRAMING }];
+						const peerParts: BriefingPart[] = [
+							{
+								kind: "framing",
+								lead:
+									council.synthesis === "vote" ? COUNCIL_MEMBER_FRAMING : `${COUNCIL_MEMBER_FRAMING} ${COUNCIL_PROSE_FRAMING}`,
+							},
+						];
 						// Round 1 has no peers to tell the original briefing from, so its text stays what it always was.
 						if (base.briefing !== undefined)
 							peerParts.push({ kind: "task", lead: round > 1 ? "[original briefing] " : "", body: base.briefing });
@@ -414,11 +423,15 @@ export async function runCouncil(
 							// Admission already composed the suffix into each resolved member
 							// task, so reuse its exact bytes. The fallback supports dispatch
 							// contracts that have no resolved admission artifact.
+							...councilMemberPersona(
+								deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId)),
+								council.synthesis,
+								base.systemPrompt,
+							),
 							...(council.synthesis === "vote"
 								? {
 										task: voteTask,
 										resultContractOverride: councilBallotContract(base.task),
-										...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 									}
 								: {}),
 							...(member.route !== undefined ? { route: member.route } : {}),

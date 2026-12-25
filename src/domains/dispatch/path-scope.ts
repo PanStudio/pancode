@@ -108,7 +108,7 @@ export class DispatchPathScopeInferenceError extends Error {
 
 	constructor(code: DispatchPathScopeInferenceErrorCode, source: "task" | "briefing", token: string, detail: string) {
 		const hint = code === "scope_path_absolute" ? `. ${OUTSIDE_READ_FORMS}` : "";
-		super(`${code}: ${source} contains ${detail} '${token}'; declare intent explicitly${hint}`);
+		super(`the ${source} text contains ${detail} '${token}'; declare the task's intent explicitly${hint} (${code})`);
 		this.name = "DispatchPathScopeInferenceError";
 		this.code = code;
 		this.source = source;
@@ -718,9 +718,7 @@ export function declaredScopeReplacementDiagnostic(scope: DispatchPathScope): st
 	if (scope.source !== "declared") return null;
 	const omitted = scope.inferredOnlyPaths.filter((path) => REPORTABLE_OMITTED_PATH_RE.test(path));
 	if (omitted.length === 0) return null;
-	return `typed_scope_replaced_inferred_paths: typed intent omitted prose-inferred paths ${renderOmittedPaths(
-		omitted,
-	)}; those paths did not select project rules or expand worker authority`;
+	return `the task text names ${renderOmittedPaths(omitted)}, which its declared scope leaves out. Naming a path there loads no project rules and grants no write access; declare it in the task's intent if the worker needs either.`;
 }
 
 /**

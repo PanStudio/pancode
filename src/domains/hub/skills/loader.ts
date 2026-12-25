@@ -1423,29 +1423,18 @@ export function parsePendingSkillRequests(
 		}
 		// Check the local marketplace/discovery contract. Empty means unavailable/offline.
 		const marketplaceSkill = getMarketplaceSkills(options.cwd ? { cwd: options.cwd } : {}).find((s) => s.name === name);
-		if (marketplaceSkill) {
-			return {
-				text: args,
-				pendingSkillRequests: [
-					{
-						name,
-						args,
-						source: "marketplace",
-						installed: false,
-						marketplaceRef: marketplaceSkill.sourceUrl,
-					},
-				],
-			};
-		}
-		// Not installed and not in marketplace
+		const found = skills.items.find((entry) => entry.name === name);
+		const host = found && INTEROP_AGENT_KINDS.find((kind) => kind.skillSource === found.source)?.id;
 		return {
 			text: args,
 			pendingSkillRequests: [
 				{
 					name,
 					args,
-					source: "slash-command",
+					source: marketplaceSkill ? "marketplace" : "slash-command",
 					installed: false,
+					...(marketplaceSkill ? { marketplaceRef: marketplaceSkill.sourceUrl } : {}),
+					...(found && host ? { unadopted: { filePath: found.filePath, host } } : {}),
 				},
 			],
 		};

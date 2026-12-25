@@ -698,9 +698,8 @@ export function pendingSkillRequestPreamble(
 	if (named.length === 0) return "";
 	const allowed = [...new Set(named.map((request) => request.name.trim()))];
 	const lines = named.map((request) => {
-		const status = request.installed ? "installed" : "not-installed";
 		const args = request.args.trim();
-		return `- ${request.name} (${status}, source=${request.source})${args.length > 0 ? ` — task: ${args}` : ""}`;
+		return `- ${request.name} (installed, source=${request.source})${args.length > 0 ? ` — task: ${args}` : ""}`;
 	});
 	return [
 		"[Skill request]",

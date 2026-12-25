@@ -68,6 +68,8 @@ export interface PendingSkillRequest {
 	installed: boolean;
 	filePath?: string;
 	marketplaceRef?: string;
+	/** The copy of a skill that is not installed here in another agent's folder, and the host `pancode interop adopt` takes. */
+	unadopted?: { filePath: string; host: string };
 }
 
 /** Tool surface a loaded SKILL.md declares for its own workflow. */

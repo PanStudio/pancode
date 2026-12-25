@@ -513,7 +513,7 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 		for (const target of currentPlacementChangedPaths(event.result)) stats.delegatedChangedPaths.add(target);
 		if (outcome === "ok" || (outcome === undefined && !event.isError)) stats.failedDispatch = null;
 		else if (outcome === "error" || outcome === undefined)
-			stats.failedDispatch = { ...dispatchFailureReason(event), started: dispatchStartedRuns(event) };
+			stats.failedDispatch = { reason: dispatchFailureReason(event), started: dispatchStartedRuns(event) };
 	}
 	if (tool === ToolNames.Context) {
 		const rawTurnId = (event as { turnId?: unknown }).turnId;

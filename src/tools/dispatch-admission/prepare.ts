@@ -30,7 +30,7 @@ import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispat
 import { parseCompeteBranch } from "../compete-worktrees.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import {
-	councilVoterPersona,
+	councilMemberPersona,
 	type dispatchRequestsFromArgs,
 	stringArg,
 	taskForbidsWritesRefusal,
@@ -263,11 +263,15 @@ function resolveCouncilBatchTasks(input: {
 				readOnly: true,
 				toolProfile: "council-read-only",
 				...(base.intent === undefined ? {} : { intent: narrowDispatchIntentToReadOnly(base.intent) }),
+				...councilMemberPersona(
+					deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId)),
+					council.synthesis,
+					base.systemPrompt,
+				),
 				...(council.synthesis === "vote"
 					? {
 							task: renderCouncilVoteMemberTask(base.task),
 							resultContractOverride: councilBallotContract(base.task),
-							...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
 						}
 					: {}),
 				...(member.route !== undefined ? { route: member.route } : {}),

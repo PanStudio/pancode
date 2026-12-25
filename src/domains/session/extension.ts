@@ -221,6 +221,12 @@ function snapshotForSession(
 		],
 		labels: bundle.labels,
 		previews,
+		origins: new Map(
+			bundle.entries.flatMap((entry) => {
+				const origin = entry.kind === "message" ? (entry.payload as { origin?: unknown } | null)?.origin : undefined;
+				return typeof origin === "string" ? [[entry.turnId, origin] as const] : [];
+			}),
+		),
 		// The leaf is the next append point, so it is computed over turn nodes
 		// only: a structural node marks a moment in the timeline, never a place
 		// the session continues from.

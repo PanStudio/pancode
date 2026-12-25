@@ -16,7 +16,7 @@ import { parseWorkerContextPolicy } from "../domains/context/worker/contract.js"
 import { classifyAgentTask } from "../domains/dispatch/agent-candidates.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { type AgentRoleFactsResolver, withRunRole } from "../domains/dispatch/execution-role.js";
-import { COUNCIL_VOTER_PROMPT } from "../domains/dispatch/gate-role-prompts.js";
+import { COUNCIL_ADVISER_PROMPT, COUNCIL_VOTER_PROMPT } from "../domains/dispatch/gate-role-prompts.js";
 import { answerBudgetForBatch, BATCH_RESULT_BYTES } from "../domains/dispatch/handback.js";
 import type { DispatchIntent } from "../domains/dispatch/intent.js";
 import { dispatchIntentScopeWidening } from "../domains/dispatch/intent-compatibility.js";
@@ -24,6 +24,7 @@ import { mergeOperatorNamedChecks } from "../domains/dispatch/operator-checks.js
 import { parseRoutingIntent } from "../domains/dispatch/routing-intent.js";
 import { repositorySpanRefusal, scoutReadWorkspace } from "../domains/dispatch/scout-workspace.js";
 import { DISPATCH_BRIEFING_MAX_BYTES } from "../domains/dispatch/validation.js";
+import type { DispatchCouncilSettings } from "./dispatch-types.js";
 import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
 
 /**
@@ -37,16 +38,23 @@ import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
 const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
 /**
- * The persona a vote member runs under. A seat on a recipe whose result is a
- * scout report (the council default recipe) votes under the coordinator's
- * bounded voter prompt rather than its findings persona, whose terminal shape
- * contradicts the ballot (FL-23); a seat on any other recipe keeps that
- * recipe's body.
+ * The persona a council member runs under. A voter on a recipe whose result is
+ * a scout report votes under the coordinator's bounded voter prompt rather than
+ * its findings persona, whose terminal shape contradicts the ballot (FL-23).
+ * When nobody votes, only the default seat answers under the adviser prompt:
+ * any other recipe keeps its body, and a caller's persona goes on to admission,
+ * which refuses it where it cannot be used.
  */
-export function councilVoterPersona(spec: Pick<AgentSpec, "resultContract"> | null | undefined): {
-	systemPrompt?: string;
-} {
-	return spec?.resultContract?.kind === "scout-report" ? { systemPrompt: COUNCIL_VOTER_PROMPT } : {};
+export function councilMemberPersona(
+	spec: Pick<AgentSpec, "id" | "resultContract"> | undefined,
+	synthesis: DispatchCouncilSettings["synthesis"],
+	callerPersona: string | undefined,
+): { systemPrompt?: string } {
+	if (synthesis === "vote")
+		return spec?.resultContract?.kind === "scout-report" ? { systemPrompt: COUNCIL_VOTER_PROMPT } : {};
+	return spec?.id === COUNCIL_DEFAULT_AGENT_ID && callerPersona === undefined
+		? { systemPrompt: COUNCIL_ADVISER_PROMPT }
+		: {};
 }
 
 /** Last-resort baseline when the job's recipe is not installed. */

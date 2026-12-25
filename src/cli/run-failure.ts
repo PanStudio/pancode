@@ -529,6 +529,7 @@ const WORK_CODES: ReadonlyArray<RunCauseCode> = [
 	"output_limit",
 	"noop",
 	"limitation",
+	"dispatched_worker_failed",
 ];
 
 /** Read one v1 frame into `seen` and return what a v2 stream writes in its place; null withholds it. */
