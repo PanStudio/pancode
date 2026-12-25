@@ -354,10 +354,10 @@ export interface ToolInvokeOptions {
 	turnConstraints?: TurnConstraints;
 	/**
 	 * Host-owned, finish only: whether this user turn already carries reply text (`state.turnReplied` or the call's own
-	 * assistant message via `replySegment`), so finish ends the turn. Absent or false, finish records its declaration and
-	 * asks for the reply instead (#316).
+	 * assistant message via `replySegment`), so finish ends the turn. Otherwise finish records its declaration and asks
+	 * for the reply (#316), or, on `"short"`, whether the short text beside the call is all of it.
 	 */
-	finishReplied?: boolean;
+	finishReplied?: boolean | "short";
 	/** Why the host ended this run, read once `signal` has fired; the engine's abort carries no reason (#445). */
 	abortCause?: () => string | null;
 	/** Main session only: cooperative wait-yield channel for pending unheld operator `steer` mail. */

@@ -42,7 +42,6 @@ import {
 import { withPluginDiscoveryPass } from "../../domains/plugins/index.js";
 import { guidanceForSettings } from "../../domains/prompts/runtime-guidance.js";
 import { type RouteInventoryAgent, type RoutePlan, routeUnusableForInventory } from "../../domains/providers/index.js";
-import type { UsageSnapshot } from "../../domains/quota/types.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import type { SessionEntryInput } from "../../domains/session/contract.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -123,6 +122,8 @@ interface ContextToolDeps {
 	getKeymap?: () => KeymapView | null;
 	/** In-process circuit breakers for route cooling findings in `scope="review"`. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
+	/** Whether a connection's account is out of quota for a model, by the readings held when asked, in `scope="review"`. */
+	getRouteQuotaDenial?: () => (connectionId: string, model: string) => boolean;
 	/** Run-scoped evidence port; never reads or appends the parent session. */
 	workerRecall?: WorkerRecall;
 	getCwd?: () => string;
@@ -1200,37 +1201,6 @@ async function runPlanScope(
 	);
 }
 
-async function peekReviewQuotaSnapshots(): Promise<UsageSnapshot[]> {
-	const [
-		{ createQuotaService },
-		{ quotaSharedStatePath, readSharedQuotaState },
-		{ buildQuotaProviders },
-		{ DEFAULT_QUOTA_CACHE_TTL_MS },
-	] = await Promise.all([
-		import("../../domains/quota/service.js"),
-		import("../../domains/quota/shared-state.js"),
-		import("../../domains/quota/registry.js"),
-		import("../../domains/quota/cache.js"),
-	]);
-	const inProcess = createQuotaService().peek();
-	const seen = new Set(inProcess.map((snapshot) => snapshot.providerId));
-	const nowMs = Date.now();
-	const shared = readSharedQuotaState(quotaSharedStatePath(), nowMs);
-	const sharedSnapshots: UsageSnapshot[] = [];
-	for (const provider of buildQuotaProviders()) {
-		if (seen.has(provider.id)) continue;
-		const entry = shared.entries.get(provider.id);
-		if (entry === undefined) continue;
-		const elapsed = nowMs - entry.storedAtMs;
-		if (elapsed < 0 || elapsed >= DEFAULT_QUOTA_CACHE_TTL_MS) continue;
-		const scope = provider.credentialScope === undefined ? undefined : await provider.credentialScope().catch(() => null);
-		if (scope !== null && scope !== undefined && entry.scope === scope) {
-			sharedSnapshots.push(entry.snapshot);
-		}
-	}
-	return [...inProcess, ...sharedSnapshots];
-}
-
 async function runReviewScope(
 	deps: ContextToolDeps,
 	getSettings: () => Readonly<PancodeSettings>,
@@ -1238,20 +1208,20 @@ async function runReviewScope(
 	options?: ToolInvokeOptions,
 ): Promise<ToolResult> {
 	const settings = getSettings();
-	const [plan, quotaSnapshots, doctorFindings] = await Promise.all([
+	const [plan, doctorFindings] = await Promise.all([
 		resolvePlanForContext(deps, settings),
-		peekReviewQuotaSnapshots().catch(() => []),
 		import("../../domains/install/doctor/connections.js")
 			.then((mod) => mod.runDoctorModelChecks({ fix: false }))
 			.catch(() => []),
 	]);
 	const agents = agentRolesFromDeps(deps);
+	const quotaDenied = deps.getRouteQuotaDenial?.();
 	const review = buildHarnessReview({
 		settings,
 		plan,
 		...(agents ? { agents } : {}),
 		routeBreakers: deps.getRouteBreakers?.() ?? [],
-		quotaSnapshots,
+		...(quotaDenied ? { quotaDenied } : {}),
 		doctorFindings,
 		agentListings: options?.sessionId !== undefined ? (mailHost(options.sessionId)?.list() ?? []) : [],
 	});

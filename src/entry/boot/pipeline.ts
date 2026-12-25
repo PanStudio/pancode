@@ -14,14 +14,13 @@ import { setAutonomousCommitProcess } from "../../core/git-commit-attribution.js
 import { consumeLauncherNotice } from "../../core/launcher-notice.js";
 import { ensureProjectIgnore } from "../../core/project-ignore.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
-import { applyCallRoutes, mainRoute } from "../../core/route-layers.js";
-import { formatRouteTarget } from "../../core/routes.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { prewarmSandboxAvailability } from "../../core/sandbox/availability.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { StartupTimer } from "../../core/startup-timer.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { yieldToEventLoop } from "../../core/timers.js";
+import { yieldToInput } from "../../core/timers.js";
 import { captureProjectSurface, projectSurfaceTrustNotice } from "../../core/workspace-trust.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
 import { createWorktreeBootRecovery } from "../../domains/dispatch/index.js";
@@ -31,7 +30,7 @@ import { primeMemoryRepositoryFingerprintAsync } from "../../domains/memory/inde
 import { createCapabilityGate } from "../../domains/middleware/capability-gate.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { LlmRequestAdmission, OneShotPort } from "../../domains/providers/one-shot.js";
-import { resolveModelReference } from "../../domains/providers/resolver.js";
+import { resolveCallRoutes } from "../../domains/providers/resolver.js";
 import { resolveConnection } from "../../domains/providers/unpriced-routes.js";
 import type { GitHookDriftGuard } from "../../domains/safety/hook-drift.js";
 import type { FlowRestrictionSet, SafetyContract } from "../../domains/safety/index.js";
@@ -80,7 +79,7 @@ import type { BootOptions } from "../boot-options.js";
 import type { BootResult, createProductionAutoCompact } from "../orchestrator.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";
 import { buildBootAutonomy } from "./autonomy.js";
-import { startBootChat } from "./chat.js";
+import { prepareBootReplay, startBootChat } from "./chat.js";
 import { loadBootDomains } from "./domains.js";
 import { wireBootExtensions } from "./extension-reload.js";
 import { startGitHooksBaseline } from "./git-hooks-baseline.js";
@@ -222,7 +221,7 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 	const lease = options.terminalLease;
 	const bootPhaseBoundary = lease
 		? async (): Promise<void> => {
-				await yieldToEventLoop();
+				await yieldToInput();
 				lease.abortSignal.throwIfAborted();
 			}
 		: undefined;
@@ -308,48 +307,17 @@ async function resolveInitialBootRoute(params: {
 	// connection catalog but never redirect this session's routing.
 	// `run --connection/--model` and the interactive `pancode --connection/--model` seed the session route the same way.
 	const routeRequest = options.headless ?? options.route;
-	let initialRoutingSettings = applyCallRoutes(effectiveSettings(config), routeRequest);
-	if (options.headless?.autonomy !== undefined) {
-		initialRoutingSettings.safety.autonomy = options.headless.autonomy;
+	const { settings, notices, error } = await resolveCallRoutes(effectiveSettings(config), routeRequest, providers);
+	if (options.headless?.autonomy !== undefined) settings.safety.autonomy = options.headless.autonomy;
+	for (const notice of notices) bootStderr(`PanCode: ${notice}\n`);
+	if (error !== undefined) {
+		const exitCode = options.apiKey || /^no models match|not chat-eligible/u.test(error) ? 2 : 1;
+		if (options.headless) writeRunDiagnostic(`pancode run: ${error}\n`);
+		else bootStderr(`pancode: ${error}\n`);
+		await termination.shutdown(exitCode);
+		return { kind: "exit", result: { exitCode, bootTimeMs: timer.snapshot().totalMs } };
 	}
-	if (routeRequest?.model !== undefined) {
-		// An explicit typed model resolves once, before the concrete session route is seeded (#416).
-		try {
-			await providers.probeAllLive();
-		} catch (err) {
-			bootStderr(
-				`PanCode: model refresh failed; resolving cached catalog: ${err instanceof Error ? err.message : String(err)}\n`,
-			);
-		}
-		const initialMain = mainRoute(initialRoutingSettings);
-		const selected = resolveModelReference(routeRequest.model, providers, {
-			use: "chat",
-			...(initialMain?.connection ? { preferConnection: initialMain.connection } : {}),
-		});
-		if (selected.ref) {
-			const thinkingLevel = routeRequest.thinking ?? selected.ref.thinkingLevel ?? initialMain?.thinkingLevel ?? null;
-			initialRoutingSettings = applyCallRoutes(initialRoutingSettings, {
-				...routeRequest,
-				routes: {
-					...(routeRequest.routes ?? {}),
-					main: formatRouteTarget({
-						connection: selected.ref.connection,
-						model: selected.ref.model,
-						thinkingLevel,
-					}),
-				},
-			});
-			if (selected.warning) bootStderr(`PanCode: ${selected.warning}\n`);
-		} else if (selected.error || options.apiKey) {
-			const exitCode = options.apiKey || /^no models match|not chat-eligible/u.test(selected.error ?? "") ? 2 : 1;
-			const reason = selected.error ?? "--api-key supplied but the model connection could not be resolved";
-			if (options.headless) writeRunDiagnostic(`pancode run: ${reason}\n`);
-			else bootStderr(`pancode: ${reason}\n`);
-			await termination.shutdown(exitCode);
-			return { kind: "exit", result: { exitCode, bootTimeMs: timer.snapshot().totalMs } };
-		}
-	}
-	return { kind: "ok", settings: initialRoutingSettings };
+	return { kind: "ok", settings };
 }
 
 async function runBootFoundation(
@@ -375,7 +343,6 @@ async function runBootFoundation(
 		bootStderr,
 		BUILTIN_SLASH_COMMANDS: seams.BUILTIN_SLASH_COMMANDS,
 		bus,
-		capabilityGate,
 		createAcpElicitationChannel: seams.createAcpElicitationChannel,
 		createAcpInterviewChannel: seams.createAcpInterviewChannel,
 		options,
@@ -895,6 +862,12 @@ async function runBootRuntime(
 		settings.createRoutedSession();
 	}
 
+	if (resumeState.resumedSessionAtBoot) await bootPhaseBoundary?.();
+	const buildResumedMessages = prepareBootReplay(
+		resumeState.resumedSessionAtBoot ? sessionStart.session : undefined,
+		turnHooks.readCurrentSessionEntries,
+		seams.replayCurrentSession,
+	);
 	// The last boundary before the application. Once the chat loop starts, its producers' notices reach only the
 	// built application, so the loop and the application are built in the same turn.
 	await bootPhaseBoundary?.();
@@ -942,6 +915,7 @@ async function runBootRuntime(
 		readCurrentSessionEntries: turnHooks.readCurrentSessionEntries,
 		readOrchTurnToolCallBudget: seams.readOrchTurnToolCallBudget,
 		releasePancodeLoadedModelsOnExit: seams.releasePancodeLoadedModelsOnExit,
+		buildResumedMessages,
 		replayCurrentSession: seams.replayCurrentSession,
 		resolveEffectiveAutonomy: autonomy.resolveEffectiveAutonomy,
 		resumedSessionAtBoot: resumeState.resumedSessionAtBoot,

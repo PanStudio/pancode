@@ -197,11 +197,10 @@ export function createEffectAppliers(
 	};
 
 	const notifyOperator = (message: string, key: string): void => {
-		if (deps.emitOperatorTip) deps.emitOperatorTip(message, key);
 		// `notify_operator` is the operator-only advisory channel. A tip is not part
 		// of the work, so it takes the footer's fading slot instead of a callout in
 		// the transcript, and the rule's own `[tip]` label becomes the line's lead.
-		else deps.emitFooterNotice("info", message.replace(/^\[tip\]\s*/u, "tip: "), key);
+		deps.emitFooterNotice("info", message.replace(/^\[tip\]\s*/u, "tip: "), key);
 	};
 
 	const applyRequestContinuation = (

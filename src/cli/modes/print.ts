@@ -60,6 +60,7 @@ import {
 	turnEndAfterCitationCheck,
 } from "./headless-run-events.js";
 import {
+	closeForcedMainAgentRow,
 	countToolStats,
 	type HeadlessStoredAnswer,
 	type HeadlessTerminalOutcome,
@@ -211,6 +212,8 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	// phase instead of losing the whole run's usage. Whichever caller arrives
 	// first seals; the other awaits that same seal.
 	let sealed: Promise<void> | null = null;
+	/** How the seal says the run ended; a forced exit closes the row with it. */
+	let sealedTerminal: HeadlessTerminalOutcome | null = null;
 	let entriesBefore = 0;
 	// The running ledger row, opened at the first loop event after the route resolved (C-13).
 	let runningRow: Promise<void> | null = null;
@@ -221,6 +224,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		answer: HeadlessStoredAnswer | null = null,
 	): Promise<void> => {
 		if (sealed !== null) return sealed;
+		sealedTerminal = terminal;
 		const endedAt = new Date().toISOString();
 		sealed = (async () => {
 			// Settlement updates the running row, so it waits for that row to be on disk.
@@ -313,6 +317,10 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			if (verifyRun === null) await sealInterruptedRun();
 		},
 		{ timeoutMs: SEAL_SHUTDOWN_MS },
+	);
+	// A second signal exits before that hook has settled the run, or between a finished run's record and its row.
+	termination.onForceExit?.(() =>
+		closeForcedMainAgentRow(runId, sealedTerminal ?? interruptedTerminal(), runStats.calls),
 	);
 
 	if (mode === "json" && options.routeNotice) {
@@ -465,7 +473,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			async () => {
 				await chat.submit(options.prompt, Object.keys(submitOptions).length > 0 ? submitOptions : undefined);
 				// A triage stop interrupts this submit and delivers its message as a run of its own (bt-41).
-				await chat.whenSettled();
+				await chat.whenIdle();
 				const schema = options.outputSchema;
 				if (schema === undefined) return;
 				// SPEC 6.8: the host judges only an answer the run would otherwise print; any other ending keeps its cause.
@@ -478,7 +486,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 					requestContinuation: true,
 					constraints: structuredRepairConstraints(options.constraints),
 				});
-				await chat.whenSettled();
+				await chat.whenIdle();
 				structuredVerdict = structuredAnswerReady() ? await validateStructuredAnswer(schema, structuredCandidate()) : null;
 			},
 		);

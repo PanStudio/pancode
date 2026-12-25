@@ -26,12 +26,24 @@ import { uptime } from "node:os";
 import { onceClockReaches } from "../../core/timers.js";
 import { WORKER_APPROVAL_BACKSTOP_MARGIN_MS, WORKER_PERMISSION_HOLD_LIMIT_MS } from "../../lib/worker-wire/protocol.js";
 
+let lastUptimeMs = uptime() * 1000;
+let lastWallMs = Date.now();
+let frozenMs = 0;
+
 /**
- * Milliseconds that keep counting while the machine sleeps and that no wall-clock change moves. `performance.now()`
- * stands still through a suspend on Linux, so a deadline on it is still open after a night with the lid closed.
+ * Milliseconds that keep counting while the machine sleeps. `performance.now()` stands still through a suspend on
+ * Linux, and the uptime of a WSL2 or paused virtual machine stands still while its host sleeps, where only the wall
+ * clock catches up. So a second or more that the wall clock gained on the uptime since the last read counts as time
+ * asleep. A wall clock set forward ends an ask early, never late; one set back changes nothing.
  */
 export function bootClock(): number {
-	return uptime() * 1000;
+	const uptimeMs = uptime() * 1000;
+	const wallMs = Date.now();
+	const gainedMs = wallMs - lastWallMs - (uptimeMs - lastUptimeMs);
+	if (gainedMs >= 1000) frozenMs += gainedMs;
+	lastUptimeMs = uptimeMs;
+	lastWallMs = wallMs;
+	return uptimeMs + frozenMs;
 }
 
 /** The longest a first hold waits, counted from when the ask was opened; a renewal waits this long from the key that renewed it. */
@@ -83,7 +95,7 @@ interface WorkerApprovalWindowInput {
 }
 
 interface WorkerApprovalWindowsDeps {
-	/** `bootClock`: a wall-clock jump cannot end a window, and time asleep counts. */
+	/** `bootClock`: time asleep counts, the host's sleep under a virtual machine included. */
 	now(): number;
 	onChange?(ask: { runId: string; agentId: string; requestId: string }, view: WorkerApprovalWindowView): void;
 }

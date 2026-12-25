@@ -359,6 +359,10 @@ export class TerminationCoordinator {
 	 * takes its default action and the process dies with no shutdown at all,
 	 * which on a TUI session means the terminal is never given back. Exit codes
 	 * follow the 128+signal convention.
+	 *
+	 * Every signal keeps its listener, so a second one of any kind first lets the
+	 * force hooks close what they own and then ends a shutdown that hangs. The
+	 * exit code is the one the shutdown began with, which those hooks record.
 	 */
 	installSignalHandlers(options?: { textWrapper?: ShutdownTextWrapper }): void {
 		if (options?.textWrapper !== undefined) setShutdownTextWrapper(options.textWrapper);
@@ -372,14 +376,13 @@ export class TerminationCoordinator {
 						/* Forced exit must proceed even when emergency persistence fails. */
 					}
 				}
-				process.exit(SIGNAL_EXIT_CODES[signal] ?? 143);
+				process.exit(this.exitCode);
 			}
 			this.notice(this.signalNotice(signal));
 			void this.shutdown(SIGNAL_EXIT_CODES[signal] ?? 143);
 		};
 		this.signalHandler = handler;
-		process.on("SIGINT", handler);
-		for (const signal of terminationSignals()) process.once(signal, handler);
+		for (const signal of ["SIGINT", ...terminationSignals()] as const) process.on(signal, handler);
 	}
 
 	/**
@@ -388,10 +391,9 @@ export class TerminationCoordinator {
 	 * screen, but it does know that the terminal teardown is a drain hook: so
 	 * until drain has finished the notice is held, and the moment it has, the
 	 * notice goes to the terminal the TUI just handed back. Written straight
-	 * away once drain is over, which is the case for a re-armed SIGINT arriving
-	 * mid-shutdown. A second SIGTERM or SIGHUP inside the drain window takes
-	 * Node's default action and the held notice dies with the process; that
-	 * window is bounded by the per-hook budget and the shell reports the kill.
+	 * away once drain is over. A second signal inside the drain window exits at
+	 * once and the held notice dies with the process; that window is bounded by
+	 * the per-hook budget and the shell reports the exit code.
 	 */
 	notice(text: string): void {
 		if (this.drained) {

@@ -84,7 +84,7 @@ function sessionGoalPort(session: SessionContract): TasksThreadPort {
 			const thread = goals.threadForMember(current);
 			const members: SessionMeta[] = [
 				current,
-				...goals.listGoalMembers().filter((meta) => meta.id !== current.id && goals.effectiveThreadId(meta) === thread.id),
+				...goals.listGoalMembers(new Set([thread.id])).filter((meta) => meta.id !== current.id),
 			];
 			const evidence = thread.links
 				? await (await import("../domains/dispatch/thread-evidence.js"))
@@ -143,6 +143,8 @@ export interface CoreToolBootstrapDeps {
 	getAgentSpecs?: () => ReadonlyArray<AgentSpec>;
 	/** In-process circuit breakers for route cooling findings in context(scope="review"). */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
+	/** Which connections are out of quota for a model, for context(scope="review"). */
+	getRouteQuotaDenial?: () => (connectionId: string, model: string) => boolean;
 	workerRecall?: WorkerRecall;
 	/** A worker's run-scoped workspace probe for context(scope=workspace); absent in session registries. */
 	workerWorkspace?: () => WorkspaceSnapshot;
@@ -382,6 +384,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		...(deps.getKeymap ? { getKeymap: deps.getKeymap } : {}),
 		...(deps.getAgentSpecs ? { getAgentSpecs: deps.getAgentSpecs } : {}),
 		...(deps.getRouteBreakers ? { getRouteBreakers: deps.getRouteBreakers } : {}),
+		...(deps.getRouteQuotaDenial ? { getRouteQuotaDenial: deps.getRouteQuotaDenial } : {}),
 		...(deps.workerRecall ? { workerRecall: deps.workerRecall } : {}),
 		...(deps.workerWorkspace ? { workerWorkspace: deps.workerWorkspace } : {}),
 		...(deps.workerWindow ? { workerWindow: deps.workerWindow } : {}),

@@ -7,7 +7,6 @@
  */
 
 import { peekHarnessProfile, subscribeHarnessProfile } from "../../core/harness-profile.js";
-import type { CompactionPayload } from "../../core/telemetry/live-events.js";
 import { dockTop, setDockFooterRows } from "../dock.js";
 import type { FooterDashboardDeps } from "../footer/dashboard.js";
 import type { KeyHintFacts } from "../footer/key-hints.js";
@@ -68,7 +67,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 				: context;
 		},
 		getKeyHintFacts: (snapshot) => {
-			const mechanism = (snapshot?.thinking ?? harnessFacts.thinking()).capability?.mechanism;
 			const hasBoardRows =
 				(snapshot !== undefined
 					? snapshot.work.liveRows.length > 0 || snapshot.work.settledWorkerRows.length > 0
@@ -81,7 +79,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 				...(deps.getQueuedMessageCount ? { queued: deps.getQueuedMessageCount() } : {}),
 				workers: hasBoardRows ? 1 : 0,
 				backgroundable: fg !== null && fg !== undefined,
-				thinkingCycles: mechanism === "effort-levels" || mechanism === "budget-tokens",
 				learned: (feature: string) => (peekHarnessProfile().profile.features[feature] ?? 0) > 0,
 				...railFacts(),
 			};
@@ -175,13 +172,10 @@ export function createPresentationFooter(scope: PresentationScope) {
 			deps.bus.subscribe("context.activity_changed", repaintSpend),
 			deps.bus.subscribe("compaction.started", (_payload, context) => {
 				if (foreignSession(context)) return;
-				scope.lastCompactionStop = null;
 				harnessFacts.bump();
 			}),
-			deps.bus.subscribe("compaction.ended", (payload: CompactionPayload, context) => {
+			deps.bus.subscribe("compaction.ended", (_payload, context) => {
 				if (foreignSession(context)) return;
-				scope.lastCompactionStop =
-					payload?.outcome === "cancelled" || payload?.outcome === "failed" ? payload.outcome : null;
 				repaintSpend();
 			}),
 		);

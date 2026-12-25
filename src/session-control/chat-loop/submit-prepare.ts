@@ -20,6 +20,7 @@ import { voiceRegisterForOrigin } from "../../domains/prompts/index.js";
 import { acceptsImageInput } from "../../domains/providers/index.js";
 import { newestPromptCompile } from "../../domains/session/prompt-manifest.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
+import { loadApiClient } from "../../engine/agent.js";
 import { countImageBlocks } from "../../engine/image-context.js";
 import type { ImageContent } from "../../engine/types.js";
 import { modelMayActivateSkills } from "../../lib/autonomy/autonomy.js";
@@ -191,6 +192,8 @@ export async function prepareSubmittedTurn(
 	} = loop;
 	const { options, owner, generation, ticketSeq, admissionCurrent, submittedAt } = input;
 	let { text } = input;
+	// The prompt is on screen by now, and an agent built moments ago may still be deferring its client.
+	loadApiClient(state.runtime?.agent.state.model.api);
 	// If `resetForSession` snapshotted `state.activeSubmit` after this submit already joined it (e.g. while awaiting
 	// `pendingCreate`), `state.sessionResetSettlement` includes this submit itself; await only prior submits instead.
 	await (ticketSeq !== undefined && state.sessionResetAtSeq >= ticketSeq

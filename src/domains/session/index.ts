@@ -79,13 +79,13 @@ export {
 	withProviderCheckpointMeasurements,
 } from "./entries.js";
 export { runHeadlessCompaction } from "./headless-compact.js";
+export { sessionActivityAt } from "./home-entries.js";
 export {
 	FLOW_RESTRICTION_ENTRY_TYPE,
 	isOperatorMessage,
 	MEMORY_OFF_ENTRY_TYPE,
 	operatorMessageText,
-} from "./history.js";
-export { sessionActivityAt } from "./home-entries.js";
+} from "./listing-scan.js";
 export { readSessionLookbackMeta } from "./lookback.js";
 export { observationCheckpoint, observationSourceUnits } from "./memory-source.js";
 export { projectMessage } from "./message-projection.js";

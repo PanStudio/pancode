@@ -5,7 +5,7 @@ import { semanticUsable } from "./config.js";
 import { DATA_CLASSES, dataClassOf } from "./data-class.js";
 import { parseReplyLanguage } from "./reply-language.js";
 import { detachRouteLayers, mainRoute } from "./route-layers.js";
-import { parseRouteTable } from "./routes.js";
+import { parseRouteTable, routeKeyOf } from "./routes.js";
 import { redactedUpstreamProxy } from "./sandbox/egress/policy.js";
 import { getAtPath, setAtPath } from "./session-routing.js";
 import {
@@ -16,7 +16,7 @@ import {
 	settingsPlacementForRow,
 } from "./settings-areas.js";
 import { SETTINGS_COPY } from "./settings-copy.js";
-import { SettingsValidationError } from "./settings-issues.js";
+import { SettingsChangeError } from "./settings-issues.js";
 import {
 	SETTINGS_LEAVES,
 	type SettingsLeafNode,
@@ -196,22 +196,6 @@ function sortByRank<T>(entries: readonly T[], rank: (entry: T) => readonly [numb
 		.map(({ entry }) => entry);
 }
 
-/** `routes.<key>`: one entry of `routes` (a role, group, `use`, or `task.<job>`), the single-route edit configure_pancode offers. */
-export function routeKeyOf(path: string): string | null {
-	if (!path.startsWith("routes.")) return null;
-	const key = path.slice("routes.".length);
-	if (
-		!key ||
-		key !== key.trim() ||
-		/\s/u.test(key) ||
-		key === "__proto__" ||
-		key === "constructor" ||
-		key === "prototype"
-	)
-		return null;
-	return key;
-}
-
 /** Matches the `SettingWrite.path` maxLength contract so oversized connection ids are marked read-only. */
 const MAX_SETTING_WRITE_PATH_LENGTH = 200;
 
@@ -363,7 +347,7 @@ export function applyControlValue(
 		else entry.data = value as NonNullable<PancodeSettings["connections"][number]["data"]>;
 	} else setAtPath(candidate, path, value);
 	const result = validateSettings(candidate);
-	if (result.issues.length) throw new SettingsValidationError(result.issues);
+	if (result.issues.length) throw new SettingsChangeError(result.issues);
 	if (
 		path === "chat.modelPicker.favorites" &&
 		JSON.stringify(value) !== JSON.stringify(result.settings.chat.modelPicker.favorites)

@@ -522,7 +522,7 @@ function validateRouteEntries(
 				continue;
 			}
 			if (!connectionIds.has(target.connection)) {
-				issues.add(path, `unknown connection '${target.connection}'`);
+				issues.unknownConnection(path, target.connection);
 			}
 		}
 		entries[key] = formatRouteEntry(entry);

@@ -195,7 +195,8 @@ export function createAppProjection(scope: ApplicationScope) {
 	];
 	const rawEventProjection = createInteractiveEventProjection({
 		heldQueueNotice: (count) =>
-			`${count === 1 ? "1 queued message is" : `${count} queued messages are`} held and nothing was sent. ${keybindings.actionLabel("pancode.message.interrupt")} sends the queue in order, ${keybindings.actionLabel("pancode.queue.open")} then a restores it to the composer, and a new prompt takes it at its first slot.`,
+			// One transcript row at 80 columns: the keys are why it is there.
+			`${count} queued message${count === 1 ? "" : "s"} held, not sent ${GLYPH.sep} ${keybindings.actionLabel("pancode.message.interrupt")} sends ${GLYPH.sep} ${keybindings.actionLabel("pancode.queue.open")} then a restores`,
 		restoreDroppedQueue: (texts) => {
 			const current = editor.getExpandedText();
 			editor.setLiteralText([texts.join("\n\n"), current].filter((part) => part.trim().length > 0).join("\n\n"));

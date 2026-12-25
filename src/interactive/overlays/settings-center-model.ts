@@ -119,10 +119,6 @@ export interface SettingsCenterItem extends SettingItem {
 		roles: string;
 		runtime: string;
 		latency: string;
-		url: string;
-		defaultModel: string;
-		lastProbe: string;
-		failureReason: string;
 	};
 	help?: string;
 	valueHelp?: Readonly<Record<string, string>>;

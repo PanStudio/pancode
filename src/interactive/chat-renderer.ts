@@ -44,7 +44,7 @@ import {
 	isHandoffNoteData,
 	isHandoffSeedData,
 } from "../domains/session/handoff.js";
-import { stripInjectedPreamble } from "../domains/session/history.js";
+import { stripInjectedPreamble } from "../domains/session/listing-scan.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import type { AgentMessage } from "../engine/types.js";

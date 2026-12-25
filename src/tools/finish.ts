@@ -128,6 +128,10 @@ function unattendedTurn(turn: {
 /** What a declaration recorded before any reply asks for (#316); the reply that follows ends the turn. */
 export const FINISH_REPLY_REQUEST = "No reply has reached the operator yet: write it now as text, with no tool call.";
 
+/** What a declaration beside a text as short as narration asks for: only the model knows whether that text answers. */
+const FINISH_SHORT_REPLY_REQUEST =
+	"The operator has only the short text beside this call. If it is your whole answer, call finish again without text; if not, write the answer now as text, with no tool call.";
+
 /** What a declaration's result says: its state and how many limitations it records. */
 function declarationText(completion: CompletionDeclaration): string {
 	const count = completion.limitations.length;
@@ -215,6 +219,10 @@ export const finishTool: BuiltinToolSurface = {
 		const output = declarationText(completion);
 		return options?.finishReplied === true
 			? { kind: "ok", output, details: { completion }, terminate: true }
-			: { kind: "ok", output: `${output}${FINISH_REPLY_REQUEST}\n`, details: { completion, replyPending: true } };
+			: {
+					kind: "ok",
+					output: `${output}${options?.finishReplied === "short" ? FINISH_SHORT_REPLY_REQUEST : FINISH_REPLY_REQUEST}\n`,
+					details: { completion, replyPending: true },
+				};
 	},
 };

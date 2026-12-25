@@ -237,7 +237,7 @@ export function createSlashOperations(
 					truncationSummary !== undefined ? "warn" : "success",
 					truncationSummary !== undefined
 						? `[/export] wrote ${shownPath} (${truncationSummary})`
-						: `[/export] wrote ${ansiLines.length} lines to ${shownPath}`,
+						: `[/export] wrote ${body.split("\n").length - 1} lines to ${shownPath}`,
 				);
 			})().catch((err) => {
 				appendCommandNotice("error", `[/export] ${err instanceof Error ? err.message : String(err)}`);

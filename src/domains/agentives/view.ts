@@ -217,7 +217,7 @@ function opensScanned(
 				earlier.aud.slice(prefix.length) !== reader.member,
 		);
 	}
-	if (reader.shareAcrossCollectives === false || entryIsolated(isolated, reader, entry)) return false;
+	if (entryIsolated(isolated, reader, entry)) return false;
 	const prior = barriers.get(entry.collective) ?? 0;
 	if (barrierRoundNum <= prior) return false;
 	return entries.some((earlier) => {

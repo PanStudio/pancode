@@ -56,6 +56,10 @@ export async function stage(rows, go) {
 	}));
 	let W = 1;
 	let H = 1;
+	// How much taller the canvas is than the window (hub.css).
+	let spare = 0;
+	let drawn = 0;
+	let up = false;
 	let mark = { x: 0, y: 0, u: 1 };
 	let places = {};
 	let foot = 0;
@@ -82,7 +86,8 @@ export async function stage(rows, go) {
 	const layout = () => {
 		W = root.clientWidth;
 		H = innerHeight;
-		S.size(W, H, Math.min(devicePixelRatio || 1, W * H > 1.8e6 ? 1.25 : W < 700 ? 2 : 1.6));
+		spare = canvas.offsetHeight - H;
+		S.size(W, canvas.offsetHeight, Math.min(devicePixelRatio || 1, W * H > 1.8e6 ? 1.25 : W < 700 ? 2 : 1.6));
 		const b = page(home);
 		mark = { x: b.x + b.w / 2, y: b.y + b.h / 2, u: Math.min(b.w, b.h) / 56 };
 		places = {};
@@ -190,7 +195,11 @@ export async function stage(rows, go) {
 			moved[id] = calm.matches || born === null ? goal : clamp(moved[id] + (goal ? dt : -dt) / 1.1);
 			busy ||= moved[id] !== goal;
 		}
-		const shown = scrollY < foot;
+		// The spare height lies ahead of the scroll, so what comes into the window before the next picture is on this one.
+		if (scrollY !== drawn) up = scrollY < drawn;
+		drawn = scrollY;
+		const above = up ? spare : 0;
+		const shown = scrollY < foot + above;
 		canvas.style.visibility = shown ? "" : "hidden";
 		if (shown) {
 			const t = clamp(scrollY / mark.y);
@@ -199,9 +208,12 @@ export async function stage(rows, go) {
 			eye.z = Math.max(760, Math.min(1250, W * 0.8));
 			poses = rows.map((_, i) => pose(i, now, dt));
 			for (const [i, o] of poses.entries()) Object.assign(state[i], S.top(o, eye));
-			S.draw(poses, eye);
+			S.draw(
+				poses.map((o) => ({ ...o, y: o.y + above })),
+				{ ...eye, y: eye.y + above },
+			);
 			// The picture lies on the page where it was drawn, so between two frames it scrolls with the page.
-			canvas.style.transform = `translateY(${scrollY}px)`;
+			canvas.style.transform = `translateY(${scrollY - above}px)`;
 			const over = under();
 			if (over !== hover) {
 				hover = over;

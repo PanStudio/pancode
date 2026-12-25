@@ -588,8 +588,6 @@ export interface ChatLoop {
 	isStreaming(): boolean;
 	/** Tool calls the run has started and not yet finished. */
 	runningToolCalls(): number;
-	/** The preparation window alone, for the detached-batch wake. */
-	turnPreparation(): { phase: "idle" | "preparing" };
 	/**
 	 * How often the conversation was stopped, and how many turns a person started have ended. Two readings tell what
 	 * they did in between. A guard's stop counts too, but it can only land on a run that already streams.
@@ -1158,10 +1156,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		routeMoveWait,
 
 		...createChatLoopRouteMove(loop, state),
-
-		turnPreparation() {
-			return { phase: state.phase.kind === "preparing" ? "preparing" : "idle" };
-		},
 
 		personActivity: () => ({ stops: state.operatorStopSerial, turnsEnded: state.personTurnsEnded }),
 

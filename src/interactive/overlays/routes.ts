@@ -54,7 +54,7 @@ import {
 	summarizeRouteSetDescription,
 } from "../../core/views/route-set-preview.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
-import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
+import { createMeasuredRouteOrderer, createRouteQuotaDenial } from "../../domains/dispatch/index.js";
 import {
 	currentRoutePlan,
 	type ProvidersContract,
@@ -119,6 +119,7 @@ function rowOptionsFor(deps: RouteSources): RowOptions {
 			...(agents !== undefined ? { agents } : {}),
 		},
 		deps.getRouteBreakers?.(),
+		createRouteQuotaDenial(deps.providers),
 	);
 }
 
@@ -505,9 +506,22 @@ class RoutesOverlayView implements Component {
 	}
 
 	private detailLines(theme: PancodeTheme, job: JobRow, width: number): string[] {
+		if (job.id === "small") {
+			// No route key stands for Small jobs, so its members speak for it, one row a model to leave the list its rows.
+			const idsByModel = new Map<string, string[]>();
+			for (const { id, row } of job.members) {
+				idsByModel.set(row.targetText, [...(idsByModel.get(row.targetText) ?? []), id]);
+			}
+			return [...idsByModel].map(([model, ids]) => {
+				const lead = `${ids.join(", ")} ${GLYPH.sep} `;
+				// A narrow row drops the connection before it cuts the model's own name.
+				const name = visibleWidth(lead + model) <= width ? model : (model.split("/").at(-1) ?? model);
+				return truncateToWidth(theme.fg("annotation", lead + name), width, GLYPH.ellipsis);
+			});
+		}
 		const { row } = job;
 		const facts = [
-			job.id === "small" ? job.members.map((member) => member.id).join(", ") : job.id,
+			job.id,
 			jobOriginWords(row),
 			...(row.status === "routed" ? [row.targetText] : []),
 			...(row.dataClass !== undefined ? [dataClassWord(row.dataClass)] : []),
@@ -588,7 +602,9 @@ class RoutesOverlayView implements Component {
 			return [
 				theme.style("heading", `Why ${job.label} runs where it does`, { bold: true }),
 				"",
-				...job.row.explanation.flatMap((line) => wrapTextWithAnsi(theme.fg("body", line), safeWidth)),
+				...(job.id === "small" ? job.members : [job])
+					.flatMap(({ row }) => row.explanation)
+					.flatMap((line) => wrapTextWithAnsi(theme.fg("body", line), safeWidth)),
 			];
 		}
 		return this.subMenu ? this.renderSubMenu(theme, safeWidth, this.subMenu) : this.renderJobs(theme, safeWidth);

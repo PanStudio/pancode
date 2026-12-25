@@ -30,6 +30,8 @@ interface Finding<T> {
 export interface EvidenceCommandResult {
 	exitCode: number | null;
 	stdout: string;
+	stderr?: string;
+	timedOut?: boolean;
 }
 
 /** One subprocess, no shell. Injected so tests never reach a real forge. */
@@ -46,10 +48,8 @@ export interface ThreadEvidenceDeps {
 	env?: NodeJS.ProcessEnv;
 }
 
-const runVector: EvidenceCommandRunner = async (file, args, options) => {
-	const result = await runCommandVector(file, args, { ...options, killGraceMs: 500 });
-	return { exitCode: result.exitCode, stdout: result.stdout };
-};
+const runVector: EvidenceCommandRunner = async (file, args, options) =>
+	runCommandVector(file, args, { ...options, killGraceMs: 500 });
 
 function findGh(): string | null {
 	try {
@@ -103,7 +103,7 @@ async function localEvidence(local: NonNullable<ThreadLinks["local"]>, signal: A
 		local.targetRef.includes("..") ||
 		!OID.test(local.startOid)
 	)
-		return unknown("unknown", `branch ${topic}: invalid link`);
+		return unknown("unknown", `branch ${topic}: needs two different branches with plain names`);
 	try {
 		if (realpathSync(local.worktree) !== local.worktree) return unknown("unknown", `branch ${topic}: worktree moved`);
 	} catch {
@@ -117,8 +117,10 @@ async function localEvidence(local: NonNullable<ThreadLinks["local"]>, signal: A
 			return unknown("unknown", `branch ${topic}: worktree moved`);
 		const tip = await git(["rev-parse", "--verify", "--quiet", `${local.branch}^{commit}`]);
 		const base = await git(["rev-parse", "--verify", "--quiet", `${local.targetRef}^{commit}`]);
-		if (tip.exitCode !== 0 || base.exitCode !== 0) return unknown("unknown", `branch ${topic}: ref missing`);
-		if (tip.stdout.trim() === local.startOid) return { value: "neutral", reason: `branch ${topic} has no new commits` };
+		if (tip.exitCode !== 0) return unknown("unknown", `branch ${topic} does not exist`);
+		if (base.exitCode !== 0) return unknown("unknown", `branch ${topic}: target ${target} does not exist`);
+		if (tip.stdout.trim() === local.startOid)
+			return { value: "neutral", reason: `branch ${topic}: no commits since it was linked` };
 		// `--is-ancestor` exits 1 for "not an ancestor"; any other status is git failing.
 		const advanced = await git(["merge-base", "--is-ancestor", local.startOid, local.branch]);
 		if (advanced.exitCode === 1) return { value: "neutral", reason: `branch ${topic} diverged from its start` };
@@ -133,7 +135,7 @@ async function localEvidence(local: NonNullable<ThreadLinks["local"]>, signal: A
 }
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/u;
-const REPO = /^[A-Za-z0-9._-]{1,100}$/u;
+const REPO = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/u;
 
 function parseObject(stdout: string): Record<string, unknown> | null {
 	try {
@@ -146,9 +148,31 @@ function parseObject(stdout: string): Record<string, unknown> | null {
 	}
 }
 
+/** A PR or issue of a well-formed repository on github.com or the enterprise host `GH_HOST` names. */
+export function forgeLinkAllowed(forge: NonNullable<ThreadLinks["forge"]>, env = process.env): boolean {
+	return (
+		(forge.host === "github.com" || (env.GH_HOST !== undefined && forge.host === env.GH_HOST)) &&
+		OWNER.test(forge.owner) &&
+		REPO.test(forge.repo) &&
+		Number.isSafeInteger(forge.number) &&
+		forge.number > 0
+	);
+}
+
+/** Why `gh` gave no answer, in PanCode's words: what it printed is never repeated. */
+function ghFailure(result: EvidenceCommandResult): string {
+	if (result.timedOut === true) return "gh did not answer in time";
+	// gh exits 4 when a command needs a sign-in; a rejected token is a 401.
+	if (result.exitCode === 4 || /gh auth login|HTTP 401/u.test(result.stderr ?? "")) return "gh is not signed in";
+	if (/error connecting to|dial tcp|no such host/u.test(result.stderr ?? "")) return "gh is offline";
+	return "gh could not read it";
+}
+
+const FORGE_STATES: ReadonlySet<unknown> = new Set(["OPEN", "CLOSED", "MERGED"]);
+
 /**
- * `links.forge` through the operator's own noninteractive `gh`, for exactly the linked PR or issue on an allowlisted
- * host: github.com, or the enterprise host `GH_HOST` names.
+ * `links.forge` through the operator's own noninteractive `gh`, for exactly the linked PR or issue. The answer
+ * is data: only the states known here are ever repeated.
  */
 async function forgeEvidence(
 	forge: NonNullable<ThreadLinks["forge"]>,
@@ -157,17 +181,7 @@ async function forgeEvidence(
 ): Promise<Finding<Git>> {
 	const env = deps.env ?? process.env;
 	const label = `${forge.kind === "pr" ? "PR" : "issue"} ${forge.owner}/${forge.repo}#${forge.number}`;
-	const hostAllowed = forge.host === "github.com" || (env.GH_HOST !== undefined && forge.host === env.GH_HOST);
-	if (
-		!hostAllowed ||
-		!OWNER.test(forge.owner) ||
-		!REPO.test(forge.repo) ||
-		forge.repo === "." ||
-		forge.repo === ".." ||
-		!Number.isSafeInteger(forge.number) ||
-		forge.number <= 0
-	)
-		return unknown("unknown", `${label}: link not allowed`);
+	if (!forgeLinkAllowed(forge, env)) return unknown("unknown", `${label}: link not allowed`);
 	const gh = (deps.findGh ?? findGh)();
 	if (gh === null) return unknown("unknown", `${label}: gh not found`);
 	const fields = forge.kind === "pr" ? "state,mergedAt,isDraft,reviewDecision,reviewRequests" : "state,stateReason";
@@ -183,20 +197,20 @@ async function forgeEvidence(
 		return unknown("unknown", `${label}: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	const view = result.exitCode === 0 ? parseObject(result.stdout) : null;
-	if (view === null) return unknown("unknown", `${label}: unreadable`);
-	const state = typeof view.state === "string" ? view.state.toUpperCase() : "";
+	if (view === null) return unknown("unknown", `${label}: ${ghFailure(result)}`);
+	const state = FORGE_STATES.has(view.state) ? String(view.state) : "state unknown";
 	if (forge.kind === "issue") {
 		const reason = typeof view.stateReason === "string" ? view.stateReason.toUpperCase() : "";
 		return state === "CLOSED" && reason === "COMPLETED"
 			? { value: "shipped", reason: `${label} closed as completed` }
-			: { value: "neutral", reason: `${label} ${state.toLowerCase() || "state unknown"}` };
+			: { value: "neutral", reason: `${label} ${state.toLowerCase()}` };
 	}
 	if (state === "MERGED" || (typeof view.mergedAt === "string" && view.mergedAt !== ""))
 		return { value: "shipped", reason: `${label} merged` };
 	const requests = Array.isArray(view.reviewRequests) ? view.reviewRequests.length : 0;
 	if (state === "OPEN" && view.isDraft === false && (view.reviewDecision === "REVIEW_REQUIRED" || requests > 0))
 		return { value: "review", reason: `${label} awaiting review` };
-	return { value: "neutral", reason: `${label} ${view.isDraft === true ? "draft" : state.toLowerCase() || "open"}` };
+	return { value: "neutral", reason: `${label} ${view.isDraft === true ? "draft" : state.toLowerCase()}` };
 }
 
 /** Positive shipment beats a pending review, which beats a read that found nothing, which beats no read at all. */

@@ -17,6 +17,7 @@ import { bootstrapOperationFacts } from "../domains/context/operation-result.js"
 import { THINKING_LEVELS, type ThinkingLevel } from "../domains/providers/index.js";
 import { modelBootstrapGenerate } from "./bootstrap-generate.js";
 import { createContextCliOperation, createContextCliProgress } from "./context-progress.js";
+import { connectionFlagProblem } from "./lib/connection-flag.js";
 import { type FlagDeclarations, parseCommandFlags } from "./lib/flags.js";
 import { helpRequested } from "./lib/help.js";
 
@@ -264,6 +265,11 @@ export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS
 	if (validationError) {
 		io.stderr(`${validationError}\n`);
 		io.stderr(HELP);
+		return 2;
+	}
+	const problem = await connectionFlagProblem(parsed.connection);
+	if (problem !== null) {
+		io.stderr(`pancode context init: ${problem}\n`);
 		return 2;
 	}
 	const bootstrapOptions = bootstrapInputFromInitOptions(parsed.options);

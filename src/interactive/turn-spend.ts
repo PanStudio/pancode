@@ -86,12 +86,12 @@ export function sessionTokenQuantity(view: TelemetryView, metric: FactMetric, mo
 }
 
 /** The known part of a quantity: a measured or estimated value, or a sum's measured and estimated parts. */
-function known(quantity: Quantity): number {
+function known(quantity: Pick<Quantity, "fact">): number {
 	return factKnownValue(quantity.fact);
 }
 
 /** Some call fed this sum, so its value (a measured zero, a local `$0.00`, or `not measured`) is worth a row. */
-export function contributed(quantity: Quantity): boolean {
+export function contributed(quantity: Pick<Quantity, "fact">): boolean {
 	const fact = quantity.fact;
 	return "kind" in fact
 		? fact.kind !== "absent"
@@ -99,7 +99,7 @@ export function contributed(quantity: Quantity): boolean {
 }
 
 /** A positive known duration from a read-model quantity; null when absent, unknown-only, or zero. */
-export function positiveDuration(quantity: Quantity | null | undefined): string | null {
+export function positiveDuration(quantity: Omit<Quantity, "ref"> | null | undefined): string | null {
 	if (!quantity || !contributed(quantity)) return null;
 	const knownVal = known(quantity);
 	if (!Number.isFinite(knownVal) || knownVal <= 0) return null;

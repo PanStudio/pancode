@@ -68,12 +68,16 @@ dropInheritedTerminalHandles();
 // else — this is the highest-value cut of the cold module-load tax. Code
 // splitting (scripts/build/tsup.config.ts) keeps each command's transitive heavy externals in
 // its own chunk.
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
 import { traceBoot } from "../core/boot-trace.js";
 import { enablePancodeCompileCache } from "../core/compile-cache.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
 import { installProxyFromEnv } from "../core/proxy-env.js";
 import { extractGlobalFlags, parseFlags, printError } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
+import { exitOnceWritten } from "./lib/exit.js";
 import type { CommandSpecLoader, CommandSpecLoaders } from "./lib/help.js";
 
 const HELP = `PanCode command line
@@ -246,10 +250,36 @@ function nodeVersionError(): { message: string; detail: string } | null {
 	return null;
 }
 
+/**
+ * Node checks the disk and the package scope for every import statement, not once per file, which was 120 ms of an
+ * interactive start. A `.js` file under the build output needs one look. A file that is missing, such as a chunk a
+ * later build pruned, is left to Node, whose error `incompleteInstallationAdvice` explains.
+ */
+function resolveOwnChunksOnce(): void {
+	const root = new URL("../", import.meta.url).href;
+	const found = new Map<string, string>();
+	registerHooks({
+		resolve(specifier, context, nextResolve) {
+			if (specifier.startsWith(".") && specifier.endsWith(".js") && context.parentURL?.startsWith(root)) {
+				const path = context.parentURL.slice(0, context.parentURL.lastIndexOf("/") + 1) + specifier;
+				let url = found.get(path);
+				if (url === undefined) {
+					url = new URL(path).href;
+					if (!url.startsWith(root) || !existsSync(fileURLToPath(url))) return nextResolve(specifier, context);
+					found.set(path, url);
+				}
+				return { url, format: "module", shortCircuit: true };
+			}
+			return nextResolve(specifier, context);
+		},
+	});
+}
+
 async function main(argv: string[]): Promise<number> {
 	// First application statement after the static import graph resolved: the
 	// elapsed here is the cold module-load tax (see PANCODE_TRACE_BOOT).
 	traceBoot("cli entry");
+	resolveOwnChunksOnce();
 	const versionError = nodeVersionError();
 	if (versionError !== null) {
 		printError(versionError.message, versionError.detail);
@@ -458,7 +488,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"configure",
 		{
-			run: async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs),
+			run: async (subArgs) => exitOnceWritten(await (await import("./configure.js")).runConfigureCommand(subArgs)),
 			spec: () => import("./specs/configure.js"),
 		},
 	],
@@ -479,7 +509,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"models",
 		{
-			run: async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs),
+			run: async (subArgs) => exitOnceWritten(await (await import("./models.js")).runModelsCommand(subArgs)),
 			spec: () => import("./specs/models.js"),
 		},
 	],

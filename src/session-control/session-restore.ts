@@ -10,11 +10,12 @@ interface SessionReplayPorts {
 	session: Pick<SessionContract, "current" | "leafId">;
 	chat: Pick<ChatLoop, "resetForSession">;
 	readEntries(id: string): ReadonlyArray<SessionEntry>;
+	/** The replay the caller already has for these entries and leaf, or undefined to build it here. */
 	buildMessages?(
 		entries: ReadonlyArray<SessionEntry>,
 		leaf: string | null,
 		scope: "leaf" | "upto",
-	): ReadonlyArray<AgentMessage>;
+	): ReadonlyArray<AgentMessage> | undefined;
 }
 
 export function replayCurrentSession(

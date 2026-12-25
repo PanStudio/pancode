@@ -18,7 +18,6 @@ import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { AgentAudience, AgentCapabilityClass } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
-import type { CapabilityGate } from "../middleware/capability-gate.js";
 import type { QuotaProvider } from "../quota/types.js";
 import type { GitHookDriftGuard } from "../safety/hook-drift.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../safety/information-flow.js";
@@ -155,7 +154,6 @@ export interface DispatchHostPlacement {
 }
 
 export interface DispatchBundleOptions {
-	getCapabilityGate?: () => CapabilityGate;
 	/** `--no-mcp`: a worker of this run is offered no MCP capability or MCP skill, whatever its recipe names. */
 	noMcp?: boolean;
 	spawnWorker?: (spec: WorkerSpec, opts?: WorkerSpawnOptions) => SpawnedWorker;
@@ -274,6 +272,8 @@ export interface DispatchBundleOptions {
 	 * has not yet. Absent, start() scans the ledger itself before it returns.
 	 */
 	bootRecovery?: WorktreeBootRecovery;
+	/** A TUI paints before its run ledger is read; absent, start() reads the ledger and rejects when it does not read. */
+	ledgerAfterFrame?: boolean;
 }
 
 /** A half-open route this dispatch was admitted to probe, keyed by its run id. */

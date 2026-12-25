@@ -4,6 +4,7 @@
 import { resolveGuardrail } from "../../core/guardrails.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { forkParentSessionId } from "../session/fork-journal.js";
+import { activeRunAborted } from "./active-run-state.js";
 import { AdmissionCanceledError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -177,12 +178,11 @@ export function createControlRoots(rt: DispatchRuntime) {
 	function stopLostCapacityOwner(controlRoot: string, detail: string): void {
 		// A member whose first attempt never reached a run has nothing to stop.
 		if (!controlAttempts.has(controlRoot)) return;
-		// An aborted or stall-killed run already carries its own cause and its
-		// retries are already refused; a run on its merge card has no worker left.
-		// Aborting again would relabel or cancel work that holds no endpoint slot. A run already sealing cannot be
-		// stopped, but the abort still refuses its retries.
+		// An aborted run already carries its cause and its retries are refused; a run on its merge card has no worker
+		// left. Aborting again would relabel or cancel work that holds no endpoint slot. A run that is sealing or was
+		// killed for a stall cannot be stopped again and keeps its own outcome, but the abort refuses its retries.
 		const current = currentAssignmentRun(controlRoot);
-		if (current !== null && (current.state.stop !== null || current.state.at === "card")) return;
+		if (current !== null && (activeRunAborted(current.state) || current.state.at === "card")) return;
 		try {
 			rt.contract.contract.abort(controlRoot, { cause: "capacity", detail });
 		} catch (error) {

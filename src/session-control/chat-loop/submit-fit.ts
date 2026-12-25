@@ -130,13 +130,13 @@ export async function fitSubmittedTurn(
 		const size = tokens !== null ? `; context at ${formatCount(tokens)} tokens` : "";
 		const aborted = err instanceof Error && err.name === "AbortError";
 		// Worded as the operator's /context compact failure is: the size, why in words, and the way on (HS14).
-		// A failure here does not stop the turn, which goes out without a summary. A settled card already states a cancel.
+		// A failure here does not stop the turn, which goes out without a summary.
 		if (!aborted) {
 			emitNotice(
 				`[PanCode] auto-compaction failed${size}. ${compactionFailureReason(err)}. This turn goes on without it; ${compactCommandHint(deps.headless === true, deps.session?.current()?.id)} tries again; ${routeCommandHint(deps.headless === true)} picks another route to summarize on.`,
 				"warning",
 			);
-		} else if (!context.lastCompactionCardSettled()) {
+		} else {
 			emitNotice(`[PanCode] auto-compaction cancelled${size}`);
 		}
 		if (aborted) {
