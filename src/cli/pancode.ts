@@ -31,7 +31,6 @@ import {
 	type RuntimeComponentInspector,
 } from "./default-connection.js";
 import type { HomeScreenResult, RunHomeScreenOptions } from "./home-screen.js";
-import { exitOnceWritten } from "./lib/exit.js";
 import { precheckProjectTrust } from "./project-trust-precheck.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
@@ -228,7 +227,7 @@ async function evaluateInteractiveRouteGate(
 		);
 		const { runConfigureCommand } = await import("./configure.js");
 		const configured = await runConfigureCommand([], process.stdin, process.stdout, true);
-		if (configured !== 0) return exitOnceWritten(configured);
+		if (configured !== 0) return configured;
 		state.setupRan = true;
 		state.startupSettings = readStartupSettings();
 		const configuredVerdict = classifyDefaultConnection(state.startupSettings, deps.inspectRuntimeComponent);
