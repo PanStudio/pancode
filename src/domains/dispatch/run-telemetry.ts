@@ -8,7 +8,7 @@ import {
 	type SandboxLaunchTally,
 	tallySandboxLaunch,
 } from "../../core/sandbox/launch-record.js";
-import { StateFileLockTimeoutError } from "../../core/state-file-lock.js";
+import { StateFileLockTimeoutError, stateLockIsAbandoned } from "../../core/state-file-lock.js";
 import type { RunOwnerTelemetryContext, TelemetryContext } from "../../core/telemetry/context.js";
 import { isRunOwnerTelemetryContext } from "../../core/telemetry/context.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
@@ -20,7 +20,12 @@ import { RUN_FEED_EVENTS, RUN_FEED_OUTCOMES } from "../../core/telemetry/run-sch
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { RunAssessmentContext } from "../evidence/assessment.js";
 import type { CallJournal } from "../telemetry/call-journal.js";
-import { type RepairSealedScopeResult, repairSealedScopeDescriptors } from "../telemetry/index.js";
+import {
+	type RepairSealedScopeResult,
+	repairSealedScopeDescriptors,
+	SealedScopeError,
+	telemetryJournalPath,
+} from "../telemetry/index.js";
 import type { RunEventJournalBody } from "./run-event-journal.js";
 import type { RunFeedPosition } from "./run-feed.js";
 import type { RunSettlement } from "./run-settlement.js";
@@ -118,9 +123,10 @@ export function openRunTelemetry(context: RunOwnerTelemetryContext, directory: s
  * Journal the run.settled a run's host died before writing, from recovery's verdict, and seal the run. Only a journal
  * that exists is written, under the owner context its own run records carry, so its turn stops reading as running
  * (#425, #434). A run whose host died after run.settled but before its seal keeps that settlement and gets the seal.
+ * Two starts at once both find the run; the one that comes second leaves the journal to the first.
  */
 export function settleOrphanedRunJournal(directory: string, settlement: RunSettlement): Promise<void> {
-	return completeRunJournal(directory, settlement);
+	return completeRunJournal(directory, settlement, true);
 }
 
 /**
@@ -158,7 +164,6 @@ async function completeRunJournal(
 	if (settledRecords.length > 1) {
 		throw new Error(`run journal holds ${settledRecords.length} run.settled records; refusing duplicate settlement`);
 	}
-	const settled = settledRecords.length === 1;
 	if (read.records.at(-1)?.record.k === "run.sealed") {
 		const repaired = await repairSealedScopeDescriptors(directory, { ownerMayLive });
 		if (repaired.status === "conflict") {
@@ -168,18 +173,25 @@ async function completeRunJournal(
 			return;
 		}
 	}
-	if (!settled && settlement === null) return;
+	if (settledRecords.length === 0 && settlement === null) return;
 	const context = read.records.map(({ record }) => record.ctx).find(isRunOwnerTelemetryContext);
 	if (!context) return;
 	// The run's owner is gone, so this one record gets a writer of its own rather than the run's owned journal.
 	let writer: CallJournal;
 	try {
-		writer = await openCallJournal({ directory, context, writer: await pancodeWriterVersions() });
+		writer = await openCallJournal({ directory, context, writer: await pancodeWriterVersions(), keepSealed: true });
 	} catch (error) {
-		if (ownerMayLive && error instanceof StateFileLockTimeoutError) return;
+		// Another start sealed the run since the read above.
+		if (error instanceof SealedScopeError) return;
+		const held =
+			error instanceof StateFileLockTimeoutError && !stateLockIsAbandoned(`${telemetryJournalPath(directory)}.lock`);
+		if (ownerMayLive && held) return;
 		throw error;
 	}
-	if (!settled && settlement) {
+	// Read again under the lock: another start may have settled the run meanwhile, and a second run.settled is refused
+	// by every later read.
+	const { records } = await readCallJournal(directory);
+	if (settlement && !records.some(({ record }) => record.k === "run.settled")) {
 		try {
 			const result = await writer.storeObject("run-result", settlement.result);
 			const data = runSettledRecord(settlement, result);
@@ -197,7 +209,7 @@ async function completeRunJournal(
 		}
 	}
 	// A host that died after run.settled left no assessment; recovery assesses what the journal holds (#434).
-	if (!read.records.some(({ record }) => record.k === "evidence.assessed"))
+	if (!records.some(({ record }) => record.k === "evidence.assessed"))
 		await journalAssessment(writer, directory, context, settlement?.assessment ?? null);
 	// The recovered terminal is the run's terminal, so it seals the run scope (#434).
 	await sealAndClose(writer);

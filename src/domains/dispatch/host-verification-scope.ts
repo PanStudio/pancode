@@ -5,6 +5,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { jsPackageManagerOf } from "../../core/js-toolchain.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { CMD_LINE_MAX, win32Program } from "../../core/self-update.js";
 import { taskWorktreeManifestsChanged } from "../../tools/task-worktree-dependencies.js";
 import type { DispatchRequest } from "./contract.js";
 
@@ -25,8 +26,9 @@ export type ResolvedCheck = NonNullable<DispatchRequest["resolvedVerification"]>
  * changed relative to its base commit (`git diff <base>` plus untracked files),
  * limited to those under the check's cwd: bare `.` path arguments are dropped
  * and each changed file is appended as `./<path>` (biome also gets
- * `--no-errors-on-unmatched`). A task that changed no such file passes the check
- * without running it. Every other check, typecheck included, runs whole-repo as
+ * `--no-errors-on-unmatched`). A list longer than a command line takes leaves the
+ * check whole, as its reported argv shows. A task that changed no such file passes
+ * the check without running it. Every other check, typecheck included, runs whole-repo as
  * declared, and a whole-repo check takes the machine's verification slot (see
  * src/domains/dispatch/verification-slot.ts) while a scoped one does not.
  */
@@ -134,6 +136,19 @@ export function taskChangedPaths(worktree: { path: string; base: string }, inclu
 	}
 }
 
+/**
+ * Whether the system starts a command with these arguments. A Windows program takes 32767 characters, a `.cmd` 8191,
+ * and npm passes its arguments on through cmd a second time, with `^^^` before each character cmd would read.
+ */
+function commandLineFits(argv: ReadonlyArray<string>, cwd: string): boolean {
+	if (process.platform !== "win32") return true;
+	if (!/\.(?:cmd|bat)$/iu.test(win32Program(argv[0] ?? "", cwd, process.env) ?? ""))
+		return argv.join(" ").length + 4 * argv.length < 32_000;
+	const read = /[\s!%^&()<>|"]/gu;
+	const words = argv.map((arg) => (arg.search(read) < 0 ? arg : `"${arg}"`.replace(read, "^^^$&")));
+	return cwd.length + words.join(" ").length < CMD_LINE_MAX;
+}
+
 /** The check to run for this task: a lint or format check narrowed to `changed`, else the check as declared. */
 function scopeCheckToTask(check: ResolvedCheck, changed: ReadonlyArray<string> | null): ResolvedCheck {
 	if (changed === null) return check;
@@ -154,6 +169,7 @@ function scopeCheckToTask(check: ResolvedCheck, changed: ReadonlyArray<string> |
 	if (basename(argv[toolIndex] ?? "") === "biome" && !scopedArgv.includes("--no-errors-on-unmatched"))
 		scopedArgv.push("--no-errors-on-unmatched");
 	const scoped = { ...check, argv: [...scopedArgv, ...inside] };
+	if (!commandLineFits(scoped.argv, check.cwd)) return check;
 	scopedToTask.add(scoped);
 	return scoped;
 }
