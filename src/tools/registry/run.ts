@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import path from "node:path";
+import { goneProjectFolder } from "../../core/make-directory.js";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
@@ -24,6 +25,7 @@ import { type ApprovalNoteInput, approvalGiver, approvalNote, withApprovalNote }
 import { collectedShellRecord } from "../background-work.js";
 import { type Edit, projectEditedFileContent } from "../edit-diff.js";
 import { mixedMediaObservationCeiling, settleObservationCharge, shrinkPendingObservationHold } from "../observation.js";
+import { resolveToCwd, runScriptCwd } from "../path-utils.js";
 import type { ToolResultDigest } from "../result-disposition.js";
 import {
 	isSourceTruncatedResult,
@@ -100,6 +102,26 @@ const WORKSPACE_WRITING_TOOLS: ReadonlySet<string> = new Set([
 	// A run script has Node; it may write files.
 	ToolNames.Browser,
 ]);
+
+/** Tools that run something in the project folder, or in their `cwd` when the call names one. */
+const FOLDER_RUNNING_TOOLS: ReadonlySet<string> = new Set([
+	ToolNames.Bash,
+	ToolNames.RunScript,
+	ToolNames.Verify,
+	ToolNames.Dispatch,
+]);
+
+/** Where a call reads, writes or runs, for a tool that needs its folder to be there; null for any other tool. */
+function calledFolder(
+	spec: ToolSpec,
+	call: ClassifierCall,
+	landing: ToolCallLanding | null | undefined,
+): string | null {
+	if (landing?.path !== undefined) return landing.path.path;
+	if (!FOLDER_RUNNING_TOOLS.has(spec.name)) return null;
+	return resolveToCwd(runScriptCwd(call.args?.cwd) ?? ".");
+}
+
 /**
  * A call reaching execution without the main-session sandbox. A job command admitted only contained is refused
  * (true). Otherwise a main-session bash or run_script call journals that the session's shell ran uncontained, once per
@@ -360,9 +382,13 @@ export function createRegistryRun(reg: RegistryScope) {
 					landing ?? undefined,
 				);
 			}
+			// Every tool that writes, reads or runs in the project passes here: once its folder is gone the body does not run.
+			const folder = calledFolder(spec, call, landing);
+			const gone = folder === null ? null : goneProjectFolder(folder);
 			// Recoverability point: admission allowed the call and no hook blocked it,
 			// so a snapshot here precedes exactly the bodies that will run.
-			const snapshot = await reg.snapshotBeforeBody(spec, call, decision, options);
+			const snapshot =
+				gone === null ? await reg.snapshotBeforeBody(spec, call, decision, options) : { note: null, missing: null };
 			if (snapshot.missing !== null && decision.policy?.recoverable === true) {
 				const reason = `${spec.name} did not run: it was admitted without approval because a workspace snapshot would undo it, and no complete snapshot could be taken (${snapshot.missing}). Take a route that discards nothing, or record the open decision for the operator.`;
 				const verdict = blockedVerdict(decision, `${call.tool} blocked: no workspace snapshot`, reason, {
@@ -377,6 +403,7 @@ export function createRegistryRun(reg: RegistryScope) {
 			if (snapshot.note !== null) beforeEffects = [...beforeEffects, snapshot.note];
 			let bodyResult: ToolResult | undefined;
 			try {
+				if (gone !== null) throw new Error(`${spec.name}: ${gone}`);
 				const preparedArgs = prepareToolArgs(spec, call.args ?? {});
 				resultDisposition = resolveToolResultDisposition(spec, preparedArgs);
 				const {
