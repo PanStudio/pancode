@@ -351,6 +351,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			retryAttempts: tracked?.retryAttempts ?? 0,
 			aborted: terminal.stopReason === "aborted" && state.streamStallReason === null,
 			transportFailed: tracked?.stage === "transport",
+			answered: Math.floor((scope.callTracking?.httpStatus() ?? 0) / 100) === 2,
 		});
 		// A harness stop is no transport failure: the record keeps its shape and names the harness's cause (bt-26 N2a).
 		const harnessCause =
@@ -392,7 +393,10 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 				...(state.repetitionAbortReason !== null ? { pancodeAbortReason: "repetition" } : {}),
 			});
 		// An interrupt (the operator's cancel, triage, autonomy) is no route failure either, so it names no route.
-		else if (harnessCause === undefined || harnessCause === "route_moved") {
+		else if (
+			(message as { harnessStopped?: unknown }).harnessStopped !== true &&
+			(harnessCause === undefined || harnessCause === "route_moved")
+		) {
 			const quota =
 				failure.errorClass === "usage_limit_reached"
 					? parseProviderQuotaExhaustion(terminal.errorMessage, scope.callTracking?.rateLimitResetAt())

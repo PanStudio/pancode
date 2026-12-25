@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { Pair, YAMLMap } from "yaml";
 import { isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, parse as parseYaml } from "yaml";
+import { brokenLink } from "./broken-link.js";
 import type { SettingsIssue } from "./settings-issues.js";
 
 /**
@@ -39,8 +40,9 @@ export function readSettingsText(path: string): SettingsTextRead {
 	try {
 		return { kind: "ok", text: readFileSync(path, "utf8") };
 	} catch (error) {
-		if (!existsSync(path)) return { kind: "missing" };
-		return { kind: "unreadable", error };
+		const link = brokenLink(path);
+		if (link === null && !existsSync(path)) return { kind: "missing" };
+		return { kind: "unreadable", error: link ?? error };
 	}
 }
 

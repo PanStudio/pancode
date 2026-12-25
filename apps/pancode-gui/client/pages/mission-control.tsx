@@ -40,7 +40,7 @@ import "./mission-control.css";
 import { windowSurfacesQuery, workspacesQuery } from "../api/queries.js";
 
 const FILTER_NAMES: Readonly<Record<SessionFilter, string>> = {
-	all: "All sessions",
+	all: "All on this server",
 	attention: "Needs you",
 	working: "Working",
 	ready: "Ready & paused",
@@ -243,7 +243,7 @@ export function MissionControl({ client }: { client: Client }) {
 							total={shown.length}
 							unfilteredTotal={items.length}
 							limit={page.limit}
-							label="open sessions"
+							label="sessions on this server"
 							list={list}
 							onMore={page.more}
 						/>

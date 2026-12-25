@@ -3,6 +3,7 @@
 import { chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { brokenLink } from "../../../core/broken-link.js";
 import { makeDirectorySync } from "../../../core/make-directory.js";
 import { type AclHost, applyOwnerOnlyAcl } from "../../../core/owner-only-acl.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
@@ -62,8 +63,9 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		try {
 			return realpathSync(this.path);
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return this.path;
-			throw error;
+			const link = brokenLink(this.path);
+			if (link === null && (error as NodeJS.ErrnoException).code === "ENOENT") return this.path;
+			throw link ?? error;
 		}
 	}
 
@@ -75,8 +77,9 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		try {
 			return readFileSync(this.path, "utf8");
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-			throw error;
+			const link = brokenLink(this.path);
+			if (link === null && (error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+			throw link ?? error;
 		}
 	}
 

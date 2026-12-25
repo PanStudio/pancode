@@ -126,6 +126,8 @@ export interface BootOptions {
 		failOnNoop?: boolean;
 		/** `pancode run --fail-on-verify`: a failed or timed-out `--verify` check exits 1 (`verify_failed`). */
 		failOnVerify?: boolean;
+		/** `pancode run --exit-code`: a completion assessed `partly_done` or `not_done` exits 1 (`incomplete`). */
+		exitCodeVerdict?: boolean;
 		/** `pancode run --on-permission fail`: the first refused ask ends the run with exit 3. */
 		onPermission?: "fail";
 		/** `pancode run --output-schema`: the checked JSON Schema the final answer must validate against. */

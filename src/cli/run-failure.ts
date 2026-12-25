@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { type TurnAnswerEntry, turnAnswer } from "../core/answer-segments.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
@@ -144,46 +145,41 @@ export function noteTextAnswer(text: string): void {
 }
 
 /**
- * A text-mode run (no `--output-format json|stream-json`, whose writer is withRunResultV2): owns `--exit-code`
- * completion mapping and optional SPEC 6.6 `-o` writing (stale file removed at preflight, missing directory exit 2,
+ * A text-mode run (no `--output-format json|stream-json`, whose writer is withRunResultV2): owns the
+ * optional SPEC 6.6 `-o` writing (stale file removed at preflight, missing directory exit 2,
  * atomic write only on exit 0, failed write exit 1) on both return and coordinated-shutdown (`process.exit`) paths,
  * leaving every byte text mode prints as it was written (CLI-P14, CLI-P22).
  */
 export async function withRunFailureReporting(
 	run: () => Promise<number>,
 	output?: OutputLastMessageRequest,
-	exitCodeFlag = false,
 ): Promise<number> {
-	runCompletion = undefined;
 	const resolved = output !== undefined ? resolveRunPath(output.path, output.cwd) : undefined;
 	if (resolved !== undefined) {
 		if (!prepareOutputTarget(resolved)) return 2;
 		structuredNote = undefined;
 		textAnswer = undefined;
 	}
-	if (resolved === undefined && !exitCodeFlag) return run();
-	// CLI-P22: a coordinated shutdown calls process.exit before run() returns, so `--exit-code` and `-o` settle here too.
+	if (resolved === undefined) return run();
+	// CLI-P22: a coordinated shutdown calls process.exit before run() returns, so `-o` settles here too.
 	let settled = false;
 	const settle = (code: number): boolean => {
-		if (resolved === undefined || settled || code !== 0) return true;
+		if (settled || code !== 0) return true;
 		settled = true;
 		return writeOutputFile(resolved, `${textAnswer ?? ""}\n`);
 	};
-	const onExit = (rawExitCode: number): void => {
-		const exitCode = completionExitCode(rawExitCode, exitCodeFlag);
-		if (exitCode !== rawExitCode) process.exitCode = exitCode;
+	const onExit = (exitCode: number): void => {
 		if (settle(exitCode)) return;
 		process.stderr.write(`pancode run: --output-last-message could not be written: ${resolved}\n`);
 		process.exitCode = 1;
 	};
 	process.once("exit", onExit);
-	let rawCode: number;
+	let code: number;
 	try {
-		rawCode = await run();
+		code = await run();
 	} finally {
 		process.off("exit", onExit);
 	}
-	const code = completionExitCode(rawCode, exitCodeFlag);
 	if (settle(code)) return code;
 	writeRunDiagnostic(`pancode run: --output-last-message could not be written: ${resolved}\n`);
 	return 1;
@@ -263,8 +259,8 @@ interface MainRunNoteV2 {
 	answer?: () => string;
 	/** Whether the settled main run's terminal text answer is final or partial (output token limit). */
 	answerState?: RunResultOutput["state"];
-	/** The main agent's own tool calls, refused calls and written paths once its turn settled. */
-	tools?: { calls: number; refused: number; writes: number };
+	/** The main agent's own tool calls, refused and failed calls and written paths once its turn settled. */
+	tools?: NonNullable<RunResultEnvelopeV2["tools"]>;
 	/** The final resolved route (`connection`, `model`), preferred over the session header fallback when present. */
 	route?: { connection?: string; model?: string };
 	/** Scripted answers from `--answers`: matched answers in order, followed by any unused rules (`unused: true`). */
@@ -369,12 +365,12 @@ export function noteRunPlan(plan: object): void {
  */
 let runCompletion: RunCompletionV2 | undefined;
 
-/** The settled main run hands over its completion; the envelope carries it and `--exit-code` reads it. */
+/** The settled main run hands over its completion; the envelope carries it. */
 export function noteRunCompletion(completion: RunCompletionV2): void {
 	runCompletion = completion;
 }
 
-/** A `run --agent` run's completion from its sealed receipt (CLI-P58); the envelope carries it, `--exit-code` does not read it. */
+/** A `run --agent` run's completion from its sealed receipt (CLI-P58); the envelope carries it. */
 let agentCompletion: RunCompletionV2 | undefined;
 
 /** A settled `run --agent` run's answer in words (row 362); its sealed report stays on the receipt. */
@@ -404,16 +400,6 @@ export function noteAgentAnswer(text: string): void {
 /** The settled `run --agent` run hands over its completion; a no-op in text mode. */
 export function noteAgentRunCompletion(completion: RunCompletionV2): void {
 	if (v2Started !== null) agentCompletion = completion;
-}
-
-/**
- * `run --exit-code` (SPEC C19, ruling 7): a run that ended 0 whose completion state (the host's assessment) is
- * `partly_done` or `not_done` exits 1; `done` and an undeclared run keep 0. Every other exit is unchanged, and without
- * the flag the exit is the run's own.
- */
-export function completionExitCode(code: number, exitCodeFlag: boolean): number {
-	const unfinished = runCompletion?.state === "partly_done" || runCompletion?.state === "not_done";
-	return exitCodeFlag && code === 0 && unfinished ? 1 : code;
 }
 
 /**
@@ -483,8 +469,6 @@ interface RunResultV2Request {
 	timeoutSeconds?: number;
 	/** The limits the run was given (SPEC 6.9); the envelope carries them as `limits` when any is set. */
 	limits?: RunLimitsV2["requested"];
-	/** `--exit-code` (SPEC C19): a completion assessed `partly_done` or `not_done` exits 1. */
-	exitCode?: true;
 	/** `--full-usage`: each usage scope as the read model folded it, in place of the compact form (R2-F21). */
 	fullUsage?: true;
 	/** `--idempotency-key` (#106): keeps the envelope before it is written, or answers from the earlier run. */
@@ -530,6 +514,7 @@ const WORK_CODES: ReadonlyArray<RunCauseCode> = [
 	"noop",
 	"limitation",
 	"dispatched_worker_failed",
+	"incomplete",
 ];
 
 /** Read one v1 frame into `seen` and return what a v2 stream writes in its place; null withholds it. */
@@ -678,7 +663,7 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
 	];
 	switch (code) {
 		case 0:
-			return completionExitCode(code, request.exitCode === true) === 1 ? [{ code: "incomplete" }] : [];
+			return [];
 		case 124:
 			return [
 				{
@@ -897,20 +882,22 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 	};
 	const buildEnvelope = (code: number): { lines: string; exitCode: number } => {
 		if (request.keyed?.repeated !== undefined) return request.keyed.repeated;
-		const out = envelopeLines(code, writeOutputTarget(completionExitCode(code, request.exitCode === true)));
+		const out = envelopeLines(code, writeOutputTarget(code));
 		request.keyed?.store(out.lines);
 		return out;
 	};
 	// A coordinated shutdown calls process.exit, which cannot await a flush or reach finish(): a successful run that
-	// ends that way still writes `-o` here. `--exit-code` decides success on this path too, and the process exits
-	// with the envelope's code whenever that differs (an unfinished completion, or a failed write).
+	// ends that way still writes `-o` here, and the process exits
+	// with the envelope's code whenever that differs (a failed write).
 	const onExit = (exitCode: number): void => {
 		const out = buildEnvelope(exitCode);
 		if (out.exitCode !== exitCode) process.exitCode = out.exitCode;
 		if (written || isStdoutDead()) return;
 		written = true;
 		// Queued stream frames a slow reader never took leave a half-written line, so the result starts on its own.
-		const failed = writeStdoutAtExit(process.stdout.writableLength > 0 ? `\n${out.lines}` : out.lines);
+		const text = process.stdout.writableLength > 0 ? `\n${out.lines}` : out.lines;
+		// From 124, the timeout's, an exit code names what stopped the run from outside.
+		const failed = writeStdoutAtExit(text, exitCode >= EXIT_CODES.deadline);
 		if (failed !== null && out.exitCode === 0) process.exitCode = failed;
 	};
 	const finish = async (code: number): Promise<number> => {

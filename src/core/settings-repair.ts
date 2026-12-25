@@ -9,6 +9,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
 import { isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
+import { redactAllSecrets } from "../lib/secrets/redact.js";
 import type { PancodeSettings } from "./config.js";
 import {
 	settingsPath,
@@ -35,6 +36,8 @@ export interface SettingsRepairResult {
 
 export interface UnknownSettingsKeyEntry {
 	path: string;
+	/** What stands behind the key, on one line, so that a removed setting can be typed again. */
+	value?: string;
 	line?: number;
 	suggestedKey?: string;
 }
@@ -134,6 +137,29 @@ function pairHasAnchor(pair: Pair<unknown, unknown>): boolean {
 	return anchored;
 }
 
+/** A secret may be the only copy of a key, and doctor's output is shown to others: it is neither removed nor printed. */
+function pairHoldsSecret({ key, value }: Pair<unknown, unknown>): boolean {
+	// The redactor reads a quoted value by its key, and a password of digits is a number to YAML.
+	const source = JSON.stringify({ [scalarKeyText(key)]: value }, (_key, item) =>
+		typeof item === "number" ? String(item) : item,
+	);
+	return redactAllSecrets(source) !== source;
+}
+
+function unknownKeyEntry(
+	{ path, line }: SettingsIssue,
+	text: string,
+	pair: Pair<unknown, unknown> | undefined,
+): UnknownSettingsKeyEntry {
+	const node = pair !== undefined && isNode(pair.value) && !pairHoldsSecret(pair) ? pair.value : undefined;
+	const source = node?.range ? text.slice(node.range[0], node.range[1]) : "";
+	return {
+		path,
+		...(source !== "" ? { value: source.includes("\n") ? JSON.stringify(node) : source } : {}),
+		...(line !== undefined ? { line } : {}),
+	};
+}
+
 function readIssuesForFile(file: string): SettingsIssue[] {
 	if (file === settingsReadPath()) return validateSettingsFile().issues;
 	const read = readSettingsDocument(file);
@@ -179,19 +205,23 @@ function claimRenameTarget(
 
 /**
  * Read-only list of unknown keys in `file` (defaults to user `settings.yaml`), with 1-based line numbers. `safetyKeys`
- * are the ones no repair touches.
+ * are the ones no repair touches; `version` is set instead of either for a file another PanCode version wrote.
  */
 export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	file: string;
 	keys: UnknownSettingsKeyEntry[];
 	safetyKeys: SettingsIssue[];
+	version?: SettingsIssue;
 } {
 	if (!existsSync(file)) return { file, keys: [], safetyKeys: [] };
 	const issues = readIssuesForFile(file);
+	const version = issues.find((issue) => issue.path === "version");
+	if (version !== undefined) return { file, keys: [], safetyKeys: [], version };
 	const safetyKeys = issues.filter(isUnknownSafetyKey);
 	const unknowns = issues.filter((issue) => issue.unknownKey === true && !isUnknownSafetyKey(issue));
 	if (unknowns.length === 0) return { file, keys: [], safetyKeys };
-	const doc = parseDocument(readFileSync(file, "utf8"));
+	const text = readFileSync(file, "utf8");
+	const doc = parseDocument(text);
 	const claimed = new Map<YAMLMap<unknown, unknown>, Set<string>>();
 	return {
 		file,
@@ -200,8 +230,7 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 			const hit = doc.errors.length === 0 ? (findYamlTarget(doc.contents, issue.path)?.pair ?? null) : null;
 			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, hit, claimed)?.target;
 			return {
-				path: issue.path,
-				...(issue.line !== undefined ? { line: issue.line } : {}),
+				...unknownKeyEntry(issue, text, hit?.pair),
 				...(suggestedKey !== undefined ? { suggestedKey } : {}),
 			};
 		}),
@@ -339,7 +368,8 @@ function spliceUnknownKeyEdits(
 				});
 				continue;
 			}
-			removeEntries.push(entry);
+			if (pairHoldsSecret(entry.pair)) skipped.push(entry.issue.path);
+			else removeEntries.push(entry);
 		}
 		if (removeEntries.length === 0) continue;
 		if (parent.flow) {
@@ -359,7 +389,7 @@ function spliceUnknownKeyEdits(
 				continue;
 			}
 			groupEdits.push({ start: span.start, end: span.end, replacement: "" });
-			groupRemoved.push({ path: entry.issue.path, ...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}) });
+			groupRemoved.push(unknownKeyEntry(entry.issue, text, entry.pair));
 		}
 		if (groupRemoved.length === 0) continue;
 		// Emptying a nested block map would leave `key:\n` which YAML parses as null; insert `{}` after its colon.
@@ -400,12 +430,7 @@ function spliceUnknownKeyEdits(
 			continue;
 		}
 		edits = [...outside, flowEdit];
-		removed.push(
-			...removeEntries.map((entry) => ({
-				path: entry.issue.path,
-				...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
-			})),
-		);
+		removed.push(...removeEntries.map((entry) => unknownKeyEntry(entry.issue, text, entry.pair)));
 	}
 	if (removed.length === 0 && renamed.length === 0) return { next: text, removed: [], renamed: [], skipped };
 	const next = applyTextEdits(text, edits);

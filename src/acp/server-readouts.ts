@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's opt-in readout feeds: queue changes, the session readouts, admission and tool-body notices. */
 
+import { commandsStillRun } from "../core/bash-exec.js";
 import type { AcpReadoutsSession } from "./readouts.js";
 import { createAcpReadoutsEmitter } from "./readouts.js";
 import { queueEditWired } from "./server-options.js";
@@ -18,6 +19,9 @@ import type { AcpToolCallStatus } from "./types.js";
 import { ACP_QUEUE_CHANGED_NOTIFICATION } from "./types.js";
 import type { AcpAdmissionMeta } from "./types-readouts.js";
 import { ACP_ADMISSION_META_KEY, ACP_READOUTS_NOTIFICATION } from "./types-readouts.js";
+
+/** How soon a client hears that the last program of the session's commands has ended. */
+const COMMANDS_LOOK_MS = 5_000;
 
 export function createAcpServerReadouts(scope: AcpServerScope) {
 	const { options } = scope;
@@ -39,6 +43,8 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 				}
 			})
 		: () => {};
+	let commandsRunning = false;
+	let nextLook: NodeJS.Timeout | undefined;
 	// Readouts go to the session a queue change would name, and only to a client that opted in. The chat's
 	// events still reach the emitter without one, so its rate clock stays whole.
 	const readouts = createAcpReadoutsEmitter({
@@ -57,6 +63,7 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 		...(options.chat.activeSkillSurface !== undefined
 			? { activeSkillSurface: () => options.chat.activeSkillSurface?.() ?? [] }
 			: {}),
+		commandsRunning: () => commandsRunning,
 	});
 	const readoutsSession = (id: string | null): AcpReadoutsSession | null => {
 		if (id === null || !scope.handshake.initialized || !scope.handshake.readoutsEnabled) return null;
@@ -67,9 +74,28 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 		const session = readoutsSession(id);
 		if (session !== null) readouts.publish(session);
 	};
-	const unsubscribeReadouts = options.chat.onEvent((raw) =>
-		readouts.chatEvent(raw, readoutsSession(scope.activeSessionId ?? scope.boundSessionId)),
-	);
+	/**
+	 * Looks at the end of a turn or a shell line for what its commands left running, then until that has ended. A client
+	 * may end this process while the session rests, and a server the agent started would go with it.
+	 */
+	const lookForCommands = async (): Promise<void> => {
+		if (!scope.handshake.readoutsEnabled) return;
+		const running = await commandsStillRun();
+		clearTimeout(nextLook);
+		if (running) nextLook = setTimeout(lookForCommands, COMMANDS_LOOK_MS).unref();
+		if (running === commandsRunning) return;
+		commandsRunning = running;
+		const id = scope.activeSessionId ?? scope.boundSessionId;
+		if (id !== null) publishReadouts(id);
+	};
+	const unsubscribeChat = options.chat.onEvent((raw) => {
+		readouts.chatEvent(raw, readoutsSession(scope.activeSessionId ?? scope.boundSessionId));
+		if (eventRecord(raw).type === "agent_end") void lookForCommands();
+	});
+	const unsubscribeReadouts = (): void => {
+		unsubscribeChat();
+		clearTimeout(nextLook);
+	};
 	// The judge's hold on a call the client already drew, as a non-terminal update of that row. The terminal
 	// update still arrives once, last, and these frames spend none of the call's progress budget.
 	const unsubscribeAdmission =
@@ -131,6 +157,7 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 			}
 		}) ?? (() => {});
 	return {
+		lookForCommands,
 		publishReadouts,
 		readouts,
 		readoutsSession,

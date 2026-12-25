@@ -49,6 +49,7 @@ import type { RouteFacts } from "./route.js";
 import { modelSessionFacts, sessionFacts } from "./session-facts-model.js";
 import { useContextLedger, useSessionCapabilities, useSessionUsage, useTelemetrySession } from "./session-telemetry.js";
 import { sessionSpend, settledTurns, spendLine } from "./session-usage-model.js";
+import { DiffStat } from "./TurnChanges.js";
 import { livePlanView, planCancellation } from "./telemetry-model.js";
 
 function PlanGlyph({ tone }: { tone: PlanRow["tone"] }) {
@@ -281,18 +282,12 @@ export function SessionOverview({
 				title="Review changes"
 				icon="fileDiff"
 				open={() => onOpen("changes")}
-				aside={
-					changes.applied > 0 ? (
-						<span className="diffstat">
-							<span className="diffstat__add">+{changes.adds}</span> <span className="diffstat__del">−{changes.dels}</span>
-						</span>
-					) : null
-				}
+				aside={<DiffStat count={changes.count} />}
 			>
 				{changes.files.length > 0 ? (
 					<p className="pane-changes-line">
 						{changed.applied}
-						<span className="sr-only">{changeCounts(changes)}</span>
+						<span className="sr-only">{changeCounts(changes.count)}</span>
 						{changed.pending}
 					</p>
 				) : (

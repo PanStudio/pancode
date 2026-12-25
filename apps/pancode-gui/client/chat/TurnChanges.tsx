@@ -2,11 +2,20 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { memo, useMemo } from "react";
 import { Icon } from "../design/icons.js";
-import { extensionBadge, summarizeChanges } from "./changes-model.js";
+import { extensionBadge, type LineCount, summarizeChanges } from "./changes-model.js";
 import { usePaneActions } from "./pane-context.js";
 import type { ChatTurn } from "./turns.js";
 
 const SHOWN = 5;
+
+/** The lines a change added and removed, and nothing where that is not known. */
+export function DiffStat({ count }: { count: LineCount | null }) {
+	return count === null ? null : (
+		<span className="diffstat">
+			<span className="diffstat__add">+{count.adds}</span> <span className="diffstat__del">−{count.dels}</span>
+		</span>
+	);
+}
 
 /**
  * Closes a settled turn that edited files: how many, how much, and a way to open the diffs. It
@@ -28,7 +37,7 @@ export const TurnChanges = memo(function TurnChanges({
 			),
 		[items, workspaceRoot],
 	);
-	const applied = changes.files.filter((file) => file.adds > 0 || file.dels > 0 || !file.pending);
+	const applied = changes.files.filter((file) => file.applied);
 	if (applied.length === 0) return null;
 	return (
 		<section className="turn-changes" aria-label="Files changed in this turn">
@@ -38,9 +47,7 @@ export const TurnChanges = memo(function TurnChanges({
 					<strong>
 						{applied.length} {applied.length === 1 ? "file" : "files"} changed
 					</strong>
-					<span className="diffstat">
-						<span className="diffstat__add">+{changes.adds}</span> <span className="diffstat__del">−{changes.dels}</span>
-					</span>
+					<DiffStat count={changes.count} />
 				</p>
 				{pane ? (
 					<button type="button" onClick={() => pane.show("changes")}>
@@ -58,9 +65,7 @@ export const TurnChanges = memo(function TurnChanges({
 							{file.name}
 							{file.dir ? <small>{file.dir}</small> : null}
 						</span>
-						<span className="diffstat">
-							<span className="diffstat__add">+{file.adds}</span> <span className="diffstat__del">−{file.dels}</span>
-						</span>
+						<DiffStat count={file.count} />
 					</li>
 				))}
 				{applied.length > SHOWN ? <li className="turn-changes__more">and {applied.length - SHOWN} more</li> : null}

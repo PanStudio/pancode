@@ -38,36 +38,25 @@ function cmdQuoted(text: string): string {
 	return `"${text.replace(/(\\*)("|$)/gu, "$1$1$2$2").replaceAll("%", "%%cd:~,%")}"`;
 }
 
+const BATCH_FILE = /\.(?:cmd|bat)$/iu;
+
 /** The file a Windows shell runs for `command`, a path from `cwd` or a name on `env`'s PATH; null when there is none. */
 export function win32Program(command: string, cwd: string, env: NodeJS.ProcessEnv): string | null {
 	if (!/[\\/]/u.test(command)) return findExecutableOnPath(command, { env });
 	return win32ExecutableCandidates(path.resolve(cwd, command)).find((candidate) => existsSync(candidate)) ?? null;
 }
 
+/** Whether `command` is a `.cmd` or `.bat` here, whose arguments hold no line break and {@link CMD_LINE_MAX} characters in all. */
+export function isBatchCommand(command: string, cwd: string, env: NodeJS.ProcessEnv): boolean {
+	return process.platform === "win32" && BATCH_FILE.test(win32Program(command, cwd, env) ?? "");
+}
+
 /** The cmd.exe line that runs a `.cmd` or `.bat` with every argument whole, or null when `program` is neither. */
 export function batchLine(program: string, args: ReadonlyArray<string>): string | null {
-	if (!/\.(?:cmd|bat)$/iu.test(program)) return null;
+	if (!BATCH_FILE.test(program)) return null;
 	const refuse = (why: string) => new Error(`${path.basename(program)} runs through cmd.exe, ${why}`);
 	if (args.some((arg) => /[\r\n]/u.test(arg))) throw refuse("and an argument with a line break would end there");
 	const line = [cmdQuoted(program), ...args.map((arg) => (SAFE_CMD_ARG.test(arg) ? arg : cmdQuoted(arg)))].join(" ");
 	if (line.length > CMD_LINE_MAX) throw refuse(`which takes ${CMD_LINE_MAX} characters, and its arguments are longer`);
 	return line;
-}
-
-/**
- * How to spawn a command the user configured, such as an MCP server's `npx`. A Windows command that is a `.cmd` or
- * `.bat` runs through cmd.exe; any other command is spawned as it is.
- */
-export function configuredCommandLaunch(
-	command: string,
-	args: ReadonlyArray<string>,
-	{ cwd = process.cwd(), env }: { cwd?: string | undefined; env: NodeJS.ProcessEnv },
-): { file: string; args: string[]; windowsVerbatimArguments: boolean } {
-	const line = process.platform === "win32" ? batchLine(win32Program(command, cwd, env) ?? "", args) : null;
-	if (line === null) return { file: command, args: [...args], windowsVerbatimArguments: false };
-	return {
-		file: process.env.ComSpec || "cmd.exe",
-		args: ["/d", "/e:on", "/v:off", "/s", "/c", `"${line}"`],
-		windowsVerbatimArguments: true,
-	};
 }

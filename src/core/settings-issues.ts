@@ -46,7 +46,21 @@ export function issuesKind(issues: ReadonlyArray<SettingsIssue>): SettingsIssueK
 	return issues[0]?.kind ?? "schema";
 }
 
-function settingsRemedy(kind: SettingsIssueKind, path: string): string {
+/** An issue about the file as a whole, which leaves none of its keys to go by. */
+export function isWholeFileIssue({ path }: Pick<SettingsIssue, "path">): boolean {
+	return path === "(root)" || path === "version";
+}
+
+/** What another version in a file PanCode saves means, and the step that reads a newer one. */
+export function otherVersionText(version: unknown): string {
+	return typeof version === "number" && version > 2
+		? `${version} is from a newer PanCode, and this one reads version 2; update PanCode with \`pancode upgrade\``
+		: `expected 2, got ${describe(version)}, and only version 2 is read`;
+}
+
+function settingsRemedy(issues: ReadonlyArray<SettingsIssue>, path: string): string {
+	const kind = issuesKind(issues);
+	if (issues[0]?.path === "version") return "Then run `pancode doctor` to re-check.";
 	if (kind === "unreadable") return `Restore read access to ${path}, then run \`pancode doctor\` to re-check.`;
 	if (kind === "syntax") return `Fix the YAML in ${path}, then run \`pancode doctor\` to re-check.`;
 	return `Fix the named keys in ${path}, then run \`pancode doctor\` to re-check.`;
@@ -79,6 +93,16 @@ const SAFETY_KEYS = [
 	...new Set(SETTINGS_LEAVES.flatMap(({ path }) => (path.startsWith("safety.") ? [path.split(".")[1] ?? ""] : []))),
 ];
 
+/** `sandboxMode` and `sandbox_mode` as ` sandbox mode `, so one key is found in another only as whole words. */
+function keyWords(key: string): string {
+	return ` ${key.replace(/(?<=[a-z0-9])(?=[A-Z])|[^A-Za-z0-9]+/gu, " ").toLowerCase()} `;
+}
+
+/** An unknown key at the top of the file with the safety key's words in its name, such as `sandboxMode`. */
+function namesSafetyKey({ path }: SettingsIssue): boolean {
+	return !/[.[]/u.test(path) && ["safety", ...SAFETY_KEYS].some((key) => keyWords(path).includes(keyWords(key)));
+}
+
 /** The safety key an unknown key at the top of the file stands for, such as `sandbox` outside its `safety` block. */
 function misplacedSafetyKey({ path, suggestedKey }: SettingsIssue): string | null {
 	return suggestedKey === undefined && !/[.[]/u.test(path) ? closestKnownKey(path, SAFETY_KEYS) : null;
@@ -92,7 +116,10 @@ function misplacedSafetyKey({ path, suggestedKey }: SettingsIssue): string | nul
 export function isUnknownSafetyKey(issue: SettingsIssue): boolean {
 	return (
 		issue.unknownKey === true &&
-		(issue.path.startsWith("safety.") || issue.suggestedKey === "safety" || misplacedSafetyKey(issue) !== null)
+		(issue.path.startsWith("safety.") ||
+			issue.suggestedKey === "safety" ||
+			misplacedSafetyKey(issue) !== null ||
+			namesSafetyKey(issue))
 	);
 }
 
@@ -107,7 +134,7 @@ export function safetyKeyRemedy(keys: ReadonlyArray<SettingsIssue>): string {
 			return `${where}move ${leaf(path)} under \`safety:\`${misplaced === path ? "" : ` as ${leaf(misplaced)}`}`;
 		return suggestedKey !== undefined
 			? `${where}type ${leaf(suggestedKey)} instead of ${leaf(path)}`
-			: `${where}type the key you meant instead of ${leaf(path)}, or delete it`;
+			: `${where}type the key you meant ${path.startsWith("safety.") ? "" : "under `safety:` "}instead of ${leaf(path)}, or delete it`;
 	});
 	return `No repair changes a safety key. Edit the file: ${edits.join("; ")}.`;
 }
@@ -149,7 +176,7 @@ function fileFailureText(issues: ReadonlyArray<SettingsIssue>): string {
 			? issues.map((issue) => `  ${formatSchemaIssue(issue, path)}`)
 			: issues.map((issue) => `  ${issue.message}`);
 	const headline = kind === "schema" ? "settings.yaml failed validation:" : "settings.yaml cannot be loaded:";
-	return `${headline}\n${lines.join("\n")}\n\n${settingsRemedy(kind, path)}\n${repairCommands(issues)}`.trimEnd();
+	return `${headline}\n${lines.join("\n")}\n\n${settingsRemedy(issues, path)}\n${repairCommands(issues)}`.trimEnd();
 }
 
 export class SettingsValidationError extends Error {
@@ -237,7 +264,7 @@ export function formatSettingsIssues(issues: ReadonlyArray<SettingsIssue>): stri
 			? issues.map((issue) => formatSchemaIssue(issue, path)).join("; ")
 			: issues.map((issue) => issue.message.replace(/^(?:invalid YAML|unreadable): /u, "")).join("; ");
 	return foldToOneLine(
-		`${settingsFailureHeadline(kind)}: ${detail.replace(/\.$/u, "")}. ${settingsRemedy(kind, path)} ${repairCommands(issues)}`,
+		`${settingsFailureHeadline(kind)}: ${detail.replace(/\.$/u, "")}. ${settingsRemedy(issues, path)} ${repairCommands(issues)}`,
 	);
 }
 

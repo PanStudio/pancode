@@ -13,6 +13,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ownerState } from "../../core/process-identity.js";
 import type { RunEvidenceV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
@@ -491,6 +492,9 @@ function findRunRow(runId: string, stateDir: string): RunEnvelope | null {
 const optionalString = (value: unknown): string | undefined =>
 	typeof value === "string" && value.length > 0 ? value : undefined;
 
+/** How startup recovery words a run whose PanCode died before it settled. */
+export const ABANDONED_RUN_DETAIL = "abandoned: orchestrator exited before the run finalized";
+
 /**
  * Replay-only reader: falls back to the run's own `runs.json` row when the run never settled, so a resumed
  * transcript can tell a run still going in another process, one the ledger closed as dead or stalled before it could
@@ -502,7 +506,13 @@ export function readRunResultFactsForReplay(runId: string, stateDir = pancodeSta
 	if (settled !== null) return settled;
 	const row = findRunRow(runId, stateDir);
 	if (row === null) return null;
-	if (row.endedAt === null || row.endedAt === undefined) return { outcome: "running", stillRunning: true };
+	if (row.endedAt === null || row.endedAt === undefined) {
+		// A resumed transcript is drawn before startup recovery closes this row, and nothing redraws it afterwards. An SSH
+		// run may be delivered again, so only recovery can say how that one ended.
+		if (row.host?.kind !== "ssh" && row.owner !== undefined && ownerState(row.owner) === "gone")
+			return { outcome: "stalled", abandonedDetail: ABANDONED_RUN_DETAIL };
+		return { outcome: "running", stillRunning: true };
+	}
 	const abandonedDetail = optionalString(row.outcomeDetail);
 	return { outcome: runRecordWord(row), ...(abandonedDetail !== undefined ? { abandonedDetail } : {}) };
 }

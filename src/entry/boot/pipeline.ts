@@ -1085,6 +1085,7 @@ async function runBootRuntime(
 		taskBoard: registry.taskBoard,
 		taskMemoryBank: memory.taskMemoryBank,
 		taskMemoryTier: chatBoot.taskMemoryTier,
+		stopCommands: chatBoot.stopCommands,
 		telemetry,
 		telemetryRunReaders: sessionStart.telemetryRunReaders,
 		terminalHost: tools.terminalHost,

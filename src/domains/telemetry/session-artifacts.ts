@@ -9,10 +9,11 @@ import type { ObjectRef } from "../../core/telemetry/schemas.js";
 import { newestTelemetryRecord } from "../../core/telemetry/segment.js";
 import type { ContextSnapshot } from "../session/context-accounting.js";
 import type { PromptManifestReadResult, SessionPromptCompileRecord } from "../session/prompt-manifest.js";
-import { readCallJournalSync, readJournalFilesSync } from "./call-journal.js";
+import { readJournalFilesSync } from "./call-journal.js";
 import type { telemetryPromptStructure } from "./objects.js";
 import { readTelemetryObjectSync } from "./objects.js";
 import { contextSnapshots, promptCompiles } from "./read-model-side-surfaces.js";
+import type { SessionSource } from "./read-model-sources.js";
 
 /** The verified structure a compile record cites. */
 function compiledStructure(directory: string, ref: ObjectRef): ReturnType<typeof telemetryPromptStructure> {
@@ -24,32 +25,21 @@ function compiledStructure(directory: string, ref: ObjectRef): ReturnType<typeof
 	return structure;
 }
 
-/** Cold session readers use the journal's checked records and verified structure preimages (#434). */
-export function readSessionPromptCompiles(stateDir: string, sessionId: string): PromptManifestReadResult {
-	try {
-		const directory = telemetrySessionDirectory(stateDir, sessionId);
-		const read = readCallJournalSync(directory);
-		const errors: PromptManifestReadResult["errors"] =
-			read.skipped || read.damaged ? [{ line: null, message: "prompt journal contains unreadable records" }] : [];
-		const records = promptCompiles(
-			read.records.map((row) => row.record),
-			sessionId,
-			(ref) => {
-				try {
-					return compiledStructure(directory, ref);
-				} catch (error) {
-					errors.push({ line: null, message: error instanceof Error ? error.message : String(error) });
-					return null;
-				}
-			},
-		);
-		return {
-			records,
-			errors,
-		};
-	} catch (error) {
-		return { records: [], errors: [{ line: null, message: error instanceof Error ? error.message : String(error) }] };
-	}
+/** The prompts a cold read of a session's journal recorded, each with the verified structure it cites (#434). */
+export function sessionPromptCompiles(stateDir: string, source: SessionSource | null): PromptManifestReadResult {
+	if (!source) return { records: [], errors: [] };
+	const { sessionId, journal } = source;
+	const directory = telemetrySessionDirectory(stateDir, sessionId);
+	const errors = journal.skipped || journal.damaged ? ["prompt journal contains unreadable records"] : [];
+	const records = promptCompiles(journal.records, sessionId, (ref) => {
+		try {
+			return compiledStructure(directory, ref);
+		} catch (error) {
+			errors.push(error instanceof Error ? error.message : String(error));
+			return null;
+		}
+	});
+	return { records, errors };
 }
 
 /** What `accept` takes from the newest record of `kind` it does not pass over, decoding only the records it is shown. */

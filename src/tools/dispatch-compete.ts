@@ -167,6 +167,8 @@ interface CompeteOutcome {
 	scoreboard?: CompeteScoreboard;
 	needsDecision?: string;
 	preservedDiffs?: PreservedCandidateDiff[];
+	/** Why a candidate's folder is still there, one line each. */
+	foldersLeft?: string[];
 	/** The round was canceled or timed out before it could pick. */
 	stopped?: true;
 	/** A contest's winner: its commit, and in a climb its measured gain over the round's start. */
@@ -603,14 +605,15 @@ async function releaseCompeteWorktrees(
 	winnerAtFinalization: CompeteOutcome["winner"],
 	worktrees: ReadonlyArray<CandidateWorktree>,
 	finalizationErrors: unknown[],
-): Promise<void> {
+): Promise<string[]> {
+	const left: Array<string | null> = [];
 	if (winnerAtFinalization !== null && !winnerAtFinalization.applied) {
 		try {
 			ownership = markCompeteGroupWinnerPreserved(ownership, winnerAtFinalization.index, winnerAtFinalization.member);
 			for (const worktree of worktrees) {
 				if (worktree.index === winnerAtFinalization.index && worktree.member === winnerAtFinalization.member) continue;
 				try {
-					await removeCandidateWorktree(ownership, worktree, true);
+					left.push(await removeCandidateWorktree(ownership, worktree, true));
 				} catch (err) {
 					finalizationErrors.push(err);
 				}
@@ -627,11 +630,12 @@ async function releaseCompeteWorktrees(
 			finalizationErrors.push(err);
 		}
 		try {
-			await cleanupCompeteGroup(ownership);
+			left.push(await cleanupCompeteGroup(ownership));
 		} catch (err) {
 			finalizationErrors.push(err);
 		}
 	}
+	return left.filter((why) => why !== null);
 }
 
 interface CompeteJudgeDecisionRef {
@@ -1501,8 +1505,15 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 	// only while an operator decision is pending (supervised pick or a
 	// failed merge). Every removed candidate is archived under a durable recovery ref. The durable state transition happens after the worker
 	// barrier and before deletion, defining the safe restart boundary.
-	if (ownership !== null)
-		await releaseCompeteWorktrees(ownership, contest === undefined ? round.winner : null, worktrees, finalizationErrors);
+	const foldersLeft =
+		ownership === null
+			? []
+			: await releaseCompeteWorktrees(
+					ownership,
+					contest === undefined ? round.winner : null,
+					worktrees,
+					finalizationErrors,
+				);
 	await board?.close(round.boardOutcome, group).catch((err) => {
 		finalizationErrors.push(err);
 	});
@@ -1517,7 +1528,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 	}
 	if (primaryError !== null) throw primaryError;
 	if (outcome === null) throw new Error("compete lifecycle produced no outcome");
-	return outcome;
+	return { ...outcome, foldersLeft };
 }
 
 /**
@@ -1662,9 +1673,9 @@ export async function runApplyWinner(
 	if (confirmation === null) {
 		return { kind: "error", message: `dispatch: winner branch ${branch} was merged without confirmation evidence` };
 	}
+	let left: string | null;
 	try {
-		const cleanupOwnership = markCompeteGroupCleanupReady(ownership);
-		await cleanupCompeteGroup(cleanupOwnership);
+		left = await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
 	} catch (err) {
 		return {
 			kind: "error",
@@ -1682,7 +1693,7 @@ export async function runApplyWinner(
 	}
 	return {
 		kind: "ok",
-		output: `winner ${branch} merged into the current branch; compete group ${group} scratch cleaned up; candidate states remain under refs/pancode/compete/ (list with git for-each-ref)`,
+		output: `winner ${branch} merged into the current branch; compete group ${group} scratch cleaned up; candidate states remain under refs/pancode/compete/ (list with git for-each-ref)${left !== null ? `\n${left}` : ""}`,
 		details: {
 			mode: "apply_winner",
 			branch,
@@ -1730,7 +1741,12 @@ export function competeResult(
 	};
 	const isolationNotice =
 		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
-	const scoreboardNote = outcome.scoreboard !== undefined ? `\n${formatScoreboard(outcome.scoreboard)}` : "";
+	const scoreboardNote = [
+		...(outcome.scoreboard !== undefined ? [formatScoreboard(outcome.scoreboard)] : []),
+		...(outcome.foldersLeft ?? []),
+	]
+		.map((note) => `\n${note}`)
+		.join("");
 	const winnerLabel = (w: NonNullable<CompeteOutcome["winner"]>): string =>
 		`candidate ${competeCandidateTag(w.index, w.member)}${w.member !== undefined ? ` (team ${w.index}, member ${w.member})` : ""}`;
 	if (outcome.winner?.applied === true) {

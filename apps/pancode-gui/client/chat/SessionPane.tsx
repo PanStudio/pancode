@@ -15,7 +15,7 @@ import { useShortcutLayer } from "../interaction/use-shortcut.js";
 import { countRender } from "../render/render-probe.js";
 import { ASIDE_DOCK_QUERY } from "../shell/aside-state.js";
 import { useShell } from "../shell/shell-context.js";
-import { NO_CHANGES, summarizeChanges } from "./changes-model.js";
+import { changeCounts, NO_CHANGES, summarizeChanges } from "./changes-model.js";
 import { BranchPanel, ExtensionsPanel, HandoffPanel } from "./on-demand-panels.js";
 import {
 	PANE_DESCRIPTIONS,
@@ -34,6 +34,7 @@ import type { RouteFacts } from "./route.js";
 import { needsTrustReview } from "./session-facts-model.js";
 import { selectSessionPanel } from "./session-panel-model.js";
 import { settledTurns } from "./session-usage-model.js";
+import { DiffStat } from "./TurnChanges.js";
 import "./pane.css";
 import "./pane-inspection.css";
 import { sessionCapabilitiesQuery } from "../api/queries.js";
@@ -455,17 +456,13 @@ export const PaneToggles = memo(function PaneToggles({
 				type="button"
 				className="wb-icon wb-icon--text"
 				aria-pressed={open && view === "changes"}
-				aria-label={changes.applied > 0 ? `Review +${changes.adds} −${changes.dels} changes` : "Review changes"}
+				aria-label={changes.count === null ? "Review changes" : `Review ${changeCounts(changes.count)} changes`}
 				title="Review changes"
 				onClick={() => onToggle("changes", ids.changes)}
 			>
 				<Icon name="fileDiff" />
 				<span>Review</span>
-				{changes.applied > 0 ? (
-					<span className="diffstat" aria-hidden="true">
-						<span className="diffstat__add">+{changes.adds}</span> <span className="diffstat__del">−{changes.dels}</span>
-					</span>
-				) : null}
+				<DiffStat count={changes.count} />
 			</button>
 			<button
 				id={ids.pane}

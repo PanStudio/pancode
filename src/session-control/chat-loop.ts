@@ -136,7 +136,7 @@ interface QueuedUserTurnEvent {
 	members?: ReadonlyArray<QueuedMemberView>;
 	/**
 	 * True when the submitting client already holds this text (its own opening prompt); false for mail PanCode
-	 * delivered (in-run injection, a fresh-prompt batch, a server-assembled replacement prompt).
+	 * delivered (in-run injection, a fresh-prompt batch, a server-assembled replacement prompt, a turn it started).
 	 */
 	clientOwnedPrompt: boolean;
 }
@@ -1070,6 +1070,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		unsubscribeConfigNextTurn,
 		unsubscribeConfigReload,
 		unsubscribePluginsReload,
+		unsubscribeCompactionPhase,
 		unsubscribeSynthesisLock,
 		unsubscribeToolBudgetLock,
 	} = bus;
@@ -1200,6 +1201,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			unsubscribeConfigReload?.();
 			unsubscribeConfigNextTurn?.();
 			unsubscribePluginsReload?.();
+			for (const unsubscribe of unsubscribeCompactionPhase) unsubscribe?.();
 			unsubscribeSynthesisLock?.();
 			unsubscribeToolBudgetLock?.();
 			detachOutcomeLedger?.();

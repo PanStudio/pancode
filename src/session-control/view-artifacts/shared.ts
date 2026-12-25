@@ -3,8 +3,24 @@
 import { statSync } from "node:fs";
 import { isRecord } from "../../core/type-guards.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
+import { loadSessionTelemetrySourceAsync } from "../../domains/telemetry/index.js";
+import type { SessionSource } from "../../domains/telemetry/read-model-sources.js";
 import type { ArtifactProviderDeps } from "../view-artifacts.js";
 import { VIEW_ARTIFACT_LINE_CAP } from "../view-artifacts.js";
+
+const sessionReads = new WeakMap<ArtifactProviderDeps, Promise<SessionSource | null>>();
+
+/**
+ * The session's telemetry for the categories one listing asks together. Each needs every record, or every unreadable
+ * one counted, so they share the read while it runs, and nothing holds its records afterwards (#434).
+ */
+export function readSessionTelemetry(deps: ArtifactProviderDeps, sessionId: string): Promise<SessionSource | null> {
+	const running = sessionReads.get(deps);
+	if (running) return running;
+	const read = loadSessionTelemetrySourceAsync(deps.stateDir, sessionId).finally(() => sessionReads.delete(deps));
+	sessionReads.set(deps, read);
+	return read;
+}
 
 export function isNonEmptyString(value: unknown): value is string {
 	return typeof value === "string" && value.length > 0;

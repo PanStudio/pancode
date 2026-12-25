@@ -47,7 +47,7 @@ export {
 export {
 	newestSessionContextSnapshot,
 	newestSessionPromptCompile,
-	readSessionPromptCompiles,
+	sessionPromptCompiles,
 } from "./session-artifacts.js";
 export {
 	freshShareSource,

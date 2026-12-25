@@ -209,6 +209,7 @@
 		opacity: 1;
 	}
 }
+.chat-request__who,
 .chat-response__who {
 	font-weight: 600;
 	color: var(--ink-strong);

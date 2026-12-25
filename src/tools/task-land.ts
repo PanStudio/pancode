@@ -593,10 +593,10 @@ export function discardTaskLandResult(plan: TaskLandPlan): DiscardResult {
 /** Structured compete-group discard mirroring `discardTaskLandResult`. */
 export async function discardCompeteResult(plan: CompeteDiscardPlan): Promise<DiscardResult> {
 	try {
-		await cleanupCompeteGroup(plan.ownership);
+		const left = await cleanupCompeteGroup(plan.ownership);
 		return {
 			ok: true,
-			summary: `discarded ${plan.group} (${plan.branches.length} ${plan.branches.length === 1 ? "branch" : "branches"}, archived under refs/pancode/compete/)`,
+			summary: `discarded ${plan.group} (${plan.branches.length} ${plan.branches.length === 1 ? "branch" : "branches"}, archived under refs/pancode/compete/)${left !== null ? `; ${left}` : ""}`,
 		};
 	} catch (err) {
 		return { ok: false, partial: true, reason: firstErrorLine(err) };

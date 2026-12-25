@@ -10,9 +10,12 @@ import type {
 	TaskLedgerValidationEvidence,
 } from "../../domains/session/entries.js";
 import { foldMessagePaths } from "../../domains/session/message-path-view.js";
-import type { SessionPromptCompileRecord } from "../../domains/session/prompt-manifest.js";
-import { readPromptCompileManifest } from "../../domains/session/prompt-manifest.js";
-import { telemetryJournalPath, telemetrySessionDirectory } from "../../domains/telemetry/index.js";
+import type { PromptManifestReadResult, SessionPromptCompileRecord } from "../../domains/session/prompt-manifest.js";
+import {
+	sessionPromptCompiles,
+	telemetryJournalPath,
+	telemetrySessionDirectory,
+} from "../../domains/telemetry/index.js";
 import { callsReport } from "../../domains/telemetry/read-model-reports.js";
 import { timeline } from "../../domains/telemetry/read-model-timeline.js";
 import type { ArtifactProvider, ArtifactProviderDeps, ViewArtifact } from "../view-artifacts.js";
@@ -20,6 +23,7 @@ import {
 	isNonEmptyString,
 	maybeSizeBytes,
 	parseTime,
+	readSessionTelemetry,
 	safeTitle,
 	sessionEntries,
 	shortValue,
@@ -282,7 +286,13 @@ export class PromptManifestArtifactProvider implements ArtifactProvider {
 		const meta = this.deps.sessionMeta;
 		if (!meta) return [];
 		const path = telemetryJournalPath(telemetrySessionDirectory(this.deps.stateDir, meta.id));
-		const read = readPromptCompileManifest(meta, this.deps.stateDir);
+		const read = await readSessionTelemetry(this.deps, meta.id).then(
+			(source) => sessionPromptCompiles(this.deps.stateDir, source),
+			(error): PromptManifestReadResult => ({
+				records: [],
+				errors: [error instanceof Error ? error.message : String(error)],
+			}),
+		);
 		const artifacts = read.records.map(
 			(record, index): ViewArtifact => ({
 				id: `prompt-manifest:${index + 1}:${shortValue(record.systemPromptHash)}`,
@@ -312,13 +322,7 @@ export class PromptManifestArtifactProvider implements ArtifactProvider {
 				sessionId: meta.id,
 				load: async () => ({
 					format: "markdown" as const,
-					lines: [
-						"# Prompt Manifest Read Errors",
-						"",
-						...read.errors.map((error) =>
-							error.line === null ? `- ${error.message}` : `- line ${error.line}: ${error.message}`,
-						),
-					],
+					lines: ["# Prompt Manifest Read Errors", "", ...read.errors.map((error) => `- ${error}`)],
 				}),
 			},
 		];
@@ -336,9 +340,7 @@ export class MessagePathArtifactProvider implements ArtifactProvider {
 	async list(): Promise<ViewArtifact[]> {
 		const sessionId = this.deps.sessionMeta?.id;
 		if (!sessionId) return [];
-		// The journal loader reaches run records and dispatch; the /views list loads it only when opened.
-		const { loadSessionTelemetrySourceAsync } = await import("../../domains/telemetry/index.js");
-		const source = await loadSessionTelemetrySourceAsync(this.deps.stateDir, sessionId);
+		const source = await readSessionTelemetry(this.deps, sessionId);
 		if (source === null) return [];
 		const now = new Date();
 		const paths = foldMessagePaths(

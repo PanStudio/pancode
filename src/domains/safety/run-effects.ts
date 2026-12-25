@@ -161,6 +161,8 @@ export interface RunEffects {
 	unclassifiedAfterLastCheck?: ReadonlyArray<string>;
 	/** The calls in `unclassifiedAfterLastCheck` that ran and failed, in run order, so a finish line can name them. */
 	unclassifiedFailed?: ReadonlyArray<string>;
+	/** Absolute paths whose last write or edit failed, a refusal aside, and which nothing has written since. */
+	failedWrites?: ReadonlyArray<string>;
 }
 
 interface WriteRecordDowngrade {
@@ -760,6 +762,8 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const mutatedPaths = new Set<string>();
 	const readPaths = new Set<string>();
 	const failedMutationPaths = new Set<string>();
+	// Each failed write's target with its stat then: a script or worker that wrote the file since has moved it.
+	const failedWrites = new Map<string, string | null>();
 	const validationCommands = new Set<string>();
 	const validationOutcomes = new Map<string, boolean>();
 	const failedBashChecks = new Map<string, string>();
@@ -927,6 +931,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					continue;
 				}
 				failedMutationPaths.add(target);
+				if (reading.shell === null && effects.outcome !== "blocked") failedWrites.set(target, pathStatFingerprint(target));
 			}
 			return;
 		}
@@ -940,7 +945,10 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			})
 		)
 			options.onWorkspaceChange(runToolCallId);
-		for (const target of reading.paths) mutatedPaths.add(target);
+		for (const target of reading.paths) {
+			mutatedPaths.add(target);
+			failedWrites.delete(target);
+		}
 		if (effects.readPath !== null && effects.outcome === "ok") readPaths.add(effects.readPath);
 		if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
 			for (const command of effects.validationCommands) validationCommands.add(command);
@@ -1210,6 +1218,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					.filter((call) => call.failed || call.sequence > oldestStanding)
 					.map((call) => call.label),
 				unclassifiedFailed: unclassifiedCalls.filter((call) => call.failed).map((call) => call.label),
+				failedWrites: [...failedWrites.keys()].filter((file) => pathStatFingerprint(file) === failedWrites.get(file)),
 			};
 		},
 		checkFreshness() {
