@@ -184,7 +184,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 		getSemanticTitle: currentSemanticTitle,
 		getLastTurnSummary: () => scope.lastTurnSummary,
 		getLastShell: () => scope.lastShell,
-		getLastCompactionStop: () => scope.lastCompactionStop,
 		getExtensionStats: () => {
 			const base = getExtensionStats();
 			const hooks = deps.getActiveExtensionHookCount?.();

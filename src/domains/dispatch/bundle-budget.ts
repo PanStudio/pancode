@@ -16,6 +16,7 @@ import {
 	sessionCeilingReached,
 } from "../scheduling/budget.js";
 import { MeteredConnectionApprovalError, type MeteredTarget } from "../scheduling/index.js";
+import { activeRunStoppable } from "./active-run-state.js";
 import { describeProviderQuotaDenial, PROVIDER_QUOTA_DENIED_REASON } from "./admission.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
@@ -254,9 +255,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		const pricing = combineBudgetPricing(preflight.pricing, inFlightPricing());
 		const detail = new SessionCostCeilingError(currentUsd, ceilingUsd, cap, undefined, pricing).message;
 		for (const run of rt.runs.active.values()) {
-			// A run on its merge card or already sealing has no worker left to stop.
-			if (run.aborted || run.stallKilled || run.sealing === true || run.awaitingOperator === true) continue;
-			if (run.budgetExempt === true) continue;
+			if (!activeRunStoppable(run.state) || run.budgetExempt === true) continue;
 			rt.contract.contract.abort(run.runId, { cause: "budget", detail });
 		}
 	}

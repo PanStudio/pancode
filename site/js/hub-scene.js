@@ -150,7 +150,7 @@ export async function createRelief(canvas, blocks) {
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
 	}
 	const RW = 1536;
-	const RH = 1024;
+	const RH = 1280;
 	const relief = gl.createTexture();
 	gl.bindTexture(gl.TEXTURE_2D, relief);
 	gl.texStorage2D(gl.TEXTURE_2D, 9, gl.RGBA8, RW, RH);
@@ -177,7 +177,7 @@ export async function createRelief(canvas, blocks) {
 			canvas.width = Math.round(w * ratio);
 			canvas.height = Math.round(h * ratio);
 		},
-		/** poses[i]: { x, y, u, up, hot, dim, ink }: the middle of the block in the window, pixels per grid unit, height. eye: { x, y, z } in the same pixels. */
+		/** poses[i]: { x, y, u, up, hot, dim, ink }: the middle of the block on the canvas, pixels per grid unit, height. eye: { x, y, z } in the same pixels. */
 		draw(poses, eye) {
 			const top = Math.max(0, ...poses.map((o) => o.up));
 			// From the tallest down, so what a tall block hides is never coloured in.

@@ -46,6 +46,8 @@ export interface ToolDenial {
 	 * only until then.
 	 */
 	untilOperatorAnswers?: true;
+	/** Set on an `operator_approval` refusal no person gave: contained yolo and a headless run ask nobody. */
+	unapproved?: "nobody was asked" | "nobody answered in time";
 	/** Why the refusing rule fired when the action class was not the reason; stated in place of the class. */
 	basis?: string;
 }
@@ -56,16 +58,22 @@ const LAYER_LABEL: Readonly<Record<DenialLayer, string>> = {
 	mcp_server_policy: "MCP server policy",
 };
 
+/** Who or what refused, with the code it gave. */
+function refuser(denial: ToolDenial): string {
+	if (denial.unapproved !== undefined) return denial.code !== undefined ? `rule ${denial.code}` : "PanCode";
+	const server = denial.layer === "mcp_server_policy" && denial.server !== undefined ? [`server ${denial.server}`] : [];
+	const source = [...server, ...(denial.code !== undefined ? [denial.code] : [])];
+	return `${LAYER_LABEL[denial.layer]}${source.length > 0 ? ` (${source.join(", ")})` : ""}`;
+}
+
 /**
  * The model-facing account, kept first after the reason so the rejection's
  * line budget never elides it. The remedy is its own line: the per-line cap
  * would otherwise cut what would allow the call off a long refusal.
  */
 export function denialLines(denial: ToolDenial): [refusal: string, remedy: string] {
-	const source =
-		denial.layer === "mcp_server_policy" && denial.server !== undefined
-			? `server ${denial.server}${denial.code !== undefined ? `, ${denial.code}` : ""}`
-			: denial.code;
+	const approval =
+		denial.unapproved !== undefined ? `, which needs the operator's approval, and ${denial.unapproved}` : "";
 	const hint = denial.serverHint !== undefined ? `, which the server marks ${denial.serverHint}` : "";
 	const repeat =
 		denial.untilOperatorAnswers === true
@@ -76,14 +84,14 @@ export function denialLines(denial: ToolDenial): [refusal: string, remedy: strin
 					? "an identical call asks the operator again"
 					: "an identical call meets the same refusal";
 	return [
-		`Refused by ${LAYER_LABEL[denial.layer]}${source !== undefined ? ` (${source})` : ""}; ${denial.basis ?? `PanCode classifies this call as ${denial.actionClass}${hint}`}. ${denial.untilOperatorAnswers === true ? "Retry only after the operator answers" : "Not retryable"}: ${repeat}.`,
+		`Refused by ${refuser(denial)}${approval}; ${denial.basis ?? `PanCode classifies this call as ${denial.actionClass}${hint}`}. ${denial.untilOperatorAnswers === true ? "Retry only after the operator answers" : "Not retryable"}: ${repeat}.`,
 		`To allow it: ${denial.allowedBy}`,
 	];
 }
 
 /** The line an identical repeat of a refused call reads, ahead of the original account. */
 export function repeatedDenialReason(tool: string, denial: ToolDenial): string {
-	return `${tool} refused again: an identical call was already refused by ${LAYER_LABEL[denial.layer]} in this turn, and nothing that decides it has changed.`;
+	return `${tool} refused again: an identical call was already refused by ${refuser(denial)} in this turn, and nothing that decides it has changed.`;
 }
 
 const SERVER_POLICY_CODE = /DENIED|FORBIDDEN|NOT_ALLOWED|NOT_PERMITTED|PERMISSION|POLICY|UNAUTHORI[SZ]ED/i;

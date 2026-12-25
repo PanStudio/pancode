@@ -17,9 +17,10 @@ export function scrolledBack(host: object): boolean {
 	return host instanceof TuiAltScreen && !host.isFollowingOutput;
 }
 
-/** The composer's top-rail marker, or nothing when the protected left label and YOLO leave no room. */
-export function composerLatest(theme: PancodeTheme, width: number, reserved: number, yolo: boolean): string {
-	return reserved + LATEST_CELLS + OVERLAY_RULE_CHROME + (yolo ? 7 : 0) <= width ? theme.fg("guidance", LATEST) : "";
+/** The composer's top-rail marker, or nothing when the protected left label and the mode label leave no room. */
+export function composerLatest(theme: PancodeTheme, width: number, reserved: number, modeLabel: string): string {
+	const mode = modeLabel ? visibleWidth(modeLabel) + 3 : 0;
+	return reserved + LATEST_CELLS + OVERLAY_RULE_CHROME + mode <= width ? theme.fg("guidance", LATEST) : "";
 }
 
 /** A dock rail's right label with the marker after its decision and key hints, or null when the rail has no room. */

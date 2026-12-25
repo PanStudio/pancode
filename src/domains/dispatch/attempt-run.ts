@@ -7,6 +7,7 @@ import { factKnownValue } from "../../core/telemetry/known.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
+import { activeRunStoppable, WORKING } from "./active-run-state.js";
 import { collectiveMemberTokenBudget } from "./attempt-admit.js";
 import { followSeat, joinAttemptSeat, recordEnvelopeStop } from "./attempt-ledger.js";
 import type { FoldingAttempt } from "./attempt-state.js";
@@ -344,10 +345,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		cwd: lifecycle.cwd,
 		// Preserve null when no fleet host was placed so no-fleet retries never record fromHost:"local".
 		host: placement?.host !== undefined ? attempt.host : null,
-		aborted: false,
-		abortDetail: null,
-		abortCause: null,
-		stallKilled: false,
+		state: WORKING,
 		stallTimeoutMs: null,
 		budgetExempt: budgetExemptRoute(lifecycle.connection.effectivePricing),
 		lineage: attempt.lineage,
@@ -371,8 +369,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	let envelopeTokenStopped = false;
 	const enforceEnvelopeTokenShare = (): void => {
 		if (envelopeTokenStopped || tokenBudget === null || envelopeSeat === null) return;
-		if (activeRun.aborted || activeRun.stallKilled || activeRun.sealing === true || activeRun.awaitingOperator === true)
-			return;
+		if (!activeRunStoppable(activeRun.state)) return;
 		const usage = tokenMeter.usage?.sums.usage;
 		if (usage === undefined) return;
 		const spent = tokenBudget.priorSpent + factKnownValue(usage.input) + factKnownValue(usage.output);

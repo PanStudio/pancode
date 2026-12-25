@@ -343,8 +343,6 @@ export interface TurnContext {
 		lead: string,
 		pendingSkillPolicy?: PendingSkillToolPolicy,
 	): Promise<boolean>;
-	/** The last reduction that ended in a stop or failure settled its own transcript card, which already says so. */
-	lastCompactionCardSettled(): boolean;
 	cancelCompaction(): void;
 	/**
 	 * The pinned context blocks the context does not carry at their current
@@ -577,7 +575,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		rehydrationMiss: null,
 		pendingUserImages: [],
 		reductionPendingText: undefined,
-		lastCompactionCardSettled: false,
 	};
 
 	const cache = createTurnContextCache(base);
@@ -678,7 +675,6 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		runAutoCompact,
 		runStepCheckpoint,
 		lastCompactionWasNoGain: () => shared.lastCompactionNoGain,
-		lastCompactionCardSettled: () => shared.lastCompactionCardSettled,
 		navigationRevision: () => shared.navigationEpoch,
 		cancelCompaction: () => {
 			shared.compactionController?.abort();

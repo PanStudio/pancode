@@ -7,8 +7,8 @@ import {
 	readRunHistoryEntry,
 	readRunInspection,
 } from "../../../../../src/domains/dispatch/index.js";
-import type { RunStatus } from "../../../../../src/domains/dispatch/types.js";
 import { Id } from "../../../contracts/common.js";
+import { type RunLifecycleView, runRecordLifecycle, runRecordWord } from "../../../contracts/fleet-events.js";
 import type { TraceIdentity, TraceRequest, TraceRun, TraceRunStatus } from "../../../contracts/traces.js";
 import { AppProblem } from "../../services/problem.js";
 import { type EncodedRunListCursor as Entry, parseRunListCursor } from "./storage.js";
@@ -34,15 +34,13 @@ function entries(): Entry[] {
 	}
 }
 
-// Keyed by the engine's status union, so a status src adds fails to compile here until it is mapped.
-const LEDGER_STATUS: Record<RunStatus, TraceRunStatus> = {
+const VIEW_STATUS: Record<RunLifecycleView, TraceRunStatus> = {
 	queued: "queued",
 	running: "running",
-	completed: "success",
+	cancelling: "running",
+	done: "success",
 	failed: "fail",
-	interrupted: "fail",
-	stale: "fail",
-	dead: "fail",
+	stopped: "fail",
 };
 function identityOf(row: ReturnType<typeof readDispatchHistory>["rows"][number]): TraceIdentity {
 	return {
@@ -62,8 +60,11 @@ function identityOf(row: ReturnType<typeof readDispatchHistory>["rows"][number])
 	};
 }
 /** The ledger's status when it holds the run; otherwise the journal's settlement, and unknown until there is one. */
-function statusOf(identity: TraceIdentity | null, row: TraceRun["telemetry"] | null): TraceRunStatus {
-	if (identity) return LEDGER_STATUS[identity.status as RunStatus] ?? "unknown";
+function statusOf(runId: string, identity: TraceIdentity | null, row: TraceRun["telemetry"] | null): TraceRunStatus {
+	if (identity) {
+		const run = { id: runId, ...identity };
+		return runRecordWord(run) === "unknown" ? "unknown" : VIEW_STATUS[runRecordLifecycle(run).view];
+	}
 	const reason = row?.terminalReason ?? null;
 	return reason === null ? "unknown" : reason === "completed" ? "success" : "fail";
 }
@@ -104,7 +105,7 @@ export class TraceAdapter {
 		const { telemetry, evidence } = readRunInspection(entry.runId);
 		return {
 			runId: entry.runId,
-			status: statusOf(identity, telemetry),
+			status: statusOf(entry.runId, identity, telemetry),
 			writtenAt: entry.writtenMs === null ? null : new Date(entry.writtenMs).toISOString(),
 			identity,
 			telemetry,
@@ -143,7 +144,7 @@ export class TraceAdapter {
 			const identity = ledger.get(entry.runId) ?? null;
 			// A ledger row decides status and text without reading the journal; only a ledger-less run is read to filter.
 			if (q && !matches(q, entry.runId, identity)) continue;
-			if (status && identity && statusOf(identity, null) !== status) continue;
+			if (status && identity && statusOf(entry.runId, identity, null) !== status) continue;
 			const run = this.run(entry, identity);
 			if (status && run.status !== status) continue;
 			runs.push(run);

@@ -80,8 +80,12 @@ export function reviewFinding(
  * any decisions; only those the seal's assessment did not already judge and whose subject digest is the sealed
  * run.settled's compose over it.
  */
-export function readRunTrust(record: RunTelemetryV1 | null, gates: ReadonlyArray<GateReview> = []): RunTrustRead {
-	const inspection = inspectRunTrustStatus(record);
+export function readRunTrust(
+	record: RunTelemetryV1 | null,
+	gates: ReadonlyArray<GateReview> = [],
+	open = false,
+): RunTrustRead {
+	const inspection = inspectRunTrustStatus(record, open);
 	const verified = inspection.integrity.state === "verified";
 	const assessment = verified ? (record?.assessment ?? null) : null;
 	let trust = inspection.status;

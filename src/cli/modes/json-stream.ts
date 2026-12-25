@@ -44,6 +44,7 @@ import {
  *     calls keeps reading `bash` and `command`. A chain keeps its `gateway`
  *     frames and is followed by a start/end pair per settled step, each with
  *     `toolCallId` `<parent>:<step id>` and `parentToolCallId`.
+ *   - No frame carries `details.textHunks`, which only an ACP client draws.
  *   - Every other event passes through unchanged.
  *
  * The frame types these rules produce are declared in `run-json-schema.ts`.
@@ -61,6 +62,7 @@ import {
 	type GatewayChainStep,
 	gatewayChainSteps,
 	VIA_GATEWAY,
+	withoutTextHunks,
 } from "../../tools/gateway-display.js";
 import type {
 	RunJsonAgentEndFrame,
@@ -83,8 +85,10 @@ export function projectHeadlessJsonEvent(event: ChatLoopEvent): RunJsonChatLoopF
 	if (event.type === "tool_execution_end") {
 		const details = isRecord(event.result) ? event.result.details : undefined;
 		const call = displayToolCall(event.toolName, undefined, details);
-		return call.viaGateway ? { ...event, toolName: call.toolName, via: VIA_GATEWAY } : event;
+		const end = { ...event, result: withoutTextHunks(event.result) };
+		return call.viaGateway ? { ...end, toolName: call.toolName, via: VIA_GATEWAY } : end;
 	}
+	if (event.type === "message_start") return { ...event, message: withoutTextHunks(event.message) };
 	if (event.type === "text_delta" || event.type === "thinking_delta") {
 		return { type: event.type, contentIndex: event.contentIndex, delta: event.delta };
 	}
@@ -308,7 +312,7 @@ function withoutStreamedContent(message: AgentMessage, keepText = false): RunJso
 	// to the declared wire shape here, the one place that produces it.
 	const record: unknown = message;
 	if (!isRecord(record) || record.role !== "assistant" || !Array.isArray(record.content)) {
-		return message as RunJsonMessage;
+		return withoutTextHunks(message) as RunJsonMessage;
 	}
 	const content = record.content.map((block: unknown) => {
 		if (!isRecord(block)) return block;

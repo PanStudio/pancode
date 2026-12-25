@@ -12,7 +12,6 @@ import { GIT_CONTROL_FILE_RULE_ID, STARTUP_PATH_RULE_ID } from "../../domains/sa
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { SafetyJudgeOutcome } from "../../domains/safety/safety-judge.js";
 import { asksToLeaveSandbox } from "../../domains/safety/sandbox-escape.js";
-import { UNATTENDED_ALLOWED_BY } from "../../domains/safety/unattended.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { describeReadRoots } from "../../lib/call-target/call-target.js";
 import { disposeAdmissionArgs, outboundFilesOf } from "./call-prep.js";
@@ -312,7 +311,8 @@ export function createRegistryPark(reg: RegistryScope) {
 							return;
 						}
 						if (verdict.kind !== "blocked") return resolve({ refused: "no approval" });
-						const reason = verdict.denial?.allowedBy === UNATTENDED_ALLOWED_BY ? "nobody answered in time" : verdict.reason;
+						const unapproved = verdict.denial?.unapproved;
+						const reason = unapproved === "nobody answered in time" ? unapproved : verdict.reason;
 						resolve({
 							refused: verdict.deniedPark
 								? `${reason.replace(/[.\s]+$/u, "")}. In an attended session, dispatching the rejected tasks again raises a new approval card when the operator is ready.`

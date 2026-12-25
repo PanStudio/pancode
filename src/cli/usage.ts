@@ -16,8 +16,9 @@ import { economyLines } from "./telemetry-read.js";
 const HELP = `pancode ${usageSpec.usage}
 
 Sessions, worker runs, tool and permission decisions, tokens and spend over the
-last days, read from PanCode's telemetry. Nothing is written. Input counts the
-whole prompt, cached and fresh.
+last days, read from PanCode's telemetry. Nothing is written. Prompt counts the
+whole input, cached and fresh; --json also splits it into input (uncached),
+cacheRead and cacheWrite.
 
   --repo <path>   only this repository, with its .pancode/worktrees task worktrees
   --days <n>      window in days (default 30)
@@ -120,7 +121,7 @@ export async function runUsageCommand(argv: ReadonlyArray<string>): Promise<numb
 		`safety judge reviews: ${judge.reviewed.display} (${judge.allowed.display} allowed, ${judge.blocked.display} blocked, ${judge.escalated.display} sent to you, ${judge.noVerdict.display} without a verdict)`,
 	);
 	out(
-		`tokens: ${report.tokens.total.display} (input ${report.tokens.prompt.display} incl. cached ${report.tokens.cacheRead.display}, output ${report.tokens.output.display})`,
+		`tokens: ${report.tokens.total.display} (prompt ${report.tokens.prompt.display} incl. cached ${report.tokens.cacheRead.display}, output ${report.tokens.output.display})`,
 	);
 	// A window nobody priced in USD (a seat-billed route) shows its spend once, not once per group in every cut.
 	if (report.cost.every((cost) => cost.total.usd.display === COST_NOT_MEASURED)) out(`spend: ${COST_NOT_MEASURED}`);

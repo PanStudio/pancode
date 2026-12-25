@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { processAlive } from "../../core/process-identity.js";
+import { moveActiveRun } from "./active-run-state.js";
 import { runOwnedBySession } from "./bundle-contract.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { activeRunEventIdentity } from "./bundle-support.js";
@@ -30,6 +31,18 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 	let workerControlSubscriptions: Array<() => void> = [];
 
+	/** Stop a silent worker. A run that is already stopping, or whose worker exited, refuses it. */
+	function killStalled(run: ActiveRun): void {
+		if (!moveActiveRun(run, { type: "stall" })) return;
+		run.heartbeatStatus = "dead";
+		emitHeartbeatStatus(run, "dead");
+		try {
+			run.kill();
+		} catch {
+			// The worker or its channel may already be gone; the finalizer still settles the run.
+		}
+	}
+
 	/**
 	 * Reap dead-host runs through the retryable stall path. A detachable run is left alone: its worker goes on without
 	 * the link, and its transport reconnects or gives up by itself.
@@ -37,15 +50,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	function reapRunsOnDeadHost(hostId: string, excludeRunId: string): void {
 		for (const other of rt.runs.active.values()) {
 			if (other.runId === excludeRunId) continue;
-			if (other.host?.id !== hostId || other.aborted || other.stallKilled || other.isDetached !== undefined) continue;
-			other.stallKilled = true;
-			other.heartbeatStatus = "dead";
-			emitHeartbeatStatus(other, "dead");
-			try {
-				other.kill();
-			} catch {
-				// channel may already be gone; the finalizer still settles the run
-			}
+			if (other.host?.id === hostId && other.isDetached === undefined) killStalled(other);
 		}
 	}
 
@@ -152,7 +157,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 		}
 		lastTickMonotonic = tickMonotonic;
 		for (const run of rt.runs.active.values()) {
-			if (run.aborted || run.stallKilled || run.sealing === true) continue;
+			if (run.state.stop !== null || run.state.at === "sealing") continue;
 			const row = rt.runs.ledger.peek(run.runId);
 			// Finalizers keep active entries while persisting their sealed receipt.
 			if (!row || row.endedAt !== null) continue;
@@ -161,7 +166,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 			if (!isDeepStrictEqual(row.spend, spend) || !isDeepStrictEqual(row.spendSums, spendSums)) {
 				rt.runs.ledger.update(run.runId, { spend, spendSums });
 			}
-			if (run.workerExited || run.awaitingOperator === true || run.isDetached?.() === true) {
+			if (run.state.at !== "working" || run.isDetached?.() === true) {
 				// The orchestrator is the live party (awaiting operator or reattaching a detached remote worker);
 				// keep the row fresh and unclassified so the stall watchdog never kills it during reconnect.
 				if (row.pid !== process.pid) heartbeatTransitionPending = true;
@@ -187,14 +192,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 				const stallMs = run.stallTimeoutMs;
 				if (stallMs === null || stallMs <= 0 || run.peerQuestionOpen?.() === true) continue;
 				if (tickMonotonic - heartbeatMonotonic <= stallMs) continue;
-				run.stallKilled = true;
-				run.heartbeatStatus = "dead";
-				emitHeartbeatStatus(run, "dead");
-				try {
-					run.kill();
-				} catch {
-					// peer may have exited between classification and kill
-				}
+				killStalled(run);
 				continue;
 			}
 			const status = classifyHeartbeat(heartbeatMonotonic, tickMonotonic, heartbeatSpec);
@@ -208,16 +206,13 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 				fleetRegistry?.seen(run.host.id);
 			}
 			if (status === run.heartbeatStatus) continue;
-			run.heartbeatStatus = status;
 			heartbeatTransitionPending = true;
-			emitHeartbeatStatus(run, status);
-			if (status !== "dead") continue;
-			run.stallKilled = true;
-			try {
-				run.kill();
-			} catch {
-				// child may have exited between classification and reap attempt
+			if (status === "dead") {
+				killStalled(run);
+				continue;
 			}
+			run.heartbeatStatus = status;
+			emitHeartbeatStatus(run, status);
 		}
 		// One write covers every run that moved this tick; a transition during a write waits for the next tick. A failed
 		// write leaves its rows dirty for the next lifecycle persist rather than retrying every tick (#428).
@@ -247,7 +242,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 				reportDispatchDiagnostic(`read cancel request for run ${run.runId}`, error);
 				continue;
 			}
-			if (request === null || run.aborted || run.stallKilled) continue;
+			if (request === null || run.state.stop !== null) continue;
 			rt.contract.contract.abort(run.runId, {
 				cause: "operator",
 				detail: cancelDetail(FLEET_CANCEL_DETAIL, request.reason),
@@ -265,7 +260,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let settled = false;
 		const check = (): void => {
-			if (settled || run.aborted || run.stallKilled) return;
+			if (settled || run.state.stop !== null) return;
 			const remaining = deadlineAt - now();
 			if (remaining <= 0) {
 				rt.contract.contract.abort(run.runId, {

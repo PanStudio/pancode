@@ -7,11 +7,11 @@
  * shared deadline, with no redirects, no credentials, and strict body/row/ID
  * bounds. Never saves, caches, adopts, prompts, or starts anything.
  */
+import { get } from "node:http";
 import { isLoopbackHost } from "../../../core/project-connection-urls.js";
 import { timeoutAbortReason } from "../../../core/timeout-reason.js";
 import { offeredAsChatModel } from "../model-discovery.js";
 import type { CapabilityFlags } from "../types/capability-flags.js";
-import { probeJson } from "./http.js";
 
 type PassiveLocalRuntimeId = "llamacpp" | "vllm" | "sglang" | "ollama" | "lmstudio" | "litellm" | "openai-compat";
 
@@ -20,11 +20,6 @@ export interface PassiveLocalCandidate {
 	readonly url: string;
 	readonly runtimeId: PassiveLocalRuntimeId;
 	readonly modelId: string;
-}
-
-interface PassiveLocalScanOptions {
-	/** Custom fetch implementation for tests; wrapped with redirect, credential, and body guards. */
-	readonly fetch?: typeof globalThis.fetch;
 }
 
 /**
@@ -240,102 +235,43 @@ function rowModalityCapabilities(row: Record<string, unknown>): Partial<Capabili
 	return Object.keys(caps).length > 0 ? caps : undefined;
 }
 
-function isNullBodyStatus(status: number): boolean {
-	return status === 204 || status === 205 || status === 304;
-}
-
-async function cancelQuietly(
-	target: { cancel(reason?: unknown): Promise<void> } | null | undefined,
-	reason?: unknown,
-): Promise<void> {
-	try {
-		await target?.cancel(reason);
-	} catch {
-		// Stream is already closed, errored, or aborted.
-	}
-}
-
-/** Enforce the 1 MiB body limit and shared abort deadline on a fetched response stream (#66). */
-function boundResponseBody(response: Response, maxBytes: number, signal: AbortSignal): Response {
-	const declared = Number(response.headers.get("content-length") ?? Number.NaN);
-	if (Number.isFinite(declared) && declared > maxBytes) {
-		void cancelQuietly(response.body);
-		throw new Error(`passive probe body exceeds ${maxBytes} bytes`);
-	}
-	if (!response.ok || !response.body || isNullBodyStatus(response.status)) {
-		return response;
-	}
-	const upstream = response.body.getReader();
-	let total = 0;
-	const onAbort = () => {
-		void cancelQuietly(upstream);
-	};
-	if (signal.aborted) {
-		onAbort();
-		throw new Error("passive probe deadline exceeded");
-	}
-	signal.addEventListener("abort", onAbort, { once: true });
-	const bounded = new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			try {
-				if (signal.aborted) {
-					signal.removeEventListener("abort", onAbort);
-					await cancelQuietly(upstream);
-					controller.error(new Error("passive probe deadline exceeded"));
-					return;
-				}
-				const next = await upstream.read();
-				if (signal.aborted) {
-					signal.removeEventListener("abort", onAbort);
-					controller.error(new Error("passive probe deadline exceeded"));
-					return;
-				}
-				if (next.done) {
-					signal.removeEventListener("abort", onAbort);
-					controller.close();
-					return;
-				}
-				total += next.value.byteLength;
-				if (total > maxBytes) {
-					signal.removeEventListener("abort", onAbort);
-					await cancelQuietly(upstream);
-					controller.error(new Error(`passive probe body exceeds ${maxBytes} bytes`));
-					return;
-				}
-				controller.enqueue(next.value);
-			} catch (err) {
-				signal.removeEventListener("abort", onAbort);
-				await cancelQuietly(upstream);
-				controller.error(err);
+/**
+ * One model-list GET, parsed as JSON; a redirect, any other non-2xx reply, or a body over 1 MiB rejects.
+ * node:http destroys a socket that is still connecting when the signal aborts.
+ * fetch keeps it until undici's 10 s connect timeout, so on a host where a
+ * closed loopback port never answers (WSL2) `pancode models` and a cancelled
+ * configure sat for 10 s after their last line before the process could exit.
+ */
+export function readModelListJson(url: string, signal: AbortSignal): Promise<unknown> {
+	return new Promise((resolve, reject) => {
+		get(url, { signal }, (response) => {
+			const status = response.statusCode ?? 0;
+			if (status < 200 || status > 299) {
+				response.resume();
+				reject(new Error(`status ${status}`));
+				return;
 			}
-		},
-		async cancel(reason) {
-			signal.removeEventListener("abort", onAbort);
-			await cancelQuietly(upstream, reason);
-		},
+			const chunks: Buffer[] = [];
+			let bytes = 0;
+			response.on("data", (chunk: Buffer) => {
+				bytes += chunk.length;
+				if (bytes > PASSIVE_BODY_LIMIT) {
+					response.destroy();
+					reject(new Error("answer too large"));
+					return;
+				}
+				chunks.push(chunk);
+			});
+			response.on("error", reject);
+			response.on("end", () => {
+				try {
+					resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+				} catch (err) {
+					reject(err);
+				}
+			});
+		}).on("error", reject);
 	});
-	return new Response(bounded, {
-		status: response.status,
-		statusText: response.statusText,
-		headers: response.headers,
-	});
-}
-
-/** Wrap fetch for `probeJson` with GET-only, no redirects, no credentials, and the 1 MiB cap (#66). */
-function passiveFetchWithGuards(
-	baseFetch: typeof globalThis.fetch,
-	deadlineSignal: AbortSignal,
-): typeof globalThis.fetch {
-	return async (input, init) => {
-		const requestInit: RequestInit = {
-			method: "GET",
-			redirect: "error",
-			credentials: "omit",
-			signal: init?.signal ?? deadlineSignal,
-		};
-		const response = await baseFetch(input, requestInit);
-		return boundResponseBody(response, PASSIVE_BODY_LIMIT, deadlineSignal);
-	};
 }
 
 function parseOriginCandidates(origin: PassiveOrigin, body: unknown): PassiveLocalCandidate[] {
@@ -369,12 +305,12 @@ function parseOriginCandidates(origin: PassiveOrigin, body: unknown): PassiveLoc
  * Passively read candidate model IDs from unconfigured fixed loopback origins (#66).
  *
  * Excludes configured origins before probing, queries all remaining origins in
- * parallel under one shared 400 ms deadline via `probeJson`, and returns
+ * parallel under one shared 400 ms deadline, and returns
  * deduplicated candidate IDs in numeric port order then server order.
  */
 export async function readPassiveLocalModels(
 	configuredUrls: ReadonlyArray<string | null | undefined>,
-	options: PassiveLocalScanOptions = {},
+	readJson: typeof readModelListJson = readModelListJson,
 ): Promise<PassiveLocalCandidate[]> {
 	const excluded = new Set<string>();
 	for (const url of configuredUrls) {
@@ -403,21 +339,18 @@ export async function readPassiveLocalModels(
 			resolve();
 		}, PASSIVE_LOCAL_TIMEOUT_MS);
 	});
-	const guardedFetch = passiveFetchWithGuards(options.fetch ?? globalThis.fetch, controller.signal);
 
 	try {
 		await Promise.race([
 			deadline,
 			Promise.all(
 				origins.map(async (origin, index) => {
-					const result = await probeJson<unknown>({
-						url: `${origin.url}${origin.path}`,
-						fetch: guardedFetch,
-						timeoutMs: PASSIVE_LOCAL_TIMEOUT_MS,
-						signal: controller.signal,
-					});
-					if (controller.signal.aborted || !result.ok) return;
-					perOrigin[index] = parseOriginCandidates(origin, result.data);
+					try {
+						const body = await readJson(`${origin.url}${origin.path}`, controller.signal);
+						if (!controller.signal.aborted) perOrigin[index] = parseOriginCandidates(origin, body);
+					} catch {
+						// An absent, slow, or incompatible model server is not a candidate.
+					}
 				}),
 			),
 		]);

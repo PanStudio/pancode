@@ -98,7 +98,7 @@ Project settings, hooks, and `safety.yaml` require SHA-256 approval of their exa
 
 ## Policy, approval, and sandbox refusals
 
-Refused tool calls start with `Refused by PanCode policy`, `Refused by operator approval`, or `Refused by MCP server policy`, and print a `To allow it:` line ([denial.ts](../../src/domains/safety/denial.ts)). Within a turn, identical repeats of policy/MCP refusals are cached and denied without re-execution; attended operator refusals can re-prompt.
+Refused tool calls start with `Refused by PanCode policy`, `Refused by operator approval`, `Refused by MCP server policy`, or, when an operator had to approve and nobody was asked or answered, `Refused by rule <id>`, and print a `To allow it:` line ([denial.ts](../../src/domains/safety/denial.ts)). Within a turn, identical repeats of policy/MCP refusals are cached and denied without re-execution; attended operator refusals can re-prompt.
 
 | Message / Failure | Cause | Remediation |
 | --- | --- | --- |
