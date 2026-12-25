@@ -572,8 +572,7 @@ export function projectQueue(snapshot: QueueSnapshot | null | undefined): readon
  */
 export function queueSummary(messages: readonly QueuedMessage[], running: boolean): string {
 	if (messages.length === 0) return "Nothing is waiting.";
-	if (!running)
-		return `${countNoun(messages.length, "message")} held, nothing sent. ${messages.length === 1 ? "It goes" : "They go"} ahead of your next message.`;
+	if (!running) return `${countNoun(messages.length, "message")} held, sent after your next message.`;
 	const steering = messages.filter((message) => message.queue === "steer").length;
 	const followUp = messages.length - steering;
 	const parts: string[] = [];

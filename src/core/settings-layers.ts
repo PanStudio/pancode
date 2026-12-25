@@ -1245,7 +1245,7 @@ function stripProjectStore(
 			issues.push({
 				origin,
 				path: "store.projectId",
-				message: "store.projectId is set only in the project's tracked .pancode/settings.yaml; value ignored",
+				message: STORE_PROJECT_ID_USER_MESSAGE,
 			});
 		} else {
 			issues.push({
@@ -2063,8 +2063,6 @@ export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutato
 		if (candidateValidation.issues.length > 0) throw new SettingsChangeError(candidateValidation.issues);
 
 		const nextSaved = applySettingsDelta(saved, before, candidateValidation.settings);
-		const savedIdIssue = userStoreProjectIdIssue(nextSaved);
-		if (savedIdIssue !== null) throw new SettingsChangeError([savedIdIssue]);
 		assertUserDocumentStandsAlone(nextSaved, cwd, standingNotices);
 		const finalIssues: SettingsLayerIssue[] = [];
 		const final = validateLayerStack(
@@ -2180,9 +2178,7 @@ export function updateProjectLocalSettings(
 			"",
 			candidateIssues,
 		) as Record<string, unknown>;
-		if (candidateIssues.length > 0) {
-			throw new Error(`${candidateIssues[0]?.path}: ${candidateIssues[0]?.message}`);
-		}
+		if (candidateIssues.length > 0) throw new SettingsChangeError(candidateIssues);
 		stackIssues.push(...userIssues);
 		const final = validateLayerStack(
 			user,

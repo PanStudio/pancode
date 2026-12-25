@@ -251,11 +251,8 @@ function unsetUser(path: string): string {
 	updateSavedSettingsDocument(
 		(saved) => {
 			const document = saved !== null && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-			const standing = new Set(validateSettings(document).issues.map((issue) => `${issue.path}: ${issue.message}`));
 			if (!deleteLeaf(document as Record<string, unknown>, path))
 				throw new SettingNotFoundError(`${path} is not set in ${settingsPath()}`);
-			const added = validateSettings(document).issues.filter((issue) => !standing.has(`${issue.path}: ${issue.message}`));
-			if (added.length > 0) throw new SettingsChangeError(added);
 			return document;
 		},
 		{ pin: path },
@@ -318,7 +315,8 @@ function renderValue(value: unknown): string {
 }
 
 function failureOf(error: unknown): { slug: ErrorSlug; code: number } {
-	if (error instanceof SettingUsageError) return { slug: "usage", code: EXIT_CODES.notStarted };
+	if (error instanceof SettingUsageError || error instanceof SettingsChangeError)
+		return { slug: "usage", code: EXIT_CODES.notStarted };
 	if (error instanceof SettingNotFoundError) return { slug: "not_found", code: EXIT_CODES.failed };
 	if (error instanceof UserSettingsInvalidError) return { slug: "not_configured", code: EXIT_CODES.failed };
 	if (error instanceof StateFileLockTimeoutError) return { slug: "busy", code: EXIT_CODES.notReady };

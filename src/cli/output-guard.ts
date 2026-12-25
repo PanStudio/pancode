@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { writeSync } from "node:fs";
+import { telemetryHub } from "../core/telemetry/hub.js";
 
 interface StdoutTakeoverState {
 	rawStdoutWrite: (chunk: string, callback?: (error?: Error | null) => void) => boolean;
@@ -36,6 +37,16 @@ const STALLED_READER_MS = 10_000;
 const READER_POLL_MS = 10;
 
 /**
+ * Let the next signal end a process whose exit handler is about to block. No signal listener can run there, and one
+ * that is installed keeps the default from applying. A signal then skips the other exit listeners, so they run first;
+ * Node's own later call finds each `once` wrapper spent.
+ */
+function letSignalsEndExit(): void {
+	for (const listener of process.rawListeners("exit")) listener.call(process, process.exitCode);
+	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) process.removeAllListeners(signal);
+}
+
+/**
  * Write `text` to stdout from an `exit` handler, where nothing can be awaited. A pipe takes only what fits, so this
  * waits for the reader until all of it is out. Returns the exit status of a write that failed, as
  * `handleRunStdoutErrors` gives it, or null.
@@ -44,6 +55,7 @@ export function writeStdoutAtExit(text: string): number | null {
 	const bytes = Buffer.from(text);
 	const sleeper = new Int32Array(new SharedArrayBuffer(4));
 	let stalledMs = 0;
+	let waited = false;
 	for (let offset = 0; offset < bytes.length; ) {
 		try {
 			offset += writeSync(1, bytes, offset);
@@ -56,6 +68,8 @@ export function writeStdoutAtExit(text: string): number | null {
 				process.stderr.write(`pancode run: cannot write output: ${reason}\n`);
 				return 1;
 			}
+			if (!waited) letSignalsEndExit();
+			waited = true;
 			Atomics.wait(sleeper, 0, 0, READER_POLL_MS);
 			stalledMs += READER_POLL_MS;
 		}
@@ -98,9 +112,20 @@ export function writeRawStdout(text: string, callback?: (error?: Error | null) =
 	return process.stdout.write(text, callback);
 }
 
+/**
+ * Wait until the reader has taken everything a settled run wrote. A shutdown that starts meanwhile, as a signal does,
+ * drops the rest: only the reader was still waited for. Inside a shutdown this waits as long as its hook may.
+ */
 export async function flushRawStdout(): Promise<void> {
 	if (stdoutDead) return;
+	let release: (() => void) | undefined;
 	await new Promise<void>((resolve, reject) => {
+		release = telemetryHub().subscribe("shutdown.requested", () => {
+			stdoutDead = true;
+			// The coordinator's own flush finds the stream ended and does not wait for this reader either.
+			process.stdout.end();
+			resolve();
+		});
 		const write = stdoutTakeoverState?.rawStdoutWrite ?? process.stdout.write.bind(process.stdout);
 		write("", (err) => {
 			if (err && onStdoutFailure) {
@@ -110,5 +135,5 @@ export async function flushRawStdout(): Promise<void> {
 			} else if (err) reject(err);
 			else resolve();
 		});
-	});
+	}).finally(() => release?.());
 }
