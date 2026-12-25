@@ -74,7 +74,7 @@
 
 - Edits and writes arrive as diffs an editor can draw.
 - A failed turn says why and what to do. A message reaches a prompt that was just accepted, and one that is refused names the session.
-- PanCode passes acpx's `acp-core-v1` suite, 14 of 14 on the suite's mock agent (#113).
+- PanCode passes acpx's `acp-core-v1` suite, 14 of 14 with a mock model behind PanCode (#113).
 
 ### Web app
 
