@@ -86,7 +86,7 @@ export function createRegistryDenials(reg: RegistryScope) {
 					: timedOut
 						? UNATTENDED_ALLOWED_BY
 						: "the operator must approve it; ask what to do instead of repeating it.",
-			verdict.decision.policy?.ruleId,
+			rule ?? verdict.decision.policy?.ruleId,
 			// A rule raised this ask, so the call's action class (read, for a terminal close) is not why it was asked.
 			rule === undefined ? undefined : `rule ${rule} asks the operator before this call`,
 		);
