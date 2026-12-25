@@ -62,6 +62,7 @@ function registeredHostFor(
 export async function findMyMachines(options: {
 	home: string | null;
 	hosts: ReadonlyArray<FleetHostSettings>;
+	signal?: AbortSignal;
 }): Promise<MyMachines> {
 	if (options.home === null) {
 		return {
@@ -83,7 +84,10 @@ export async function findMyMachines(options: {
 
 	let tailscaleResult: TailscalePeerSnapshotResult;
 	try {
-		tailscaleResult = await readTailscalePeerSnapshot({ timeoutMs: 10_000 });
+		tailscaleResult = await readTailscalePeerSnapshot({
+			timeoutMs: 10_000,
+			...(options.signal !== undefined ? { signal: options.signal } : {}),
+		});
 	} catch {
 		tailscaleResult = {
 			ok: false,

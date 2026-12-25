@@ -6,7 +6,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
-import { type DenialLayer, repeatedDenialReason, type ToolDenial } from "../../domains/safety/denial.js";
+import { type DenialLayer, repeatedDenialReason } from "../../domains/safety/denial.js";
 import { hashToolCall } from "../../domains/safety/loop-detector.js";
 import { UNATTENDED_ALLOWED_BY } from "../../domains/safety/unattended.js";
 import { type AutonomyLevel, DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
@@ -86,11 +86,12 @@ export function createRegistryDenials(reg: RegistryScope) {
 					: timedOut
 						? UNATTENDED_ALLOWED_BY
 						: "the operator must approve it; ask what to do instead of repeating it.",
-			verdict.decision.policy?.ruleId,
+			rule ?? verdict.decision.policy?.ruleId,
 			// A rule raised this ask, so the call's action class (read, for a terminal close) is not why it was asked.
 			rule === undefined ? undefined : `rule ${rule} asks the operator before this call`,
 		);
-		if ((headless || timedOut) && refused.denial !== undefined) unattendedDenials.add(refused.denial);
+		if ((headless || timedOut) && refused.denial !== undefined)
+			refused.denial.unapproved = headless || contained ? "nobody was asked" : "nobody answered in time";
 		return refused;
 	};
 
@@ -134,17 +135,14 @@ export function createRegistryDenials(reg: RegistryScope) {
 	const deniedCalls = new Map<string, Extract<RegistryVerdict, { kind: "blocked" }>>();
 	let deniedCallsLevel: AutonomyLevel | null = null;
 	/**
-	 * Operator-approval refusals that no operator could have answered
-	 * otherwise: a headless run, a registry with no listener, or an attended
-	 * card nobody answered within the unattended window (#421). An attended
-	 * operator who refused once may approve when asked again, so only these
-	 * are remembered.
+	 * An attended operator who refused once may approve when asked again, so an operator-approval refusal is remembered
+	 * only when nobody gave it: a headless run, a registry with no listener, contained yolo, or an attended card nobody
+	 * answered within the unattended window (#421).
 	 */
-	const unattendedDenials = new WeakSet<ToolDenial>();
 	const rememberedRefusal = (verdict: RegistryVerdict): verdict is Extract<RegistryVerdict, { kind: "blocked" }> =>
 		verdict.kind === "blocked" &&
 		verdict.denial !== undefined &&
-		(verdict.denial.layer !== "operator_approval" || unattendedDenials.has(verdict.denial));
+		(verdict.denial.layer !== "operator_approval" || verdict.denial.unapproved !== undefined);
 
 	/** Admit and run one call, with the main agent's denial memory around it. */
 	const invokeSingle: ToolRegistry["invoke"] = async (call, options) => {
