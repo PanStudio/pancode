@@ -200,12 +200,8 @@ interface RecoveryRuntime {
  * delivery markers (`delivery.json`, valid or corrupt/busy) so legacy
  * `recoverAbandonedRuns` reserves them and never closes or reaps them.
  */
-export function discoverRecoverableDeliveryRunIds(stateDir: string = pancodeStateDir()): Set<string> {
-	const reserved = new Set<string>();
-	for (const entry of listHomeDeliveries(stateDir)) {
-		reserved.add(entry.runId);
-	}
-	return reserved;
+export async function discoverRecoverableDeliveryRunIds(stateDir: string = pancodeStateDir()): Promise<Set<string>> {
+	return new Set((await listHomeDeliveries(stateDir)).map(({ runId }) => runId));
 }
 
 function resolvePinnedSshEndpoint(
@@ -1448,7 +1444,7 @@ export async function recoverPendingDeliveries(
 	deps?: DeliveryRecoveryDeps,
 ): Promise<RecoverPendingDeliveriesSummary> {
 	const stateDir = deps?.stateDir ?? pancodeStateDir();
-	const discovered = listHomeDeliveries(stateDir);
+	const discovered = await listHomeDeliveries(stateDir);
 	const results: RecoverOneDeliveryResult[] = [];
 	for (const entry of discovered) {
 		const res = await recoverOneDelivery({
