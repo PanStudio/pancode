@@ -5,6 +5,7 @@
  * hidden tabs (#63) are one list under the runs whose rows take the hub's own keys. Only a PanCode window with tab
  * control wires the port; without it the hub lists runs as it always did.
  */
+import { runOutcomeView } from "../core/views/run-lifecycle.js";
 import { runSurfaceState, type SurfaceState, surfaceStateWords } from "../core/views/surface-state.js";
 import { matchesKey, truncateToWidth } from "../engine/tui.js";
 import { isPantermControlAvailable } from "../lib/panterm/control.js";
@@ -224,11 +225,8 @@ function matchWorkerEntry(snapshot: TerminalSnapshot, runId: string): TerminalEn
 }
 
 function rowSurfaceState(row: DispatchBoardRow): SurfaceState {
-	return runSurfaceState({
-		ended: isTerminalStatus(row.status),
-		clean: row.status === "completed" && completedRunFailure(row) === null,
-		needsInput: rowNeedsInput(row),
-	});
+	const view = isTerminalStatus(row.status) ? runOutcomeView(row.status) : "running";
+	return runSurfaceState(view, rowNeedsInput(row), completedRunFailure(row) === null);
 }
 
 /**

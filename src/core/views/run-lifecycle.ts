@@ -9,13 +9,24 @@
  * Events arrive in two vocabularies, the engine's `run.*` and the GUI's `fleet.*` names for the same frames. A run
  * ends on its live terminal event (`run.completed`, `run.failed`) and settles on its `run.settled` record, which the
  * hub publishes once that record is on disk. The record is the run's outcome: it overrides what a live event said,
- * and nothing after it moves the run. Browser-safe: no imports.
+ * and nothing after it moves the run. A row of the run ledger is read through the same fold. Browser-safe: no imports.
+ *
+ * A run must never leave its end: no late frame, late heartbeat or second end revives a settled run or renames it.
+ * Every phase against every event, where `-` refuses the event and returns the state itself:
+ *
+ *                 enqueued  started  progressed  aborted     ended  settled
+ *     none        queued    running  running     cancelling  ended  settled
+ *     queued      -         running  running     cancelling  ended  settled
+ *     running     -         -        -           cancelling  ended  settled
+ *     cancelling  -         -        -           -           ended  settled
+ *     ended       -         -        -           -           ended  settled
+ *     settled     -         -        -           -           -      -
  */
 
 export type RunLifecycleKind = "enqueued" | "started" | "progressed" | "aborted" | "ended" | "settled";
 type RunLifecyclePhase = "queued" | "running" | "cancelling" | "ended" | "settled";
 /** How a surface draws the run. A stop is not a failure: a canceled run reads `stopped`. */
-type RunLifecycleView = "queued" | "running" | "cancelling" | "done" | "failed" | "stopped";
+export type RunLifecycleView = "queued" | "running" | "cancelling" | "done" | "failed" | "stopped";
 
 export interface RunLifecycleEvent {
 	readonly kind: RunLifecycleKind;
@@ -69,8 +80,57 @@ export function runLifecycleEvent(topic: string, payload: unknown): RunLifecycle
 
 /** How an ended run with this outcome draws: done, stopped or failed. */
 export function runOutcomeView(outcome: string): RunLifecycleView {
-	if (outcome === "succeeded") return "done";
+	if (outcome === "succeeded" || outcome === "completed") return "done";
 	return outcome === "canceled" || outcome === "cancelled" ? "stopped" : "failed";
+}
+
+/** The board's status for an ended run: the rarer outcomes read `failed`, with their detail beside it. */
+export function runEndStatus(outcome: string): "completed" | "failed" | "canceled" | "stalled" {
+	const view = runOutcomeView(outcome);
+	return view === "done" ? "completed" : view === "stopped" ? "canceled" : outcome === "stalled" ? "stalled" : "failed";
+}
+
+/** What a run ledger row says of its run. */
+export interface RunRecord {
+	readonly id: string;
+	readonly status: "queued" | "running" | "completed" | "failed" | "interrupted" | "stale" | "dead";
+	readonly endedAt: string | null;
+	readonly outcome?: string | null;
+}
+
+/** The event that brings a run to where its row stands, and the outcome an ended row implies when it carries none. */
+const RECORD_STATUS: Readonly<Record<RunRecord["status"], readonly [RunLifecycleKind, string]>> = {
+	queued: ["enqueued", "failed"],
+	running: ["started", "failed"],
+	// A worker late on its heartbeat still runs.
+	stale: ["started", "failed"],
+	// Without an end, a silent worker the watchdog is still stopping.
+	dead: ["aborted", "stalled"],
+	completed: ["settled", "succeeded"],
+	failed: ["settled", "failed"],
+	interrupted: ["settled", "canceled"],
+};
+
+/** A ledger row's run, through the fold the live events take. */
+export function runRecordLifecycle(run: RunRecord): RunLifecycle {
+	const [open, implied] = RECORD_STATUS[run.status];
+	const kind = run.status === "dead" && run.endedAt !== null ? "settled" : open;
+	return reduceRunLifecycle(undefined, {
+		kind,
+		runId: run.id,
+		outcome: kind === "settled" ? (run.outcome ?? implied) : null,
+	});
+}
+
+/** Whether a ledger row's run is over. */
+export function runRecordEnded(run: RunRecord): boolean {
+	return !runLifecycleLive(runRecordLifecycle(run));
+}
+
+/** The one name of a ledger row's state, the board's own once it ended; `stalled` while a silent worker is stopped. */
+export function runRecordWord(run: RunRecord): string {
+	const { outcome } = runRecordLifecycle(run);
+	return outcome !== null ? runEndStatus(outcome) : run.status === "dead" ? "stalled" : run.status;
 }
 
 /** Display labels for a settled run that declared partial work with kept changes (`worker_partial_work`). */

@@ -17,6 +17,7 @@ import { readPancodeVersionLabel } from "../core/build-info.js";
 import { grantedRepository, repositoryOf } from "../core/guardian-scope.js";
 import { sha256Hex } from "../core/hash.js";
 import { ownerState, processIsZombie } from "../core/process-identity.js";
+import { runRecordEnded, runRecordLifecycle } from "../core/views/run-lifecycle.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -36,11 +37,11 @@ const GUARDIAN_UPDATED_NOTIFICATION = "_pancode/guardian/updated";
 const POLL_INTERVAL_MS = 1_000;
 
 /**
- * `settled` finished, `cancelled` was stopped by the operator and `stopped` ended any other way. `stale` went silent:
+ * `settled` finished, `canceled` was stopped by the operator and `failed` ended any other way. `stale` went silent:
  * its record is old or its process is gone, which says nothing about how the work ended. `unknown` is an open session
  * whose surface records no activity; only the terminal records it.
  */
-type GuardianState = "queued" | "working" | "waiting" | "stopped" | "cancelled" | "settled" | "stale" | "unknown";
+type GuardianState = "queued" | "working" | "waiting" | "failed" | "canceled" | "settled" | "stale" | "unknown";
 
 /** Everything the wire carries about one session or run. Records also hold prompts, paths and tool text: name fields. */
 interface GuardianRow {
@@ -72,18 +73,19 @@ function sessionState(record: LiveSessionRecord, stale: boolean): Pick<GuardianR
 	if (activity.state === "working") return { state: "working", since };
 	if (activity.state !== "idle") return { state: "waiting", since };
 	const ended = activity.lastTurn?.stopReason;
-	return { state: ended === "aborted" ? "cancelled" : ended === "error" ? "stopped" : "settled", since };
+	return { state: ended === "aborted" ? "canceled" : ended === "error" ? "failed" : "settled", since };
 }
 
 function runState(run: RunEnvelope, stale: boolean): Pick<GuardianRow, "state" | "since"> {
-	const { status, startedAt, endedAt } = run;
-	if (endedAt !== null) {
-		const state = status === "completed" ? "settled" : status === "interrupted" ? "cancelled" : "stopped";
-		return { state, since: endedAt };
+	const { startedAt } = run;
+	const { view } = runRecordLifecycle(run);
+	if (runRecordEnded(run)) {
+		const state = view === "done" ? "settled" : view === "stopped" ? "canceled" : "failed";
+		return { state, since: run.endedAt ?? startedAt };
 	}
-	if (!stale && status === "queued") return { state: "queued", since: startedAt };
-	if (!stale && status === "running") return { state: "working", since: run.timing?.workerSpawnedAt ?? startedAt };
-	return { state: "stale", since: run.heartbeatAt ?? startedAt };
+	if (stale) return { state: "stale", since: run.heartbeatAt ?? startedAt };
+	if (view === "queued") return { state: "queued", since: startedAt };
+	return { state: "working", since: run.timing?.workerSpawnedAt ?? startedAt };
 }
 
 /** An owner killed but not reaped yet still answers a pid probe; its pid means something only in our own namespace. */

@@ -9,7 +9,13 @@ import {
 	formatEffectiveBudget,
 } from "../core/run-budget-envelope.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
-import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
+import {
+	isPartialWorkOutcomeCode,
+	PARTIAL_WORK_LABEL,
+	PARTIAL_WORK_SHORT_LABEL,
+	runRecordEnded,
+	runRecordWord,
+} from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { collectiveGrants, pendingGrants } from "../domains/agentives/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
@@ -17,7 +23,7 @@ import { isFleetRootId } from "../domains/dispatch/fleet-root-record.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import { shownAnswerBytes } from "../domains/dispatch/handback.js";
 import { type DispatchOwnership, dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
-import { isTerminalRunEnvelope, type RunEnvelope } from "../domains/dispatch/types.js";
+import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus, trustStateWord } from "../domains/evidence/trust-projection.js";
 import { inspectRunTrustStatus } from "../domains/evidence/trust-status.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
@@ -241,7 +247,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 				]
 			: []),
 		`run ${run.id} (${run.agentId})`,
-		`state: ${run.status}${run.outcome ? ` outcome=${run.outcome}` : ""}${isPartialWorkOutcomeCode(run.outcomeCode) ? ` (${PARTIAL_WORK_LABEL})` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
+		`state: ${runRecordWord(run)}${run.outcome ? ` outcome=${run.outcome}` : ""}${isPartialWorkOutcomeCode(run.outcomeCode) ? ` (${PARTIAL_WORK_LABEL})` : ""}${run.outcomeDetail ? ` detail=${run.outcomeDetail}` : ""}`,
 		`connection=${run.connectionId} model=${run.wireModelId} runtime=${run.runtimeKind} host=${run.host?.id ?? "local"}${reroutes}`,
 		`started=${run.startedAt} ended=${run.endedAt ?? "n/a"} exit=${run.exitCode ?? "n/a"}`,
 		`tokens=${renderFactField(run.spend.totalTokens)} cost=${renderPricing(run.spend.pricing)}`,
@@ -271,7 +277,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 	if (pendingPermissions.length > 0) {
 		lines.push("pending permission requests:", ...pendingPermissions.flatMap((view) => grantRequestLines(view)));
 	}
-	const trust = isTerminalRunEnvelope(run) ? summarizeTrustStatus(durableRunEvidence(run).trustStatus) : null;
+	const trust = runRecordEnded(run) ? summarizeTrustStatus(durableRunEvidence(run).trustStatus) : null;
 	if (trust)
 		lines.push(
 			`quality: ${trustStateWord("validationGrounding", trust.axes.validationGrounding)}`,
@@ -648,7 +654,7 @@ async function runWait(
 		if (unseen !== null) return unseen;
 		let assignment = deps.dispatch.assignments?.getStored(runId) ?? null;
 		const rootRunId = assignment?.assignmentId ?? runId;
-		while (assignment?.status === "running" || (assignment === null && !isTerminalRunEnvelope(run))) {
+		while (assignment?.status === "running" || (assignment === null && !runRecordEnded(run))) {
 			if (signal?.aborted) return { kind: "error", message: "monitor: wait aborted" };
 			const elapsed = Math.round(performance.now() - startedAt);
 			// Waiting on a run whose worker waits on this caller would only run the
@@ -666,7 +672,7 @@ async function runWait(
 						runId,
 						timedOut: false,
 						permissionPending: true,
-						state: assignment?.status ?? run.status,
+						state: assignment?.status ?? runRecordWord(run),
 						waitedMs: elapsed,
 						pendingPermissions: awaiting.map((view) => ({ ...view })),
 					},
@@ -682,13 +688,13 @@ async function runWait(
 						complete: false,
 						timedOut: false,
 						operatorMailPending: true,
-						state: assignment?.status ?? run.status,
+						state: assignment?.status ?? runRecordWord(run),
 						waitedMs: elapsed,
 					},
 				};
 			}
 			if (elapsed >= timeoutMs) {
-				const state = assignment?.status ?? run.status;
+				const state = assignment?.status ?? runRecordWord(run);
 				if (waitSliceMs !== undefined) {
 					const kindLabel = assignment ? "assignment" : "run";
 					return {

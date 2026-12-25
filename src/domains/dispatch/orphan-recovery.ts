@@ -22,6 +22,7 @@ import {
 } from "../../core/process-identity.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import { spendSumsOf, unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
+import { runRecordEnded, runRecordLifecycle } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { SettledRunRecord } from "../telemetry/index.js";
 import { readRunJournalRecords, readSettledRun } from "../telemetry/index.js";
@@ -30,7 +31,7 @@ import { runUsageFromJournal } from "./run-call-usage.js";
 import type { RunSettlement } from "./run-settlement.js";
 import { settleUnfinishedRun } from "./run-settlement.js";
 import type { RunRegistry } from "./state.js";
-import type { RunEnvelope, RunOutcome, RunStatus } from "./types.js";
+import type { RunEnvelope, RunOutcome } from "./types.js";
 
 export interface RemoteOrphanTarget {
 	runId: string;
@@ -73,8 +74,6 @@ interface RunRecoveryOptions {
 	where?: (run: Readonly<RunEnvelope>) => boolean;
 }
 
-const NON_TERMINAL_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "stale", "dead"]);
-
 /** The ledger row patch a run's run.settled states. */
 export function settledRowPatch(
 	settled: Pick<
@@ -116,11 +115,6 @@ function lastJournaledAt(records: readonly TelemetryRecord[]): number {
 		if (Number.isFinite(at) && !(at <= last)) last = at;
 	}
 	return last;
-}
-
-/** Row states that still claim a live run. */
-export function isOpenRunRow(row: RunEnvelope): boolean {
-	return row.endedAt === null && NON_TERMINAL_STATUSES.has(row.status);
 }
 
 function workerPidAlive(row: RunEnvelope, localHost: string, localPidNs: string | null): boolean {
@@ -178,7 +172,7 @@ export function findLocalOrphans(ledger: RunRegistry): LocalOrphanTarget[] {
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
 	const orphans: LocalOrphanTarget[] = [];
-	for (const row of ledger.list({ where: isOpenRunRow })) {
+	for (const row of ledger.list({ where: (run) => !runRecordEnded(run) })) {
 		if (row.pid === null || !verifiedLocalOrphanAlive(row, localHost, localPidNs)) continue;
 		orphans.push({ runId: row.id, row, pid: row.pid });
 	}
@@ -270,7 +264,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
 	// Only open rows can be abandoned; selecting them first spares cloning every finished row in the ring.
-	for (const row of ledger.list({ where: (run) => isOpenRunRow(run) && options.where?.(run) !== false })) {
+	for (const row of ledger.list({ where: (run) => !runRecordEnded(run) && options.where?.(run) !== false })) {
 		if (reservedRunIds?.has(row.id) === true) continue;
 		// Transport-scoped liveness: the recorded pid is always a process on
 		// the orchestrator host that created the row (for ssh runs it is the
@@ -352,7 +346,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 			row.owner !== undefined
 				? ownerInSameEnvironment(row.owner)
 				: row.identity === undefined || row.identity.host === localHost;
-		return !isOpenRunRow(row) && !settling.has(row.id) && sameHost && journalUnsealed(row.id);
+		return runRecordEnded(row) && !settling.has(row.id) && sameHost && journalUnsealed(row.id);
 	};
 	for (const row of ledger.list({ where: terminalUnsealed })) {
 		const run = readSettledRun(stateDir, row.id);
@@ -370,12 +364,6 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	return { abandoned, sealed, unsettled, unsealed, remoteOrphans };
 }
 
-const ROW_OUTCOMES: Partial<Record<RunStatus, RunOutcome>> = {
-	completed: "succeeded",
-	interrupted: "canceled",
-	dead: "stalled",
-};
-
 /**
  * The run.settled a terminal row states for a run whose own record never landed, as when a finalization failure could
  * not write its settlement: the late correcting record, so the journal ends the way the row and every live consumer
@@ -389,7 +377,7 @@ function terminalRowSettlement(row: RunEnvelope, stateDir: string): RunSettlemen
 		// An unreadable journal leaves the settlement the row's own spend.
 	}
 	const usage = runUsageFromJournal(records);
-	const outcome = row.outcome ?? ROW_OUTCOMES[row.status] ?? "failed";
+	const outcome = runRecordLifecycle(row).outcome as RunOutcome;
 	return settleUnfinishedRun(row, {
 		terminal: mainAgentTerminalReason(outcome),
 		outcome,

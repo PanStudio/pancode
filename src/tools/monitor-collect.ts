@@ -4,7 +4,13 @@ import { join } from "node:path";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { telemetryObjectsDirectory, telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { renderFactField, renderPricing } from "../core/telemetry/render.js";
-import { isPartialWorkOutcomeCode, PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "../core/views/run-lifecycle.js";
+import {
+	isPartialWorkOutcomeCode,
+	PARTIAL_WORK_LABEL,
+	PARTIAL_WORK_SHORT_LABEL,
+	runRecordEnded,
+	runRecordWord,
+} from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	type CollectiveView,
@@ -27,7 +33,6 @@ import { ANSWER_BUDGET_BYTES, BATCH_RESULT_BYTES } from "../domains/dispatch/han
 import type { DispatchOwnership } from "../domains/dispatch/ownership.js";
 import { UNVERIFIABLE_RUN_VERIFICATION } from "../domains/dispatch/run-findings.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import { isTerminalRunEnvelope } from "../domains/dispatch/types.js";
 import type { CanonicalTrustStatus } from "../domains/evidence/trust-status.js";
 import { inspectRunTrustStatus, type RunIntegrity } from "../domains/evidence/trust-status.js";
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
@@ -139,7 +144,9 @@ interface CollectRow {
 /** How a row's run ended, or that its ledger row is gone; a declared partial with kept changes is not a crash. */
 function rowState(row: CollectRow) {
 	if (row.run === null) return "missing";
-	return isPartialWorkOutcomeCode(row.run.outcomeCode) ? PARTIAL_WORK_SHORT_LABEL : (row.run.outcome ?? row.run.status);
+	return isPartialWorkOutcomeCode(row.run.outcomeCode)
+		? PARTIAL_WORK_SHORT_LABEL
+		: (row.run.outcome ?? runRecordWord(row.run));
 }
 
 interface CollectedRunRow extends CollectRow {
@@ -480,7 +487,7 @@ export async function collectRuns(
 	// reconciled to terminal at startup. Reporting it complete while its status
 	// is still "running" would let a caller consume a non-final attempt.
 	const pending = rows.filter((row) => {
-		if (row.assignmentStatus === null) return row.run !== null && !isTerminalRunEnvelope(row.run);
+		if (row.assignmentStatus === null) return row.run !== null && !runRecordEnded(row.run);
 		return row.assignmentStatus === "running";
 	});
 	if (pending.length > 0 || openProposals.length > 0 || pendingCollectiveTasks.length > 0) {

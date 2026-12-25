@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatElapsed } from "../core/format-time.js";
 import { GLYPH, SURFACE_GLYPH } from "../core/glyphs.js";
+import { runRecordEnded, runRecordLifecycle, runRecordWord } from "../core/views/run-lifecycle.js";
 import { sessionSurfaceState, surfaceStateWords } from "../core/views/surface-state.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -9,10 +10,6 @@ import { type LiveWaitingOn, liveSessionView } from "../lib/heartbeat/heartbeat.
 import type { ViewOwner } from "../lib/panterm/view-owner.js";
 import { followBoard } from "./fleet-view-collective.js";
 import { sanitizeBounded } from "./fleet-view-model.js";
-
-function isLiveRun(run: RunEnvelope): boolean {
-	return run.status === "queued" || run.status === "running" || run.status === "stale";
-}
 
 function runElapsedMs(run: RunEnvelope, nowMs: number): number {
 	const started = Date.parse(run.startedAt);
@@ -27,14 +24,13 @@ function runTimestamp(run: RunEnvelope): number {
 }
 
 function completedGlyph(run: RunEnvelope): string {
-	if (run.outcome === "succeeded" || (run.status === "completed" && !run.outcome)) return SURFACE_GLYPH.done;
-	if (run.outcome === "canceled" || run.status === "interrupted") return GLYPH.cancelled;
-	return SURFACE_GLYPH.failed;
+	const { view } = runRecordLifecycle(run);
+	return view === "stopped" ? GLYPH.cancelled : view === "done" ? SURFACE_GLYPH.done : SURFACE_GLYPH.failed;
 }
 
 function runningGlyph(run: RunEnvelope): string {
 	if (run.status === "queued") return GLYPH.queued;
-	if (run.status === "stale") return GLYPH.degraded;
+	if (run.status !== "running") return GLYPH.degraded;
 	return SURFACE_GLYPH.working;
 }
 
@@ -63,7 +59,7 @@ export function followAgentsBoard(owner: ViewOwner): Promise<number> {
 		const live = liveSessionView(id)?.record.activity;
 		const nextActivity = JSON.stringify(live ?? null);
 		const sessionRuns = nextLedger.runs.filter((run) => run.sessionId === id);
-		const hasLive = sessionRuns.some(isLiveRun);
+		const hasLive = sessionRuns.some((run) => !runRecordEnded(run));
 		const tick = hasLive ? Math.floor(nowMs / 1000) : 0;
 		if (ledger !== null && nextLedger === ledger && nextActivity === activity && tick === lastTick) {
 			return false;
@@ -91,7 +87,7 @@ export function followAgentsBoard(owner: ViewOwner): Promise<number> {
 		const matchedDecisions = new Set<LiveWaitingOn>();
 
 		for (const run of sessionRuns) {
-			if (isLiveRun(run)) {
+			if (!runRecordEnded(run)) {
 				const decision = matchingDecision(run, decisions);
 				if (decision !== undefined) {
 					matchedDecisions.add(decision);
@@ -120,14 +116,14 @@ export function followAgentsBoard(owner: ViewOwner): Promise<number> {
 		if (running.length > 0) {
 			rows.push(`Running (${running.length})`);
 			for (const run of running) {
-				rows.push(formatRunLine(runningGlyph(run), run, run.status, nowMs));
+				rows.push(formatRunLine(runningGlyph(run), run, runRecordWord(run), nowMs));
 			}
 		}
 
 		if (completed.length > 0) {
 			rows.push(`Completed (${completed.length})`);
 			for (const run of completed) {
-				rows.push(formatRunLine(completedGlyph(run), run, run.outcome ?? run.status, nowMs));
+				rows.push(formatRunLine(completedGlyph(run), run, run.outcome ?? runRecordWord(run), nowMs));
 			}
 		}
 
