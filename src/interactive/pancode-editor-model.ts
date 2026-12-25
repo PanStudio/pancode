@@ -12,7 +12,6 @@ import { renderFakeCursor, truncateToWidth, visibleWidth } from "../engine/tui.j
 import type { TurnPhase } from "../session-control/turn-state.js";
 import type { PermissionInspectionHint, PermissionTermsHint } from "./permission-hint.js";
 import type { SuggestionGhostView } from "./suggestion-controller.js";
-import type { PancodeTheme } from "./theme/index.js";
 import { GLYPH } from "./theme/index.js";
 
 // Since Pi 1.4 (4f2422c16) the Editor draws its cursor cell between zero-width
@@ -103,32 +102,21 @@ export function composerMode(chrome: EditorChrome, willSteer: boolean): Composer
 	return willSteer ? "STEER" : "FOLLOW-UP";
 }
 
-/** The line the empty composer shows for the mode it is in. */
-export function emptyPromptFor(mode: ComposerMode): string {
+/** The line the empty composer shows for the mode it is in. `keysDoor` adds where a new user finds the keys. */
+export function emptyPromptFor(mode: ComposerMode, keysDoor: boolean): string {
 	if (mode === "CONFIRM") return CONFIRM_PROMPT;
 	if (mode === "PREPARING") return PREPARING_PROMPT;
 	if (mode === "COMPACTING") return COMPACTING_PROMPT;
-	return EMPTY_PROMPT;
+	return keysDoor ? `${EMPTY_PROMPT}  ? keys ${GLYPH.sep} / commands` : EMPTY_PROMPT;
 }
 
-export function renderEmptyPrompt(
-	line: string,
-	width: number,
-	theme: PancodeTheme,
-	text = EMPTY_PROMPT,
-	compactKeysDoor = false,
-): string {
+/** Quiet words after the cursor of an empty row, over its blank cells. */
+export function renderEmptyPrompt(line: string, width: number, text: string, paint: (text: string) => string): string {
 	const cursorAt = line.indexOf(FAKE_CURSOR_BLANK);
 	if (cursorAt < 0) return line;
-	const afterCursorAt = cursorAt + FAKE_CURSOR_BLANK.length;
-	const available = Math.max(0, width - 1);
-	const invitation =
-		text === EMPTY_PROMPT && compactKeysDoor
-			? `${theme.fg("inputPlaceholder", `Ask Panos${GLYPH.ellipsis}  `)}${theme.fg("commandHint", "? keys")}${theme.fg("separator", ` ${GLYPH.sep} `)}${theme.fg("commandHint", "/ commands")}`
-			: theme.fg("inputPlaceholder", text);
-	const prompt = truncateToWidth(invitation, available, GLYPH.ellipsis, false);
-	const consumed = visibleWidth(prompt);
-	return `${line.slice(0, afterCursorAt)}${prompt}${line.slice(afterCursorAt + consumed)}`;
+	const at = cursorAt + FAKE_CURSOR_BLANK.length;
+	const prompt = truncateToWidth(text, Math.max(0, width - 1), GLYPH.ellipsis, false);
+	return `${line.slice(0, at)}${paint(prompt)}${line.slice(at + visibleWidth(prompt))}`;
 }
 
 const MIN_GHOST_TEXT_CELLS = 4;
@@ -147,25 +135,7 @@ export function canFitGhostSuggestion(ghost: SuggestionGhostView, width: number)
 	return available >= prefixWidth + neededText;
 }
 
-/** Paint a dimmed inline ghost suggestion with its compact label/position on the empty composer row. */
-export function renderGhostSuggestion(
-	line: string,
-	width: number,
-	theme: PancodeTheme,
-	ghost: SuggestionGhostView,
-): string {
-	const cursorAt = line.indexOf(FAKE_CURSOR_BLANK);
-	if (cursorAt < 0) return line;
-	const available = Math.max(0, width - 1);
-	const label = `${ghost.label} ${ghost.position}/${ghost.total}`;
-	const sep = ` ${GLYPH.sep} `;
-	const prefixWidth = visibleWidth(label) + visibleWidth(sep);
-	const textRoom = available - prefixWidth;
-	if (textRoom <= 0) return line;
-	const fittedText = truncateToWidth(ghost.text.trim(), textRoom, GLYPH.ellipsis, false);
-	if (visibleWidth(fittedText) === 0) return line;
-	const painted = `${theme.fg("annotation", label)}${theme.fg("separator", sep)}${theme.fg("inputPlaceholder", fittedText)}`;
-	const afterCursorAt = cursorAt + FAKE_CURSOR_BLANK.length;
-	const consumed = visibleWidth(painted);
-	return `${line.slice(0, afterCursorAt)}${painted}${line.slice(afterCursorAt + consumed)}`;
+/** An inline ghost suggestion: its compact label and position, then as much of its text as fits. */
+export function ghostSuggestionText(ghost: SuggestionGhostView): string {
+	return `${ghostSuggestionPrefix(ghost)}${ghost.text.trim()}`;
 }

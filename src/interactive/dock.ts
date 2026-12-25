@@ -77,8 +77,8 @@ export interface DockEntry {
 	island?: boolean;
 }
 
-/** The input box at rest. */
-export const MIN_EDITOR_ROWS = 1;
+/** The input box at rest: one line between two rules. */
+export const MIN_EDITOR_ROWS = 3;
 /** The most lines of a draft the composer shows; a longer one scrolls inside them. */
 export const MAX_DRAFT_ROWS = 6;
 
