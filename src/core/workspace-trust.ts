@@ -14,6 +14,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { startedUnderPancodeAgent } from "./agent-environment.js";
 import { canonicalJson } from "./canonical-json.js";
 import { sha256Hex } from "./hash.js";
+import { canonicalizeExistingPath } from "./path-canonical.js";
 import { relativePathEscapes } from "./path-containment.js";
 import { pancodeProjectRoot, projectLookupDirs } from "./project-root.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
@@ -166,13 +167,18 @@ function surfaceRoot(workspaceRoot: string, surface: ProjectTrustSurface): strin
 	return pancodeProjectRoot(realpathSync(resolve(workspaceRoot)), ...surfaceEntries(surface));
 }
 
-function recordPath(canonicalRoot: string): string {
-	return join(workspaceTrustDirectory(), `${sha256Hex(canonicalRoot)}.json`);
+/**
+ * An approval is kept under the folder behind a mapped drive or a network name, because the safety policy is found
+ * there. The operator still reads the path they opened.
+ */
+function recordPath(root: string): string {
+	return join(workspaceTrustDirectory(), `${sha256Hex(canonicalizeExistingPath(root))}.json`);
 }
 
-function readRecord(canonicalRoot: string): WorkspaceTrustRecord | null {
+function readRecord(root: string): WorkspaceTrustRecord | null {
 	try {
-		const raw: unknown = JSON.parse(readFileSync(recordPath(canonicalRoot), "utf8"));
+		const canonicalRoot = canonicalizeExistingPath(root);
+		const raw: unknown = JSON.parse(readFileSync(recordPath(root), "utf8"));
 		if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
 		const record = raw as Record<string, unknown>;
 		if (record.version !== 2 || record.workspaceRoot !== canonicalRoot) return null;
@@ -301,7 +307,7 @@ export function recordProjectPackageTrust(snapshot: ProjectSurfaceSnapshot): voi
 function writeRecord(record: WorkspaceTrustRecord): void {
 	safeResourceWrite(
 		recordPath(record.workspaceRoot),
-		`${JSON.stringify({ version: 2, workspaceRoot: record.workspaceRoot, surfaces: record.surfaces }, null, 2)}\n`,
+		`${JSON.stringify({ version: 2, workspaceRoot: canonicalizeExistingPath(record.workspaceRoot), surfaces: record.surfaces }, null, 2)}\n`,
 		{ mode: 0o600 },
 	);
 }
@@ -402,8 +408,8 @@ function hookScripts(root: string, files: ReadonlyArray<ProjectSurfaceFile>): Pr
 }
 
 /** Safety entries resolve relative to their canonical source, so provenance is authority too. */
-export function safetySurfaceTrustHash(canonicalSourcePath: string, contentHash: string): string {
-	return sha256Hex(JSON.stringify([[resolve(canonicalSourcePath), contentHash]]));
+export function safetySurfaceTrustHash(sourcePath: string, contentHash: string): string {
+	return sha256Hex(JSON.stringify([[canonicalizeExistingPath(sourcePath), contentHash]]));
 }
 
 function resolveLinkedCommonDir(linkedGitDir: string): string | null {
