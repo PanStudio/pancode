@@ -470,16 +470,26 @@ export function gitConfigScopeFiles(commonDir: string | null, gitDir: string | n
  * Impure: the hooks directories core.hooksPath names for the work tree at
  * `top`, from the system, global, repository and worktree config. Every value
  * counts, not only the one git would pick, and a relative one is taken from
- * the work tree, where git runs hooks: `top`, or one core.worktree names.
+ * the work tree, where git runs hooks: `top`, or one core.worktree names. A
+ * bare repository has none, and git takes the folder it was started in, so
+ * `below` gives the folders in one.
  * Husky 9 names `.husky/_`, whose stubs run the scripts in `.husky` itself,
  * so that parent counts too.
  */
-function configuredHooksDirs(top: string, commonDir: string, gitDir: string, watched?: Set<string>): string[] {
+function configuredHooksDirs(
+	top: string,
+	commonDir: string,
+	gitDir: string,
+	watched?: Set<string>,
+	below?: () => ReadonlyArray<string>,
+): string[] {
 	const values = (name: "hookspath" | "worktree"): string[] =>
 		gitConfigScopeFiles(commonDir, gitDir).flatMap((file) => configCoreValues(name, file, 0, watched));
 	const hooksPaths = values("hookspath");
 	if (hooksPaths.length === 0) return [];
-	const workTrees = [top, ...values("worktree").map((value) => gitConfigPath(value, gitDir))];
+	const relative = hooksPaths.some((value) => !path.isAbsolute(expandHome(value)));
+	const inside = relative && below !== undefined ? below() : [];
+	const workTrees = [top, ...inside, ...values("worktree").map((value) => gitConfigPath(value, gitDir))];
 	const dirs = hooksPaths.flatMap((value) => workTrees.map((workTree) => gitConfigPath(value, workTree)));
 	return [...new Set(dirs.flatMap((dir) => (path.basename(dir) === "_" ? [dir, path.dirname(dir)] : [dir])))];
 }
@@ -492,10 +502,16 @@ type GitGuardLayout = Required<Pick<MainSandboxGitLayout, "hooksDirs" | "configF
  * The files include what git reads before it takes the folder, so one that
  * becomes a git dir is seen to.
  */
-function gitDirGuardLayout(top: string, commonDir: string, gitDir: string, watched?: Set<string>): GitGuardLayout {
+function gitDirGuardLayout(
+	top: string,
+	commonDir: string,
+	gitDir: string,
+	watched?: Set<string>,
+	below?: () => ReadonlyArray<string>,
+): GitGuardLayout {
 	const files = new Set([path.join(gitDir, "HEAD"), path.join(gitDir, "commondir")]);
 	for (const file of gitConfigScopeFiles(commonDir, gitDir)) files.add(file);
-	const hooksDirs = configuredHooksDirs(top, commonDir, gitDir, files);
+	const hooksDirs = configuredHooksDirs(top, commonDir, gitDir, files, below);
 	for (const file of files) watched?.add(file);
 	return {
 		hooksDirs,
@@ -508,12 +524,12 @@ function gitDirGuardLayout(top: string, commonDir: string, gitDir: string, watch
 /**
  * Impure: the hooks directories and config files of a git dir no `.git`
  * names, a bare repository or a linked worktree's admin dir. Git takes such a
- * folder when a command runs in it or below it.
+ * folder when a command runs in it or in a folder `below` it.
  */
-export function bareGitDirLayout(dir: string): GitGuardLayout {
+export function bareGitDirLayout(dir: string, below: () => ReadonlyArray<string>): GitGuardLayout {
 	const gitDir = realDir(dir) ?? dir;
 	const commonDir = gitCommonDir(gitDir);
-	const layout = gitDirGuardLayout(gitDir, commonDir, gitDir);
+	const layout = gitDirGuardLayout(gitDir, commonDir, gitDir, undefined, below);
 	return { ...layout, hooksDirs: [path.join(commonDir, "hooks"), ...layout.hooksDirs] };
 }
 

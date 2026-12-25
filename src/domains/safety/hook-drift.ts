@@ -108,14 +108,14 @@ export function describeGitHookChange(change: GitHookChange, workspace: string):
 function summarize(changes: ReadonlyArray<GitHookChange>, workspace: string): string {
 	const named = changes.slice(0, REPORT_MAX_FILES).map((change) => describeGitHookChange(change, workspace));
 	const more = changes.length > REPORT_MAX_FILES ? `; and ${changes.length - REPORT_MAX_FILES} more` : "";
-	return `git hook files or executable git config changed since the session started or the operator last accepted them, and this git command would run them outside the sandbox: ${named.join("; ")}${more}`;
+	return `git hook files or executable git config changed since the session started or the operator last accepted them, or came with a bare repository in the workspace, and this git command would run them outside the sandbox: ${named.join("; ")}${more}`;
 }
 
 /** The transcript notice for changes a check saw for the first time. */
 export function gitHookDriftNotice(changes: ReadonlyArray<GitHookChange>, workspace: string): string {
 	const named = changes.slice(0, REPORT_MAX_FILES).map((change) => describeGitHookChange(change, workspace));
 	const more = changes.length > REPORT_MAX_FILES ? `; and ${changes.length - REPORT_MAX_FILES} more` : "";
-	return `[safety] git hook files or executable git config changed during this session: ${named.join("; ")}${more}. A hook runs outside the sandbox, so the next git command the agent runs outside it asks you first, and PanCode's own git operations run with hooks off.`;
+	return `[safety] git hook files or executable git config changed during this session, or came with a bare repository in the workspace: ${named.join("; ")}${more}. A hook runs outside the sandbox, so the next git command the agent runs outside it asks you first, and PanCode's own git operations run with hooks off.`;
 }
 
 function changeKey(change: GitHookChange): string {
@@ -132,8 +132,9 @@ function realOrSelf(entry: string): string {
 
 /** Impure: the guard, its baseline the given one or one taken now. */
 export function createGitHookDriftGuard(deps: GitHookDriftDeps): GitHookDriftGuard {
-	const start = (deps.baseline ?? deps.fingerprint()).files;
-	const baseline = new Map(start);
+	const { files: start, nestedBare } = deps.baseline ?? deps.fingerprint();
+	// A clone can bring a bare repository with hooks and programs of its own, which nobody has seen yet.
+	const baseline = new Map([...start].filter(([id]) => !nestedBare.has(id)));
 	const reported = new Set<string>();
 	const detected = new Map<string, GitHookChange>();
 	return {

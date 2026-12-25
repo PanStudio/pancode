@@ -292,7 +292,7 @@ export function createInternalGitPolicy(deps: InternalGitPolicyDeps): InternalGi
 			const config = (dir: string) => fingerprinter.config(dir);
 			guard = createGitHookDriftGuard({
 				workspace: real,
-				fingerprint: () => ({ directories: [], files: config(real) }),
+				fingerprint: () => ({ directories: [], files: config(real), nestedBare: new Set() }),
 				config,
 			});
 			if (outsideConfig.size >= OUTSIDE_GUARDS_KEPT) {
