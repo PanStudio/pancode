@@ -159,7 +159,8 @@ export function createTurnContextProvider(shared: TurnContextAfterBudget) {
 			// The A4 count (overflowFitTokens) decides whether the request fits; with a measured anchor it is the anchored
 			// count above. The fit line's reserve is A5's, read at that count.
 			const a4Fits = (view: LiveBudgetView): boolean => {
-				if (fitFigures(view).anchored) return viewFits(view);
+				const figures = fitFigures(view);
+				if (figures.anchored) return requestFits(figures.input, figures.reserve, view.effectiveWindow);
 				const input = shared.overflowFitTokens(agentRuntime, undefined, view.inputTokens ?? 0, settled());
 				const reserve = view.outputReserveTokens === null ? null : resolveFitOutputReserve(agentRuntime, input);
 				return requestFits(input, reserve, view.effectiveWindow);
@@ -264,7 +265,7 @@ export function createTurnContextProvider(shared: TurnContextAfterBudget) {
 			});
 			if (!decision.attempted) return decision.update;
 			await compact(mustFit);
-			if (!mustFit && knownWindow && !a4Fits(shared.refreshLiveBudget())) {
+			if (!mustFit && knownWindow && !withSettledHistory(() => a4Fits(shared.refreshLiveBudget()))) {
 				mustFit = true;
 				await compact(true);
 			}

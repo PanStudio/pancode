@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Dirent } from "node:fs";
-import { accessSync, constants as fsConstants, lstatSync, readdirSync, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, lstatSync, readdirSync, statfsSync, statSync } from "node:fs";
 import path from "node:path";
 import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
@@ -479,6 +479,25 @@ function operandsStayReadable(operands: ReadonlyArray<string>, cwd: string, read
  */
 export const RG_WALK_BUDGET = 10_000;
 
+/** Linux filesystems whose listing types a link as a link: ext, btrfs, xfs, tmpfs, overlayfs and zfs. */
+const LINK_TYPING_FILESYSTEMS: ReadonlySet<number> = new Set([
+	0xef53, 0x9123683e, 0x58465342, 0x01021994, 0x794c7630, 0x2fc12fc1,
+]);
+
+/**
+ * Whether a listing of `dir` says which entries are links. Linux CIFS with `mfsymlinks` lists a link as a regular
+ * file, so every filesystem and platform not known to type links answers false and its entries go through readlink.
+ */
+function listingTypesLinks(dir: string): boolean {
+	if (process.platform !== "linux") return false;
+	try {
+		return LINK_TYPING_FILESYSTEMS.has(statfsSync(dir).type);
+	} catch {
+		// An unknown filesystem proves nothing about its entries.
+		return false;
+	}
+}
+
 /**
  * True when every entry under `dir` is readable, so an rg walk of it cannot
  * print a zero-access file. The walk is a superset of what rg searches: it
@@ -493,7 +512,7 @@ function directoryHoldsNoProtectedFile(dir: string, { readable, walkBudget, memo
 	if (!readable(dir)) return false;
 	const pending = [dir];
 	for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-		const real = memo.realpath.get(current);
+		const real = listingTypesLinks(current) ? memo.realpath.get(current) : undefined;
 		let entries: Dirent[];
 		try {
 			entries = readdirSync(current, { withFileTypes: true });
@@ -505,7 +524,7 @@ function directoryHoldsNoProtectedFile(dir: string, { readable, walkBudget, memo
 			walkBudget.remaining -= 1;
 			if (walkBudget.remaining < 0) return false;
 			const full = path.join(current, entry.name);
-			// The listing already says which entries are links, so `readable` need not ask readlink about each of the others.
+			// Where the listing says which entries are links, `readable` need not ask readlink about each of the others.
 			if (typeof real === "string" && !entry.isSymbolicLink())
 				memo.readlink.set(path.join(real, entry.name), { code: "EINVAL" });
 			if (!readable(full)) return false;
@@ -745,6 +764,7 @@ export function expandOperandGlob(raw: string, cwd: string, readScope: ReadScope
 				continue;
 			}
 			let baseSearchable = false;
+			const typesLinks = base.canonical !== null && listingTypesLinks(dirPath);
 			for (const entry of entries) {
 				readScope.walkBudget.remaining -= 1;
 				if (readScope.walkBudget.remaining < 0) return null;
@@ -770,7 +790,7 @@ export function expandOperandGlob(raw: string, cwd: string, readScope: ReadScope
 					}
 				}
 				// Seed memo.realpath only when the parent path is itself canonical and searchable and this Dirent is a known non-symlink.
-				const nonLink = !entry.isSymbolicLink() && (entry.isFile() || entry.isDirectory());
+				const nonLink = typesLinks && !entry.isSymbolicLink() && (entry.isFile() || entry.isDirectory());
 				const entryCanonical = base.canonical !== null && nonLink ? path.join(base.canonical, entry.name) : null;
 				if (last && entryCanonical !== null) readScope.memo.realpath.set(entryCanonical, entryCanonical);
 				next.push({ rel: candidate, canonical: entryCanonical });
