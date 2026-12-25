@@ -187,6 +187,14 @@ export type DispatchScopeNoticePayload =
 			message: string;
 	  }
 	| {
+			/** A run was stopped with work in its task worktree; the turn that would have read its result is over. */
+			code: "worker_kept";
+			level: "warning";
+			agentId: string;
+			runId: string;
+			message: string;
+	  }
+	| {
 			/** A delegated harness read its own instruction files beside the compiled rules, and some of their rules no longer hold. */
 			code: "peer_instructions_stale";
 			level: "warning";

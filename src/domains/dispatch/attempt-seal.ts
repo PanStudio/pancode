@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { relative, resolve as resolvePath } from "node:path";
-import { discardIdleTaskWorktree, recordTaskWorktreeRemote, settleTaskWorktree } from "../../tools/task-worktree.js";
+import { discardIdleTaskWorktree, recordTaskWorktreeRemote } from "../../tools/task-worktree.js";
 import { LEFT_UNCOMMITTED_LIST_LIMIT } from "../../tools/worktree-commit.js";
 import {
 	type AcceptedWorkerSlates,
@@ -29,7 +29,7 @@ import type { RunVerdict } from "./grading.js";
 import { resolveRunTerminalReason, runStatusForOutcome } from "./outcome.js";
 import { flushRunFeed } from "./run-feed.js";
 import { verificationWithHostVerdict } from "./run-findings.js";
-import { emitTerminalDispatchEvent, sealTaskWorktreeReceipt } from "./run-finish.js";
+import { emitTerminalDispatchEvent, sealTaskWorktreeReceipt, settleUnappliedTaskWorktree } from "./run-finish.js";
 import { idleBuilderOutcome } from "./run-outcome-detail.js";
 import { settleRunResult } from "./run-settlement.js";
 import type { RunEnvelope } from "./types.js";
@@ -363,25 +363,17 @@ async function sealAttemptReceiptBody(rt: DispatchRuntime, attempt: FinalizingAt
 		}
 	} else if (req.taskWorktree !== undefined && !claimReleased) {
 		// The run is over and its worktree stays for the operator (preserve
-		// mode, a failed run, a refused merge). Saying so on the claim keeps
-		// restart recovery from reading it as a crash.
-		try {
-			// A canceled run that never produced work leaves nothing to keep. An idle builder that left its
-			// obligation unmet keeps the tree until the retry decision below, since its retry runs in it.
-			if (
-				!(
-					(settling.finalOutcome === "canceled" ||
-						(idleBuilderOutcome(attempt.outcomeCode) &&
-							evidence.obligationUnmet === undefined &&
-							!rt.retry.writeRootPark.isStaged(envelope.id))) &&
-					discardIdleTaskWorktree(req.taskWorktree)
-				)
-			) {
-				settleTaskWorktree(req.taskWorktree, settling.accounted);
-			}
-		} catch (settleError) {
-			reportDispatchDiagnostic(`settle task worktree ${req.taskWorktree.runId}`, settleError);
-		}
+		// mode, a failed run, a refused merge). An idle builder that left its obligation unmet
+		// keeps the tree until the retry decision below, since its retry runs in it.
+		settleUnappliedTaskWorktree(
+			{ context },
+			req,
+			settling.finalOutcome,
+			settling.accounted,
+			idleBuilderOutcome(attempt.outcomeCode) &&
+				evidence.obligationUnmet === undefined &&
+				!rt.retry.writeRootPark.isStaged(envelope.id),
+		);
 	}
 	if (remoteReturn && req.taskWorktree !== undefined && worktreeReceipt?.applied !== true && sshDelivery === undefined) {
 		// The host side of a run that did not land here: a kept branch records it for its later land or discard, and

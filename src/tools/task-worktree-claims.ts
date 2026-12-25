@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { shellJoin } from "../core/shell-quote.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
 import type { ProcessLease } from "./process-lease.js";
 import { ownerIsAlive, validProcessLease } from "./process-lease.js";
@@ -156,6 +157,18 @@ export function workHeldBy(claim: TaskWorktree): string | null {
 	} catch (error) {
 		return gitFailureReason(error, error instanceof Error ? error.message : String(error));
 	}
+}
+
+/** The command that shows what a kept worktree holds. `git log` shows none of the files a run left uncommitted. */
+export function inspectCommand(kept: Pick<TaskWorktree, "path" | "base" | "branch">): string {
+	try {
+		if (existsSync(kept.path) && git(kept.path, WORKING_TREE_STATUS).length > 0)
+			// Double quotes are the ones cmd, PowerShell and Git Bash all take.
+			return `git -C ${process.platform === "win32" ? `"${kept.path}"` : shellJoin([kept.path])} status`;
+	} catch {
+		// Git cannot read the tree, so only the branch is left to show.
+	}
+	return `git log ${kept.base}..${kept.branch}`;
 }
 
 /**

@@ -21,7 +21,7 @@ import { writeDiagnostic } from "../../core/diagnostics.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pruneCompeteCheckpointRefs, recoverCleanupReadyCompeteGroups } from "../../tools/compete-worktrees.js";
 import { gitCheckoutRootAsync } from "../../tools/task-worktree.js";
-import { pruneMergedTaskWorktrees, recoverTaskWorktrees } from "../../tools/task-worktree-claims.js";
+import { inspectCommand, pruneMergedTaskWorktrees, recoverTaskWorktrees } from "../../tools/task-worktree-claims.js";
 import { allowedWorktreeParents, type WorktreeRootSetting } from "../../tools/worktree-root.js";
 import { readGateDecisionArtifacts, readPendingGateDecisions } from "./gate-decisions.js";
 
@@ -115,7 +115,7 @@ async function recoverWorktrees(
 		const recovery = recoverTaskWorktrees(checkout, parents);
 		for (const kept of recovery.preserved) {
 			report(
-				`[dispatch] task worktree recovery preserved ${kept.runId}: ${kept.reason} on ${kept.branch}; inspect with git log ${kept.base}..${kept.branch}\n`,
+				`[dispatch] task worktree recovery preserved ${kept.runId}: ${kept.reason} on ${kept.branch}; inspect with ${inspectCommand(kept)}\n`,
 			);
 		}
 		for (const failure of recovery.failed) {

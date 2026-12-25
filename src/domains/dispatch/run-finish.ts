@@ -9,7 +9,13 @@ import type { DomainContext } from "../../core/domain-loader.js";
 import type { DispatchCompletedPayload } from "../../core/telemetry/live-events.js";
 import { rawDurationMs } from "../../core/timers.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { cleanupAccountedTaskWorktree, snapshotTaskWorktree } from "../../tools/task-worktree.js";
+import {
+	cleanupAccountedTaskWorktree,
+	discardIdleTaskWorktree,
+	settleTaskWorktree,
+	snapshotTaskWorktree,
+} from "../../tools/task-worktree.js";
+import { inspectCommand } from "../../tools/task-worktree-claims.js";
 import { receiptWithDrift, type TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import type { AgentAudience } from "../agents/spec.js";
 import type { SafetyContract } from "../safety/contract.js";
@@ -317,4 +323,35 @@ export function sealTaskWorktreeReceipt(
 	const mergedNotice = workerMergedNotice(req.agentId, req.taskWorktree?.runId ?? runId, sealed);
 	if (mergedNotice !== null) context.bus.emit("run.scope_notice_raised", mergedNotice);
 	return sealed;
+}
+
+/**
+ * Settles the claim of a task worktree that did not land, so restart recovery does not read it as a crash. A canceled
+ * run's tree without work goes at once, and so does an `idleBuilder`'s; a canceled run's work is named to the operator.
+ */
+export function settleUnappliedTaskWorktree(
+	{ context }: Pick<RunFinishScope, "context">,
+	{ agentId, taskWorktree }: DispatchRequest,
+	outcome: RunOutcome,
+	accounted: TaskWorktreePreview | undefined,
+	idleBuilder = false,
+): void {
+	if (taskWorktree === undefined) return;
+	const { runId } = taskWorktree;
+	const canceled = outcome === "canceled";
+	try {
+		if ((canceled || idleBuilder) && discardIdleTaskWorktree(taskWorktree)) return;
+		settleTaskWorktree(taskWorktree, accounted);
+	} catch (settleError) {
+		reportDispatchDiagnostic(`settle task worktree ${runId}`, settleError);
+		return;
+	}
+	if (!canceled) return;
+	context.bus.emit("run.scope_notice_raised", {
+		code: "worker_kept",
+		level: "warning",
+		agentId,
+		runId,
+		message: `${agentId} ${runId} was stopped and its work is kept: inspect with ${inspectCommand(taskWorktree)}, land or drop it with pancode fleet land ${runId}`,
+	});
 }
