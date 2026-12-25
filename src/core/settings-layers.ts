@@ -2002,9 +2002,13 @@ function assertUserDocumentStandsAlone(
 	if (cwd !== null) {
 		const blob = isRecord(nextSaved) ? nextSaved : {};
 		const stackIssues: SettingsLayerIssue[] = [];
+		// The project's own routes stay out: one over the same role would hide a user route nothing declares.
+		const prepared = prepareProjectLayers(cwd, stackIssues, blob);
+		for (const layer of [prepared.project, prepared.local])
+			if (layer.blob !== undefined) layer.blob = { ...layer.blob, routes: {} };
 		validateLayerStack(
 			{ origin: "user", path: settingsPath(), blob },
-			prepareProjectLayers(cwd, stackIssues, blob),
+			prepared,
 			stackIssues,
 			threadLayerSource?.() ?? null,
 		);
@@ -2328,9 +2332,7 @@ export function writeProjectLocalRoutes(routes: RouteTableRaw, cwd: string, rout
 			...userIssues,
 			...stackIssues.filter((issue) => !known.has(`${issue.origin}\u0000${issue.path}\u0000${issue.message}`)),
 		];
-		if (added.length > 0) {
-			throw new Error(`project route cannot be saved: ${added[0]?.path}: ${added[0]?.message}`);
-		}
+		if (added.length > 0) throw new SettingsChangeError(added);
 		commitLocal(saved);
 	});
 }

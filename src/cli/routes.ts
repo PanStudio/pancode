@@ -33,9 +33,9 @@ import {
 } from "../core/route-rows.js";
 import { formatRouteTarget, parseRouteTable, ROLE_WANTS, SIDE_ROLES } from "../core/routes.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
-import { closestKnownKey, SettingsValidationError } from "../core/settings-issues.js";
+import { closestKnownKey, formatSettingsFailure } from "../core/settings-issues.js";
 import { readStrictLayeredSettings } from "../core/settings-layers.js";
-import { validateSettings } from "../core/settings-validate.js";
+import { liveRouteProblem } from "../core/settings-validate.js";
 import { withStateFileLockSync } from "../core/state-file-lock.js";
 import { isRecord } from "../core/type-guards.js";
 import { dataClassWord } from "../core/views/data-class-words.js";
@@ -107,13 +107,6 @@ const SCOPE_MAP: Readonly<Record<string, WritableRouteScope>> = {
 const displayScope = (scope: WritableRouteScope): "user" | "project" | "local" =>
 	scope === "project.local" ? "local" : scope === "project" ? "project" : "user";
 
-const describeError = (error: unknown): string =>
-	error instanceof SettingsValidationError
-		? error.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")
-		: error instanceof Error
-			? error.message
-			: String(error);
-
 function fail(path: ReadonlyArray<string>, slug: ErrorSlug, message: string, json: boolean, code: number): number {
 	writeCliFailure({ path, slug, message, json });
 	return code;
@@ -148,8 +141,9 @@ function writeProjectRoute(key: string, value: RouteEntryValue | null, cwd: stri
 		if (Object.keys(nextRoutes).length === 0) delete document.routes;
 		else document.routes = nextRoutes;
 
+		const user = readSettings();
 		if ((key === "judge" || key === "side") && value !== null) {
-			const userIds = new Set(readSettings().connections.map((c) => c.id));
+			const userIds = new Set(user.connections.map((c) => c.id));
 			const table = parseRouteTable(nextRoutes).table;
 			const entry = table.routes[key];
 			const mainUndeclared =
@@ -161,8 +155,16 @@ function writeProjectRoute(key: string, value: RouteEntryValue | null, cwd: stri
 					throw new Error(`routes.${key}: project settings can point the safety judge only at a user-declared connection`);
 			}
 		}
-		const validation = validateSettings(document);
-		if (validation.issues.length > 0) throw new SettingsValidationError(validation.issues);
+		// The file layers over the user's settings, so its routes may name what only those declare.
+		const problem = liveRouteProblem(
+			{
+				...user,
+				...document,
+				routeSets: { ...user.routeSets, ...(isRecord(document.routeSets) ? document.routeSets : {}) },
+			},
+			value === null ? {} : { [key]: value },
+		);
+		if (problem !== null) throw new Error(problem);
 		assertOperatorTrustWriter();
 		const bytes = renderYamlPreservingLayout(projectText, document);
 		safeResourceWrite(projectFile, bytes, { mode: 0o600 });
@@ -227,7 +229,7 @@ async function withRouteEnv(
 			...(providers?.knowledgeBase !== undefined ? { knowledgeBase: providers.knowledgeBase } : {}),
 		});
 	} catch (error) {
-		return fail(path, "io", describeError(error), json, EXIT_CODES.failed);
+		return fail(path, "io", formatSettingsFailure(error), json, EXIT_CODES.failed);
 	} finally {
 		await loaded.stop();
 	}
@@ -438,7 +440,7 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 					EXIT_CODES.failed,
 				);
 		} catch (error) {
-			return fail(path, "usage", describeError(error), json, EXIT_CODES.notStarted);
+			return fail(path, "usage", formatSettingsFailure(error), json, EXIT_CODES.notStarted);
 		}
 		key = "use";
 		value = name;
@@ -468,7 +470,7 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 		}
 		return EXIT_CODES.success;
 	} catch (error) {
-		return fail(path, "usage", describeError(error), json, EXIT_CODES.notStarted);
+		return fail(path, "usage", formatSettingsFailure(error), json, EXIT_CODES.notStarted);
 	}
 }
 

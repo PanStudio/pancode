@@ -30,6 +30,7 @@ import {
 	expectString,
 	expectStringArray,
 	Issues,
+	refusedIssue,
 	type SettingsCoercion,
 	type SettingsIssue,
 } from "./settings-issues.js";
@@ -519,5 +520,5 @@ export function liveRouteProblem(settings: object, routes: Readonly<Record<strin
 	const issue = validateSettings({ ...JSON.parse(JSON.stringify(settings)), routes }).issues.find(
 		(candidate) => candidate.path === "routes" || candidate.path.startsWith("routes."),
 	);
-	return issue === undefined ? null : `${issue.path}: ${issue.message}`;
+	return issue === undefined ? null : refusedIssue(issue);
 }

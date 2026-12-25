@@ -109,7 +109,7 @@ export class SettingsChangeError extends SettingsValidationError {
 
 /** One issue of a refused value, with the step after it when the message alone names none. */
 export function refusedIssue(issue: SettingsIssue): string {
-	const next = issue.message.startsWith("unknown connection ")
+	const next = /^unknown connection '[^']*'$/u.test(issue.message)
 		? "; `pancode connections` lists the configured ones"
 		: "";
 	return `${issue.path}: ${issue.message}${next}`;
