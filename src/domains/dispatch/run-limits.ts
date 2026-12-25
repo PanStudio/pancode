@@ -2,8 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatLimit } from "../../core/format-time.js";
 import { budgetLimitWords, type RunToolBudgetEnvelope } from "../../core/run-budget-envelope.js";
+import { runStopLine } from "../../core/run-stop-line.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
 import { renderUsdEstimate } from "../../core/telemetry/render.js";
+import { runDeadlineAt } from "../../core/termination-phase.js";
+import type { DispatchRequest } from "./contract.js";
 import { HANDBACK_CONTEXT_SHARE, HANDBACK_NOTE_SHARE, WALL_HANDBACK_SHARE } from "./handback.js";
 import type { RunRole } from "./obligation.js";
 
@@ -79,15 +82,45 @@ export function resolveRunLimits(input: {
 	};
 }
 
+/** Seconds under ten minutes, else whole minutes; the milliseconds admission took do not cost the run one. */
+function clockWords(ms: number): string {
+	const seconds = Math.ceil(Math.max(0, ms) / 1_000);
+	return seconds < 600 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`;
+}
+
 /**
- * The one line that tells a worker its wall clock, in its dynamic prompt. It states the handback, never a cue to stop:
+ * The one line that tells a worker its limits, in its dynamic prompt, from the values that stop it: its wall clock, an
+ * earlier hard deadline of the call, the peer's own turn timeout, the `--timeout` of the `pancode run` it belongs to
+ * and a native run's tool ceiling. Only a native worker's loop has a handback round, so any other run, and a native one
+ * whose `pancode run` ends before that round, is told that the host stops it without asking first.
+ *
+ * With a handback round the line states the handback, never a cue to stop:
  * told it would "stop as timed out", luna and haiku coders quit 13 to 21 s into a 2 min run (fleet M8). It names no
  * moment tools go away either: told the host withdraws tools at 85%, a luna coder quit at 25 s claiming the tool window
  * had closed (M-37). The handback round itself tells the worker its tools are withdrawn.
  */
-export function wallClockMessage(wallMs: number): string {
-	const minutes = (ms: number): string => `${Math.max(1, Math.round(ms / 60_000))} min`;
-	return `Wall clock: this run has ${minutes(wallMs)} from dispatch, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`;
+export function workerLimitsLine(
+	req: Pick<DispatchRequest, "runWallMs" | "assignmentHardDeadlineAt">,
+	run: { native: boolean; toolCeiling?: number; turnTimeoutMs?: number },
+): string {
+	if (req.runWallMs === undefined) return "";
+	const wallMs = Math.min(
+		req.runWallMs,
+		(req.assignmentHardDeadlineAt ?? Number.POSITIVE_INFINITY) - Date.now(),
+		run.turnTimeoutMs || Number.POSITIVE_INFINITY,
+	);
+	const processMs = (runDeadlineAt() ?? Number.POSITIVE_INFINITY) - performance.now();
+	const clock =
+		run.native && processMs > wallMs * WALL_HANDBACK_SHARE
+			? wallClockMessage(wallMs)
+			: runStopLine([`${clockWords(Math.min(wallMs, processMs))} from dispatch`]);
+	return run.toolCeiling === undefined
+		? clock
+		: `${clock} The run may make ${run.toolCeiling} tool calls; at that count the host asks for your report in its own message.`;
+}
+
+function wallClockMessage(wallMs: number): string {
+	return `Wall clock: this run has ${clockWords(wallMs)} from dispatch, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`;
 }
 
 interface PlanCardLimitsInput {

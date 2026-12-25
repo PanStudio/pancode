@@ -55,6 +55,7 @@ import { sealedAnswerBudgetBytes } from "./handback.js";
 import { type DispatchPathScope, inferredScopeParentTokenNotice, resolveDispatchPathScope } from "./path-scope.js";
 import { type PeerInstructions, peerInstructionsStaleMessage, resolvePeerInstructions } from "./peer-instructions.js";
 import type { FleetPlacementPreview } from "./placement.js";
+import { workerLimitsLine } from "./run-limits.js";
 import {
 	assertDenyToolsEnforceable,
 	assertMainGrantRoutable,
@@ -479,10 +480,19 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				: null;
 		const runRole = envelope.role;
 		const answerBudgetBytes = sealedAnswerBudgetBytes(req.answerBudgetBytes);
+		const budget = workerBudgetFromEnvelope(budgetEnvelope);
+		// The runtimes PanCode's own worker loop drives; a CLI, the Claude SDK and an ACP peer run a loop of their own.
+		const native =
+			connection.runtime.id !== "claude-sdk" &&
+			connection.runtime.kind !== "subprocess" &&
+			connection.runtime.kind !== "acp";
 		const dynamicContext: WorkerDynamicContext = {
 			ledgerAssignments: rt.runs.ledgerAssignmentsFor(req, pathScope),
 			answerBudgetBytes,
-			...(req.runWallMs !== undefined ? { wallClockMs: req.runWallMs } : {}),
+			limitsLine: workerLimitsLine(req, {
+				native,
+				...(native && budget.synthesis ? { toolCeiling: budget.ceiling ?? budget.hardCap } : {}),
+			}),
 			capabilityClass: spec.capabilityClass,
 			agentId: recipe.id,
 			...(spec.handbook !== undefined ? { handbook: spec.handbook } : {}),
@@ -516,12 +526,8 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				...dynamicContext,
 				...(peerHandbook !== undefined ? { peerHandbook } : {}),
 			});
-			const reachesWorkerGating =
-				connection.runtime.id !== "claude-sdk" &&
-				connection.runtime.kind !== "subprocess" &&
-				connection.runtime.kind !== "acp";
 			const scopedRules =
-				sister === null && reachesWorkerGating
+				sister === null && native
 					? packWorkerScopedRules({
 							cwd,
 							projectRules: compiledWorkerPrompt.omittedScopedRules ?? [],
@@ -637,7 +643,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			capabilityMismatch,
 			readOnly,
 			permit,
-			budget: workerBudgetFromEnvelope(budgetEnvelope),
+			budget,
 			budgetEnvelope,
 			...(settings ? { settings } : {}),
 		};

@@ -71,6 +71,7 @@ import type { ExtensionReloadCoordinator } from "../extension-reload.js";
 import type { createFlowLedger } from "../flow-ledger.js";
 import type { createJobHost } from "../job-host.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";
+import { headlessRunLimits } from "./headless-run-limits.js";
 import { wireBootWikiRuntime } from "./wiki-runtime.js";
 
 type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
@@ -336,6 +337,7 @@ export function startBootChat(input: BootChatInput) {
 		visionSidecar,
 	} = input;
 	const { cells } = input;
+	const { headless } = options;
 	let backgroundLifecycle: ReturnType<typeof wireBackgroundShellLifecycle> | undefined;
 	// No boundary from here to `lease.adopt`. The chat loop starts a connection probe
 	// and a prewarm timer whose notices, like the lease diagnostics taken below,
@@ -369,6 +371,12 @@ export function startBootChat(input: BootChatInput) {
 		...(options.headless !== undefined && options.headless.steerChannel === undefined && options.attach !== "pair"
 			? { liveSteering: false }
 			: {}),
+		...(headless === undefined
+			? {}
+			: {
+					runLimits: (route) =>
+						headlessRunLimits(headless, getCurrentSettings(), sessionScheduling?.runCostCap?.() ?? null, route),
+				}),
 		sandboxAvailability,
 		// The pre-warm holds one slot on its endpoint while it runs, so dispatch
 		// admission (#250) sees it exactly as it sees the orchestrator's own turn.
