@@ -22,6 +22,7 @@ import {
 	drawFirstLight,
 	FIRST_LIGHT_INK,
 	FIRST_LIGHT_MIN_COLS,
+	FIRST_LIGHT_MIN_ROWS,
 	type FirstLightWords,
 	TAGLINE,
 } from "./theme/first-light.js";
@@ -38,8 +39,6 @@ import { skinEpoch } from "./theme/tokens.js";
 
 /** What the welcome leaves below itself: the input box at rest and the footer, three rows each. */
 const ROWS_BELOW = 6;
-/** A shorter terminal keeps its rows for the chat. */
-const MIN_PICTURE_ROWS = 20;
 /** The rising line leaves these to the first message, so that it stands on the screen from the first frame on. */
 const MESSAGE_ROWS = 4;
 /** How long the line takes to rise, and the shortest time between two pictures of it. */
@@ -124,7 +123,7 @@ const hasPicture = (width: number, rows: number): boolean =>
 	!asciiOnly() &&
 	!screenReaderMode() &&
 	width >= FIRST_LIGHT_MIN_COLS &&
-	rows >= MIN_PICTURE_ROWS;
+	rows >= FIRST_LIGHT_MIN_ROWS;
 
 /** `risen` is how far the line has come from the welcome at 0 to the header at rest at 1. */
 function draw(

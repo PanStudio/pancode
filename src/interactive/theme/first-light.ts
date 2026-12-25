@@ -17,6 +17,8 @@ import { visibleWidth } from "../../engine/tui.js";
 export const FIRST_LIGHT_ROWS = 4;
 /** Under this width the letters have no air around them. */
 export const FIRST_LIGHT_MIN_COLS = 60;
+/** A shorter terminal keeps its rows for the chat, and its header at rest is one row. */
+export const FIRST_LIGHT_MIN_ROWS = 20;
 
 export interface FirstLightWords {
 	/** The project folder's name. */
