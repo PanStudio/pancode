@@ -3,7 +3,14 @@
 import { repairJson } from "@earendil-works/pi-ai";
 
 const RECEIVED_DELIMITER = "\n\nReceived arguments:\n";
+const RESEND_ADVICE = "How to send it:";
 const EXCERPT_CHARS = 40;
+
+/** The fault a refusal names, without the advice and the echoed arguments that follow it. */
+export function argumentFaultOf(refusal: string): string {
+	const told = refusal.split(RECEIVED_DELIMITER, 1)[0] ?? refusal;
+	return told.split(`\n${RESEND_ADVICE}`, 1)[0] ?? told;
+}
 
 /** Pi parses the repaired text, so its position runs ahead of the received text by one for each raw tab or newline. */
 function receivedOffset(received: string, repairedOffset: number): number {
@@ -58,7 +65,7 @@ export function explainToolArgumentsError(argumentsError: string): string {
 	return [
 		"the arguments are not valid JSON, so the call did not run and nothing changed.",
 		...faultLines(parseError, received),
-		'How to send it: repeat the same call with the same values, as one JSON object rather than a string or array. Inside a string write a double quote as \\", a backslash as \\\\, a newline as \\n and a tab as \\t. Tabs and newlines did not cause this failure.',
+		`${RESEND_ADVICE} repeat the same call with the same values, as one JSON object rather than a string or array. Inside a string write a double quote as \\", a backslash as \\\\, a newline as \\n and a tab as \\t. Tabs and newlines did not cause this failure.`,
 	]
 		.join("\n")
 		.concat(RECEIVED_DELIMITER, received);

@@ -810,12 +810,15 @@ async function prepareToolCall(
 	if (signal.aborted) return { kind: "immediate", result: errorResult("Operation aborted"), isError: true };
 	const tool = context.tools?.find((candidate) => candidate.name === toolCall.name);
 	if (!tool) return { kind: "immediate", result: errorResult(`Tool ${toolCall.name} not found`), isError: true };
+	let args: ReturnType<typeof validateToolArguments>;
 	try {
 		const prepared = tool.prepareArguments ? tool.prepareArguments(toolCall.arguments) : toolCall.arguments;
-		const args = validateToolArguments(
-			tool,
-			prepared === toolCall.arguments ? toolCall : { ...toolCall, arguments: prepared },
-		);
+		args = validateToolArguments(tool, prepared === toolCall.arguments ? toolCall : { ...toolCall, arguments: prepared });
+	} catch (error) {
+		const fault = error instanceof Error ? error.message : String(error);
+		return { kind: "immediate", result: errorResult(tool.refuse?.(toolCall.id, fault) ?? fault), isError: true };
+	}
+	try {
 		if (config.beforeToolCall) {
 			const verdict = await config.beforeToolCall({ assistantMessage: message, toolCall, args, context }, signal);
 			if (signal.aborted) return { kind: "immediate", result: errorResult("Operation aborted"), isError: true };

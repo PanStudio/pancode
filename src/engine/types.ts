@@ -79,6 +79,8 @@ export interface AgentTool<TParameters extends object = object, TDetails = any> 
 		signal?: AbortSignal,
 		onUpdate?: AgentToolUpdateCallback<TDetails>,
 	) => Promise<AgentToolResult<TDetails>>;
+	/** What the model reads for a call whose arguments did not pass the schema; the fault itself when absent. */
+	refuse?: (toolCallId: string, fault: string) => string;
 	/** Overrides the agent's execution mode for this tool. */
 	executionMode?: ToolExecutionMode;
 }

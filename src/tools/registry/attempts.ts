@@ -7,7 +7,7 @@ import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { confirmationRuleOf } from "../../domains/safety/decision-events.js";
 import type { RegistryVerdict, ToolInvokeOptions } from "./contract.js";
-import { firstBlockToolEffect } from "./hook-effects.js";
+import { firstBlockToolEffect, guardRuleIds } from "./hook-effects.js";
 import { gatewayInnerScope } from "./nested-calls.js";
 import type { RegistryScope } from "./scope.js";
 import { blockedVerdict, GUARD_BLOCK_REASON_CODE } from "./verdicts.js";
@@ -109,8 +109,24 @@ export function createRegistryAttempts(reg: RegistryScope) {
 		recordRegistryDisposition(call, verdict.decision, "blocked", { reasonCode: GUARD_BLOCK_REASON_CODE });
 		return verdict;
 	};
+
+	const refusedCallBlock = (tool: ToolName, argumentFault: string, options?: ToolInvokeOptions) => {
+		const spec = tools.get(tool);
+		if (spec === undefined) return null;
+		// The arguments never passed the tool's schema, so nothing here reads them.
+		const call = { tool, args: {} };
+		const decision: SafetyDecision = {
+			kind: "allow",
+			classification: { actionClass: spec.baseActionClass, reasons: [] },
+		};
+		const block = firstBlockToolEffect(
+			reg.runToolHook("before_tool", spec, call, decision, { ...options, argumentFault }),
+		);
+		return block === null ? null : guardBlocked(call, decision, block.reason, guardRuleIds.get(block));
+	};
 	return {
 		recordRegistryDisposition,
+		refusedCallBlock,
 		observeBlockedAttempt,
 		observeRejectedAttempt,
 		guardOverrideForRejectedAttempt,
