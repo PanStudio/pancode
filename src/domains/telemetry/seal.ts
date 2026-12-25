@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { createHash, type Hash } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ import {
 	scanTelemetrySegmentLines,
 	telemetryChainHead,
 } from "../../core/telemetry/segment.js";
+import { type Parts, runWhole } from "../../core/telemetry/turns.js";
 
 /**
  * Seals and sealed scope bundles (#434). Closing a scope appends a `<kind>.sealed` record over the journal's hash
@@ -255,7 +257,7 @@ interface ChainSeal {
 	headAfter: string;
 }
 
-interface ChainWalk {
+export interface ChainWalk {
 	chain: TelemetryChain;
 	/** Every seal in chain order; each was checked against the prefix it covers. */
 	seals: ChainSeal[];
@@ -265,6 +267,8 @@ interface ChainWalk {
 	segments: ScopeFileEntry[];
 	/** Lines the reader skipped, by record id when the line names one, so a verdict can say a record is present. */
 	skipped: Map<string, { k?: string; reason: string; position: number }>;
+	/** The hash of the last segment's bytes, still open for a writer that appends to it. */
+	content: Hash;
 }
 
 const SEAL_KINDS: ReadonlySet<string> = new Set([...Object.values(SEAL_EVENTS), SHARE_SEAL_EVENT]);
@@ -287,7 +291,15 @@ function sameEntries<T>(left: readonly T[], right: readonly T[]): boolean {
  * also binds each seal to the scope, and to `sealEvent` when given, else to the scope's own seal event; `objects` checks
  * each seal's object list against the current objects.
  */
-export function walkTelemetryChain(
+export function walkTelemetryChain(...input: Parameters<typeof walkTelemetryChainParts>) {
+	return runWhole(walkTelemetryChainParts(...input));
+}
+
+/** About a millisecond of hashing. */
+const WALK_PART_BYTES = 256 * 1024;
+
+/** `walkTelemetryChain` for a writer that shares its thread: it yields after every `WALK_PART_BYTES` it chained. */
+export function* walkTelemetryChainParts(
 	files: ReadonlyArray<{ name: string; bytes: Buffer }>,
 	check: {
 		scope?: { kind: TelemetryScopeKind; id: string };
@@ -300,14 +312,12 @@ export function walkTelemetryChain(
 		 */
 		scans?: readonly SegmentLineScan[];
 	} = {},
-): ChainWalk | { mismatch: SealMismatch } {
+): Parts<ChainWalk | { mismatch: SealMismatch }> {
 	let chain: TelemetryChain = EMPTY_TELEMETRY_CHAIN;
 	const seals: ChainSeal[] = [];
-	const segments: ScopeFileEntry[] = files.map(({ name, bytes }) => ({
-		name,
-		sha256: sha256Hex(bytes),
-		bytes: bytes.length,
-	}));
+	const segments: ScopeFileEntry[] = [];
+	// One running hash answers for every prefix a seal names and then for the whole segment.
+	let content = createHash("sha256");
 	let tipIsSeal = false;
 	const skipped: ChainWalk["skipped"] = new Map();
 	for (const [index, segment] of files.entries()) {
@@ -317,8 +327,19 @@ export function walkTelemetryChain(
 				mismatch: { kind: "chain", name: segment.name, line: scan.rows.length + 1, detail: "segment has a damaged line" },
 			};
 		let offset = 0;
+		let hashed = 0;
+		content = createHash("sha256");
+		const hashTo = (end: number): string => {
+			content.update(segment.bytes.subarray(hashed, end));
+			hashed = end;
+			return content.copy().digest("hex");
+		};
 		let header: SegmentHeader | undefined;
 		for (const [line, row] of scan.rows.entries()) {
+			if (offset - hashed >= WALK_PART_BYTES) {
+				hashTo(offset);
+				yield;
+			}
 			const end = segment.bytes.indexOf(0x0a, offset);
 			const at = { kind: "chain" as const, name: segment.name, line: line + 1 };
 			if (line === 0) {
@@ -358,10 +379,7 @@ export function walkTelemetryChain(
 					return { mismatch: { kind: "seal", detail: `${label} head differs from the recomputed chain` } };
 				if (data.records !== chain.lines)
 					return { mismatch: { kind: "seal", detail: `${label} covers ${data.records} lines, chain has ${chain.lines}` } };
-				const expected = [
-					...segments.slice(0, index),
-					{ name: TELEMETRY_JOURNAL_FILE, sha256: sha256Hex(segment.bytes.subarray(0, offset)), bytes: offset },
-				];
+				const expected = [...segments, { name: TELEMETRY_JOURNAL_FILE, sha256: hashTo(offset), bytes: offset }];
 				if (!sameEntries(data.segments, expected))
 					return { mismatch: { kind: "seal", detail: `${label} segment list differs from the files` } };
 				for (const object of data.objects) {
@@ -379,8 +397,9 @@ export function walkTelemetryChain(
 			tipIsSeal = sealRow !== null;
 			offset = end + 1;
 		}
+		segments.push({ name: segment.name, sha256: hashTo(offset), bytes: offset });
 	}
-	return { chain, seals, tipIsSeal, segments, skipped };
+	return { chain, seals, tipIsSeal, segments, skipped, content };
 }
 
 function skippedLineIdentity(json: Buffer): { id: string; k?: string } | null {
@@ -476,15 +495,22 @@ function verifyAgainstSealMarker(marker: Buffer, segments: TelemetryScopeFiles["
  * the status. A failure is judged again over full scans, so its detail can still name an undecodable record.
  */
 export function verifyTelemetryScope(files: TelemetryScopeFiles, scans?: readonly SegmentScan[]): SealVerdict {
-	if (scans !== undefined || files.manifest === null) return verifyScopeOver(files, scans);
-	const verdict = verifyScopeOver(
-		files,
-		files.segments.map(({ bytes }) => scanTelemetrySegmentLines(bytes, SEAL_KIND_LIST)),
+	if (scans !== undefined || files.manifest === null) return runWhole(verifyTelemetryScopeParts(files, scans));
+	const verdict = runWhole(
+		verifyTelemetryScopeParts(
+			files,
+			files.segments.map(({ bytes }) => scanTelemetrySegmentLines(bytes, SEAL_KIND_LIST)),
+		),
 	);
-	return verdict.status === "failed" ? verifyScopeOver(files, undefined) : verdict;
+	return verdict.status === "failed" ? runWhole(verifyTelemetryScopeParts(files, undefined)) : verdict;
 }
 
-function verifyScopeOver(files: TelemetryScopeFiles, scans: readonly SegmentLineScan[] | undefined): SealVerdict {
+/** `verifyTelemetryScope` over given scans, in parts; `walked` receives the chain a verified scope was held to. */
+export function* verifyTelemetryScopeParts(
+	files: TelemetryScopeFiles,
+	scans: readonly SegmentLineScan[] | undefined,
+	walked?: (walk: ChainWalk) => void,
+): Parts<SealVerdict> {
 	if (files.manifest === null) {
 		if (files.marker !== undefined && files.marker !== null) return verifyAgainstSealMarker(files.marker, files.segments);
 		return { status: "unsealed", reason: files.segments.length === 0 ? "no-journal" : "no-bundle" };
@@ -515,7 +541,7 @@ function verifyScopeOver(files: TelemetryScopeFiles, scans: readonly SegmentLine
 		)
 	)
 		return failed({ kind: "manifest", detail: "segments are not listed oldest first" });
-	const walk = walkTelemetryChain(files.segments, {
+	const walk = yield* walkTelemetryChainParts(files.segments, {
 		scope: manifest.scope,
 		...(manifest.share !== undefined ? { sealEvent: SHARE_SEAL_EVENT } : {}),
 		objects: new Map(manifest.objects.map((object) => [object.id, object])),
@@ -558,6 +584,7 @@ function verifyScopeOver(files: TelemetryScopeFiles, scans: readonly SegmentLine
 		return failed({ kind: "manifest", detail: "host differs from the segment that holds the seal" });
 	if (manifest.pancodeVersion !== last.header.writer.pancodeVersion)
 		return failed({ kind: "manifest", detail: "pancodeVersion differs from the segment that holds the seal" });
+	walked?.(walk);
 	return {
 		status: "verified",
 		scope: manifest.scope,

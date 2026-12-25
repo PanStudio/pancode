@@ -163,7 +163,12 @@ export function createRouteControl(rt: TurnRuntimeBaseScope) {
 			// A passive refresh must update the attached model and footer budget too;
 			// the provider status alone is otherwise invisible until the next submit.
 			const liveMain = mainRoute(deps.getSettings());
-			if (state.runtime && !state.streaming && liveMain?.connection === connectionId && liveMain.model === wireModelId) {
+			if (
+				state.runtime &&
+				state.phase.kind !== "streaming" &&
+				liveMain?.connection === connectionId &&
+				liveMain.model === wireModelId
+			) {
 				rt.late.ensureRuntime({ silent: true });
 			}
 			context.refreshLiveBudget();

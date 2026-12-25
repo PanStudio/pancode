@@ -36,6 +36,7 @@ import type { StoreBackend } from "../../domains/store/index.js";
 import type { McpSkillLoading } from "../context/mcp-skills.js";
 import type { ToolRegistry } from "../registry/contract.js";
 import type { ToolSpec } from "../tool-spec.js";
+import type { McpConnectionOwner } from "./mcp-capabilities/server-connection.js";
 import type { McpStoreAccess } from "./mcp-store-references.js";
 
 /** An ACP client's declaration lives only for its hosted session. */
@@ -296,7 +297,8 @@ export interface McpCapabilitySource {
 	/**
 	 * Read the declarations again and swap what changed. A removed or changed server closes and its tools
 	 * unregister, an added or changed one enters with the trust its declaration holds now, and an unchanged one
-	 * keeps its connection. Null, with nothing swapped, while a removed or changed server has a call in flight.
+	 * keeps its connection. Null, with nothing swapped, while a removed or changed server has a tool call in flight;
+	 * an event job resubscribes after the swap.
 	 */
 	reloadDeclarations(): Promise<McpDeclarationReload | null>;
 	/** Launch every trusted server not yet launched, register its tools, and describe every declared server. */
@@ -398,8 +400,8 @@ export interface McpCapabilitySource {
 	 * so a registry that admits no MCP server never loads it.
 	 */
 	readonly skillLoading: McpSkillLoading;
-	/** Ids of the servers launched this session and still open. */
-	connectedIds(options?: { readyOnly?: boolean }): string[];
+	/** Ids of the servers that are up. */
+	connectedIds(): string[];
 	/**
 	 * Synchronous policy/authority check for an `mcp_event` job without
 	 * launching or reconnecting the server: declared, not client-scoped,
@@ -447,22 +449,13 @@ export interface McpCloseReport {
 	incomplete: Array<{ id: string; pgid: number; boundMs: number }>;
 }
 
-export interface OwnedConnection {
-	ready: Promise<void>;
-	close(): Promise<McpTeardownOutcome>;
-}
-
 export interface ServerState {
 	/** Where this server's process runs (P8), as its last launch was labelled. */
 	launchLabel?: HostLaunchLabel;
 	/** That launch's record, each call's `details.sandbox`. */
 	launchRecord?: SandboxLaunchRecord;
-	recovery?: Promise<void>;
-	refreshing?: Promise<void>;
-	listed?: boolean;
 	declaration: GatewayMcpServer;
-	client: McpClient | null;
-	connection: OwnedConnection | null;
+	readonly connection: McpConnectionOwner;
 	tools: McpToolDescriptor[];
 	truncated: boolean;
 	/** The last tool listing, kept so a later prompt listing republishes the catalog whole. */
@@ -481,7 +474,6 @@ export interface ServerState {
 	resourceList?: { listing: McpResourceListing; atMs: number };
 	registered: DynamicToolName[];
 	unregistrable: string[];
-	failure: string | null;
 	/**
 	 * The catalog read for this declaration, or null for a miss. Undefined until
 	 * looked up. Memoized for the same reason the declarations themselves are
@@ -504,15 +496,8 @@ export interface ServerState {
 	surface?: { served: McpSurface; status: McpServerSurfaceListing };
 	/** Tools the last listing dropped for an x-mcp-header PanCode cannot send. */
 	dropped?: Array<{ name: string; reason: string }>;
-	/** Set to close the server and start it again at the next discovery, with its options computed afresh. */
-	relaunch?: boolean;
 	/** Header values an ACP client sent with its remote server; held for the session, never stored. */
 	clientHeaders?: Record<string, string>;
-	/** The failure is a remote server's missing or refused credentials. */
-	needsAuth?: boolean;
-	/** Calls running on the client now, and when the last one started or ended; a remote server closes when idle. */
-	inflight?: number;
-	lastUsed?: number;
 	/** The event types of the last listing, for a server that offers MCP Events. */
 	events?: McpEventListing;
 	/** Why the last events/list failed; the server's tools still serve. */

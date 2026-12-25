@@ -62,8 +62,7 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			// inside chat.submit. Stage a transient `sending` preview in the queue tail
 			// until the loop accepts it into the authoritative pending view or commits it.
 			const streaming = deps.chat.isStreaming();
-			const preparing = !streaming && (deps.chat.turnPreparation?.().phase ?? "idle") !== "idle";
-			const willQueue = streaming || preparing;
+			const willQueue = streaming || deps.chat.turnPhase().kind === "preparing";
 			const displayText = sub.display?.text ?? sub.text;
 			const displayNote = sub.display?.note;
 			// A new idle prompt asks for what comes next, so the view returns to the live

@@ -20,6 +20,8 @@ export interface StatusControllerDeps {
 	providers: ProvidersContract;
 	bus?: TelemetryHub;
 	getSettings?: () => Readonly<PancodeSettings>;
+	/** Whether a permission request waits on the operator at this terminal. */
+	isApprovalWaiting?: () => boolean;
 	now?: () => number;
 	setInterval?: (listener: () => void, ms: number) => unknown;
 	clearInterval?: (handle: unknown) => void;
@@ -40,6 +42,8 @@ export interface StatusController {
 	noteToolResumed(toolCallId: string): void;
 	/** The safety judge holds this started call; it runs only once admitted. */
 	noteToolJudging(toolCallId: string): void;
+	/** A permission request began or stopped waiting on the operator. */
+	noteApprovals(): void;
 	dispose(): void;
 }
 
@@ -81,7 +85,6 @@ function statusMetadata(status: AgentStatus): AgentStatusChangedPayload["metadat
 	if (isWaitingOnAskUser(status)) return { toolName: ToolNames.AskUser };
 	if (status.tool) return { toolName: status.tool.toolName };
 	if (status.retry) return { attempt: status.retry.attempt };
-	if (status.dispatch) return { agentName: status.dispatch.agentName };
 	if (status.phase === "ended" && status.summary) return { reason: status.summary.stopReason };
 	return undefined;
 }
@@ -105,17 +108,9 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	let disposed = false;
 	let lastNotifyAt = 0;
 	let lastDispatchProgressAt = Number.NEGATIVE_INFINITY;
-	let settleTimer: unknown = null;
-	let abortCeilingTimer: unknown = null;
+	let phaseTimer: unknown = null;
 	const listeners = new Set<(status: AgentStatus) => void>();
 	const unsubscribes: Array<() => void> = [];
-	const pendingApprovalIds = new Set<string>();
-	let pendingUnnamedApprovals = 0;
-
-	const clearPendingApprovals = (): void => {
-		pendingApprovalIds.clear();
-		pendingUnnamedApprovals = 0;
-	};
 
 	const currentRoute = () => {
 		const settings = deps.getSettings?.();
@@ -130,16 +125,23 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		};
 	};
 
-	const clearSettle = (): void => {
-		if (settleTimer === null) return;
-		clearTimeoutFn(settleTimer);
-		settleTimer = null;
+	const clearPhaseTimer = (): void => {
+		if (phaseTimer !== null) clearTimeoutFn(phaseTimer);
+		phaseTimer = null;
 	};
 
-	const clearAbortCeiling = (): void => {
-		if (abortCeilingTimer === null) return;
-		clearTimeoutFn(abortCeilingTimer);
-		abortCeilingTimer = null;
+	/**
+	 * The one timer the phase on screen holds, gone when the phase is: a finished turn clears, and a stop that never
+	 * settles is forced. The ceiling therefore never ends a turn nobody asked to stop.
+	 */
+	const armPhaseTimer = (phase: AgentStatus["phase"]): void => {
+		clearPhaseTimer();
+		if (phase === "ended") phaseTimer = setTimeoutFn(() => apply({ type: "reset" }, true), SETTLE_MS);
+		else if (phase === "cancelling")
+			phaseTimer = setTimeoutFn(
+				() => apply({ type: "force_cancelled", reason: "watchdog-forced" }, true),
+				TIER_THRESHOLDS_MS.postAbortCeiling,
+			);
 	};
 
 	const emitPhaseTransition = (prev: AgentStatus, next: AgentStatus, at: number): void => {
@@ -160,28 +162,11 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	const notify = (prev: AgentStatus, next: AgentStatus, force = false): void => {
 		const at = now();
 		emitPhaseTransition(prev, next, at);
-		const phaseChanged = prev.phase !== next.phase;
+		// An end under an approval card moves only the covered phase, and its reader must not miss it to the throttle.
+		const phaseChanged = prev.phase !== next.phase || prev.coveredPhase !== next.coveredPhase;
 		if (!force && !phaseChanged && at - lastNotifyAt < STATUS_EMIT_THROTTLE_MS) return;
 		lastNotifyAt = at;
 		for (const listener of listeners) listener(next);
-	};
-
-	const scheduleSettle = (): void => {
-		clearSettle();
-		settleTimer = setTimeoutFn(() => {
-			if (disposed || status.phase !== "ended") return;
-			const prev = status;
-			status = { ...INITIAL_STATUS, localRuntime: currentRoute().localRuntime };
-			notify(prev, status, true);
-		}, SETTLE_MS);
-	};
-
-	const scheduleAbortCeiling = (): void => {
-		clearAbortCeiling();
-		abortCeilingTimer = setTimeoutFn(() => {
-			if (disposed || status.phase === "idle" || status.phase === "ended") return;
-			apply({ type: "force_cancelled", reason: "watchdog-forced" }, true);
-		}, TIER_THRESHOLDS_MS.postAbortCeiling);
 	};
 
 	/** The submit returning is the observation that a cancelled turn has stopped, whatever else it left unsaid. */
@@ -207,26 +192,27 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			...(streaming ? { localRuntime: prev.localRuntime } : currentRoute()),
 			runId: deps.chat.getSessionId(),
 			modelRequest: deps.chat.modelRequest?.() ?? null,
+			approvalWaiting: deps.isApprovalWaiting?.() === true,
 		});
 		if (next === prev) return;
 		status = next;
-		if (event.type === "agent_start") clearSettle();
-		if (status.phase === "ended") {
-			clearAbortCeiling();
-			scheduleSettle();
-		}
+		// News of a finished turn keeps it on screen for the whole span again.
+		if (status.phase !== prev.phase || status.phase === "ended") armPhaseTimer(status.phase);
 		notify(prev, status, force);
 	};
 
-	// The window between the editor and the stream. `preparing` and `idle`
-	// bracket it; `compacting` inside it is already carried by the compaction
-	// bus overlay, which now lands because `preparing` is an active phase.
-	if (deps.chat.onTurnPreparation) {
+	// The window between the editor and the stream. `preparing` opens it and any
+	// other phase closes it; `compacting` inside it is already carried by the
+	// compaction bus overlay, which now lands because `preparing` is an active phase.
+	if (deps.chat.onTurnPhase) {
 		unsubscribes.push(
-			deps.chat.onTurnPreparation((phase) => {
-				// Admission closes the window with the run already live; a refusal or a compaction-only submit closes it idle.
-				if (phase === "idle") apply({ type: "submit_settled", admitted: deps.chat.isStreaming() }, true);
-				else apply({ type: "submit_accepted" }, true);
+			deps.chat.onTurnPhase((next, prev) => {
+				if (next.kind === "preparing") {
+					if (prev.kind !== "preparing" || prev.compacting !== next.compacting) apply({ type: "submit_accepted" }, true);
+				} else if (prev.kind === "preparing") {
+					// The window closes with the run live; a refusal or a compaction-only submit closes it without one.
+					apply({ type: "submit_settled", admitted: next.kind === "streaming" }, true);
+				}
 			}),
 		);
 	}
@@ -244,38 +230,6 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 
 	if (deps.bus) {
 		unsubscribes.push(
-			// A worker ask with the safety judge or the main agent is not waiting on the person yet.
-			deps.bus.subscribe("approval.requested", (payload) => {
-				if (payload.escalation === false) return;
-				const requestId =
-					typeof payload.requestId === "string" && payload.requestId.trim().length > 0
-						? payload.requestId.trim()
-						: undefined;
-				if (requestId !== undefined) pendingApprovalIds.add(requestId);
-				else pendingUnnamedApprovals += 1;
-				apply({ type: "overlay_push", overlay: "tool_blocked" }, true);
-			}),
-			deps.bus.subscribe("approval.resolved", (payload) => {
-				const hadPending = pendingApprovalIds.size + pendingUnnamedApprovals > 0;
-				const requestId =
-					typeof payload.requestId === "string" && payload.requestId.trim().length > 0
-						? payload.requestId.trim()
-						: undefined;
-				if (requestId !== undefined) {
-					const deleted = pendingApprovalIds.delete(requestId);
-					if (!deleted && pendingUnnamedApprovals > 0 && pendingApprovalIds.size === 0) {
-						pendingUnnamedApprovals -= 1;
-					}
-				} else if (pendingUnnamedApprovals > 0) {
-					pendingUnnamedApprovals -= 1;
-				} else {
-					pendingApprovalIds.clear();
-				}
-				const hasPending = pendingApprovalIds.size + pendingUnnamedApprovals > 0;
-				if (!hasPending && (hadPending || requestId === undefined)) {
-					apply({ type: "overlay_pop", overlay: "tool_blocked" }, true);
-				}
-			}),
 			deps.bus.subscribe("context.activity_changed", (event) => {
 				if (event.kind !== "compaction" || !event.operation) return;
 				if (event.operation.sessionId !== deps.chat.getSessionId() || event.operation.cwd !== process.cwd()) return;
@@ -303,7 +257,6 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			// operator's cancel of one worker into `PanCode is cancelling · stop requested` over a main turn
 			// that was still streaming, with Esc still bound to stop it. The main turn's own abort is `turn.aborted`.
 			deps.bus.subscribe("turn.aborted", (payload) => {
-				scheduleAbortCeiling();
 				settleCancelWhenStopped();
 				apply(
 					{
@@ -334,20 +287,15 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		noteToolJudging(toolCallId) {
 			apply({ type: "tool_judging", toolCallId }, true);
 		},
+		noteApprovals() {
+			apply({ type: "approvals_changed" }, true);
+		},
 		reset() {
-			if (disposed) return;
-			clearSettle();
-			clearAbortCeiling();
-			clearPendingApprovals();
-			const prev = status;
-			status = { ...INITIAL_STATUS, localRuntime: currentRoute().localRuntime };
-			notify(prev, status, true);
+			if (!disposed) apply({ type: "reset" }, true);
 		},
 		dispose() {
 			disposed = true;
-			clearSettle();
-			clearAbortCeiling();
-			clearPendingApprovals();
+			clearPhaseTimer();
 			clearIntervalFn(interval);
 			for (const unsubscribe of unsubscribes) unsubscribe();
 			unsubscribes.length = 0;

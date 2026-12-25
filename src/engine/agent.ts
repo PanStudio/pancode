@@ -5,7 +5,6 @@ import {
 	createAssistantMessageEventStream,
 	createInitialSystemMessage,
 	getSystemMessageText,
-	toToolDeclaration,
 } from "@earendil-works/pi-ai";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createHostPolicyMessage, isHostPolicyMessage } from "../core/host-policy-message.js";
@@ -16,7 +15,7 @@ import { acceptsImageInput } from "../domains/providers/image-input.js";
 import { compactOpenAI, providerCheckpointCompatibility } from "./apis/openai-compaction.js";
 import { normalizeContext, resolvedRequestContext } from "./context.js";
 import { omitImageBlocks } from "./image-context.js";
-import { withLiveToolDeclarations } from "./live-declarations.js";
+import { toolDeclaration, withLiveToolDeclarations } from "./live-declarations.js";
 import { createRequestStructures } from "./request-structure.js";
 import type {
 	AgentMessage,
@@ -238,6 +237,25 @@ export async function compactEngineCodex(
 	});
 }
 
+/**
+ * Pi loads an API's client on that API's first request, which put 55 ms of module loading between the operator's Enter
+ * and the first request. An agent is built while a session resumes or its cache warms, so the load starts there; the
+ * request imports the same module and shares its outcome, failure included. No runtime here speaks Vertex, and the
+ * clients left out load in 10 ms or less.
+ */
+const API_CLIENTS = new Map<string | undefined, () => Promise<unknown>>([
+	["anthropic-messages", () => import("@earendil-works/pi-ai/api/anthropic-messages")],
+	["openai-completions", () => import("@earendil-works/pi-ai/api/openai-completions")],
+	["openai-responses", () => import("@earendil-works/pi-ai/api/openai-responses")],
+	["google-generative-ai", () => import("@earendil-works/pi-ai/api/google-generative-ai")],
+]);
+
+function loadApiClient(api: string | undefined): void {
+	const load = API_CLIENTS.get(api);
+	// The request that needs the client reports why it cannot load.
+	if (load) setImmediate(() => load().catch(() => {})).unref();
+}
+
 export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgentHandle {
 	const {
 		streamFn,
@@ -250,6 +268,7 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 		refuseServedModelMismatch,
 		...agentOptions
 	} = options;
+	loadApiClient(options.initialState?.model?.api);
 	const correlations = new WeakMap<AgentMessage, string>();
 	let activeCorrelationId: string | undefined;
 	const invoke: StreamFn = async (model, context, streamOptions) => {
@@ -562,7 +581,7 @@ export function engineInitialSystemPrompt(agent: EngineAgent): string {
  * output floor too.
  */
 export function estimateEngineRequestTokens(agent: EngineAgent, messages: ReadonlyArray<AgentMessage>): number {
-	const initial = createInitialSystemMessage(engineInitialSystemPrompt(agent), agent.state.tools.map(toToolDeclaration));
+	const initial = createInitialSystemMessage(engineInitialSystemPrompt(agent), agent.state.tools.map(toolDeclaration));
 	let tokens = initial ? estimateMessageTokens(initial) : 0;
 	for (const message of messages)
 		if (LLM_MESSAGE_ROLES.has(message.role)) tokens += estimateMessageTokens(message as Message);
@@ -574,7 +593,7 @@ export function replaceEngineMessages(
 	messages: AgentMessage[],
 	systemPrompt = engineInitialSystemPrompt(agent),
 ): void {
-	const initial = createInitialSystemMessage(systemPrompt, agent.state.tools.map(toToolDeclaration));
+	const initial = createInitialSystemMessage(systemPrompt, agent.state.tools.map(toolDeclaration));
 	agent.state.messages = [
 		...(initial ? [initial] : []),
 		...messages.filter((message) => message.role !== "system" || isHostPolicyMessage(message)),

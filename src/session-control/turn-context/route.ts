@@ -73,7 +73,7 @@ export function createTurnContextRoute(shared: TurnContextAfterSession) {
 		const main = mainRoute(shared.deps.getSettings());
 		const connection = main?.connection.trim();
 		const model = main?.model?.trim();
-		if (!connection || !model || shared.state.streaming || shared.deps.isTurnActive?.() === true) return false;
+		if (!connection || !model || shared.deps.isTurnActive?.() === true) return false;
 		return connectionId !== connection || modelId !== model;
 	};
 

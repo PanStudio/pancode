@@ -10,18 +10,11 @@ import type { ChatLoopScope } from "./scope.js";
  * submit at a time and opens the preparation window from the keystroke.
  */
 export function createChatLoopAdmission(
-	loop: Pick<
-		ChatLoopScope,
-		"deps" | "enterPreparation" | "hostRunContext" | "keepalive" | "leavePreparation" | "prewarm"
-	>,
+	loop: Pick<ChatLoopScope, "deps" | "holdPrompt" | "hostRunContext" | "keepalive" | "prewarm" | "trackSubmit">,
 	state: ChatLoopAdmissionState,
 	submitInner: ChatLoop["submit"],
-	isStreaming: () => boolean,
 ): { submitTracked: ChatLoop["submit"]; submit: ChatLoop["submit"] } {
-	const { deps, enterPreparation, hostRunContext, keepalive, leavePreparation, prewarm } = loop;
-	// A steer or follow-up during a run is a submit that returns at once; the run stays active until the last tracked
-	// submit settles, so the keepalive keeps the cached prefix warm while the run waits on its tools.
-	let submitsInFlight = 0;
+	const { deps, holdPrompt, hostRunContext, keepalive, prewarm, trackSubmit } = loop;
 	const runTracked = (
 		text: string,
 		options: ChatSubmitOptions | undefined,
@@ -29,44 +22,40 @@ export function createChatLoopAdmission(
 	): Promise<void> => {
 		// A public submit carries the serial it read at its ticket; an internal one is current from here.
 		const operatorStopSerialAtTicket = options?.operatorStopSerialAtTicket ?? state.operatorStopSerial;
-		const priorSubmit = state.activeSubmit;
+		const priorSubmitAtTicket = state.activeSubmit;
 		const ticketSeq = ++state.submitSeq;
 		const preparationToken = options?.machineTurn?.preparationToken;
 		state.machinePreparation = preparationToken === undefined ? null : { token: preparationToken, runtime: null };
-		// The flag brackets the whole submit, including the early returns an
-		// admission failure takes, so a refused turn does not leave the pre-warm
-		// believing a turn is still running.
-		state.turnActive = true;
-		submitsInFlight += 1;
-		const run = submitInner(text, {
-			...options,
-			operatorStopSerialAtTicket,
-			priorSubmitAtTicket: priorSubmit,
-			ticketSeq,
-			...(submitGenerationAtTicket === undefined ? {} : { submitGenerationAtTicket }),
-		}).finally(() => {
-			if (state.machinePreparation?.token === preparationToken) state.machinePreparation = null;
-			submitsInFlight -= 1;
-			if (submitsInFlight > 0) return;
-			state.turnActive = false;
-			keepalive.cancel();
-		});
-		// A steer during a run is a submit that returns at once. Replacing the record with it forgot the
-		// live run, so an interrupt's wait for the cancel to settle returned early and shutdown could stop the writer
-		// under a persisting turn. The record covers every submit still going.
-		state.activeSubmit = Promise.all([priorSubmit, run.catch(() => {})]).then(() => {});
-		return run;
+		return trackSubmit(() =>
+			submitInner(text, {
+				...options,
+				operatorStopSerialAtTicket,
+				priorSubmitAtTicket,
+				ticketSeq,
+				...(submitGenerationAtTicket === undefined ? {} : { submitGenerationAtTicket }),
+			}).finally(() => {
+				if (state.machinePreparation?.token === preparationToken) state.machinePreparation = null;
+			}),
+		);
 	};
-	const submitTracked: ChatLoop["submit"] = (text, options) => runTracked(text, options, undefined);
+	/** An internal resubmit skips the gate below, never the window: its prompt left the queue and is not on the stream. */
+	const submitTracked: ChatLoop["submit"] = (text, options) => {
+		const release = holdPrompt();
+		const onAdmitted = (): void => {
+			release();
+			options?.onAdmitted?.();
+		};
+		return runTracked(text, { ...options, onAdmitted }, undefined).finally(release);
+	};
 
-	// FIFO admission gate. Between entry and `state.streaming = true` a fresh
+	// FIFO admission gate. Between entry and the start of its run a fresh
 	// submit awaits the connection probe, auto-compaction, and the session prompt
 	// compile; a second submit arriving in that window used to run the same
 	// pipeline concurrently, skip the probe the first one was still awaiting,
 	// append its user turn first, and leave the first to fail on the engine's
 	// active-prompt invariant after its turn was already in the ledger. Each
 	// submit now waits for the previous one to either own the stream or return,
-	// then re-evaluates `state.streaming`, so a prompt typed during boot lands
+	// then reads the turn phase again, so a prompt typed during boot lands
 	// as the next steer or follow-up in the order it was typed. The gate is
 	// released at admission, not settlement, so steering stays immediate.
 	let admissionTail: Promise<void> | null = null;
@@ -89,15 +78,15 @@ export function createChatLoopAdmission(
 		// a request nobody is waiting on.
 		prewarm.cancel();
 		// While a run streams this text becomes its steer or follow-up, and the run's keepalive stays its own.
-		if (!isStreaming()) keepalive.cancel();
+		if (state.phase.kind !== "streaming") keepalive.cancel();
 		const previous = admissionTail;
-		let release: () => void = () => {};
+		let openGate: () => void = () => {};
 		const ticket = new Promise<void>((resolve) => {
-			release = resolve;
+			openGate = resolve;
 		});
 		admissionTail = ticket;
 		const releaseTicket = (): void => {
-			release();
+			openGate();
 			if (admissionTail === ticket) admissionTail = null;
 		};
 		// The window opens here, not at admission: the caller has already cleared
@@ -106,13 +95,7 @@ export function createChatLoopAdmission(
 		// whichever of admission and settlement comes first, so a refused probe
 		// and a blocked overflow preflight close it as reliably as a turn that
 		// reaches the stream.
-		enterPreparation();
-		let leftPreparation = false;
-		const leaveOnce = (): void => {
-			if (leftPreparation) return;
-			leftPreparation = true;
-			leavePreparation();
-		};
+		const release = holdPrompt();
 		const start = async (): Promise<void> => {
 			const { onPreparationVisible, ...submitOptions } = options;
 			try {
@@ -139,7 +122,7 @@ export function createChatLoopAdmission(
 							operatorStopSerialAtTicket: stopSerialAtTicket,
 							onAdmitted: () => {
 								releaseTicket();
-								leaveOnce();
+								release();
 								options.onAdmitted?.();
 							},
 						},
@@ -149,7 +132,7 @@ export function createChatLoopAdmission(
 				.finally(releaseTicket);
 		};
 		const run = previous ? previous.then(start) : start();
-		return run.finally(leaveOnce);
+		return run.finally(release);
 	};
 	return { submitTracked, submit };
 }

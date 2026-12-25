@@ -240,10 +240,14 @@ export function foldEconomy(
 	);
 	const window = options.window ?? (times.length > 0 ? { from: Math.min(...times), to: Math.max(...times) } : null);
 	const fees = declaredFees(options.pools ?? {}, window);
+	const total = quantities(contributions);
+	// A session on one route has one group per cut, and each holds every contribution in the same order as the total.
+	const quantitiesOf = (members: readonly EconomyContribution[]): EconomyQuantities =>
+		members.length === contributions.length ? total : quantities(members);
 	const cut = (dimension: keyof EconomyContribution["cut"]): EconomyGroup[] =>
 		[...groupBy(contributions, (contribution) => contribution.cut[dimension])].map(([key, members]) => ({
 			key,
-			...quantities(members),
+			...quantitiesOf(members),
 		}));
 	const keyed = contributions.map((contribution) => ({ contribution, ...fundingKeys(contribution) }));
 	const poolKeys = [...new Set([...keyed.map(({ pool }) => pool), ...fees.map(({ poolId }) => poolId)])].sort();
@@ -253,15 +257,14 @@ export function foldEconomy(
 		const periods = [...new Set([...members.map(({ period }) => period), ...poolFees.map(feeKey)])].sort();
 		return {
 			key,
-			...quantities(members.map(({ contribution }) => contribution)),
+			...quantitiesOf(members.map(({ contribution }) => contribution)),
 			periods: periods.map((period) => ({
 				key: period,
-				...quantities(members.filter((entry) => entry.period === period).map(({ contribution }) => contribution)),
+				...quantitiesOf(members.filter((entry) => entry.period === period).map(({ contribution }) => contribution)),
 				fees: poolFees.filter((fee) => feeKey(fee) === period),
 			})),
 		};
 	});
-	const total = quantities(contributions);
 	const cashParts: UnitQuantity[] = [
 		...fees.filter((fee) => fee.payer === "personal").map((fee) => ({ unit: fee.currency, fact: fee.amount })),
 		...moneyQuantities(contributions.map(({ economics }) => economics.additive.marginalCharge)),
