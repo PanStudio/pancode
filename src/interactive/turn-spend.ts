@@ -63,10 +63,10 @@ export interface TurnSpend {
 interface TurnWorkerSpend {
 	/** Every worker run the turn started. */
 	runs: number;
-	/** How many of those have not settled, how many were stopped, and how many ran to their own end. */
+	/** How many of those have not settled, how many were stopped, and how many settled without completing. */
 	running: number;
 	canceled: number;
-	completed: number;
+	failed: number;
 	/** Their priced spend, or null when nothing of theirs was priced. */
 	cost: string | null;
 	/** Their API calls; null when the count is unknown. */
@@ -228,11 +228,14 @@ function turnWorkers(
 	const calls = read("runs", "calls");
 	const usd = read("runs", "usd");
 	if (!ownCalls || !contributed(ownCalls) || !calls || !usd) return null;
+	const running = runs.filter((run) => run.terminalReason === null).length;
+	const canceled = runs.filter((run) => run.terminalReason?.startsWith("cancelled_by_")).length;
+	const completed = runs.filter((run) => run.terminalReason === "completed").length;
 	return {
 		runs: runs.length,
-		running: runs.filter((run) => run.terminalReason === null).length,
-		canceled: runs.filter((run) => run.terminalReason?.startsWith("cancelled_by_")).length,
-		completed: runs.filter((run) => run.terminalReason === "completed").length,
+		running,
+		canceled,
+		failed: runs.length - running - canceled - completed,
 		cost: contributed(usd) && usd.display !== COST_NOT_MEASURED ? usd.display : null,
 		calls: "kind" in calls.fact || calls.fact.unknownCount === 0 ? known(calls) : null,
 	};
@@ -240,13 +243,12 @@ function turnWorkers(
 
 /**
  * The receipt's worker fact: how many runs, how many still run, then what they spent, `workers 1 running $0.05`. It
- * settles as they do, to `workers 1 done $0.12`, `workers 2 canceled`, or `workers 2 ended` when one failed; a mixed
- * count names the running and the canceled, and a run's own card says how it ended.
+ * settles as they do, to `workers 1 done $0.12`, `workers 2 canceled` or `workers 2 failed`; a mixed count names each of
+ * those that is not zero.
  */
 export function turnWorkersFact(workers: TurnWorkerSpend): string {
-	const unfinished = (["running", "canceled"] as const).filter((state) => workers[state] > 0);
-	const settled = workers.completed === workers.runs ? "done" : "ended";
-	const only = unfinished.length === 0 ? settled : unfinished.find((state) => workers[state] === workers.runs);
+	const unfinished = (["running", "canceled", "failed"] as const).filter((state) => workers[state] > 0);
+	const only = unfinished.length === 0 ? "done" : unfinished.find((state) => workers[state] === workers.runs);
 	const state =
 		only !== undefined
 			? `workers ${workers.runs} ${only}`
