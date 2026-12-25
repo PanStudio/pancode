@@ -697,9 +697,11 @@ export function openRunRegistry(opts?: LedgerOptions): RunRegistry {
 
 		reload(): void {
 			const target = runsPath();
-			syncedPath = target;
-			syncedStamp = fileStamp(target);
+			const stamp = fileStamp(target);
+			if (dirty.size === 0 && stamp !== null && target === syncedPath && stamp === syncedStamp) return;
 			runs = readRuns(target, opts?.agentRoles);
+			syncedPath = target;
+			syncedStamp = stamp;
 			// The mirror was just replaced wholesale, so any unpersisted claim is gone.
 			dirty.clear();
 		},

@@ -27,6 +27,7 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { type OwnerIdentity, ownerIdentity, ownerState, processIdentityAlive } from "../../core/process-identity.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { yieldToEventLoop } from "../../core/timers.js";
 import { isRecord } from "../../core/type-guards.js";
 import {
 	canonicalDeliveryJson,
@@ -1537,26 +1538,24 @@ export function releaseDeliveryClaim(claim: DeliveryClaimHandle, opts?: HomeDeli
  * Enumerate all `<stateDir>/runs/<runId>/delivery.json` records (including corrupt
  * ones) so startup recovery reserves their run IDs before legacy orphan cleanup.
  */
-export function listHomeDeliveries(stateDir: string): DiscoveredHomeDelivery[] {
+export async function listHomeDeliveries(stateDir: string): Promise<DiscoveredHomeDelivery[]> {
 	const runsDir = join(stateDir, "runs");
 	if (!existsSync(runsDir)) return [];
-	let entries: string[];
+	let names: string[];
 	try {
 		assertOwnedHomeDir(runsDir);
-		entries = readdirSync(runsDir).sort();
+		names = readdirSync(runsDir, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory() && DETACH_RUN_ID_RE.test(entry.name))
+			.map((entry) => entry.name)
+			.sort();
 	} catch {
 		return [];
 	}
 	const discovered: DiscoveredHomeDelivery[] = [];
-	for (const name of entries) {
-		if (!DETACH_RUN_ID_RE.test(name)) continue;
+	for (const [index, name] of names.entries()) {
+		// A state home keeps thousands of run directories, and boot asks this just after first paint: about 4 ms a slice.
+		if (index % 256 === 0) await yieldToEventLoop();
 		const runDir = join(runsDir, name);
-		try {
-			const stat = lstatSync(runDir);
-			if (!stat.isDirectory()) continue;
-		} catch {
-			continue;
-		}
 		const deliveryPath = join(runDir, "delivery.json");
 		const hasDeliveryMarkers =
 			existsSync(deliveryPath) ||

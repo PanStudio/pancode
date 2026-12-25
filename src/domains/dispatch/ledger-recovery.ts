@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
 import { type OwnerIdentity, type OwnerState, ownerState } from "../../core/process-identity.js";
+import { yieldToEventLoop } from "../../core/timers.js";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import {
 	type AgentLedger,
@@ -61,12 +62,11 @@ export async function endRecoveredAttempts(
 		return live;
 	};
 	// Refuse any session that still has a row owned by a live or indeterminate process (e.g. stale heartbeat after sleep/SIGSTOP).
-	const liveOwnerSessions = new Set<string>();
-	for (const row of runs.list()) {
-		if (row.sessionId !== null && row.owner !== undefined && stateOf(row.owner) !== "gone") {
-			liveOwnerSessions.add(row.sessionId);
-		}
-	}
+	const liveOwnerSessions = new Set(
+		runs
+			.list({ where: (row) => row.sessionId !== null && row.owner !== undefined && stateOf(row.owner) !== "gone" })
+			.map(({ sessionId }) => sessionId),
+	);
 	const collectivesByLedger = new Map<string, Set<string>>();
 	for (const runId of runIds) {
 		const row = runs.get(runId) ?? undefined;
@@ -91,6 +91,8 @@ export async function endRecoveredAttempts(
 	const needsWriter = (view: CollectiveView | undefined): boolean =>
 		view !== undefined && view.close === undefined && view.attempts.some((attempt) => attempt.end === undefined);
 	for (const [ledgerId, collectiveIds] of collectivesByLedger) {
+		// Every settled session's ledger is read again at boot, up to 20 ms each: keys and frames go between them.
+		await yieldToEventLoop();
 		if (!existsSync(ledgerDir(ledgerId))) continue;
 		const openCollectives: string[] = [];
 		try {

@@ -140,10 +140,9 @@ function* durableWorkerRunRows(
 ): Generator<void, void> {
 	const ownership = dispatchOwnership({ sessionId: null, cwd, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}) });
 	const readResult = workerRunResultReader(pancodeStateDir());
-	const settled = openRunRegistry()
-		.list()
-		.filter((run) => run.endedAt !== null && SETTLED_STATUS[run.status] !== undefined)
-		.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+	const settled = [
+		...openRunRegistry().list({ where: (run) => run.endedAt !== null && SETTLED_STATUS[run.status] !== undefined }),
+	].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 	for (const run of settled) {
 		if (rows.length >= DURABLE_RUN_LIMIT) break;
 		// A retry is scheduled internally but continues the original request. Filter on who asked for the work,

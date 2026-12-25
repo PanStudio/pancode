@@ -68,7 +68,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 		await awaitStartupRecovery();
 		if (ledger === undefined) return;
 		await reapLocalOrphans(findLocalOrphans(ledger).filter(({ row }) => where(row)));
-		const reservedRunIds = discoverRecoverableDeliveryRunIds();
+		const reservedRunIds = await discoverRecoverableDeliveryRunIds();
 		const recovery = recoverAbandonedRuns(ledger, { where, reservedRunIds });
 		await journalAbandoned(recovery);
 		if (recovery.abandoned > 0 || recovery.sealed > 0) await ledger.persist();
@@ -93,7 +93,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			const stateDir = pancodeStateDir();
 			// Discover all durable v1 SSH deliveries BEFORE legacy abandonment so recoverable
 			// runs are reserved and never closed as stalled or handed to `reapRemoteOrphan` (#41).
-			const reservedRunIds = discoverRecoverableDeliveryRunIds(stateDir);
+			const reservedRunIds = await discoverRecoverableDeliveryRunIds(stateDir);
 			// Pass seated rows with a recorded owner; `endRecoveredAttempts` enforces the single
 			// `ownerState === "gone"` check (returning "unknown" for other environments) and spares live/stale-heartbeat owners.
 			const seated = runLedger

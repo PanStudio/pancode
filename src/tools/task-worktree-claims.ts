@@ -23,6 +23,8 @@ import type { TaskWorktreePreview } from "./task-worktree-preview.js";
 import { git, gitAsync, gitFailureReason, isCanonicalWorktreePathInside } from "./worktree-git.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
+const WORKING_TREE_STATUS = ["status", "--porcelain", "--untracked-files=all"];
+
 export interface TaskClaim {
 	runId: string;
 	path: string;
@@ -137,7 +139,7 @@ export function workHeldBy(claim: TaskWorktree): string | null {
 		}
 		// Gone with a tmpfs root at reboot: whatever was uncommitted went with it.
 		if (!existsSync(claim.path)) return null;
-		const dirty = git(claim.path, ["status", "--porcelain", "--untracked-files=all"]);
+		const dirty = git(claim.path, WORKING_TREE_STATUS);
 		if (dirty.length > 0) return `${dirty.split("\n").length} uncommitted path(s)`;
 		checkRemovalHead(claim, tip);
 		return null;
@@ -275,7 +277,7 @@ function mergedAndClean(canonical: string, claim: TaskClaim, tip: string | null)
 	if ((JSON.parse(readFileSync(claim.ownerPath, "utf8")) as { state?: unknown }).state !== "settled") return false;
 	if (tip !== null) git(canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]);
 	if (!existsSync(claim.path)) return true;
-	if (git(claim.path, ["status", "--porcelain", "--untracked-files=all"]).length !== 0) return false;
+	if (git(claim.path, WORKING_TREE_STATUS).length !== 0) return false;
 	checkRemovalHead(claimedWorktree(canonical, claim), tip);
 	return true;
 }
@@ -284,7 +286,8 @@ function mergedAndClean(canonical: string, claim: TaskClaim, tip: string | null)
  * Prune settled task worktrees whose branches are already merged into HEAD (or deleted) and whose
  * working trees hold no uncommitted changes (#80, #93). Active and abandoned crash worktrees are
  * never touched. Returns any pruning failures so callers can report them. Its reads run off the event loop, since
- * boot runs it just after first paint; the removals stay one at a time.
+ * boot runs it just after first paint, and one listing answers for every claim that holds unmerged work; the removals
+ * stay one at a time.
  */
 export async function pruneMergedTaskWorktrees(
 	root: string,
@@ -297,30 +300,37 @@ export async function pruneMergedTaskWorktrees(
 	} catch {
 		return failed;
 	}
+	const parents = options.allowedParents ?? [diskWorktreeParent(canonical)];
+	const claims = readTaskClaims(canonical, parents).filter(
+		(claim) => claim.state === "settled" && claim.runId !== options.excludeRunId,
+	);
+	if (claims.length === 0) return failed;
+	let unmerged: ReadonlySet<string>;
 	try {
-		await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		// Fails without a HEAD commit, which leaves nothing to be merged into.
+		const refs = await gitAsync(canonical, [
+			"for-each-ref",
+			"--format=%(refname)",
+			"--no-merged=HEAD",
+			"refs/heads/pancode/task/",
+		]);
+		unmerged = new Set(refs.split("\n"));
 	} catch {
 		return failed;
 	}
-	const parents = options.allowedParents ?? [diskWorktreeParent(canonical)];
-	for (const claim of readTaskClaims(canonical, parents)) {
-		if (claim.state !== "settled" || claim.runId === options.excludeRunId) continue;
-		// Screened off the event loop: most settled claims hold unmerged work and stop here.
-		const branch = await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]).catch(
-			missingOrUnknown,
-		);
-		if (branch === "unknown") continue;
-		const tip = branch === "missing" ? null : branch;
-		if (
-			tip !== null &&
-			!(await gitAsync(canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]).then(
-				() => true,
-				() => false,
-			))
-		)
-			continue;
-		// The removal forces, so what permits it is read again beside it, with nothing able to run in between.
+	for (const claim of claims) {
+		// Most settled claims hold unmerged work and stop here; the listing only ever keeps a claim, never clears one.
+		if (unmerged.has(`refs/heads/${claim.branch}`)) continue;
 		try {
+			if (existsSync(claim.path) && (await gitAsync(claim.path, WORKING_TREE_STATUS)).length !== 0) continue;
+			const branch = await gitAsync(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]).catch(
+				missingOrUnknown,
+			);
+			if (branch === "unknown") continue;
+			const tip = branch === "missing" ? null : branch;
+			// A worker that left its branch keeps its worktree at every launch, so that is settled before the removal checks.
+			if (existsSync(claim.path)) checkRemovalHead(claimedWorktree(canonical, claim), tip);
+			// The removal forces, so what permits it is read again beside it, with nothing able to run in between.
 			if (!mergedAndClean(canonical, claim, tip)) continue;
 			if (tip !== null && git(canonical, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]) !== tip)
 				throw new Error(`the task branch moved from ${tip} during pruning`);
