@@ -164,6 +164,8 @@ export interface CodeStepRecord {
 	exitCode: number;
 	signal: string | null;
 	timedOut: boolean;
+	/** The step was canceled, so its exit code is this module's and not the command's. */
+	canceled?: true;
 	/** Bytes the command produced before any cap was applied. */
 	outputBytes: number;
 	outputTruncated: boolean;
@@ -457,42 +459,24 @@ export function newCodeRunId(): string {
 	return `code-${sha256Hex(`${process.pid}:${Date.now()}:${Math.random()}`).slice(0, 12)}`;
 }
 
+/** How one command of a code step ended, or the whole step. */
 type CodeStepEnd =
 	| { readonly kind: "passed" }
 	/** The code a command that never started or left processes behind gets is this module's own. */
 	| { readonly kind: "failed"; readonly code: number }
 	| { readonly kind: "timed-out"; readonly code: number }
 	| { readonly kind: "canceled" };
-/** One command of a code step, or the whole step; a step runs until its last command ended. */
-type CodeStepState = { readonly kind: "running" } | CodeStepEnd;
 
 /**
- * How a command or step stands after one more thing ended it.
+ * The worse of two ends, in the order they came. The first one that is not a pass stands: the stop itself ends the
+ * process, so an exit after a cancel or a timeout says nothing. Only a timeout after a failure still shows, with the
+ * failure's exit code.
  *
  * Must never: a step passes although a cancel kept one of its commands from starting or finishing.
  */
-function nextCodeStepState(state: CodeStepState, end: CodeStepEnd): CodeStepEnd {
-	switch (state.kind) {
-		case "running":
-			return end;
-		case "passed":
-			// A clean exit that left processes or open pipes behind fails after all. A cancel or a timer that comes after
-			// the exit is ignored: it stopped nothing.
-			return end.kind === "failed" ? end : state;
-		case "failed":
-			// The first failure keeps its exit code, also when a later command runs out of time, which still shows. A
-			// cancel after a failure is ignored: the failure was observed.
-			return end.kind === "timed-out" ? { kind: "timed-out", code: state.code } : state;
-		case "timed-out":
-		case "canceled":
-			// The stop itself ends the process, so its exit, clean or not, and a timer during the kill grace are ignored.
-			return state;
-	}
-}
-
-/** A step goes on past a command that passed; every other end counts at once. */
-function afterCommand(step: CodeStepState, end: CodeStepEnd): CodeStepState {
-	return end.kind === "passed" ? step : nextCodeStepState(step, end);
+function worseEnd(first: CodeStepEnd, next: CodeStepEnd): CodeStepEnd {
+	if (first.kind === "passed") return next;
+	return first.kind === "failed" && next.kind === "timed-out" ? { kind: "timed-out", code: first.code } : first;
 }
 
 function codeStepExitCode(end: CodeStepEnd): number {
@@ -549,9 +533,9 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 		let outputBytes = 0;
 		let captured = 0;
 		let settled = false;
-		let state: CodeStepState = { kind: "running" };
-		const ended = (end: CodeStepEnd): void => {
-			state = nextCodeStepState(state, end);
+		let end: CodeStepEnd = { kind: "passed" };
+		const ended = (next: CodeStepEnd): void => {
+			end = worseEnd(end, next);
 		};
 		let spawnError: string | null = null;
 		let leaderExit: { code: number | null; signal: string | null } | null = null;
@@ -617,7 +601,8 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 			owner.kill();
 		}, command.timeoutMs);
 		const onAbort = (): void => {
-			ended({ kind: "canceled" });
+			// After the exit it stops nothing but what the command left behind.
+			if (leaderExit === null) ended({ kind: "canceled" });
 			owner.kill();
 		};
 		input.signal?.addEventListener("abort", onAbort, { once: true });
@@ -645,7 +630,7 @@ async function spawnCommand(input: CodeStepRunInput, cwd: string, argv: Readonly
 					: null;
 			const clean = cleanupFailure === null && leaderExit !== null;
 			resolvePromise({
-				end: nextCodeStepState(state, clean ? { kind: "passed" } : { kind: "failed", code: 1 }),
+				end: clean ? end : worseEnd(end, { kind: "failed", code: 1 }),
 				signal: leaderExit?.signal ?? null,
 				captured: Buffer.concat(chunks),
 				stdout: Buffer.concat(stdoutChunks),
@@ -754,7 +739,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 			: await spawnCommand(input, cwd, argv);
 	const { launched, end: primary } = spawned;
 	const primaryExitCode = codeStepExitCode(primary);
-	let step = afterCommand({ kind: "running" }, primary);
+	let step = primary;
 	const primaryDurationMs = Number((process.hrtime.bigint() - clock) / 1_000_000n);
 	const primaryEvidence =
 		(refusal ??
@@ -778,7 +763,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 	// A changed test that cannot be run fails the step so the loop repairs or reports it, never a silent pass.
 	for (const refusal of testFiles.refusals) {
 		checks.push({ name: "changed tests", passed: false, evidence: refusal, ran: false });
-		step = afterCommand(step, { kind: "failed", code: 1 });
+		step = worseEnd(step, { kind: "failed", code: 1 });
 	}
 	// A known runner that cannot start (DF-10: never provisioned silently) leaves its changed test unrun. The step
 	// fails, and since no edit to the workspace makes the runner start, the loop is told not to repair it.
@@ -793,12 +778,12 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		unavailableLines.push(evidence);
 		unrun.add(check);
 		checks.push(check);
-		step = afterCommand(step, { kind: "failed", code: 1 });
+		step = worseEnd(step, { kind: "failed", code: 1 });
 	}
 	for (const [index, test] of testFiles.checks.entries()) {
 		if (step.kind === "timed-out") break;
 		if (input.signal?.aborted) {
-			step = afterCommand(step, { kind: "canceled" });
+			step = worseEnd(step, { kind: "canceled" });
 			const evidence = `not run: the step was canceled with ${testFiles.checks.length - index} changed test command(s) left`;
 			checks.push({ name: "changed tests", passed: false, evidence, ran: false });
 			break;
@@ -823,7 +808,7 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 			? "; the runner selected no tests, so the changed test did not run"
 			: "";
 		const exitCode = codeStepExitCode(result.end);
-		step = afterCommand(step, result.end);
+		step = worseEnd(step, result.end);
 		checks.push({
 			name: testCommand.id,
 			passed: result.end.kind === "passed",
@@ -858,9 +843,8 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 	const printed = Buffer.from(safeText, "utf8");
 	const excerpt = tailUtf8(printed, CODE_STEP_EXCERPT_MAX_BYTES, CODE_STEP_TRUNCATION_MARKER);
 	const rendered = argv.join(" ");
-	const end = nextCodeStepState(step, { kind: "passed" });
-	const passed = end.kind === "passed";
-	const exitCode = codeStepExitCode(end);
+	const passed = step.kind === "passed";
+	const exitCode = codeStepExitCode(step);
 
 	const artifactPaths: string[] = [];
 	if (input.artifactDir !== undefined) {
@@ -874,8 +858,8 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 				`cwd: ${cwd}`,
 				`exit: ${exitCode}`,
 				`duration_ms: ${durationMs}`,
-				`timed_out: ${end.kind === "timed-out"}`,
-				...(end.kind === "canceled" ? ["canceled: true"] : []),
+				`timed_out: ${step.kind === "timed-out"}`,
+				...(step.kind === "canceled" ? ["canceled: true"] : []),
 				...(input.notes ?? []).map((note) => `note: ${note}`),
 				"",
 				safeText,
@@ -909,7 +893,8 @@ export async function runCodeStep(input: CodeStepRunInput): Promise<CodeStepOutc
 		durationMs,
 		exitCode,
 		signal: spawned.signal,
-		timedOut: end.kind === "timed-out",
+		timedOut: step.kind === "timed-out",
+		...(step.kind === "canceled" ? { canceled: true as const } : {}),
 		outputBytes: spawned.outputBytes,
 		outputTruncated: spawned.outputBytes > spawned.captured.length || excerpt.truncated,
 		outputDigest: sha256Hex(safeText),
