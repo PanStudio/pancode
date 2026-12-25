@@ -113,9 +113,6 @@ export function connectionRows(
 			roles: roleText,
 			runtime,
 			latency,
-			url: connection.url ?? "(none)",
-			defaultModel: connection.defaultModel ?? "(none)",
-			failureReason: failureReason ?? "none",
 		};
 		return item;
 	});
