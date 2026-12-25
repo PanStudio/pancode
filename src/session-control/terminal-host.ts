@@ -16,6 +16,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { LONG_LIVED_NODE_FLAGS } from "../core/agent-environment.js";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
@@ -407,7 +408,9 @@ async function programFor(
 	const pancode = (args: readonly string[], title: string, env: Readonly<Record<string, string>> = {}) =>
 		binding.program(
 			[
-				...binding.pancode,
+				...binding.pancode.slice(0, 1),
+				...LONG_LIVED_NODE_FLAGS,
+				...binding.pancode.slice(1),
 				...args,
 				...(TERMINAL_VIEW_KINDS.has(plan.kind) || plan.kind === "worker-view" ? [viewOwnerArg(sessionId)] : []),
 			],

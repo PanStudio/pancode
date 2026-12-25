@@ -168,7 +168,7 @@ describe("contest rounds", () => {
 				});
 				const ballot = contestText(blind, "pancode arena");
 				match(ballot, /waits for your vote on A and B/);
-				doesNotMatch(ballot, /m-a|m-b|lab/);
+				doesNotMatch(ballot, /\b(?:m-[ab]|lab)\b/);
 				for (const { gate } of runs) {
 					const checked = validateJobSpec({ agentId: "coder", task: BASE.task, gate });
 					ok(checked.ok && checked.spec.gate?.blind === true, "the worker views leave a coder out only while it says blind");

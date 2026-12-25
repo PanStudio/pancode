@@ -19,6 +19,8 @@ export type * from "../../../../src/acp/types-views.js";
 export {
 	AI_AGENT_NAME,
 	asOperator,
+	LONG_LIVED_NODE_FLAGS,
+	longLivedProcessEnv,
 	markPancodeAgentProcess,
 	relaunchPancodeProcessEnv,
 	startedUnderPancodeAgent,

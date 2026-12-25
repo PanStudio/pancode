@@ -31,6 +31,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
+import { LONG_LIVED_NODE_FLAGS } from "../../core/agent-environment.js";
 import { runningBuildId } from "../../core/build-info.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion, resolvePackageRoot } from "../../core/package-root.js";
@@ -1045,8 +1046,8 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 	const launchArgv: readonly [string, ...string[]] =
 		options.managedLaunchArgv ??
 		(validated.memberId !== undefined
-			? [process.execPath, cliEntry, "--resume", validated.memberId]
-			: [process.execPath, cliEntry]);
+			? [process.execPath, ...LONG_LIVED_NODE_FLAGS, cliEntry, "--resume", validated.memberId]
+			: [process.execPath, ...LONG_LIVED_NODE_FLAGS, cliEntry]);
 	safeResourceWrite(launcherPath, `#!/bin/sh\nexec ${launchArgv.map(shellQuote).join(" ")}\n`, {
 		mode: 0o700,
 		durable: true,
