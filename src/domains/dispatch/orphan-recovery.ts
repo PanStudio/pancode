@@ -28,6 +28,7 @@ import type { SettledRunRecord } from "../telemetry/index.js";
 import { readRunJournalRecords, readSettledRun } from "../telemetry/index.js";
 import { mainAgentTerminalReason, runStatusForOutcome } from "./outcome.js";
 import { runUsageFromJournal } from "./run-call-usage.js";
+import { ABANDONED_RUN_DETAIL } from "./run-result-facts.js";
 import type { RunSettlement } from "./run-settlement.js";
 import { settleUnfinishedRun } from "./run-settlement.js";
 import type { RunRegistry } from "./state.js";
@@ -297,7 +298,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 		const detail =
 			row.host?.kind === "ssh"
 				? `abandoned: orchestrator exited while remote worker on host '${row.host.id}' was running`
-				: "abandoned: orchestrator exited before the run finalized";
+				: ABANDONED_RUN_DETAIL;
 		let records: readonly TelemetryRecord[] = [];
 		try {
 			records = readRunJournalRecords(stateDir, row.id);
