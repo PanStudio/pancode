@@ -25,6 +25,7 @@ import { ToolNames } from "../core/tool-names.js";
 import { callVerdict } from "../domains/safety/check-classifier.js";
 import { echoedCheckStatus } from "../domains/safety/check-command-shape.js";
 import { readCommand } from "../domains/safety/command-reading.js";
+import { callChangesTree } from "../domains/safety/run-effects.js";
 import { isCheckStep } from "../domains/safety/shell-command-verdict.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
@@ -731,8 +732,13 @@ async function startBash(
 			deadlineAt !== null &&
 			((timedOut && limit.by === "run-deadline") || (aborted && abortCause === null && performance.now() >= deadlineAt));
 		// A check cut short reached no verdict, so it carries the not-run marker `verify` gives its own, not a failure's.
+		// A command that also edits goes without it: the marker says nothing ran, so the edit would leave no record.
 		const cutShort =
-			aborted && callVerdict(ToolNames.Bash, { command }, false, cwd) === "check" ? { unresolved: true } : undefined;
+			aborted &&
+			callVerdict(ToolNames.Bash, { command }, false, cwd) === "check" &&
+			!callChangesTree(ToolNames.Bash, { command }, cwd)
+				? { unresolved: true }
+				: undefined;
 		const mailWon = aborted && !timedOut && !outputCapped && !deadlineStop && isMailStopped?.() === true;
 		if (mailWon) {
 			const partial = outputPolicy === "metadata-only" ? "" : output;
