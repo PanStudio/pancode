@@ -1313,7 +1313,13 @@ function stripProjectWindow(
 /** The user layer without `store.projectId`, which only a project's tracked file sets; reported when present. */
 function stripUserStoreProjectId(layer: RawLayer, issues: SettingsLayerIssue[]): RawLayer {
 	if (userStoreProjectIdIssue(layer.blob) === null || layer.blob === undefined) return layer;
-	issues.push({ origin: "user", path: "store.projectId", message: STORE_PROJECT_ID_USER_MESSAGE });
+	const line = layer.text !== undefined ? createYamlLineLocator(layer.text)?.("store.projectId") : undefined;
+	issues.push({
+		origin: "user",
+		path: "store.projectId",
+		message: STORE_PROJECT_ID_USER_MESSAGE,
+		...(line !== undefined ? { line } : {}),
+	});
 	const { projectId: _ignored, ...store } = layer.blob.store as Record<string, unknown>;
 	return { ...layer, blob: { ...layer.blob, store } };
 }

@@ -52,20 +52,21 @@ function settingsRemedy(kind: SettingsIssueKind, path: string): string {
 	return `Fix the named keys in ${path}, then run \`pancode doctor\` to re-check.`;
 }
 
+/** Keys no value fits in a user file: the route table's own words, and the id only a project's tracked file sets. */
+const UNSETTABLE = new Set(["routes.off", "routes.task", "routes.description", "store.projectId"]);
+
 /**
  * The `config` commands that repair the key at fault, only those that accept it. A map, a list entry, a route set and a
  * key with a command of its own have none, so their reader edits the line the issue names.
  */
 function keyCommands({ path, line }: SettingsIssue): string {
 	const leaf = settingsLeaf(path);
-	const routeKey = routeKeyOf(path);
-	if (routeKey === null && (leaf === undefined || leaf.flags?.includes("noControl") || path === "fleet.hosts"))
+	if (routeKeyOf(path) === null && (leaf === undefined || leaf.flags?.includes("noControl") || path === "fleet.hosts"))
 		return "";
 	const settable =
-		routeKey !== null
-			? // Words of the route table itself, which no route fits.
-				!["off", "task", "description"].includes(routeKey)
-			: !leaf?.flags?.some((flag) => flag === "structured" || flag === "readOnly") && !Array.isArray(leaf?.default);
+		!UNSETTABLE.has(path) &&
+		!leaf?.flags?.some((flag) => flag === "structured" || flag === "readOnly") &&
+		!Array.isArray(leaf?.default);
 	const commands = [
 		...(settable ? [`\`pancode config set ${path} <value>\` to replace the value`] : []),
 		// Only a key the file holds has a line, and only that one can be dropped.
@@ -79,7 +80,10 @@ function repairCommands(issues: ReadonlyArray<SettingsIssue>): string {
 	const unknown = issues.some((issue) => issue.unknownKey === true)
 		? "Run `pancode doctor --fix --yes` to repair the unknown keys."
 		: "";
-	const named = issues.map(keyCommands).find((commands) => commands !== "") ?? "";
+	// A broken connections list breaks every route that names it, and no route command repairs the list.
+	const brokenList = issues.some((issue) => issue.path.startsWith("connections"));
+	const faults = brokenList ? issues.filter((issue) => issue.unknownConnection === undefined) : issues;
+	const named = faults.map(keyCommands).find((commands) => commands !== "") ?? "";
 	return `${unknown} ${named}`.trim();
 }
 
