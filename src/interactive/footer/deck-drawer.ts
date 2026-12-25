@@ -32,7 +32,7 @@ import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import type { BackgroundShell } from "../../tools/background-work.js";
-import { backgroundShellLabel } from "../../tools/background-work.js";
+import { backgroundShellFailed, backgroundShellLabel } from "../../tools/background-work.js";
 import type { ContextActivitySnapshot } from "../context-activity.js";
 import { buildSegmentedContextBar } from "../context-bar.js";
 import { contextPercentRole, renderContextMeterBar } from "../context-meter.js";
@@ -331,17 +331,6 @@ function formatLoopRow(
 	return { body: parts.join(sep), right, tone: warn ? "warning" : "sectionHeading" };
 }
 
-function shellFailed(shell: BackgroundShell): boolean {
-	if (shell.state !== "finished" || shell.result === undefined) return false;
-	if (shell.result.kind !== "ok") return true;
-	const details = shell.result.details;
-	return (
-		details?.timedOut === true ||
-		details?.aborted === true ||
-		(typeof details?.exitCode === "number" && details.exitCode !== 0)
-	);
-}
-
 /** The deck's SHELL row: running and finished (uncollected) background commands by state (#58). */
 function formatShellRow(
 	theme: PancodeTheme,
@@ -357,7 +346,7 @@ function formatShellRow(
 	// The one a second `x` would stop leads, so it is never among the ones a narrow row leaves out.
 	const ordered = [...running, ...finished].sort((a, b) => Number(b.id === stopPick) - Number(a.id === stopPick));
 	const items = ordered.map((shell) => {
-		const failed = shellFailed(shell);
+		const failed = backgroundShellFailed(shell);
 		const idToken: PancodeToken = failed ? "warning" : "fieldValue";
 		const stateToken: PancodeToken = shell.state === "running" ? "annotation" : failed ? "warning" : "success";
 		const label = clean(backgroundShellLabel(shell.command));
@@ -378,7 +367,8 @@ function formatShellRow(
 	}
 	const hidden = items.length - kept.length;
 	const right = hidden > 0 ? theme.fg("annotation", `+${hidden} ${hidden === 1 ? "shell" : "shells"}`) : "";
-	const tone: PancodeToken = running.length > 0 ? "wordmark" : finished.some(shellFailed) ? "warning" : "sectionHeading";
+	const tone: PancodeToken =
+		running.length > 0 ? "wordmark" : finished.some(backgroundShellFailed) ? "warning" : "sectionHeading";
 	return { body: kept.join(sep), right, tone };
 }
 
