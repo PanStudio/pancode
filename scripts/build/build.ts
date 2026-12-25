@@ -19,9 +19,8 @@ if (process.argv.includes("--build-worker")) {
 		...(process.argv.includes("--watch") ? { watch: true } : {}),
 	});
 } else if (process.argv.includes("--asset-worker")) {
-	// The code map indexes the final source pack, so the steps run in this order.
-	await import("./build-source-pack.js");
-	await import("./build-codewiki-asset.js");
+	// The source pack compresses on the thread pool while the code map parses on this thread.
+	await Promise.all([import("./build-source-pack.js"), import("./build-codewiki-asset.js")]);
 	await import("./build-preparsed-yaml.js");
 } else {
 	const watch = process.argv.includes("--watch");

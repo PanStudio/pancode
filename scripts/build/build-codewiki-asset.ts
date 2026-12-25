@@ -8,14 +8,13 @@
  * This runs the same model-free, deterministic indexer as `pancode context
  * index` (tree-sitter wasm plus regex fallbacks; byte-identical across runs)
  * and serializes the result straight into dist/assets/. The file set is what
- * `pnpm pack --dry-run` reports plus the members of dist/assets/source.pack, so
+ * `pnpm pack --dry-run` reports plus the source files planned for dist/assets/source.pack, so
  * every entry names a file the installed package actually contains or `read`
  * opens from the pack. The release packs with the same command, and it only lists:
  * npm's dry run compresses the whole package to name its files. It never reads or writes
  * `.pancode/`: a found, cached, or checked-in index would describe some
  * other tree, and `state.json` carries timestamps and mtimeMs fingerprints
- * that must never enter the tarball. Run by scripts/build/build.ts after
- * the source pack, so the pack membership is final. Stored gzipped: code_nav inflates it once per process,
+ * that must never enter the tarball. Run by scripts/build/build.ts. Stored gzipped: code_nav inflates it once per process,
  * and the 5 MB of JSON costs under 1 MB on disk.
  */
 import { execFileSync } from "node:child_process";
@@ -23,12 +22,12 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync, constants as zlibConstants } from "node:zlib";
-import { listPackedSources } from "../../src/core/source-pack.js";
 import { serializeCodewiki } from "../../src/domains/context/codewiki/artifact.js";
 import { buildCodewiki } from "../../src/domains/context/codewiki/indexer.js";
 import { detectProjectProfile } from "../../src/domains/session/workspace/project-type.js";
 import { pnpmArgv } from "../ci/pnpm.mjs";
 import { buildVerbose, reportBuildStage } from "./build-output.js";
+import { planSourcePack } from "./source-pack-plan.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const target = join(root, "dist", "assets", "codemap.json.gz");
@@ -45,7 +44,7 @@ const report = JSON.parse(
 		stdio: ["ignore", "pipe", "ignore"],
 	}),
 ) as { files: { path: string }[] };
-const packed = new Set([...report.files.map((file) => file.path), ...listPackedSources(root)]);
+const packed = new Set([...report.files.map((file) => file.path), ...planSourcePack(root).packed]);
 
 const profile = detectProjectProfile(root);
 const codewiki = await buildCodewiki(
