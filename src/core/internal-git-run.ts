@@ -75,6 +75,9 @@ function excludedWorkspaceRoots(cwd: string | undefined): string[] {
 	return [...roots];
 }
 
+/** Why nothing that needs git ran. */
+export const GIT_NOT_INSTALLED = "git is not installed, or not on PATH outside the workspace";
+
 /**
  * Resolve the git executable lazily once from absolute PATH entries outside the
  * working tree so internal calls do not rely on a bare PATH lookup.
@@ -114,7 +117,7 @@ function resolveInternalGit(cwd: string | undefined): string {
 			return candidate;
 		}
 	}
-	const err = new Error("git executable not found outside the workspace") as NodeJS.ErrnoException;
+	const err = new Error(GIT_NOT_INSTALLED) as NodeJS.ErrnoException;
 	err.code = "ENOENT";
 	throw err;
 }
@@ -128,6 +131,11 @@ export function gitInstalled(): boolean {
 		// The one thing it throws: no git on PATH.
 		return false;
 	}
+}
+
+/** Why `cwd` counts as no repository: without git nobody can tell, and saying it is none would be false. */
+export function noRepository(cwd: string): string {
+	return gitInstalled() ? `${cwd} is not in a git repository` : GIT_NOT_INSTALLED;
 }
 
 /** `git <subcommand>` past the global options, or `git`: a span label never carries a path or a value. */

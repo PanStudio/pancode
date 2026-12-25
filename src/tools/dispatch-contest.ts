@@ -13,6 +13,7 @@ import { randomInt } from "node:crypto";
 import { join, parse } from "node:path";
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
+import { noRepository } from "../core/internal-git-run.js";
 import { parseRouteTarget } from "../core/routes.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { telemetryContext } from "../core/telemetry/context.js";
@@ -190,7 +191,7 @@ function plannedRoute(
 /** Start a contest and run it to its end; every way it can end is in the returned view's `stop`. */
 export async function runContest(input: ContestInput): Promise<ContestView> {
 	const { cwd } = input;
-	if (!isGitRepository(cwd)) throw new Error(`a contest needs a git repository; ${cwd} is not in one`);
+	if (!isGitRepository(cwd)) throw new Error(`a contest needs a git repository; ${noRepository(cwd)}`);
 	const root = git(cwd, ["rev-parse", "--show-toplevel"]);
 	const { start, without, ...chosen } = input.settings;
 	const taskBytes = Buffer.byteLength(JSON.stringify(chosen.task)) - 2;
