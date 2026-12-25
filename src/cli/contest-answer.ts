@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What a contest that picks no winner found: how often each side passed its gates and what a run of it took. `show`,
- * `--json`, the session's screen and the web GUI all print this one answer. Passes are in the contest's own record; the
- * rest is in the run records, which PanCode drops after a while. What they no longer hold is "gone" or "not known" here,
- * and never 0.
+ * What a contest that picks no winner found: how often each side passed its gates and what a run of it took. Passes are
+ * in the contest's own record; the rest is in the run records, which PanCode drops after a while. What they no longer
+ * hold is "gone" or "not known" here, and never 0.
  */
 import { relative, resolve } from "node:path";
 import { formatElapsed } from "../core/format-time.js";
@@ -44,7 +43,6 @@ export interface ContestAnswer {
 	result?: "helps" | "hurts" | "no-difference" | "too-few-runs" | "never-passes" | "never-touched";
 	verdict?: string;
 	rows: AnswerRow[];
-	/** The rows as they are shown, under their header. */
 	table: string[][];
 }
 

@@ -26,7 +26,6 @@ export interface ContestUnit {
 	notes: string[];
 	/** The skill one coder is not offered; absent when the unit is in a file. */
 	skill?: string;
-	/** Take the unit out of its file in one coder's own copy. */
 	removeFrom?: (worktree: string) => void;
 }
 
