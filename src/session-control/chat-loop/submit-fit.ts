@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatCount } from "../../core/format-time.js";
 import type { PendingSkillToolPolicy } from "../../core/skill-activation.js";
+import { yieldToInput } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import type { CompiledSessionPrompt } from "../../domains/prompts/compiler.js";
@@ -145,6 +146,7 @@ export async function fitSubmittedTurn(
 
 	// 3. Session prompt: recompiled only on an explicit event, otherwise the last compile
 	const compiledPrompt = await context.ensureSessionPrompt(agentRuntime, true, submittedText);
+	await yieldToInput();
 	if (!admissionCurrent()) return null;
 	submittedText = composeSubmittedText();
 
