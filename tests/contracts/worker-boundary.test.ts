@@ -785,6 +785,7 @@ describe("worker channel facts", () => {
 
 			// 3. A worker its host found dead (remote signal/OOM) is not described as a lost link.
 			const oom = await runSsh(makeShim("ssh-oom", announceThen("process.exit(255);", 77)));
+			strictEqual(oom.channelFailure, undefined);
 			doesNotMatch(oom.stderrTail ?? "", /SSH link to host/);
 		} finally {
 			env.restore();

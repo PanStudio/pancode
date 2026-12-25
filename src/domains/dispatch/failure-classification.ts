@@ -233,6 +233,8 @@ export function classifyFailure(
 	// A lost hook answer is not one: the worker decides the call by the hook's
 	// own policy and the run goes on, so the run's end classifies by its own evidence.
 	if (result?.channelFailure !== undefined && result.channelFailure !== "hook_result") return "host-channel";
+	// A worker its host found dead moves to another host whatever its exit code: a full disk there exits 1, not 255.
+	if (result?.foundDead === true) return "host-channel";
 	if (evidence.stallKilled || outcome === "stalled" || outcome === "spawn_failed" || result?.exitCode === 255) {
 		return "host-channel";
 	}

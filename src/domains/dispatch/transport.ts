@@ -1325,7 +1325,7 @@ async function runDetachableReconnectLoop(input: {
 		}
 		if (reattached.exitCode === ATTACH_EXIT_UNEXPECTED) {
 			state.move({ type: "ended", fate: "dead" });
-			terminalPhaseReason = "detached remote worker exited unexpectedly before finalization";
+			terminalPhaseReason = `host '${host.id}' found its worker dead before it finished; remote spool retained`;
 			closeDeliveryRecord(state, "incomplete", "worker_exited_unexpectedly");
 			break;
 		}
@@ -1639,10 +1639,12 @@ function spawnDetachableSshWorker(
 				? "host aborted SSH channel; remote spool retained for recovery"
 				: `SSH link to host '${host.id}' (${host.host}) lost before full delivery verification; remote spool retained`);
 		const note = `[worker] ${maskDeliveryDiagnostics(detail, ctx.secretsToMask)}`;
+		// A host that answers for its dead worker was reached: the link is not what failed.
+		const foundDead = reconnect.failedAttach?.exitCode === ATTACH_EXIT_UNEXPECTED;
 		const channelFailure =
 			by === "request"
 				? result.channelFailure
-				: (reconnect.failedAttach?.channelFailure ?? result.channelFailure ?? "ssh_link");
+				: (reconnect.failedAttach?.channelFailure ?? result.channelFailure ?? (foundDead ? undefined : "ssh_link"));
 		return {
 			...result,
 			exitCode: result.exitCode === 0 ? 1 : result.exitCode,
@@ -1652,6 +1654,7 @@ function spawnDetachableSshWorker(
 					? { evidenceIncomplete: state.stageConflictReason }
 					: {}),
 			...(channelFailure !== undefined ? { channelFailure } : {}),
+			...(foundDead ? { foundDead } : {}),
 			...remoteEnd,
 			stderrTail: [result.stderrTail, reconnect.lastAttachErr, note].filter(Boolean).join("\n"),
 		};
