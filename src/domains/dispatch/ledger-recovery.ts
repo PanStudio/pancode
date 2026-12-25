@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
-import { type OwnerIdentity, type OwnerState, ownerState } from "../../core/process-identity.js";
+import { type OwnerIdentity, type OwnerState, ownerIsThisProcess, ownerState } from "../../core/process-identity.js";
 import { yieldToEventLoop } from "../../core/timers.js";
 import { runRecordEnded } from "../../core/views/run-lifecycle.js";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
@@ -61,10 +61,17 @@ export async function endRecoveredAttempts(
 		}
 		return live;
 	};
-	// Refuse any session that still has a row owned by a live or indeterminate process (e.g. stale heartbeat after sleep/SIGSTOP).
+	// Refuse any session that still has a row owned by another live or indeterminate process (e.g. stale heartbeat after
+	// sleep/SIGSTOP). A row of this process says the session is its own: a resumed headless run opens one before this scan.
 	const liveOwnerSessions = new Set(
 		runs
-			.list({ where: (row) => row.sessionId !== null && row.owner !== undefined && stateOf(row.owner) !== "gone" })
+			.list({
+				where: (row) =>
+					row.sessionId !== null &&
+					row.owner !== undefined &&
+					!ownerIsThisProcess(row.owner) &&
+					stateOf(row.owner) !== "gone",
+			})
 			.map(({ sessionId }) => sessionId),
 	);
 	const seatsByLedger = new Map<string, { sessions: Set<string>; collectives: Set<string> }>();
