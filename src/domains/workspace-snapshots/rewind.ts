@@ -268,6 +268,9 @@ function writeBlocker(root: string, rel: string): string | null {
 	return null;
 }
 
+/** What naming the files a failed write left behind may take, also when the write used up the rewind's own time. */
+const COMPARE_MS = 10_000;
+
 const HELD_OPEN = "another program has it open";
 
 /**
@@ -319,6 +322,14 @@ export async function applyRewind(options: {
 	const { ctx, repo, target, pre, deadline } = options;
 	const plan = await planRewind(ctx, repo, target, pre.tree, deadline);
 	for (const rel of [...plan.remove, ...plan.restore]) insideRoot(repo.root, rel);
+	// A throwaway index holding the snapshot tree lets checkout-index write exactly the wanted paths with their modes and
+	// links. It is made first, so a disk with no room for it stops the rewind before any file has changed.
+	const indexFile = path.join(ctx.dir, "rewind-index");
+	rmSync(indexFile, { force: true });
+	rmSync(`${indexFile}.lock`, { force: true });
+	const config = await plumbingConfig(repo, deadline);
+	const call = objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile, config });
+	if (plan.restore.length > 0) await runGit(["read-tree", target.tree], call);
 	const removed: string[] = [];
 	const failed: RewindKept[] = [];
 	// Removals first, so a file the snapshot holds as a directory (or the
@@ -338,34 +349,30 @@ export async function applyRewind(options: {
 		else if (blocker === null) writable.push(rel);
 		else plan.kept.push({ path: rel, why: blocker });
 	}
-	if (writable.length > 0) {
-		// A throwaway index holding the snapshot tree lets checkout-index write
-		// exactly these paths with their modes and links.
-		const scratchIndex = path.join(ctx.dir, "rewind-index");
-		rmSync(scratchIndex, { force: true });
-		rmSync(`${scratchIndex}.lock`, { force: true });
-		try {
-			const config = await plumbingConfig(repo, deadline);
-			await runGit(
-				["read-tree", target.tree],
-				objectsCall(ctx.privateObjects, repo, { cwd: repo.root, deadline, indexFile: scratchIndex, config }),
-			);
-			for (const convert of [false, true]) {
-				const paths = writable.filter((rel) => plan.converted.has(rel) === convert);
-				if (paths.length === 0) continue;
-				const call = objectsCall(ctx.privateObjects, repo, {
-					cwd: repo.root,
-					deadline,
-					indexFile: scratchIndex,
-					config,
-					input: `${paths.join("\0")}\0`,
-				});
-				await runGit(["checkout-index", "-f", "-z", "--stdin"], convert ? call : bytesCall(repo, call));
-			}
-		} finally {
-			rmSync(scratchIndex, { force: true });
+	const unwritten = new Set<string>();
+	for (const convert of [false, true]) {
+		const paths = writable.filter((rel) => plan.converted.has(rel) === convert);
+		if (paths.length === 0) continue;
+		const write = convert ? call : bytesCall(repo, call);
+		const input = `${paths.join("\0")}\0`;
+		const said = await runGit(["checkout-index", "-f", "-z", "--stdin"], { ...write, input, allowExit: [1, 128] }).then(
+			(out) => (out.exitCode === 0 ? "" : out.stderr),
+			errorText,
+		);
+		if (said === "") continue;
+		// Git goes on past a file it cannot write and may leave it cut short, so the work tree says which are not whole.
+		// `git diff` would answer too, but it writes the index, which a full disk refuses.
+		const reasons = said.split("\n").map((line) => line.replace(/^(?:error|fatal): /u, ""));
+		const compare = { ...write, deadline: performance.now() + COMPARE_MS };
+		const differing = splitNul((await runGit(["ls-files", "-m", "-z"], compare)).stdout);
+		const wanted = new Set(paths);
+		for (const rel of differing) {
+			if (!wanted.has(rel)) continue;
+			unwritten.add(rel);
+			failed.push({ path: rel, why: reasons.find((line) => line.includes(rel)) ?? `Git stopped at ${reasons[0]}` });
 		}
 	}
+	rmSync(indexFile, { force: true });
 	if (target.reason === "land" && failed.length === 0) {
 		const headPin = target.pins.find((pin) => pin.kind === "head");
 		if (headPin !== undefined) {
@@ -376,5 +383,6 @@ export async function applyRewind(options: {
 		}
 	}
 	const refs = await placePins(repo, target, deadline);
-	return { kind: "restored", n: target.n, preRewind: pre, restored: writable, removed, kept: plan.kept, failed, refs };
+	const restored = writable.filter((rel) => !unwritten.has(rel));
+	return { kind: "restored", n: target.n, preRewind: pre, restored, removed, kept: plan.kept, failed, refs };
 }

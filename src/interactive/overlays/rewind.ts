@@ -447,14 +447,16 @@ export function formatRewindOutcome(outcome: RewindOutcome): {
 			level: "error",
 			text: `/rewind failed: ${outcome.reason}. Snapshot #${outcome.preRewind.n} holds the files from before the rewind.`,
 		};
-	const left = outcome.kept.length + outcome.failed.length;
+	const { kept, failed } = outcome;
+	const named = failed.slice(0, DETAIL_LIST_SHOWN).map((entry) => `${entry.path}: ${entry.why}`);
+	if (failed.length > named.length) named.push(`and ${failed.length - named.length} more`);
 	const recover = outcome.refs.flatMap((ref) => (ref.recover !== null ? [`  ${ref.recover}`] : []));
 	const refs =
 		recover.length > 0
 			? `\nRefs pinned by snapshot #${outcome.n} have moved or are gone. Run these to bring them back:\n${recover.join("\n")}`
 			: "";
 	return {
-		level: outcome.failed.length > 0 || recover.length > 0 ? "warning" : "success",
-		text: `Rewound files to snapshot #${outcome.n}: restored ${outcome.restored.length}, removed ${outcome.removed.length}${left > 0 ? `, left ${left} alone` : ""}${outcome.failed.length > 0 ? ` (${outcome.failed.map((f) => `${f.path}: ${f.why}`).join("; ")})` : ""}. Snapshot #${outcome.preRewind.n} holds the files from before the rewind.${refs}`,
+		level: failed.length > 0 || recover.length > 0 ? "warning" : "success",
+		text: `Rewound ${failed.length > 0 ? "only some " : ""}files to snapshot #${outcome.n}: restored ${outcome.restored.length}, removed ${outcome.removed.length}${kept.length > 0 ? `, left ${kept.length} alone` : ""}${failed.length > 0 ? `, failed on ${failed.length}, which may be cut short or missing now (${named.join("; ")})` : ""}. Snapshot #${outcome.preRewind.n} holds the files from before the rewind.${refs}`,
 	};
 }
