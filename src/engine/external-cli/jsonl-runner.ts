@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ChildProcessByStdio } from "node:child_process";
-import { spawn } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { buildSafeToolEnv, resolveSafeCwd } from "../../core/safe-exec.js";
 import { asRecord } from "../../core/type-guards.js";
+import { spawnConfiguredCommand } from "../../core/win32-console.js";
 import type { ExternalUsageObservation } from "../external-call-telemetry.js";
 import { recordExternalUsagePart } from "../external-call-telemetry.js";
 import {
@@ -95,7 +95,7 @@ export function startJsonlCliRun(
 	const sourceEnv = dependencies.environment ?? process.env;
 	const cwd = resolveSafeCwd(input.cwd, dependencies.workspaceRoot ?? process.cwd());
 	const configDir = connector.configDirEnv ? sourceEnv[connector.configDirEnv] : undefined;
-	const child: CliChild = spawn(dependencies.binary ?? connector.binary, connector.args(input), {
+	const child: CliChild = spawnConfiguredCommand(dependencies.binary ?? connector.binary, connector.args(input), {
 		cwd,
 		env: buildSafeToolEnv(
 			{
@@ -104,9 +104,6 @@ export function startJsonlCliRun(
 			},
 			sourceEnv,
 		),
-		detached: process.platform !== "win32",
-		windowsHide: true,
-		stdio: ["pipe", "pipe", "pipe"],
 	});
 	const state: JsonlCliState = {
 		text: "",

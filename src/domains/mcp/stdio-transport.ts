@@ -19,7 +19,6 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { realpathSync, statSync } from "node:fs";
@@ -35,9 +34,9 @@ import { type MainSandboxPolicy, planMainSandboxSpawn } from "../../core/sandbox
 import { signalSandboxPayload } from "../../core/sandbox/signal.js";
 import type { SandboxLaunchOutcome } from "../../core/sandbox/types.js";
 import { planSandboxedSpawn } from "../../core/sandbox/worker-process.js";
-import { configuredCommandLaunch } from "../../core/self-update.js";
 import { sleep } from "../../core/timers.js";
 import { errorText } from "../../core/type-guards.js";
+import { spawnConfiguredCommand } from "../../core/win32-console.js";
 import { killWin32ProcessTree, WIN32_COMMAND_ID, win32TreeAlive } from "../../core/win32-taskkill.js";
 import { createLineFramer, encodeJsonRpcMessage, McpError } from "./protocol.js";
 import type {
@@ -428,18 +427,9 @@ export function createMcpStdioTransport(
 				.filter((entry) => entry)
 				.join(path.delimiter);
 			const egressPlan = sandbox.kind === "sandboxed" && "egress" in sandbox ? sandbox.egress : undefined;
-			const { file, args, ...verbatim } =
-				sandbox.kind === "sandboxed"
-					? { file: sandbox.file, args: sandbox.args }
-					: configuredCommandLaunch(spec.command, spec.args ?? [], { cwd, env });
-			proc = spawn(file, args, {
-				...verbatim,
-				cwd,
-				env,
-				detached: process.platform !== "win32",
-				windowsHide: true,
-				stdio: egressPlan === undefined ? ["pipe", "pipe", "pipe"] : egressStdio(["pipe", "pipe", "pipe"]),
-			});
+			const { file, args } = sandbox.kind === "sandboxed" ? sandbox : { file: spec.command, args: spec.args ?? [] };
+			const stdio = egressPlan === undefined ? "pipe" : egressStdio(["pipe", "pipe", "pipe"]);
+			proc = spawnConfiguredCommand(file, args, { cwd, env, stdio });
 			// A confined server's network is PanCode's proxy for its own grants, served for as long as it runs.
 			if (egressPlan !== undefined) bridgeEgress(proc, egressPlan);
 		} catch (error) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptions, spawn } from "node:child_process";
 import { join } from "node:path";
 import { resolvePython3Command } from "../lib/programs/resolve.js";
 import { batchLine, CMD_LINE_MAX, win32Program } from "./self-update.js";
@@ -33,6 +33,30 @@ export function spawnProjectCommand(
 	);
 	if (child.pid !== undefined) child.once("exit", watchWin32Command(String(child.pid), start));
 	return child;
+}
+
+/**
+ * Starts a program the user configured or installed, such as an MCP server's `npx` or the `codex` CLI, with three pipes
+ * and in a process group of its own. npm installs these as a `.cmd` on Windows, which a direct start does not see: it
+ * takes the next `.exe` of that name on PATH, or finds none. So a `.cmd` runs through cmd, and any other program as it is.
+ */
+export function spawnConfiguredCommand(
+	command: string,
+	args: ReadonlyArray<string>,
+	options: SpawnOptions & { cwd?: string | undefined; env: NodeJS.ProcessEnv },
+): ChildProcessWithoutNullStreams {
+	const win32 = process.platform === "win32";
+	const all: SpawnOptions = { detached: !win32, windowsHide: true, stdio: "pipe", ...options };
+	const program = win32 ? win32Program(command, options.cwd ?? process.cwd(), options.env) : null;
+	const line = program === null ? null : batchLine(program, args);
+	const child =
+		line === null
+			? spawn(command, args, all)
+			: spawn(process.env.ComSpec || "cmd.exe", ["/d", "/e:on", "/v:off", "/s", "/c", `"${line}"`], {
+					...all,
+					windowsVerbatimArguments: true,
+				});
+	return child as ChildProcessWithoutNullStreams;
 }
 
 /**

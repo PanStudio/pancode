@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ChildProcessByStdio } from "node:child_process";
-import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { claudeAuthEnvironment, withClaudeCredential } from "../../core/claude-environment.js";
 import { watchCredentialExpiry } from "../../core/credential-expiry.js";
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { buildSafeToolEnv, resolveSafeCwd } from "../../core/safe-exec.js";
+import { isBatchCommand } from "../../core/self-update.js";
 import { asRecord } from "../../core/type-guards.js";
+import { spawnConfiguredCommand } from "../../core/win32-console.js";
 import { assertToolProfileEnforceable } from "../../tools/profiles.js";
 import { bindExternalUsage } from "../external-call-telemetry.js";
 import {
@@ -61,9 +65,9 @@ export function buildClaudeCodePrompt(input: WorkerRunInput): string {
 /**
  * `claude -p` reads the user prompt from stdin when no positional prompt is
  * given, so the prompt never appears in argv. The system prompt stays on
- * `--append-system-prompt`: stdin carries only the user turn.
+ * `--append-system-prompt`, or in `systemPromptFile`: stdin carries only the user turn.
  */
-function buildClaudeCodeArgs(input: WorkerRunInput): string[] {
+function buildClaudeCodeArgs(input: WorkerRunInput, systemPromptFile: string | null): string[] {
 	assertToolProfileEnforceable(input.toolProfile, "claude-code");
 	const permission = claudeSubprocessPermissionConfig(input.readOnly === true);
 	const args = [
@@ -80,7 +84,8 @@ function buildClaudeCodeArgs(input: WorkerRunInput): string[] {
 	];
 	if (input.wireModelId.trim().length > 0) args.push("--model", input.wireModelId);
 	const systemPrompt = input.systemPrompt.trim();
-	if (systemPrompt.length > 0) args.push("--append-system-prompt", systemPrompt);
+	if (systemPromptFile !== null) args.push("--append-system-prompt-file", systemPromptFile);
+	else if (systemPrompt.length > 0) args.push("--append-system-prompt", systemPrompt);
 	if (isClaudeCodeSessionId(input.sessionId)) args.push("--session-id", input.sessionId.trim());
 	return args;
 }
@@ -285,16 +290,18 @@ export function startClaudeCodeWorkerRun(
 ): WorkerRunHandle {
 	if (input.signal?.aborted === true) throw input.signal.reason;
 	const sourceEnv = dependencies.environment ?? process.env;
-	const args = buildClaudeCodeArgs(input);
 	const prompt = buildClaudeCodePrompt(input);
 	const workspaceRoot = dependencies.workspaceRoot ?? process.cwd();
 	const cwd = resolveSafeCwd(input.cwd, workspaceRoot);
-	const child: ClaudeChildProcess = spawn(dependencies.binary ?? CLAUDE_BINARY, args, {
+	const binary = dependencies.binary ?? CLAUDE_BINARY;
+	// The `claude.cmd` npm installs takes no argument of several lines, so it reads the system prompt from a file.
+	const promptDir = isBatchCommand(binary, cwd, sourceEnv) ? mkdtempSync(join(tmpdir(), "pancode-claude-")) : null;
+	const promptFile = promptDir === null ? null : join(promptDir, "system-prompt.md");
+	if (promptFile !== null) writeFileSync(promptFile, input.systemPrompt.trim());
+	const args = buildClaudeCodeArgs(input, promptFile);
+	const child: ClaudeChildProcess = spawnConfiguredCommand(binary, args, {
 		cwd,
 		env: withClaudeCredential(buildSafeToolEnv(claudeAuthEnvironment(sourceEnv), sourceEnv), input.apiKey),
-		detached: process.platform !== "win32",
-		windowsHide: true,
-		stdio: ["pipe", "pipe", "pipe"],
 	});
 	const streamState = {
 		started: false,
@@ -372,6 +379,7 @@ export function startClaudeCodeWorkerRun(
 			return { messages, exitCode: finalMessage.stopReason === "stop" ? 0 : 1 };
 		} finally {
 			settled = true;
+			if (promptDir !== null) rmSync(promptDir, { recursive: true, force: true });
 			stopExpiryWatch();
 			terminator.cleanup();
 			input.signal?.removeEventListener("abort", onAbort);

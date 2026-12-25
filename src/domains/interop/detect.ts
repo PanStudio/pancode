@@ -162,6 +162,7 @@ async function probeVersion(binary: string): Promise<string | undefined> {
 			env,
 			timeoutMs: VERSION_PROBE_TIMEOUT_MS,
 			maxOutputBytes: VERSION_PROBE_MAX_OUTPUT_BYTES,
+			projectCommand: true,
 		});
 		if (result.timedOut || result.outputCapped || result.exitCode !== 0) return undefined;
 		return parseVersion(`${result.stdout}\n${result.stderr}`);
