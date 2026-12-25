@@ -351,6 +351,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			retryAttempts: tracked?.retryAttempts ?? 0,
 			aborted: terminal.stopReason === "aborted" && state.streamStallReason === null,
 			transportFailed: tracked?.stage === "transport",
+			answered: Math.floor((scope.callTracking?.httpStatus() ?? 0) / 100) === 2,
 		});
 		// A harness stop is no transport failure: the record keeps its shape and names the harness's cause (bt-26 N2a).
 		const harnessCause =
