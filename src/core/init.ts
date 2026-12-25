@@ -295,9 +295,11 @@ export function initializePancodeHome(options: { force?: boolean } = {}): InitRe
 	// rewrote the config root on every boot, a read-only one included.
 	const settingsPath = join(configDir, "settings.yaml");
 	let touched = false;
-	if (!existsSync(settingsPath) && !nestedReadOnly(configDir)) {
+	// A link whose target is away, such as a dotfiles folder not mounted yet, stays: a scaffold here would replace it.
+	const absent = (): boolean => lstatSync(settingsPath, { throwIfNoEntry: false }) === undefined;
+	if (absent() && !nestedReadOnly(configDir)) {
 		withStateFileLockSync(settingsPath, () => {
-			if (existsSync(settingsPath)) return;
+			if (!absent()) return;
 			safeResourceWrite(settingsPath, SETTINGS_SCAFFOLD_YAML, { encoding: "utf8", mode: SETTINGS_FILE_MODE });
 			created.push(settingsPath);
 			touched = true;
