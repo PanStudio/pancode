@@ -26,16 +26,17 @@ export function resolveSessionTarget(
 }
 
 /**
- * A session about to be opened by id, prefix or name, without the project's full listing: meta.json names every
- * session, as `pancode run --resume` resolves it, and only the target's ledger is read. Anything but one readable hit
- * returns null so the caller takes the full listing, and misses, ambiguity and unreadable sessions read as they do there.
+ * A session about to be opened by its id or an id prefix, without the project's full listing: meta.json holds every id,
+ * and only the target's ledger is read. Anything but one readable hit returns null so the caller takes the full listing,
+ * and misses, ambiguity and unreadable sessions read as they do there. So does a name, whose newest record a ledger may
+ * hold: only the full listing sees that two sessions share it.
  */
 export function openingListing(cwd: string, target: string): { id: string; listing: SessionListing } | null {
 	const match = resolveSessionTarget(listSessionMetasForCwd(cwd), target);
-	if (!("id" in match)) return null;
+	if (!("id" in match) || !match.id.startsWith(target)) return null;
 	const listing = sessionListingFor(cwd, match.id);
 	const hit = listing.sessions[0];
-	return hit && (hit.id.startsWith(target) || hit.name === target) ? { id: hit.id, listing } : null;
+	return hit ? { id: hit.id, listing } : null;
 }
 
 /** A bounded title from operator text only; no provider or model is involved (#443). */
