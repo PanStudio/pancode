@@ -73,7 +73,7 @@ export function declaredVerifierCommands(
  * Any word the shell would expand ($, backticks, substitutions, `~`, globs) is
  * refused too, since its literal text is not what ran.
  */
-function shellAndSegments(command: string): string[][] | null {
+export function shellAndSegments(command: string): string[][] | null {
 	const segments: string[][] = [[]];
 	for (const token of readCommand(command).tokens) {
 		const current = segments[segments.length - 1] as string[];

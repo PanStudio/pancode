@@ -194,7 +194,7 @@ export function resolveRunExit(
 	return { exitCode, outcome, causes };
 }
 
-type RunVerifyStatus = "passed" | "failed" | "not_implicated" | "timed_out" | "skipped";
+type RunVerifyStatus = "passed" | "failed" | "not_implicated" | "timed_out" | "unavailable" | "skipped";
 type RunVerifySkipReason = "interrupted" | "deadline" | "turn_failed";
 
 interface RunVerifyCheckV2 {
@@ -238,9 +238,11 @@ export function verifyChecksV2(
 				? "passed"
 				: result.timedOut
 					? "timed_out"
-					: verifyNotImplicated(result)
-						? "not_implicated"
-						: "failed",
+					: result.unavailable !== undefined
+						? "unavailable"
+						: verifyNotImplicated(result)
+							? "not_implicated"
+							: "failed",
 			...(result.exitCode !== null ? { exitCode: result.exitCode } : {}),
 			durationMs: result.durationMs,
 			ranAfterLastEdit: result.ranAfterLastEdit,

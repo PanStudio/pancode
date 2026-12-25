@@ -9,6 +9,7 @@ import {
 	type RunRefusedPackageCheck,
 	type VerificationSlotState,
 } from "../../core/host-verification.js";
+import { withNodeFallback } from "../../core/js-toolchain.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import { shellLikeArgv } from "../../core/shell-argv.js";
@@ -135,7 +136,7 @@ async function runRefusedPackageChecks(
 	}
 	const ran: RunHostVerificationCheck[] = [];
 	const ranResolvedChecks: ResolvedCheck[] = [];
-	const env = input.env ?? process.env;
+	const env = withNodeFallback(input.env ?? process.env);
 	for (const [i, entry] of cardEntries.entries()) {
 		if (activeRunAborted(activeRun.state)) {
 			mark(entry.idx, "unattended", "aborted");

@@ -134,6 +134,7 @@ const SEALED_FACT_NOT_VERIFIED: ReadonlyArray<readonly [string, string]> = [
 		"PanCode found no test, lint or build declared in this workspace and did not judge any command the agent ran. Try the change yourself.",
 	],
 	["failed_check", "A check failed. Run it again to see why."],
+	["unavailable_check", "A --verify check could not run, so it judged nothing. Install its program and run it again."],
 	["missing_output", "A file the task named as an output does not exist."],
 	[
 		"observation_budget",

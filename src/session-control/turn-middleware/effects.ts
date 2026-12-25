@@ -27,6 +27,7 @@ const COMPLETION_FACT_NOTES: Record<CompletionFact, string> = {
 	open_task: "tasks are still open",
 	observation_budget: "the observation pool refused the last reads, so what they would return was not read",
 	missing_output: "a file the operator asked for does not exist",
+	unavailable_check: "a check could not run because its program is not installed",
 };
 
 /** The transcript level of a reminder: advice informs, a warning or a hard stop warns. */

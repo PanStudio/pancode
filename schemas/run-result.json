@@ -341,7 +341,7 @@
 			"properties": {
 				"id": { "type": "string" },
 				"command": { "type": "string" },
-				"status": { "enum": ["passed", "failed", "timed_out", "skipped"] },
+				"status": { "enum": ["passed", "failed", "not_implicated", "timed_out", "unavailable", "skipped"] },
 				"reason": { "enum": ["interrupted", "deadline", "turn_failed"] },
 				"exitCode": { "type": "integer" },
 				"durationMs": { "type": "number" },
