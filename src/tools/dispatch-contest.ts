@@ -31,7 +31,6 @@ import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import {
 	type BodyOf,
 	CONTEST_HINT_MAX_CHARS,
@@ -199,22 +198,6 @@ function plannedRoute(
 	return route ?? target;
 }
 
-/** What one coder of a round does without, or a refusal; no model has run by then. */
-function resolveWithout(
-	{ deps }: ContestRun,
-	{ root, start, routes }: Pick<ContestSettings, "root" | "start" | "routes">,
-	base: DispatchRequest,
-	name: string,
-): Promise<ContestUnit> {
-	const [route = ""] = routes;
-	const runtimeId = deps.dispatch.preview?.({ ...base, route }).runtimeId ?? "";
-	const kind = getRuntimeRegistry().get(runtimeId)?.kind;
-	if (kind !== "http" && kind !== "sdk")
-		throw new Error(`${route} runs in a harness that reads these files its own way; name a coder PanCode runs itself`);
-	const spec = deps.getAgentSpecs?.().find(({ id }) => id === base.agentId);
-	return resolveContestUnit({ name, root, start, base, spec });
-}
-
 /** Start a contest and run it to its end; every way it can end is in the returned view's `stop`. */
 export async function runContest(input: ContestInput): Promise<ContestView> {
 	const { cwd } = input;
@@ -235,14 +218,12 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	const unit =
 		input.without === undefined
 			? undefined
-			: await resolveWithout(input, { root, start: from, routes }, resolved.base, input.without);
+			: await resolveContestUnit(input.deps, { root, start: from, routes }, resolved.base, input.without);
 	const settings: ContestSettings = {
 		...chosen,
 		// Both coders of a round run on the one route.
 		routes: unit === undefined ? routes : routes.flatMap((route) => [route, route]),
-		...(unit !== undefined
-			? { without: { unit: unit.unit, given: unit.given, ...(unit.paths !== undefined ? { paths: unit.paths } : {}) } }
-			: {}),
+		...(unit !== undefined ? { without: unit.without } : {}),
 		root,
 		start: from,
 		checks,
@@ -285,7 +266,7 @@ export async function resumeContest(
 		const { checks, ...resolved } = resolveContest(input, settings);
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
-		const unit = settings.without && (await resolveWithout(input, settings, resolved.base, settings.without.unit));
+		const unit = settings.without && (await resolveContestUnit(deps, settings, resolved.base, settings.without.unit));
 		await append(ledger, {
 			act: "resume",
 			owner: settings.owner,

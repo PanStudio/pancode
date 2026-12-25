@@ -1393,7 +1393,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 					throwIfStopped();
 					const worktree = createCandidateWorktree(ownership, index, baseline, member);
 					worktrees.push(worktree);
-					if (contest?.without?.candidate === index) contest.without.removeFrom(worktree.path);
+					if (contest?.without?.candidate === index) contest.without.removeFrom?.(worktree.path);
 				}
 			}
 			throwIfStopped();

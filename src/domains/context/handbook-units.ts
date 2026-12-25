@@ -151,31 +151,17 @@ function slug(title: string): string {
 	);
 }
 
-/** A handbook's `##` sections as {@link compileHandbook} splits it: `from` and `to` bound its lines, counted from 0. */
-export function handbookSections(source: string): { title: string; slug: string; from: number; to: number }[] {
-	const sections: { title: string; slug: string; from: number; to: number }[] = [];
-	let fence: string | null = null;
-	const lines = source.split(/\r\n?|\n/u);
-	for (const [index, line] of lines.entries()) {
-		if (fence !== null) {
-			if (line.trim().startsWith(fence)) fence = null;
-			continue;
-		}
-		fence = FENCE_RE.exec(line)?.[1] ?? null;
-		const title = /^##\s+(.+?)\s*#*\s*$/.exec(line)?.[1]?.trim();
-		if (title === undefined) continue;
-		const last = sections.at(-1);
-		if (last !== undefined) last.to = index;
-		sections.push({ title, slug: slug(title), from: index, to: lines.length });
-	}
-	return sections;
-}
-
 /**
  * Split a handbook into rule units. Returns null when no H2 section holds a
  * rule, so a prose handbook keeps its verbatim delivery.
  */
 export function compileHandbook(source: string, path: string): CompiledHandbook | null {
+	const { sections: _sections, ...handbook } = splitHandbook(source);
+	return handbook.units.length === 0 ? null : { path, ...handbook };
+}
+
+/** The rule units, beside the `##` sections: `from` and `to` bound the lines of one, counted from 0. */
+export function splitHandbook(source: string) {
 	const lines = source.replace(/\r\n?/g, "\n").split("\n");
 	let title: string | null = null;
 	const identityLines: string[] = [];
@@ -186,6 +172,7 @@ export function compileHandbook(source: string, path: string): CompiledHandbook 
 	let current: string[] = [];
 	let fence: string | null = null;
 	const units: HandbookUnit[] = [];
+	const sections: { title: string; slug: string; from: number; to: number }[] = [];
 
 	const flush = (): void => {
 		const text = current.join("\n").trim();
@@ -202,7 +189,7 @@ export function compileHandbook(source: string, path: string): CompiledHandbook 
 		units.push({ id: `${slug(section)}#${hash}`, section, audience, ...(paths ? { paths } : {}), text });
 	};
 
-	for (const line of lines) {
+	for (const [index, line] of lines.entries()) {
 		if (fence !== null) {
 			current.push(line);
 			if (line.trim().startsWith(fence)) fence = null;
@@ -223,6 +210,9 @@ export function compileHandbook(source: string, path: string): CompiledHandbook 
 		if (heading?.[1] === "##") {
 			flush();
 			section = (heading[2] ?? "").trim();
+			const last = sections.at(-1);
+			if (last !== undefined) last.to = index;
+			sections.push({ title: section, slug: slug(section), from: index, to: lines.length });
 			override = null;
 			awaitingOverride = true;
 			identityDone = true;
@@ -266,8 +256,7 @@ export function compileHandbook(source: string, path: string): CompiledHandbook 
 		current.push(line);
 	}
 	flush();
-	if (units.length === 0) return null;
-	return { path, title, identity: identityLines.join(" "), units };
+	return { title, identity: identityLines.join(" "), units, sections };
 }
 
 /** Which handbook audiences a fleet worker serves: the recipe's `handbook` declaration, else its capability class. */
