@@ -978,7 +978,7 @@ async function runFleetDetached(args: ReadonlyArray<string>, options: FleetRunOp
 		if (ended.code !== undefined) return detachRefused(options, logPath, ended.code ?? 1);
 		if (Date.now() > limit) {
 			try {
-				if (child.pid !== undefined) process.kill(-child.pid, "SIGTERM");
+				if (child.pid !== undefined) process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGTERM");
 			} catch {
 				// Already gone.
 			}
