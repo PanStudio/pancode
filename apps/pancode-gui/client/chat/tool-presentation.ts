@@ -15,7 +15,7 @@
  */
 
 import { countNoun } from "../../../../src/core/views/count-words.js";
-import { formatSize, TOOL_TITLE_MAX_BYTES, toolSubject } from "../../../../src/core/views/tool-words.js";
+import { argumentFault, formatSize, TOOL_TITLE_MAX_BYTES, toolSubject } from "../../../../src/core/views/tool-words.js";
 import type { TimelineItem } from "../../contracts/sessions.js";
 import { formatDuration } from "../api/clock.js";
 import { finite as num, record, text as str } from "../api/narrow.js";
@@ -639,13 +639,15 @@ const VERBS: Readonly<Record<string, string>> = {
 /** Longest failure excerpt a folded row carries; the full text is one click away. */
 export const FAILURE_EXCERPT_MAX = 96;
 
-/** The last non-empty line a failed call printed, as PanCode's terminal shows it on the folded row. */
+/** The fault of a call refused for its arguments; for any other failed call, the last non-empty line it printed. */
 export function failureExcerpt(text: string): string | null {
-	const line = text
-		.split("\n")
-		.map((entry) => entry.trim())
-		.filter((entry) => entry.length > 0)
-		.at(-1);
+	const line =
+		argumentFault(text) ??
+		text
+			.split("\n")
+			.map((entry) => entry.trim())
+			.filter((entry) => entry.length > 0)
+			.at(-1);
 	if (line === undefined) return null;
 	return line.length > FAILURE_EXCERPT_MAX ? `${line.slice(0, FAILURE_EXCERPT_MAX - 1)}…` : line;
 }
