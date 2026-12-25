@@ -82,6 +82,7 @@ export function dispatchPlanTitle(view: DispatchPlanView): string {
 	const first = tasks[0];
 	return dispatchPlanHeadline({
 		topology: view.topology,
+		...(view.refused !== undefined ? { refused: view.refused } : {}),
 		members: view.tasks.map((task) => ({
 			label:
 				task.council?.label ??

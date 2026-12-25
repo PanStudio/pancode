@@ -71,13 +71,14 @@ export interface McpHttpAuthorizer {
 	insufficientScope(scopes: ReadonlyArray<string>): Promise<{ permanent: boolean }>;
 }
 
+/** Bound on the session DELETE a legacy close sends. An exit waits for it, and a server that never sees it expires the session. */
+const SESSION_DELETE_BOUND_MS = 500;
+
 interface McpHttpTransportOptions {
 	/** Cap on one inbound JSON-RPC message, whether a JSON body or one SSE event. */
 	maxMessageBytes: number;
 	/** Cap on one outbound message body. */
 	maxOutboundBytes: number;
-	/** Bound on the session DELETE a legacy close sends. */
-	teardownBoundMs: number;
 	fetch?: typeof fetch;
 }
 
@@ -296,7 +297,7 @@ export function createMcpHttpTransport(
 				method: "DELETE",
 				headers,
 				redirect: "manual",
-				signal: AbortSignal.timeout(Math.max(1, options.teardownBoundMs)),
+				signal: AbortSignal.timeout(SESSION_DELETE_BOUND_MS),
 			});
 			await response.body?.cancel().catch(() => {});
 		} catch {
