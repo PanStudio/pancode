@@ -20,7 +20,7 @@ export function createChatLoopMachineTurn(
 	loop: ChatLoopScope,
 	state: ChatLoopMachineTurnState,
 ): Required<Pick<ChatLoop, "bindMachineTurnProjection" | "machineTurnAvailable" | "submitMachineTurn">> {
-	const { context, deps, emit, emitNotice, queues } = loop;
+	const { context, deps, emit, emitNotice, moveTurn, queues } = loop;
 	let machineTurnOwner: object | null = null;
 	let machineProjectionBinding: { host: MachineTurnProjectionHost } | null = null;
 	let machineProjectionRequired = false;
@@ -133,6 +133,8 @@ export function createChatLoopMachineTurn(
 					preparationToken: token,
 					onStarting: request.onStarting,
 					onSettled: (result) => {
+						// This submit closes before the finally below sends what waited behind it; the turn is not idle in between.
+						if (settled === null) moveTurn("submit_opened");
 						settled = result;
 						if (state.machineTurnRunning === token) state.machineTurnRunning = null;
 					},
@@ -181,14 +183,15 @@ export function createChatLoopMachineTurn(
 				);
 			}
 			if (machineTurnOwner === token) machineTurnOwner = null;
-			// Successor prompts have their own lifetime and must never extend this occurrence (#411).
-			if (settled !== null && !state.machineHostDisposed)
-				void queues
-					.resubmitStranded()
-					.then(async (submitted) => {
-						if (!submitted) await queues.resubmitRequestContinuation();
-					})
-					.catch((error: unknown) => emitNotice(error instanceof Error ? error.message : String(error), "error"));
+			if (settled !== null) {
+				// Successor prompts have their own lifetime and must never extend this occurrence (#411). Each call opens its
+				// submit before it returns, and a stranded message drops the waiting request, so only one of them goes out.
+				if (!state.machineHostDisposed)
+					void Promise.all([queues.resubmitStranded(), queues.resubmitRequestContinuation()]).catch((error: unknown) =>
+						emitNotice(error instanceof Error ? error.message : String(error), "error"),
+					);
+				moveTurn("submit_closed");
+			}
 		}
 	};
 	return { bindMachineTurnProjection, machineTurnAvailable, submitMachineTurn };

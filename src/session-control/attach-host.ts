@@ -628,7 +628,6 @@ function executeAttachSay(input: {
 	deps: AttachControllerDeps;
 	screen: AttachScreenPorts;
 	lastPhase: string;
-	running: () => boolean;
 	getOpen: () => Open | null;
 	isDisposed: () => boolean;
 	machine: SessionControlMachine;
@@ -658,7 +657,9 @@ function executeAttachSay(input: {
 		const turnId = deps.chat.activeTurnId() ?? (deps.session?.current() ? deps.session.leafId() : null);
 		return { status: "accepted", via, ...(turnId !== null ? { turnId } : {}) };
 	};
-	if (input.running()) {
+	// A countdown and a settling turn have nothing to steer: the message goes out as the next turn, which replaces a
+	// waiting continuation as the operator's own prompt does.
+	if (["streaming", "preparing"].includes(deps.chat.turnPhase().kind)) {
 		const liveCheck = machine.checkInputGrant({
 			sessionId: machine.sessionId,
 			linkId: capturedLinkId,
@@ -975,7 +976,6 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			deps,
 			screen,
 			lastPhase,
-			running,
 			getOpen: () => open,
 			isDisposed: () => disposed,
 			machine: controlFacade.ensure(),

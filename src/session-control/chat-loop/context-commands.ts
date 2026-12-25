@@ -24,6 +24,7 @@ export function createChatLoopContextCommands(
 		| "continuity"
 		| "deps"
 		| "emit"
+		| "emitNotice"
 		| "holdPrompt"
 		| "moveTurn"
 		| "prepareCompactionPaint"
@@ -38,6 +39,7 @@ export function createChatLoopContextCommands(
 		continuity,
 		deps,
 		emit,
+		emitNotice,
 		holdPrompt,
 		moveTurn,
 		prepareCompactionPaint,
@@ -86,8 +88,7 @@ export function createChatLoopContextCommands(
 			const owner = state.submitOwner;
 			// A reset during the recovery already ended its run, and a prompt that took over since owns the next one.
 			const ownsLiveState = (): boolean => state.submitGeneration === generation && state.submitOwner === owner;
-			// The recovery is a submit like any other: an interrupt and a session switch wait for it, and what was queued
-			// behind it goes out when it ends, however it ends.
+			// The recovery is a submit like any other: an interrupt and a session switch wait for it.
 			await trackSubmit(async () => {
 				moveTurn("run_started");
 				operation.start("state", "Recovering paused handoff");
@@ -115,7 +116,15 @@ export function createChatLoopContextCommands(
 						state.activeUserTurnId = null;
 					}
 					await continuity.pause();
-					if (ownsLiveState() && !(await queues.resubmitStranded())) queues.settleSubmit(true);
+					// What was queued behind it goes out however it ended, as a turn of its own: that submit opens before this one
+					// closes, and neither its length nor its failure reaches whoever asked for the recovery.
+					if (ownsLiveState())
+						void queues
+							.resubmitStranded()
+							.then((submitted) => {
+								if (!submitted) queues.settleSubmit(true);
+							})
+							.catch((error: unknown) => emitNotice(error instanceof Error ? error.message : String(error), "error"));
 				}
 			});
 		},
