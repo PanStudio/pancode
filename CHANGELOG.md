@@ -12,7 +12,7 @@
 - **Climbs that learn.** From round 2 on, `pancode climb` tells each coder what earlier rounds tried and gained. `resume --hint` adds your own words, and `--holdout <check>` measures the result once more on a check no coder was told about.
 - **See the prompt before you pay for it.** `pancode run --dry-run` lists every part of the system prompt with its source and estimated tokens. `--show-system-prompt` prints the whole text.
 - **The web app wakes up.** When a worker or a background command ends after its turn, Panos goes on by itself, and the page says that PanCode started the turn.
-- **First prompts from your skills and plugins.** A package can offer up to three starter prompts. They stand on the home screen and on a new task in the web app; choosing one fills the box and sends nothing.
+- **First prompts from your skills and plugins.** A package can offer up to three starter prompts. They stand on the home screen and on a new task in the web app; choosing one fills the box and sends nothing. The packages in PanHub get theirs in a later release, because 0.9.15 cannot install a package that has them.
 
 **Changed, look here first**
 
