@@ -875,11 +875,10 @@ On an empty composer: `?` key card, `/` commands, `!` shell command, `@` file me
 | `Ctrl+R`, `PageUp`/`PageDown`, `Ctrl+↑`/`↓` | Fullscreen transcript search (Enter/Up next/prev match, Esc/Ctrl+C/Ctrl+R closes), paging, and previous/next prompt |
 | `Esc` | Close completion, glance, dictation, steer target, or next-prompt suggestion first; then stop an active `!` command or running turn (keeps draft); otherwise clear active editor selection |
 | `Ctrl+C` | Close open menu/search/context board/overlay or stop `!` command; otherwise clear a non-empty draft (keeps any running turn, undoable with `Ctrl+_`); on an empty composer, stop a running turn or press twice while idle to quit |
-| `Mouse wheel` | Scroll an overflowing draft (same acceleration and 5× `Alt+wheel` as the transcript); a short draft passes the wheel to the transcript |
-| `Left click / drag / double / triple-click` | Move cursor; drag selects characters (auto-scrolling at edges); double-click selects a word (same joiners `/-+\~_.:` as the transcript); triple-click selects the logical line; releasing a selection auto-copies expanded text and flashes confirmation |
+| `Mouse wheel` | In full screen, scroll the transcript (5× with `Alt`), also with the pointer over the input box |
+| `Left drag / double / triple-click` | In full screen, select characters, a word or a line of the transcript and copy them. The input box, the header and the footer take no clicks: move the cursor with the keys above |
 | `Ctrl+left click` | In fullscreen chat (without `Alt`/`Shift` and without dragging), open an OSC 8 hyperlink or plain wrapped `http(s)://` URL through `BROWSER` or the local platform opener; blocks unsafe schemes, refuses over SSH or headless Linux without a display server (except WSL with `wslview`), and flashes a status notice ([Opening links with Ctrl+click](keyboard-and-terminals.md#opening-links-with-ctrlclick)) |
-| `Right-click` | Paste from the system clipboard into the draft (replacing any active selection, skipped in terminals that paste natively on right-click) |
-| `Click empty composer suggestion` | Rotate inline next-prompt suggestions |
+| `Right-click` | In full screen, paste from the system clipboard into the draft (replacing any active selection), unless a menu or card is open; skipped in terminals that paste natively on right-click |
 
 Reviews, model-scope choices, permissions and interviews own their input. They
 expose no global send, navigation, background or quit actions. The top-level hub,
