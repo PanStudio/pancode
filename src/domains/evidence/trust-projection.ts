@@ -216,7 +216,7 @@ export function trustFailureWords(summary: Pick<TrustSummaryProjection, "verdict
 	if (artifactIntegrity === "failed") return "seal broken";
 	if (independentReview === "failed") return "review failed";
 	if (validationGrounding === "failed") return "validation failed";
-	if (validationGrounding === "ungrounded") return "no check ran";
+	if (validationGrounding === "ungrounded") return "no recognized check ran";
 	if (independentReview === "not_independent") return "review not independent";
 	if (contextProvenance === "invalid") return "context invalid";
 	return "not trusted";

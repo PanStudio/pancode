@@ -114,7 +114,7 @@ export function createEffectAppliers(
 						? `PanCode changed files; ${retiredChecksNote(retired)}${hint}`
 						: ran.length > 0
 							? `PanCode changed files and ran ${ran[0]}${more(ran)} afterwards, but no recognized check covered the change${hint}`
-							: `PanCode changed files but ran no check on them afterwards${hint}`,
+							: `PanCode changed files, but no recognized check covered the change${hint}`,
 				"finish.unverified",
 			);
 			return false;
