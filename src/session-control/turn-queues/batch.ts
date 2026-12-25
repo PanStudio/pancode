@@ -5,6 +5,7 @@
  * entry stays its own unframed message. The queue closure owns all state; the tombstone shelf owns its own list.
  */
 
+import { WORKER_RESULT_ORIGIN } from "../../core/turn-origin.js";
 import type { FramedEntryInput, QueuedMemberView } from "../../core/views/steering-format.js";
 import { renderOperatorFrame, steeringTriageTag } from "../../core/views/steering-format.js";
 import { withVoiceRegisterForOrigin } from "../../domains/prompts/index.js";
@@ -145,7 +146,13 @@ function memberOf(entry: OwnedQueuedMessage, now: number): QueuedMemberView {
 		displayText: entry.display?.text ?? entry.text,
 		...(note !== undefined ? { displayNote: note } : {}),
 		...(tag !== undefined ? { triageSummary: tag } : {}),
+		...(entry.workerResult === true ? { origin: WORKER_RESULT_ORIGIN } : {}),
 	};
+}
+
+/** The origin a frame's user turn records: a worker's result when nothing in the frame was typed. */
+export function frameOrigin(members: ReadonlyArray<QueuedMemberView> | undefined): string | undefined {
+	return members?.every((member) => member.origin !== undefined) ? members[0]?.origin : undefined;
 }
 
 /**

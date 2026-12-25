@@ -8,7 +8,7 @@ import { AssistantProseProjection } from "../core/assistant-prose.js";
  * and receipt blocks under the prose gutter.
  */
 import { UNICODE_GLYPH } from "../core/glyphs.js";
-import { selfSentHeading } from "../core/turn-origin.js";
+import { selfSentHeading, WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
 import {
 	COPY_TIGHT_MARK,
 	copyMark,
@@ -20,7 +20,6 @@ import {
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
-import { isWorkerShareNote } from "../session-control/worker-share.js";
 import {
 	dimLine,
 	dimText,
@@ -516,9 +515,9 @@ export function renderQueuedUserCompactRow(options: QueuedUserRenderOptions): st
 	return marks && gutterWidth > 0 ? `${copyMark("row", gutterWidth)}${line}` : line;
 }
 
-/** Whose words a user-role row carries. A shared worker result records no origin, so its header tells it from typed text. */
-export function userRowSpeaker(text: string, origin: string | undefined): "You" | "PanCode" {
-	return selfSentHeading(origin) !== undefined || (origin === undefined && isWorkerShareNote(text)) ? "PanCode" : "You";
+/** Whose words a user-role row carries: a worker's result is not the person's, though they sent it. */
+export function userRowSpeaker(origin: string | undefined): "You" | "PanCode" {
+	return origin === WORKER_RESULT_ORIGIN || selfSentHeading(origin) !== undefined ? "PanCode" : "You";
 }
 
 export function renderUserLines(
@@ -551,7 +550,7 @@ export function renderUserLines(
 			...(label === flat ? [] : hangProseLines(wrapTextWithAnsi(ink(task), contentWidth))),
 		];
 	}
-	const speaker = userRowSpeaker(text, origin);
+	const speaker = userRowSpeaker(origin);
 	const committed = status === "committed";
 	const typed = committed && speaker === "You";
 	const prefix = typed ? USER_PREFIX() : USER_PREFIX_PENDING();
@@ -575,7 +574,8 @@ export function renderUserLines(
 					: USER_REFUSED_TAIL;
 		appendUserRowTail(rendered, tail, width, marks);
 	}
-	if (origin)
+	// A worker's result names itself in its first line.
+	if (origin && origin !== WORKER_RESULT_ORIGIN)
 		rendered.push(...wrapTextWithAnsi(`  ${pancodeTheme().fg("annotation", sanitizeCallTargetText(origin))}`, width));
 	return rendered;
 }

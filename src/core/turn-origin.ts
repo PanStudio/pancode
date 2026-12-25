@@ -34,16 +34,21 @@ export interface TurnOrigin {
 	lastToolCall?: TurnToolCall;
 }
 
+/** The origin of a worker's answer the person passed on (`/share`, `--share`, `/oracle`): they sent it, the worker wrote it. */
+export const WORKER_RESULT_ORIGIN = "worker result";
+
 /** The origin of a turn the mail host starts for a notice of its own. */
 export const MAIL_HOST_ORIGIN = "PanCode mail host";
 
 /**
  * The heading of a user-role message PanCode sent by itself, from the `origin` its ledger entry records; undefined when
- * a person sent it: here (no origin), from an attached terminal, or by handing over an operator task. The GUI and the
- * session export print it, so neither shows such a message as the person's own request; the terminal prints the origin.
+ * a person sent it: here (no origin), from an attached terminal, or by handing over an operator task or a worker's
+ * result. The GUI and the session export print it, so neither shows such a message as the person's own request; the
+ * terminal prints the origin.
  */
 export function selfSentHeading(origin: string | undefined): string | undefined {
-	if (origin === undefined || /^(?:attach|operator task) /u.test(origin)) return undefined;
+	if (origin === undefined || origin === WORKER_RESULT_ORIGIN || /^(?:attach|operator task) /u.test(origin))
+		return undefined;
 	if (origin === MAIL_HOST_ORIGIN) return "Sent by PanCode: mail notice";
 	return `Sent by PanCode: ${origin.startsWith("job ") ? "scheduled loop" : origin.replace(/\s+/gu, " ").trim()}`;
 }

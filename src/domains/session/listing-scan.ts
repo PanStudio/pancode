@@ -6,6 +6,7 @@
  * the settings schema behind it would end the cache with every new setting.
  */
 import { existsSync } from "node:fs";
+import { parseQueuedMembers } from "../../core/views/steering-format.js";
 import {
 	defaultSessionJsonlWarning,
 	readSessionFileEntries,
@@ -54,8 +55,8 @@ function extractMessageText(payload: unknown): string | null {
 /**
  * Whether a user turn's payload is something the operator wrote. A
  * continuation nudge PanCode synthesized is not, and neither is a machine turn
- * (`origin`: a job's prompt or follow-up, a yolo continuation), whose text the
- * agent or PanCode wrote, unless it is flagged `operatorAuthored` (an
+ * (`origin`: a job's prompt or follow-up, a yolo continuation, a worker's result
+ * the operator passed on), whose text an agent or PanCode wrote, unless it is flagged `operatorAuthored` (an
  * operator-created loop's own task).
  */
 export function isOperatorTypedUserPayload(payload: unknown): boolean {
@@ -63,6 +64,20 @@ export function isOperatorTypedUserPayload(payload: unknown): boolean {
 	const p = payload as { synthetic?: unknown; origin?: unknown; operatorAuthored?: unknown };
 	if (p.synthetic === true) return false;
 	return typeof p.origin !== "string" || p.operatorAuthored === true;
+}
+
+/** What the person typed in a frame that also carries a worker's result they passed on; null for any other payload. */
+function typedBesideResult(payload: unknown): string | null {
+	const members = parseQueuedMembers((payload as { queuedMembers?: unknown } | null)?.queuedMembers);
+	if (!members?.some((member) => member.origin !== undefined)) return null;
+	return members.flatMap((member) => (member.origin === undefined ? [member.displayText] : [])).join("\n\n");
+}
+
+/** The person's own words in a user turn, on one line; null when they wrote none of it. */
+export function operatorTypedText(payload: unknown): string | null {
+	if (!isOperatorTypedUserPayload(payload)) return null;
+	const beside = typedBesideResult(payload);
+	return beside === null ? operatorTextOfUserPayload(payload) : collapseWhitespace(beside);
 }
 
 /** A user-role message can also be peer mail, a scheduled job or a continuation nudge. */
@@ -74,7 +89,7 @@ export function isOperatorMessage(entry: SessionEntry): boolean {
 export function operatorMessageText(entry: SessionEntry): string | null {
 	if (entry.kind !== "message" || !isOperatorMessage(entry)) return null;
 	const typed = (entry.payload as { operatorText?: unknown } | null)?.operatorText;
-	return typeof typed === "string" ? typed : rawMessageText(entry.payload);
+	return typeof typed === "string" ? typed : (typedBesideResult(entry.payload) ?? rawMessageText(entry.payload));
 }
 
 /**

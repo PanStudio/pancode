@@ -204,7 +204,7 @@ export function triageLabelsFor(verdict: TriageVerdict): Readonly<Record<string,
  */
 export function triageMayInterrupt(
 	verdict: TriageVerdict,
-	entry: Pick<QueuedChatMessage, "enqueuedAt" | "pinned">,
+	entry: Pick<QueuedChatMessage, "enqueuedAt" | "pinned" | "workerResult">,
 	now: number,
 ): boolean {
 	return (
@@ -212,6 +212,7 @@ export function triageMayInterrupt(
 		verdict.confidence !== undefined &&
 		verdict.confidence >= TRIAGE_STOP_MIN_CONFIDENCE &&
 		entry.pinned !== true &&
+		entry.workerResult !== true &&
 		now - entry.enqueuedAt <= TRIAGE_STOP_MAX_AGE_MS
 	);
 }

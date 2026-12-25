@@ -5,7 +5,6 @@ import { operatorRequestsCommandRepeat } from "../../core/operator-repeat.js";
 import { requestProse } from "../../core/request-prose.js";
 import type { ChatLoop, ChatSubmitOptions } from "../chat-loop.js";
 import type { ChatLoopSubmitState } from "../turn-state.js";
-import { isWorkerShareNote } from "../worker-share.js";
 import type { ChatLoopScope } from "./scope.js";
 import { openSubmitCommit, type SubmitCommit } from "./submit-commit.js";
 import { fitSubmittedTurn } from "./submit-fit.js";
@@ -87,7 +86,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			options.yoloContinuation === true ||
 			continuedMessage !== undefined ||
 			options.queuedBatch !== undefined ||
-			isWorkerShareNote(text)
+			options.workerResult === true
 				? null
 				: (options.display?.text ??
 					((options.workingContextPaths?.length ?? 0) + (options.pendingSkillRequests?.length ?? 0) > 0 ? null : text));
