@@ -68,6 +68,9 @@ dropInheritedTerminalHandles();
 // else — this is the highest-value cut of the cold module-load tax. Code
 // splitting (scripts/build/tsup.config.ts) keeps each command's transitive heavy externals in
 // its own chunk.
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
 import { traceBoot } from "../core/boot-trace.js";
 import { enablePancodeCompileCache } from "../core/compile-cache.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
@@ -246,10 +249,31 @@ function nodeVersionError(): { message: string; detail: string } | null {
 	return null;
 }
 
+/**
+ * Node checks the disk and the package scope for every import statement, not once per file, which was 120 ms of an
+ * interactive start. A `.js` file under the build output needs one look. A file that is missing, such as a chunk a
+ * later build pruned, is left to Node, whose error `incompleteInstallationAdvice` explains.
+ */
+function resolveOwnChunksOnce(): void {
+	const root = new URL("../", import.meta.url).href;
+	const present = new Set<string>();
+	registerHooks({
+		resolve(specifier, context, nextResolve) {
+			if (specifier.startsWith(".") && specifier.endsWith(".js") && context.parentURL?.startsWith(root)) {
+				const url = new URL(specifier, context.parentURL).href;
+				if (!present.has(url) && url.startsWith(root) && existsSync(fileURLToPath(url))) present.add(url);
+				if (present.has(url)) return { url, format: "module", shortCircuit: true };
+			}
+			return nextResolve(specifier, context);
+		},
+	});
+}
+
 async function main(argv: string[]): Promise<number> {
 	// First application statement after the static import graph resolved: the
 	// elapsed here is the cold module-load tax (see PANCODE_TRACE_BOOT).
 	traceBoot("cli entry");
+	resolveOwnChunksOnce();
 	const versionError = nodeVersionError();
 	if (versionError !== null) {
 		printError(versionError.message, versionError.detail);
