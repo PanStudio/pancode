@@ -2,19 +2,28 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, rmSync, unlinkSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { copyGitIndex } from "../../core/git-index-copy.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
-import { type GitCall, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
+import { type GitCall, runGit, runGitWhenFed, SnapshotUnavailableError, splitNul } from "./git.js";
 import type { SnapshotSkip, WorkspaceSnapshotRecord } from "./store.js";
 
 export interface Repository {
 	root: string;
+	/** The work tree's own Git directory; `commonDir` unless it is a linked worktree. */
+	gitDir: string;
 	commonDir: string;
 	/** The operator's own index, read only to seed the private one. */
 	realIndex: string;
+}
+
+export interface StagedWorkspace {
+	tree: string;
+	skipped: SnapshotSkip[];
+	/** Every folder that holds an untracked file; one that becomes a nested repository is left out from then on. */
+	untrackedDirs: ReadonlySet<string>;
 }
 
 export interface StagingContext {
@@ -159,6 +168,81 @@ async function seedIndex(ctx: StagingContext, repo: Repository, deadline: number
 	return seedFromHead(ctx, repo, deadline);
 }
 
+const ADD_ARGS = ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"];
+
+/** What `git add` reads: everything but the skipped paths. */
+const addSpecs = (skipped: ReadonlyArray<SnapshotSkip>): string =>
+	`${[".", ...skipped.map((skip) => `:(exclude,literal)${skip.path}`)].join("\0")}\0`;
+
+/** Whether a path is still left out of a snapshot for the reason, and at the size, it was. */
+function stillSkipped(root: string, skip: SnapshotSkip): boolean {
+	const file = path.join(root, skip.path);
+	if (skip.why === "nested-repository") return existsSync(path.join(file, ".git"));
+	const stat = lstatSync(file, { throwIfNoEntry: false });
+	return stat?.isFile() === true && stat.size === skip.bytes;
+}
+
+/** One line that changes whenever something writes or replaces one of `files`. */
+function stampFiles(files: ReadonlyArray<string>): string {
+	return files
+		.map((file) => {
+			try {
+				const { ino, size, mtimeNs, ctimeNs } = lstatSync(file, { bigint: true });
+				return [ino, size, mtimeNs, ctimeNs].join(" ");
+			} catch {
+				return "absent";
+			}
+		})
+		.join("\n");
+}
+
+/** Changes with HEAD, its branch, the stash, however Git stores refs, and the operator's index. */
+export function repositoryStamp({ gitDir, commonDir, realIndex }: Repository): string {
+	let branch = "HEAD";
+	try {
+		branch = /^ref: (\S+)/u.exec(readFileSync(path.join(gitDir, "HEAD"), "utf8"))?.[1] ?? branch;
+	} catch {
+		// Unreadable now; its stamp says so.
+	}
+	const names = ["HEAD", branch, "packed-refs", "refs/stash", "logs/refs/stash", "reftable/tables.list"];
+	return stampFiles([realIndex, ...[gitDir, commonDir].flatMap((dir) => names.map((name) => path.join(dir, name)))]);
+}
+
+/**
+ * Starts what tells later, without starting a process then, whether staging the work tree again would give the tree
+ * just staged. The Git it leaves waiting reads the index and the work tree only once it has its pathspec, and it
+ * holds the private index's lock until it is asked.
+ */
+export async function watchStaged(
+	ctx: StagingContext,
+	repo: Repository,
+	{ skipped, untrackedDirs }: StagedWorkspace,
+	deadline: number,
+): Promise<() => Promise<boolean>> {
+	const index = stampFiles([ctx.indexFile]);
+	const differences = runGitWhenFed(
+		["add", "--dry-run", ...ADD_ARGS.slice(1)],
+		objectsCall(ctx.privateObjects, repo, {
+			cwd: repo.root,
+			deadline,
+			indexFile: ctx.indexFile,
+			config: await plumbingConfig(repo, deadline),
+		}),
+	);
+	return async () => {
+		const differs = await differences(addSpecs(skipped)).then(
+			(result) => result.stdout.length > 0,
+			() => true,
+		);
+		return (
+			!differs &&
+			stampFiles([ctx.indexFile]) === index &&
+			skipped.every((skip) => stillSkipped(repo.root, skip)) &&
+			![...untrackedDirs].some((dir) => existsSync(path.join(repo.root, dir, ".git")))
+		);
+	};
+}
+
 /**
  * Bring the private index level with the work tree and write its tree. The
  * untracked listing reads the operator's index, so "untracked" means what
@@ -171,7 +255,7 @@ export async function stageWorkspace(
 	ctx: StagingContext,
 	repo: Repository,
 	deadline: number,
-): Promise<{ tree: string; skipped: SnapshotSkip[] }> {
+): Promise<StagedWorkspace> {
 	makeDirectorySync(ctx.dir);
 	// Every staging decides where objects go, so a preview in a read-only
 	// repository works before any snapshot has switched the session over.
@@ -189,11 +273,14 @@ export async function stageWorkspace(
 		(await runGit(["ls-files", "-z", "--others", "--exclude-standard"], { cwd: repo.root, deadline, config })).stdout,
 	);
 	const skipped: SnapshotSkip[] = [];
+	const untrackedDirs = new Set<string>();
 	for (const rel of others) {
 		if (rel.endsWith("/")) {
 			skipped.push({ path: rel.slice(0, -1), why: "nested-repository" });
 			continue;
 		}
+		for (let dir = path.dirname(rel); dir !== "." && !untrackedDirs.has(dir); dir = path.dirname(dir))
+			untrackedDirs.add(dir);
 		try {
 			const stat = lstatSync(path.join(repo.root, rel));
 			if (stat.isFile() && stat.size > ctx.maxUntrackedBytes)
@@ -202,16 +289,15 @@ export async function stageWorkspace(
 			// Deleted since the listing; `git add -A` sees the same absence.
 		}
 	}
-	const addSpecs = [".", ...skipped.map((skip) => `:(exclude,literal)${skip.path}`)].join("\0");
 	const add = () =>
 		runGit(
-			["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+			ADD_ARGS,
 			objectsCall(ctx.privateObjects, repo, {
 				cwd: repo.root,
 				deadline,
 				indexFile: ctx.indexFile,
 				config,
-				input: `${addSpecs}\0`,
+				input: addSpecs(skipped),
 			}),
 		);
 	try {
@@ -242,5 +328,5 @@ export async function stageWorkspace(
 		)
 	).stdout.trim();
 	if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new SnapshotUnavailableError("git write-tree returned no tree");
-	return { tree, skipped };
+	return { tree, skipped, untrackedDirs };
 }

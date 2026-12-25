@@ -35,6 +35,7 @@ import { createUserTasksStore } from "../../domains/user-tasks/store.js";
 import {
 	createWorkspaceSnapshots,
 	pruneWorkspaceSnapshots,
+	type WorkspaceSnapshots,
 	workspaceSnapshotRepositoryPresent,
 } from "../../domains/workspace-snapshots/index.js";
 import type { createLoopGuardRegistration } from "../../engine/loop-guard.js";
@@ -186,6 +187,12 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	const { cells } = stageInput;
 	// Sessions whose snapshot start-of-session prune has run in this process.
 	const snapshotPrunedSessions = new Set<string>();
+	const sessionSnapshots = (requested: string | undefined): WorkspaceSnapshots | null => {
+		const sessionId = requested ?? session?.current()?.id;
+		return sessionId === undefined || cells.getCurrentSettings().safety.snapshots === "off"
+			? null
+			: createWorkspaceSnapshots({ stateDir: pancodeStateDir(), sessionId, cwd: process.cwd() });
+	};
 	const toolRegistry = createRegistry({
 		safety,
 		middleware,
@@ -235,24 +242,23 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 				.map((entry) => entry.message),
 		// Recoverability for the main agent on every surface; workers never snapshot.
 		workspaceSnapshot: async ({ sessionId: requested, ...request }) => {
-			if (cells.getCurrentSettings().safety.snapshots === "off") return null;
-			const sessionId = requested ?? session?.current()?.id;
-			if (sessionId === undefined) return null;
-			const outcome = await createWorkspaceSnapshots({
-				stateDir: pancodeStateDir(),
-				sessionId,
-				cwd: process.cwd(),
-			}).snapshot(request);
-			// A session's first snapshot is when it starts holding snapshot state,
-			// so it is also when idle sessions' refs and state are pruned.
+			const snapshots = sessionSnapshots(requested);
+			if (snapshots === null) return null;
+			const outcome = await snapshots.snapshot(request);
+			const { sessionId } = snapshots;
+			// A session's first snapshot is when it starts holding snapshot state, so it is also when idle sessions' refs
+			// and state are pruned, a second later: the call that took the snapshot waits for none of it.
 			if (!snapshotPrunedSessions.has(sessionId)) {
 				snapshotPrunedSessions.add(sessionId);
-				void pruneWorkspaceSnapshots({ stateDir: pancodeStateDir(), cwd: process.cwd(), keepSessionId: sessionId }).catch(
-					() => undefined,
-				);
+				setTimeout(() => {
+					void pruneWorkspaceSnapshots({ stateDir: pancodeStateDir(), cwd: process.cwd(), keepSessionId: sessionId }).catch(
+						() => undefined,
+					);
+				}, 1000).unref();
 			}
 			return outcome;
 		},
+		prepareWorkspaceSnapshot: (reason, sessionId) => void sessionSnapshots(sessionId)?.prepare(reason),
 		// `acp --read-only` arrives as the server's standing tool limits; otherwise only a client ceiling makes its turns read-only.
 		...(acpMode ? { hostReadOnlySource: acpHostReadOnlySource(options.toolLimits?.readOnly === true) } : {}),
 	});

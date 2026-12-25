@@ -253,7 +253,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 
 	const { outboundFlowViolation, fileTargetFlowViolation, sourceAdmissionRefusal } = createFlowGates(reg);
 
-	const { snapshotBeforeBody } = createSnapshotGate(reg);
+	const { snapshotBeforeBody, expectCall } = createSnapshotGate(reg);
 
 	const { runSpec, invokeAdmitted } = createRegistryRun(reg);
 
@@ -337,6 +337,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		forgetRefusals() {
 			deniedCalls.clear();
 		},
+		expectCall,
 		admitJobCommands,
 		cancelParkedCall(requestId, reason, cancelOptions) {
 			return cancelParkedCallById(requestId, reason, cancelOptions);

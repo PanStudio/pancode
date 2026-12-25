@@ -227,6 +227,8 @@ export interface RegistryDeps {
 	workspaceSnapshot?: (
 		request: WorkspaceSnapshotRequest & { sessionId?: string },
 	) => Promise<WorkspaceSnapshotOutcome | null>;
+	/** Makes the snapshot `workspaceSnapshot` will be asked for with `reason` ready ahead of the call. */
+	prepareWorkspaceSnapshot?: (reason: string, sessionId: string | undefined) => void;
 	/**
 	 * Synchronously validates a proposed `.pancode/mcp.yaml` file before opening
 	 * `project-settings-confirm`, returning non-warning schema error messages.
@@ -836,6 +838,8 @@ export interface ToolRegistry {
 	 * settings reloaded: what decided them may have changed.
 	 */
 	forgetRefusals(): void;
+	/** The model has begun to write a call of `tool`: what the call would have to wait for starts now. */
+	expectCall(tool: string, options: ToolInvokeOptions): void;
 	/**
 	 * Host-only: whether a command job's effects would run as the direct bash calls they stand for, with the same
 	 * containment. `needs_judge` names an ask only the safety judge may still admit, at the registry's own invoke.

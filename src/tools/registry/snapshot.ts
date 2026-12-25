@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { ToolName } from "../../core/tool-names.js";
 import type { MiddlewareEffect } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { WorkspaceSnapshotOutcome } from "../../domains/workspace-snapshots/store.js";
-import { type WorkspaceSnapshotTrigger, workspaceSnapshotTrigger } from "../../domains/workspace-snapshots/trigger.js";
+import {
+	mayTakeSnapshot,
+	type WorkspaceSnapshotTrigger,
+	workspaceSnapshotTrigger,
+} from "../../domains/workspace-snapshots/trigger.js";
 import type { ToolSpec } from "../tool-spec.js";
 import type { ToolInvokeOptions } from "./contract.js";
 import type { RegistryScope } from "./scope.js";
+
+const TURN_REASON = "turn-start";
 
 /**
  * The workspace snapshot taken before an admitted call's body runs, which the turn's first mutating call takes.
@@ -17,6 +24,20 @@ export function createSnapshotGate(reg: RegistryScope) {
 	const { deps } = reg;
 	/** The turn whose first mutating call already took its snapshot, or is taking it. */
 	let snapshotTurn: { key: string; pending: Promise<WorkspaceSnapshotOutcome | null> } | null = null;
+	const turnKeyOf = (options: ToolInvokeOptions | undefined): string | null =>
+		options?.turnId === undefined ? null : `${options.sessionId ?? ""}\0${options.turnId}`;
+	// A read-only call changes no user file, and a snapshot would write refs into the user's repository.
+	const isReadOnly = (options: ToolInvokeOptions | undefined): boolean =>
+		deps.readOnly === true || options?.turnConstraints?.readOnly === true;
+
+	/** The turn's first mutating call finds its snapshot ready when the model writes it for long enough. */
+	const expectCall = (tool: string, options: ToolInvokeOptions): void => {
+		const spec = reg.tools.get(tool as ToolName);
+		const key = turnKeyOf(options);
+		if (spec === undefined || !mayTakeSnapshot(tool, spec.baseActionClass)) return;
+		if (key === null || snapshotTurn?.key === key || isReadOnly(options) || (deps.principal ?? "main") !== "main") return;
+		deps.prepareWorkspaceSnapshot?.(TURN_REASON, options.sessionId);
+	};
 
 	/**
 	 * Snapshot the workspace before an admitted call's body runs, when the
@@ -34,8 +55,7 @@ export function createSnapshotGate(reg: RegistryScope) {
 	): Promise<{ note: MiddlewareEffect | null; missing: string | null }> => {
 		const recoverable = decision.policy?.recoverable === true;
 		const take = deps.workspaceSnapshot;
-		// A read-only call changes no user file, and a snapshot would write refs into the user's repository.
-		const readOnly = deps.readOnly === true || options?.turnConstraints?.readOnly === true;
+		const readOnly = isReadOnly(options);
 		if (take === undefined || readOnly || (deps.principal ?? "main") !== "main") {
 			const why = readOnly ? "a read-only run takes no workspace snapshots" : "this session takes no workspace snapshots";
 			return { note: null, missing: recoverable ? why : null };
@@ -51,7 +71,7 @@ export function createSnapshotGate(reg: RegistryScope) {
 		const trigger: WorkspaceSnapshotTrigger =
 			recoverable && triggered.kind !== "always" ? { kind: "always", reason: "destructive" } : triggered;
 		if (trigger.kind === "none") return { note: null, missing: null };
-		const turnKey = options?.turnId === undefined ? null : `${options.sessionId ?? ""}\0${options.turnId}`;
+		const turnKey = turnKeyOf(options);
 		const request = {
 			tool: spec.name,
 			...(options?.toolCallId !== undefined && options.toolCallId.length > 0 ? { toolCallId: options.toolCallId } : {}),
@@ -75,7 +95,7 @@ export function createSnapshotGate(reg: RegistryScope) {
 				await snapshotTurn.pending.catch(() => null);
 				return { note: null, missing: null };
 			}
-			pending = take({ ...request, reason: "turn-start" });
+			pending = take({ ...request, reason: TURN_REASON });
 			snapshotTurn = { key: turnKey, pending };
 		}
 		let outcome: WorkspaceSnapshotOutcome | null;
@@ -106,5 +126,5 @@ export function createSnapshotGate(reg: RegistryScope) {
 			missing: outcome.reason,
 		};
 	};
-	return { snapshotBeforeBody };
+	return { snapshotBeforeBody, expectCall };
 }

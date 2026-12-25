@@ -445,13 +445,12 @@ export function createAgentEventHandler(
 			if (assistantEvent.type === "toolcall_start") {
 				const content = assistantEvent.partial?.content;
 				const call = Array.isArray(content) ? content[assistantEvent.contentIndex ?? 0] : undefined;
-				if (call?.type === "toolCall" && call.name === ToolNames.Bash) renewRepositoryProbe();
-				if (
-					call?.type === "toolCall" &&
-					call.name === ToolNames.Dispatch &&
-					turnAllowsTool(state.currentTurnConstraints, call.name)
-				)
-					deps.warmWorker?.();
+				if (call?.type === "toolCall") {
+					if (call.name === ToolNames.Bash) renewRepositoryProbe();
+					if (state.activeUserTurnId !== null) deps.expectCall?.(call.name, state.activeUserTurnId);
+					if (call.name === ToolNames.Dispatch && turnAllowsTool(state.currentTurnConstraints, call.name))
+						deps.warmWorker?.();
+				}
 			}
 			// Some adapters end every call block only when the stream ends, so the calls before a starting one are judged
 			// at its start: their arguments are complete by then, and the stop lands while the flood is still streaming.

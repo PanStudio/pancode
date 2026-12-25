@@ -7,7 +7,7 @@ import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { errorText } from "../../core/type-guards.js";
 import { recordedSessionIds, sessionRecorded } from "../../engine/session.js";
-import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, SnapshotUnavailableError } from "./git.js";
+import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, runGitWhenFed, SnapshotUnavailableError } from "./git.js";
 import {
 	pinIdentity,
 	type RefState,
@@ -20,7 +20,16 @@ import {
 	unpinnedRefs,
 } from "./pins.js";
 import { applyRewind, ignoredOccupiedPaths, placePins, planRewind } from "./rewind.js";
-import { compactPrivateObjects, objectsCall, type Repository, type StagingContext, stageWorkspace } from "./staging.js";
+import {
+	compactPrivateObjects,
+	objectsCall,
+	type Repository,
+	repositoryStamp,
+	type StagedWorkspace,
+	type StagingContext,
+	stageWorkspace,
+	watchStaged,
+} from "./staging.js";
 
 /**
  * Workspace snapshots: the recoverability layer under autonomy. A snapshot is
@@ -37,6 +46,12 @@ import { compactPrivateObjects, objectsCall, type Repository, type StagingContex
  * objects as an alternate, and those snapshots take no refs or pins. Only a Git work tree can be
  * snapshotted; everything else reports the snapshot unavailable and the
  * caller proceeds.
+ *
+ * Every Git process forks the whole session, so a snapshot is made ready while
+ * the model still writes the call (`prepare`), all but its refs and its log
+ * entry. The call then waits only for the look that says the workspace and the
+ * refs still stand as they were staged, and for one ref transaction, both in
+ * processes that already run. Anything else than that, and it is taken anew.
  */
 
 const SNAPSHOT_REF_PREFIX = "refs/pancode/snapshots";
@@ -214,6 +229,8 @@ export type SnapshotDifferences =
 export interface WorkspaceSnapshots {
 	readonly sessionId: string;
 	snapshot(request: WorkspaceSnapshotRequest): Promise<WorkspaceSnapshotOutcome>;
+	/** Make the snapshot a call will ask for with `reason` ready ahead of it; if none does, no ref and no record is left. */
+	prepare(reason: string): Promise<void>;
 	/** This session's snapshots, newest first. */
 	list(): WorkspaceSnapshotRecord[];
 	/** How many files each snapshot differs from the workspace by, keyed by snapshot number. */
@@ -305,6 +322,35 @@ function writeLog(dir: string, log: SnapshotLog): void {
 	safeResourceWrite(path.join(dir, LOG_FILE), `${JSON.stringify(log, null, 2)}\n`);
 }
 
+/** What a snapshot is made of, read in one go. */
+interface WorkspaceReading {
+	repo: Repository;
+	log: SnapshotLog | null;
+	/** The number the snapshot gets. */
+	n: number;
+	/** The refs' files from before anything was read. */
+	stamp: string;
+	staged: StagedWorkspace;
+	refs: { state: RefState | null; note: string | null };
+}
+
+/** A snapshot made ready ahead of its call, and the two Git processes that wait for the call. */
+interface ReadySnapshot extends WorkspaceReading {
+	at: number;
+	reason: string;
+	commit: string;
+	stillStaged: () => Promise<boolean>;
+	updateRefs: (input: string) => Promise<unknown>;
+}
+
+/** By session directory: one that is ready was staged last, so whatever stages next takes it away first. */
+const readySnapshots = new Map<string, ReadySnapshot>();
+/** A ready snapshot is trusted as long as the plumbing config it was staged under. */
+const READY_MS = 60_000;
+/** Whether no ref and no index moved since; only `stillStaged` knows about the files. */
+const isFresh = (ready: ReadySnapshot | undefined): boolean =>
+	ready !== undefined && performance.now() - ready.at < READY_MS && repositoryStamp(ready.repo) === ready.stamp;
+
 function lines(text: string): string[] {
 	return text
 		.split(/\r?\n/u)
@@ -344,10 +390,11 @@ async function resolveRepository(cwd: string, deadline: number): Promise<Reposit
 			"--git-common-dir",
 			"--git-path",
 			"index",
+			"--git-dir",
 		],
 		{ cwd, deadline, allowExit: [128] },
 	);
-	const [bare, inside, root, commonDir, realIndex] = lines(out.stdout);
+	const [bare, inside, root, commonDir, realIndex, gitDir] = lines(out.stdout);
 	if (bare === undefined) {
 		const detail = lines(out.stderr)[0] ?? "";
 		throw new SnapshotUnavailableError(
@@ -355,9 +402,20 @@ async function resolveRepository(cwd: string, deadline: number): Promise<Reposit
 		);
 	}
 	if (bare === "true") throw new SnapshotUnavailableError("bare repository");
-	if (inside !== "true" || root === undefined || commonDir === undefined || realIndex === undefined)
+	if (
+		inside !== "true" ||
+		root === undefined ||
+		commonDir === undefined ||
+		realIndex === undefined ||
+		gitDir === undefined
+	)
 		throw new SnapshotUnavailableError("not inside a git work tree");
-	return { root: path.resolve(root), commonDir: path.resolve(cwd, commonDir), realIndex: path.resolve(cwd, realIndex) };
+	return {
+		root: path.resolve(root),
+		gitDir: path.resolve(cwd, gitDir),
+		commonDir: path.resolve(cwd, commonDir),
+		realIndex: path.resolve(cwd, realIndex),
+	};
 }
 
 async function deleteRefs(cwd: string, refs: ReadonlyArray<string>, deadline: number, gitDir?: string): Promise<void> {
@@ -395,8 +453,76 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 
 	const objects = (repo: Repository, call: GitCall): GitCall => objectsCall(privateObjects, repo, call);
 
-	const stage = (repo: Repository, deadline: number): Promise<{ tree: string; skipped: SnapshotSkip[] }> =>
-		stageWorkspace(staging, repo, deadline);
+	/** What `prepare` left, if the workspace and its refs still stand exactly as it read them. */
+	const takeReady = async (): Promise<ReadySnapshot | null> => {
+		const ready = readySnapshots.get(dir);
+		if (ready === undefined) return null;
+		readySnapshots.delete(dir);
+		if ((await ready.stillStaged()) && isFresh(ready)) return ready;
+		void ready.updateRefs("");
+		return null;
+	};
+
+	const stage = async (repo: Repository, deadline: number): Promise<StagedWorkspace> => {
+		void (await takeReady())?.updateRefs("");
+		return stageWorkspace(staging, repo, deadline);
+	};
+
+	const readRefs = (
+		repo: Repository,
+		branches: ReadonlyArray<string>,
+		deadline: number,
+	): Promise<WorkspaceReading["refs"]> =>
+		readRefState(repo.root, deadline, branches).then(
+			(state) => ({
+				state,
+				note:
+					state.stash.length > STASH_PIN_LIMIT ? `stash entries after the first ${STASH_PIN_LIMIT} are not pinned` : null,
+			}),
+			(error: unknown) => ({ state: null, note: `refs not pinned: ${errorText(error)}` }),
+		);
+
+	const readWorkspace = async (branches: ReadonlyArray<string>, deadline: number): Promise<WorkspaceReading> => {
+		const repo = await resolveRepository(cwd, deadline);
+		const log = readLog(dir);
+		if (log !== null && log.workspace !== repo.root)
+			throw new SnapshotUnavailableError(`this session's snapshots belong to ${log.workspace}`);
+		const stamp = repositoryStamp(repo);
+		// Refs are read beside staging: neither touches the other's state, and a
+		// failed read costs only the pins, never the snapshot or the call.
+		const [staged, refs] = await Promise.all([stage(repo, deadline), readRefs(repo, branches, deadline)]);
+		// A lost log must not reuse a number whose snapshot ref or pins still exist.
+		const sessionPrefix = `${SNAPSHOT_REF_PREFIX}/${sessionId}/`;
+		const n =
+			log?.next ??
+			(await sessionRefs(repo.root, sessionId, deadline)).reduce((max, ref) => {
+				const taken = /^(?:pins\/)?(\d+)(?:\/|$)/u.exec(ref.slice(sessionPrefix.length));
+				return taken === null ? max : Math.max(max, Number(taken[1]) + 1);
+			}, 1);
+		return { repo, log, n, stamp, staged, refs };
+	};
+
+	const commitReading = async (
+		{ repo, n, staged }: WorkspaceReading,
+		reason: string,
+		deadline: number,
+	): Promise<string> => {
+		const input = `PanCode snapshot ${n} (${reason})\n\nSession: ${sessionId}\n`;
+		const call = objects(repo, { cwd: repo.root, deadline, input, env: SNAPSHOT_IDENTITY });
+		return (await runGit(["commit-tree", "--no-gpg-sign", staged.tree], call)).stdout.trim();
+	};
+
+	const prepareLocked = async (reason: string): Promise<void> => {
+		if (isFresh(readySnapshots.get(dir))) return;
+		const at = performance.now();
+		const reading = await readWorkspace([], at + timeoutMs);
+		const { repo, staged } = reading;
+		const commit = await commitReading(reading, reason, at + timeoutMs);
+		const deadline = at + READY_MS + timeoutMs;
+		const stillStaged = await watchStaged(staging, repo, staged, deadline);
+		const updateRefs = runGitWhenFed(["update-ref", "--stdin"], { cwd: repo.root, deadline });
+		readySnapshots.set(dir, { ...reading, at, reason, commit, stillStaged, updateRefs });
+	};
 
 	const snapshotLocked = async (
 		request: WorkspaceSnapshotRequest,
@@ -404,26 +530,14 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		/** A dropped private snapshot that must stay readable: the target of the rewind this snapshot precedes. */
 		protect?: WorkspaceSnapshotRecord,
 	): Promise<{ record: WorkspaceSnapshotRecord; reused: boolean; pinNote: string | null; unpinned: string[] }> => {
-		const repo = await resolveRepository(cwd, deadline);
-		const log = readLog(dir);
-		if (log !== null && log.workspace !== repo.root)
-			throw new SnapshotUnavailableError(`this session's snapshots belong to ${log.workspace}`);
-		// Refs are read beside staging: neither touches the other's state, and a
-		// failed read costs only the pins, never the snapshot or the call.
-		const [staged, refs] = await Promise.all([
-			stage(repo, deadline),
-			readRefState(repo.root, deadline, request.refs?.branches ?? []).then(
-				(state): { state: RefState | null; note: string | null } => ({
-					state,
-					note:
-						state.stash.length > STASH_PIN_LIMIT ? `stash entries after the first ${STASH_PIN_LIMIT} are not pinned` : null,
-				}),
-				(error: unknown) => ({ state: null, note: `refs not pinned: ${errorText(error)}` }),
-			),
-		]);
+		const branches = request.refs?.branches ?? [];
+		const ready = await takeReady();
+		const reading = ready ?? (await readWorkspace(branches, deadline));
+		const { repo, log, n, staged } = reading;
+		const refs = ready !== null && branches.length > 0 ? await readRefs(repo, branches, deadline) : reading.refs;
 		const isPrivate = existsSync(privateObjects);
-		const pinsAt = (n: number): SnapshotPin[] =>
-			refs.state === null || isPrivate ? [] : snapshotPins(SNAPSHOT_REF_PREFIX, sessionId, n, refs.state);
+		const pinsAt = (at: number): SnapshotPin[] =>
+			refs.state === null || isPrivate ? [] : snapshotPins(SNAPSHOT_REF_PREFIX, sessionId, at, refs.state);
 		// A private snapshot pins nothing, so every ref the call puts at risk is reported unheld.
 		const heldState = isPrivate ? null : refs.state;
 		const privateNote = isPrivate
@@ -441,41 +555,20 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			(request.reason !== "land" || last.reason === "land")
 		) {
 			const held = new Set(last.pins.map(pinIdentity));
-			if (pinsAt(last.n).every((pin) => held.has(pinIdentity(pin))))
+			if (pinsAt(last.n).every((pin) => held.has(pinIdentity(pin)))) {
+				void ready?.updateRefs("");
 				return {
 					record: last,
 					reused: true,
 					pinNote: privateNote ?? refs.note,
 					unpinned: unpinnedRefs(request.refs, heldState, pinsAt(last.n), last.pins),
 				};
+			}
 		}
-		// A lost log must not reuse a number whose snapshot ref or pins still exist.
-		const sessionPrefix = `${SNAPSHOT_REF_PREFIX}/${sessionId}/`;
-		const n =
-			log?.next ??
-			(await sessionRefs(repo.root, sessionId, deadline)).reduce((max, ref) => {
-				const taken = /^(?:pins\/)?(\d+)(?:\/|$)/u.exec(ref.slice(sessionPrefix.length));
-				return taken === null ? max : Math.max(max, Number(taken[1]) + 1);
-			}, 1);
-		const message = [
-			`PanCode snapshot ${n} (${request.reason})`,
-			"",
-			`Session: ${sessionId}`,
-			...(request.tool !== undefined ? [`Tool: ${request.tool}`] : []),
-			"",
-		].join("\n");
-		const commit = (
-			await runGit(
-				["commit-tree", "--no-gpg-sign", staged.tree],
-				objects(repo, {
-					cwd: repo.root,
-					deadline,
-					input: message,
-					env: SNAPSHOT_IDENTITY,
-				}),
-			)
-		).stdout.trim();
+		const commit =
+			ready?.reason === request.reason ? ready.commit : await commitReading(reading, request.reason, deadline);
 		if (isPrivate) {
+			void ready?.updateRefs("");
 			// Staging reuses objects the repository already has, which its gc may
 			// prune once nothing there reaches them, so each private snapshot copies
 			// what earlier private snapshots do not already hold into its own pack.
@@ -486,23 +579,31 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 				objects(repo, { cwd: repo.root, deadline, input: `${[commit, ...held].join("\n")}\n` }),
 			);
 		}
+		const snapshots = [...(log?.snapshots ?? [])];
+		const dropped = snapshots.splice(0, Math.max(0, snapshots.length + 1 - keep));
 		// A private snapshot needs no ref to survive: no repository gc reaches PanCode's state.
 		const ref = isPrivate ? undefined : `${SNAPSHOT_REF_PREFIX}/${sessionId}/${n}`;
-		if (ref !== undefined) await runGit(["update-ref", ref, commit], { cwd: repo.root, deadline });
-		// One transaction, apart from the snapshot ref: the pins land together or
-		// not at all, and a failure leaves the files snapshot standing with a note.
 		let pins = pinsAt(n);
 		let pinNote = privateNote ?? refs.note;
-		if (pins.length > 0) {
+		if (ref !== undefined) {
+			const update = (input: string): Promise<unknown> =>
+				runGit(["update-ref", "--stdin"], { cwd: repo.root, deadline, input });
+			const own = `update ${ref} ${commit}\n`;
+			const all = [
+				own,
+				...pins.map((pin) => `update ${pin.ref} ${pin.sha}\n`),
+				...dropped
+					.flatMap((old) => [...(old.ref !== undefined ? [old.ref] : []), ...old.pins.map((pin) => pin.ref)])
+					.map((old) => `delete ${old}\n`),
+			].join("");
 			try {
-				await runGit(["update-ref", "--stdin"], {
-					cwd: repo.root,
-					deadline,
-					input: pins.map((pin) => `update ${pin.ref} ${pin.sha}\n`).join(""),
-				});
+				await (ready === null ? update(all) : ready.updateRefs(all).catch(() => update(all)));
 			} catch (error) {
+				// The pins land together or not at all, and without them the files snapshot still stands, with a note.
+				// The refs of dropped snapshots go with the age prune.
+				await update(own);
+				if (pins.length > 0) pinNote = `refs not pinned: ${errorText(error)}`;
 				pins = [];
-				pinNote = `refs not pinned: ${errorText(error)}`;
 			}
 		}
 		const record: WorkspaceSnapshotRecord = {
@@ -518,8 +619,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			skipped: staged.skipped,
 			pins,
 		};
-		const snapshots = [...(log?.snapshots ?? []), record];
-		const dropped = snapshots.length > keep ? snapshots.splice(0, snapshots.length - keep) : [];
+		snapshots.push(record);
 		writeLog(dir, {
 			version: SNAPSHOT_LOG_VERSION,
 			sessionId,
@@ -529,15 +629,6 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			next: n + 1,
 			snapshots,
 		});
-		try {
-			await deleteRefs(
-				repo.root,
-				dropped.flatMap((old) => [...(old.ref !== undefined ? [old.ref] : []), ...old.pins.map((pin) => pin.ref)]),
-				deadline,
-			);
-		} catch {
-			// Retention is best effort; the age prune removes what is left.
-		}
 		if (isPrivate && dropped.some((old) => old.ref === undefined)) {
 			try {
 				await compactPrivateObjects(staging, repo, [...snapshots, ...(protect !== undefined ? [protect] : [])], deadline);
@@ -577,14 +668,17 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 
 	return {
 		sessionId,
+		async prepare(reason) {
+			// Whatever fails here is met and reported again by the call's own snapshot.
+			if (idProblem === null) await locked(() => prepareLocked(reason)).catch(() => undefined);
+		},
 		async snapshot(request) {
 			const started = performance.now();
 			const elapsed = (): number => Math.round(performance.now() - started);
 			if (idProblem !== null) return { kind: "unavailable", reason: idProblem, durationMs: 0 };
 			try {
-				const { record, reused, pinNote, unpinned } = await locked(() =>
-					snapshotLocked(request, performance.now() + timeoutMs),
-				);
+				// The time a `prepare` still takes counts: no call waits longer for its snapshot than the timeout.
+				const { record, reused, pinNote, unpinned } = await locked(() => snapshotLocked(request, started + timeoutMs));
 				return {
 					kind: "taken",
 					record,

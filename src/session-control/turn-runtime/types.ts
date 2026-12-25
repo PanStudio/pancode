@@ -53,6 +53,8 @@ export type AssistantDeltaEvent =
 export interface TurnRuntimeDeps {
 	onMemoryRequestSubmitted?: ((messages: readonly AgentMessage[], systemPrompt?: string) => void) | undefined;
 	turnIdentity?: () => unknown;
+	/** The model has begun to write a call of `tool` in turn `turnId`. */
+	expectCall?: ((tool: string, turnId: string) => void) | undefined;
 	/** The model has begun to write a dispatch call. */
 	warmWorker?: (() => void) | undefined;
 	interactiveGuidance?: boolean;
