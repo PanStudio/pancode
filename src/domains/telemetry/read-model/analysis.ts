@@ -87,8 +87,8 @@ interface Growth {
 	/** A gap other than policy was folded. */
 	gapRecord: boolean;
 	head: readonly TelemetryRecord[];
-	/** The earliest and latest record times in `head`, and its latest lifecycle record. */
-	span: { first: string | null; last: string | null; lifecycle: LifecycleRecord | null };
+	/** The latest lifecycle record in `head`. */
+	lifecycle: LifecycleRecord | null;
 	tail: { records: Set<string>; attempts: Set<string>; runs: Set<string> };
 	/** A lineage's parent source; null for a session's own analysis. */
 	parent: SessionSource | null;
@@ -299,14 +299,11 @@ function buildAnalysis(
 		enqueuedTurns: new Map(),
 		gapRecord: false,
 		head,
-		span: { first: null, last: null, lifecycle: null },
+		lifecycle: latestLifecycleRecord(head),
 		tail: { records: new Set(), attempts: new Set(), runs: new Set() },
 		parent,
 	};
-	for (const record of head) {
-		grow(growth, record);
-		noteSpan(growth.span, record);
-	}
+	for (const record of head) grow(growth, record);
 	for (const segment of tail)
 		for (const record of segment) {
 			grow(growth, record);
@@ -490,21 +487,14 @@ function noteLatestMain(analysis: Analysis, attempt: Attempt): void {
 		analysis.latestMain = attempt;
 }
 
-function noteSpan(span: Growth["span"], record: TelemetryRecord): void {
-	if (span.first === null || record.t < span.first) span.first = record.t;
-	if (span.last === null || record.t > span.last) span.last = record.t;
-	if (
-		(record.k === "session.opened" || record.k === "session.resumed" || record.k === "session.closed") &&
-		(!span.lifecycle || record.t >= span.lifecycle.t)
-	)
-		span.lifecycle = record;
-}
+const laterLifecycle = (latest: LifecycleRecord | null, record: TelemetryRecord): LifecycleRecord | null =>
+	(record.k === "session.opened" || record.k === "session.resumed" || record.k === "session.closed") &&
+	(!latest || record.t >= latest.t)
+		? record
+		: latest;
 
-export function latestLifecycleRecord(records: readonly TelemetryRecord[]): LifecycleRecord | null {
-	const span: Growth["span"] = { first: null, last: null, lifecycle: null };
-	for (const record of records) noteSpan(span, record);
-	return span.lifecycle;
-}
+export const latestLifecycleRecord = (records: readonly TelemetryRecord[]): LifecycleRecord | null =>
+	records.reduce(laterLifecycle, null);
 
 /**
  * Fold only what `head` appends to the records the analysis already holds, moving every running selection fold by
@@ -536,7 +526,7 @@ function extendAnalysis(
 	for (let index = folded; index < head.length; index += 1) {
 		const record = head[index] as TelemetryRecord;
 		for (const attemptId of grow(growth, record)) touched.add(attemptId);
-		noteSpan(growth.span, record);
+		growth.lifecycle = laterLifecycle(growth.lifecycle, record);
 	}
 	growth.head = head;
 	// A new call can move its route's engine floor, and with it which earlier calls a cold group holds.
