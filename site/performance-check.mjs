@@ -127,9 +127,9 @@ try {
 					median: gaps[Math.floor(gaps.length * 0.5)],
 					p95: gaps[Math.floor(gaps.length * 0.95)],
 					worst: gaps.at(-1),
-					// The clock is rounded to 0.1 ms, so a frame on time can read 16.8 and two of them 33.4.
+					// The clock is rounded to 0.1 ms, so a frame on time can read 16.8.
 					over16: gaps.filter((gap) => gap > 17).length,
-					over33: gaps.filter((gap) => gap > 34).length,
+					over33: gaps.filter((gap) => gap > 33).length,
 					longTasks: tasks.map((task) => task.duration),
 				};
 			});
