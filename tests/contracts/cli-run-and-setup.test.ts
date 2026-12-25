@@ -1479,3 +1479,35 @@ test("withRunResultV2 resets runResultV2Active after early -o preflight failure 
 	strictEqual(envelope.answerDelivery, "none");
 	strictEqual(isAnswerDelivered(envelope), false);
 });
+
+// Red when a run registers an optional tool (src/entry/boot/tools.ts) that the printed prompt's plan leaves out (#115).
+test("run --dry-run --show-system-prompt prints the system prompt the run sends", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "pancode-printed-prompt-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const home = join(root, "home");
+	const work = join(root, "work");
+	const answers = join(root, "answers.yaml");
+	mkdirSync(join(home, "config"), { recursive: true });
+	mkdirSync(work);
+	const fixture = await startOpenAICompatFixture("done");
+	t.after(() => closeServer(fixture.server));
+
+	writeFileSync(answers, "answers: []\n");
+	writeFileSync(
+		join(home, "config", "settings.yaml"),
+		`version: 2
+integrations: { hub: { index: "" } }
+routes: { decide: mock-chat/mock-model, vision: mock-chat/mock-model }
+`,
+	);
+	seedOpenAICompatToolOrchestrator(join(home, "config"), fixture.url);
+	const env = { ...process.env, ...scratchPancodeEnvVars(home), HOME: home, PANCODE_TEST_OPENAI_KEY: "fixture-key" };
+	const args = ["run", "--answers", answers, "Say done."];
+
+	const printed = await runSourceCli([...args, "--dry-run", "--show-system-prompt"], { cwd: work, env });
+	strictEqual(printed.code, 0, printed.stderr);
+	const sent = await runSourceCli(args, { cwd: work, env });
+	strictEqual(sent.code, 0, sent.stderr);
+	const [system] = fixture.requests[0]?.messages as Array<{ content: string }>;
+	strictEqual(JSON.parse(printed.stdout).prompt.text, system?.content);
+});
