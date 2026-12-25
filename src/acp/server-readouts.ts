@@ -3,6 +3,7 @@
 /** The ACP server's opt-in readout feeds: queue changes, the session readouts, admission and tool-body notices. */
 
 import { commandsStillRun } from "../core/bash-exec.js";
+import { openBackgroundWork } from "../session-control/detached-batch-wake.js";
 import type { AcpReadoutsSession } from "./readouts.js";
 import { createAcpReadoutsEmitter } from "./readouts.js";
 import { queueEditWired } from "./server-options.js";
@@ -20,8 +21,8 @@ import { ACP_QUEUE_CHANGED_NOTIFICATION } from "./types.js";
 import type { AcpAdmissionMeta } from "./types-readouts.js";
 import { ACP_ADMISSION_META_KEY, ACP_READOUTS_NOTIFICATION } from "./types-readouts.js";
 
-/** How soon a client hears that the last program of the session's commands has ended. */
-const COMMANDS_LOOK_MS = 5_000;
+/** How soon a client hears that the session holds no background work any more. */
+const WORK_LOOK_MS = 5_000;
 
 export function createAcpServerReadouts(scope: AcpServerScope) {
 	const { options } = scope;
@@ -43,7 +44,7 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 				}
 			})
 		: () => {};
-	let commandsRunning = false;
+	let workHeld = false;
 	let nextLook: NodeJS.Timeout | undefined;
 	// Readouts go to the session a queue change would name, and only to a client that opted in. The chat's
 	// events still reach the emitter without one, so its rate clock stays whole.
@@ -63,7 +64,7 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 		...(options.chat.activeSkillSurface !== undefined
 			? { activeSkillSurface: () => options.chat.activeSkillSurface?.() ?? [] }
 			: {}),
-		commandsRunning: () => commandsRunning,
+		backgroundWork: () => workHeld,
 	});
 	const readoutsSession = (id: string | null): AcpReadoutsSession | null => {
 		if (id === null || !scope.handshake.initialized || !scope.handshake.readoutsEnabled) return null;
@@ -74,23 +75,32 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 		const session = readoutsSession(id);
 		if (session !== null) readouts.publish(session);
 	};
+	const uncollectedWork = (): boolean => {
+		try {
+			return options.backgroundWork !== undefined && openBackgroundWork(options.backgroundWork).length > 0;
+		} catch {
+			// A record that cannot be read may still hold a result.
+			return true;
+		}
+	};
 	/**
-	 * Looks at the end of a turn or a shell line for what its commands left running, then until that has ended. A client
-	 * may end this process while the session rests, and a server the agent started would go with it.
+	 * Looks at the end of a turn or a shell line for what it left behind, then until nothing is: commands that run, and
+	 * background work that runs or waits to be collected. A client may end this process while the session rests, and a
+	 * server the agent started, or the turn that would answer with a worker's result, would go with it.
 	 */
-	const lookForCommands = async (): Promise<void> => {
+	const lookForWork = async (): Promise<void> => {
 		if (!scope.handshake.readoutsEnabled) return;
-		const running = await commandsStillRun();
+		const held = (await commandsStillRun()) || uncollectedWork();
 		clearTimeout(nextLook);
-		if (running) nextLook = setTimeout(lookForCommands, COMMANDS_LOOK_MS).unref();
-		if (running === commandsRunning) return;
-		commandsRunning = running;
+		if (held) nextLook = setTimeout(lookForWork, WORK_LOOK_MS).unref();
+		if (held === workHeld) return;
+		workHeld = held;
 		const id = scope.activeSessionId ?? scope.boundSessionId;
 		if (id !== null) publishReadouts(id);
 	};
 	const unsubscribeChat = options.chat.onEvent((raw) => {
 		readouts.chatEvent(raw, readoutsSession(scope.activeSessionId ?? scope.boundSessionId));
-		if (eventRecord(raw).type === "agent_end") void lookForCommands();
+		if (eventRecord(raw).type === "agent_end") void lookForWork();
 	});
 	const unsubscribeReadouts = (): void => {
 		unsubscribeChat();
@@ -157,7 +167,7 @@ export function createAcpServerReadouts(scope: AcpServerScope) {
 			}
 		}) ?? (() => {});
 	return {
-		lookForCommands,
+		lookForWork,
 		publishReadouts,
 		readouts,
 		readoutsSession,

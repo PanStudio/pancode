@@ -141,7 +141,7 @@ export const ACP_REPLAY_META_KEY = "pancode/replay";
 export const ACP_NOTICE_META_KEY = "pancode/notice";
 /** The heading of a `user_message_chunk` PanCode sent by itself (a loop, mail, ended background work), live and replayed. */
 export const ACP_SELF_SENT_META_KEY = "pancode/selfSent";
-/** `{ open }` on `session_info_update`: brackets a turn PanCode started with no job record to carry `turn`, such as mail. */
+/** `{ open }` on `session_info_update`: brackets a turn PanCode started with no job record to carry `turn` (mail, ended background work). */
 export const ACP_SELF_TURN_META_KEY = "pancode/selfTurn";
 /** The same bracket stands around a turn a person started without a prompt: a shared result, an attached terminal's message. */
 export interface AcpSelfTurn {

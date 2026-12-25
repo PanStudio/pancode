@@ -10,7 +10,7 @@ import { safeStoredIdentifier } from "./server-bounds.js";
 import { ACP_MAX_DISPATCH_ID_BYTES } from "./server-event-frames.js";
 import type { AcpServerEvent } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
-import type { ActivePrompt } from "./server-tool-updates.js";
+import type { AcpServerSession, ActivePrompt } from "./server-tool-updates.js";
 import {
 	createActivePromptState,
 	flushChunkCredentials,
@@ -51,6 +51,38 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 		};
 	};
 
+	/** Whether anything holds the conversation: the checks that refuse a second prompt. */
+	const conversationHeld = (session: AcpServerSession): boolean =>
+		scope.machineLease !== null ||
+		session.activePrompt !== null ||
+		scope.activePromptState !== null ||
+		scope.contextCommandInFlight !== null ||
+		scope.activeShell !== null ||
+		scope.handoffPreparing ||
+		options.chat.isStreaming();
+	const boundSession = (): AcpServerSession | undefined =>
+		scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
+	/** What paused a session at yolo. Asked only between turns, when the chat resolves the settings' level and not its own. */
+	const yoloPause = (session: AcpServerSession): string | null => {
+		if (session.autonomy !== "yolo") return null;
+		options.onActiveSessionAutonomyChange?.(session.autonomy);
+		try {
+			return options.chat.autonomyStatus?.()?.halted?.detail ?? null;
+		} finally {
+			options.onActiveSessionAutonomyChange?.(null);
+		}
+	};
+	/** Whether a turn PanCode starts now would be admitted and shown, for a caller that can wait instead of being deferred. */
+	const canShowTurn = (): boolean => {
+		const session = boundSession();
+		return (
+			session !== undefined &&
+			options.session?.current()?.id === session.id &&
+			!conversationHeld(session) &&
+			yoloPause(session) === null
+		);
+	};
+
 	/**
 	 * A scheduled main turn has no `session/prompt` request to own its frames, its approvals or its
 	 * end. The chat loop asks here, synchronously, before it prepares one, and gets the same prompt
@@ -62,7 +94,7 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 	 */
 	const acquireMachineTurn = (request: MachineTurnProjectionRequest): MachineTurnProjectionAdmission => {
 		const deferred = (reason: string): MachineTurnProjectionAdmission => ({ status: "deferred", reason });
-		const session = scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
+		const session = boundSession();
 		const jobId = safeStoredIdentifier(request.jobId, ACP_MAX_DISPATCH_ID_BYTES);
 		if (!scope.handshake.initialized || session === undefined || jobId === null) {
 			return deferred("This ACP connection has no bound session to show a scheduled turn in.");
@@ -76,17 +108,12 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 			return deferred("The scheduled turn's session or workspace is not the one this client is bound to.");
 		}
 		if (request.signal.aborted) return deferred("The occurrence was cancelled before its turn could be shown.");
-		if (
-			scope.machineLease !== null ||
-			session.activePrompt !== null ||
-			scope.activePromptState !== null ||
-			scope.contextCommandInFlight !== null ||
-			scope.activeShell !== null ||
-			scope.handoffPreparing ||
-			options.chat.isStreaming()
-		) {
+		if (conversationHeld(session)) {
 			return deferred("The conversation is busy; the job keeps its pending delivery.");
 		}
+		const paused = yoloPause(session);
+		if (paused !== null)
+			return deferred(`YOLO is paused for the operator (${paused}); delivery remains with its job controller.`);
 		const active = createActivePromptState({ enabled: scope.handshake.toolProgressEnabled, now: scope.now });
 		// A queue send-now would resubmit through this lease and strand the successor with no observer.
 		active.acceptsContinuation = false;
@@ -151,7 +178,7 @@ export function createAcpServerMachine(scope: AcpServerScope) {
 		};
 	};
 	const unbindMachineTurns = options.chat.bindMachineTurnProjection?.({ acquire: acquireMachineTurn });
-	return { attachTurnObserver, unbindMachineTurns };
+	return { attachTurnObserver, canShowTurn, unbindMachineTurns };
 }
 
 export type AcpServerMachine = ReturnType<typeof createAcpServerMachine>;

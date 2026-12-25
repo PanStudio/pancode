@@ -94,7 +94,7 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 		selfTurnChanged(
 			host,
 			entry,
-			"mail",
+			"self-turn",
 			selfTurn.open,
 			selfTurn.cancelled === true,
 			selfTurn.error === undefined ? undefined : acpProblem(new AcpProtocolError("The turn failed.", selfTurn.error)),
