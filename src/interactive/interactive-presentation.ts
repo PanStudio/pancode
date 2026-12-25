@@ -10,7 +10,6 @@ import type { ContextState } from "../domains/context/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { HubContract } from "../domains/hub/index.js";
 import type { McpSubmitReader } from "../domains/hub/submit-expansion.js";
-import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
 import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { SessionContract, TaskBoardSnapshot } from "../domains/session/index.js";
@@ -143,7 +142,6 @@ export interface InteractivePresentationDeps {
 	userTasks?: Pick<UserTasksStore, "snapshot">;
 	/** The live operator inbox cache, counted for the footer. */
 	userTasksInbox?: Pick<UserTasksInboxWatcher, "current">;
-	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
 	getTaskMemorySeedOffer?: () => { source: string; count: number } | null;
 	getContextState?: (cwd?: string) => ContextState;
 	/** Whether the Ctrl+G leader is armed and waiting for its next key. */

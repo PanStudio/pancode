@@ -194,7 +194,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 		},
 		...(deps.getLifecycleHint ? { getLifecycleHint: deps.getLifecycleHint } : {}),
 		...(deps.getConnections ? { getConnections: deps.getConnections } : {}),
-		...(deps.getTaskMemoryStatus ? { getTaskMemoryStatus: deps.getTaskMemoryStatus } : {}),
 		getNotifications: () => notifications.list(),
 		getEndedNotifications: () => notifications.ended(),
 		getBackgroundCalls: () => backgroundCalls.active(),
@@ -211,9 +210,11 @@ export function createPresentationFacts(scope: PresentationScope) {
 	});
 	scope.bumpFacts = () => harnessFacts.bump();
 	// Only bump scope.footer facts when scope.footer-visible status fields change; steady-state text_delta
-	// updates only advance `lastMeaningfulAt` (read directly by `silenceRow`) and must not force
-	// `facts.snapshot()` / `#historyBudget` recomputation during streaming.
+	// updates only advance `lastMeaningfulAt` (read directly by `silenceRow`), and `facts.snapshot()` reads every
+	// producer. What a stream does move, context use and an autonomy window, is read once a second; the open deck,
+	// which shows the token rate, follows each update.
 	let lastBumpedStatus = statusController.current();
+	let lastBumpedSecond = 0;
 	const unsubscribeStatus = statusController.subscribe?.((next) => {
 		const prev = lastBumpedStatus;
 		if (
@@ -233,11 +234,14 @@ export function createPresentationFacts(scope: PresentationScope) {
 			prev.summary === next.summary &&
 			prev.modelRequest === next.modelRequest &&
 			(prev.activeTools?.length ?? 0) === (next.activeTools?.length ?? 0) &&
-			(prev.activeTools ?? []).every((item, idx) => item === next.activeTools?.[idx])
+			(prev.activeTools ?? []).every((item, idx) => item === next.activeTools?.[idx]) &&
+			lastBumpedSecond === Math.floor(performance.now() / 1_000) &&
+			scope.footer?.isExpanded() !== true
 		) {
 			return;
 		}
 		lastBumpedStatus = next;
+		lastBumpedSecond = Math.floor(performance.now() / 1_000);
 		harnessFacts.bump();
 	});
 	const unsubscribeTitle = deps.bus.subscribe("session.title_changed", (payload) => {
