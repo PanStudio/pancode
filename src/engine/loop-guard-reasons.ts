@@ -94,8 +94,8 @@ export function loopBlockBaseReason(
 /** The block of a call whose arguments were refused again for the fault the model was already told. */
 export function refusedArgumentsReason(tool: string, repeatCount: number, fault: string): string {
 	return (
-		`loop detected: ${tool} was called ${repeatCount} times with arguments that were refused for the same fault, so none ` +
-		`of these calls ran:\n${fault}\nNext: send arguments that fix what the error names, use a different tool, or answer ` +
+		`loop detected: ${tool} was called in ${repeatCount} messages with arguments that were refused for the same fault, so ` +
+		`none of these calls ran:\n${fault}\nNext: send arguments that fix what the error names, use a different tool, or answer ` +
 		"from the results you already have."
 	);
 }
