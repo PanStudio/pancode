@@ -1391,10 +1391,19 @@ export function parseSkillCommand(input: string): { name: string; args: string }
 	return { name, args };
 }
 
-/** Why the file of a skill nothing loaded by that name was left out: its path and its mistake. */
+/**
+ * Why the file of a skill nothing loaded by that name was left out: its path and its mistake. A file that loads under
+ * another name than its folder's, or that another copy of its skill overrides, has none.
+ */
 export function skillFileProblem(name: string, skills: SkillList): string | undefined {
 	if (skills.items.some((entry) => entry.name === name)) return undefined;
-	const found = skills.diagnostics.find((entry) => entry.path !== undefined && validationSubject(entry.path) === name);
+	const working = new Set([
+		...skills.items.map((entry) => entry.filePath),
+		...skills.diagnostics.map((entry) => entry.collision?.loserPath),
+	]);
+	const found = skills.diagnostics.find(
+		({ path: file }) => file !== undefined && !working.has(file) && validationSubject(file) === name,
+	);
 	return found && `${found.path}: ${found.message}`;
 }
 
