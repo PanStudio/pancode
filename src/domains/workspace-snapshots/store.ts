@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { copyGitIndex } from "../../core/git-index-copy.js";
@@ -495,7 +495,15 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 	const prepareLocked = async (request: WorkspaceSnapshotRequest, deadline: number): Promise<void> => {
 		readySnapshots.delete(dir);
 		rmSync(ahead.indexFile, { force: true });
-		if (existsSync(indexFile)) copyGitIndex(indexFile, ahead.indexFile);
+		if (existsSync(indexFile)) {
+			// Git replaces an index by a rename and never edits one in place, so a second name serves as the copy.
+			try {
+				linkSync(indexFile, ahead.indexFile);
+			} catch {
+				// A file system without hard links.
+				copyGitIndex(indexFile, ahead.indexFile);
+			}
+		}
 		const at = performance.now();
 		const reading = await readWorkspace([], deadline, ahead);
 		if (reading.refs.state === null) return; // The call's own reading may still pin them.
