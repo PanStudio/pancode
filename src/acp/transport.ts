@@ -25,6 +25,7 @@ import {
 	AcpTimeoutError,
 	acpErrorData,
 	acpErrorMessage,
+	settingsRefusal,
 } from "./errors.js";
 import type { AcpJsonRpcFailure, AcpJsonRpcMessage, AcpJsonRpcSuccess } from "./types.js";
 
@@ -510,7 +511,9 @@ function handlerErrorFrame(id: string | number, err: unknown, diagnostics?: (lin
 		const message = err.detail.code === "internal_error" ? ACP_INTERNAL_ERROR_MESSAGE : acpErrorMessage(err.message);
 		return jsonRpcError(id, err.rpcCode, message, acpErrorData(err.detail));
 	}
-	diagnostics?.(`internal error: ${acpErrorMessage(err)}`);
+	const refusal = settingsRefusal(err);
+	diagnostics?.(`${refusal === null ? "internal error: " : ""}${acpErrorMessage(err)}`);
+	if (refusal !== null) return handlerErrorFrame(id, refusal);
 	// A lazy chunk a rebuild deleted: the client gets host text naming the agent restart.
 	const advice = incompleteInstallationAcpAdvice(err);
 	if (advice)

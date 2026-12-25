@@ -32,6 +32,7 @@ import {
 	isTerminalStatus,
 	retryCountdown,
 	rowOutcomeCode,
+	runOwnerWords,
 	SEP,
 	terminalDetail,
 } from "./dispatch-row-model.js";
@@ -291,6 +292,8 @@ function boardTextMin(width: number): number {
 export const BOARD_GAP = 2;
 /** Under sixty cells one long state (`✗ stopped responding`) would set the column for every row. */
 const NARROW_STATE_MAX = 14;
+/** The agent column's cap for the name; a session tag gets its own cells beside it. */
+const AGENT_MAX = 30;
 
 /**
  * The columns the tier offers at the measured width's class (6.5, 2.3): time from W2, the telemetry columns from W3,
@@ -363,7 +366,17 @@ function runTextCell(theme: PancodeTheme, row: DispatchBoardRow, context: BoardC
 	return withContextFill(theme, row, { text });
 }
 
+/** ` · session #3ukl` on a row another session owns; below a hundred columns its id alone. */
+function ownerTag(theme: PancodeTheme, item: DispatchBoardItem, width: number): string {
+	const owner = item.kind === "run" ? item.row : item.group;
+	if (owner.otherSession === undefined) return "";
+	const words = runOwnerWords(owner);
+	const text = width >= NARROW_STATUS_WIDTH ? words : words.replace(/^session /u, "");
+	return theme.fg("attention", ` ${GLYPH.sep} ${text}`);
+}
+
 function itemCells(theme: PancodeTheme, item: DispatchBoardItem, context: BoardCellContext): BoardCells {
+	const owner = ownerTag(theme, item, context.width);
 	if (item.kind === "council") {
 		const group = item.group;
 		const selected = group.selectedRunId !== undefined;
@@ -371,7 +384,7 @@ function itemCells(theme: PancodeTheme, item: DispatchBoardItem, context: BoardC
 		const name = councilName(group);
 		return {
 			state: `${cursorLead(theme, context, selected)}${theme.fg(group.status.glyphToken ?? group.status.token, group.status.glyph)} ${theme.fg(group.status.token, group.status.label)}`,
-			agent: selected ? theme.style("selectedOption", name, { bold: true }) : theme.fg("verbDispatch", name),
+			agent: `${selected ? theme.style("selectedOption", name, { bold: true }) : theme.fg("verbDispatch", name)}${owner}`,
 			time: group.elapsed,
 			text: {
 				// A one-round council has no round worth naming; a synthesis is the council's own answer, so it says so.
@@ -387,7 +400,10 @@ function itemCells(theme: PancodeTheme, item: DispatchBoardItem, context: BoardC
 	const row = item.row;
 	const selected = context.cursor && row.runId === context.selectedRunId;
 	const prefix = dispatchRowPrefix(theme, row);
-	const label = agentDisplayLabel(row);
+	const name = agentDisplayLabel(row);
+	// The owner outlives a long name: it is what says a cancel here reaches another session.
+	const label =
+		owner === "" ? name : truncateToWidth(name, Math.max(1, AGENT_MAX - prefix.width), GLYPH.ellipsis, false);
 	// A plan step's worker carries its step on its name, `coder · map-stats`, so two workers of one plan never read
 	// the same when the table is narrow.
 	const step =
@@ -398,7 +414,7 @@ function itemCells(theme: PancodeTheme, item: DispatchBoardItem, context: BoardC
 	const text = runTextCell(theme, row, context);
 	const cells: BoardCells = {
 		state: `${cursorLead(theme, context, selected)}${runStatusCell(theme, row, context.tick, context.width, context.glyphOnly, recovered)}`,
-		agent: `${prefix.text}${selected ? theme.style("selectedOption", label, { bold: true }) : theme.fg("workerIdentity", label)}${step}`,
+		agent: `${prefix.text}${selected ? theme.style("selectedOption", label, { bold: true }) : theme.fg("workerIdentity", label)}${owner}${step}`,
 		time: row.telemetry?.activity.elapsed.display ?? (row.status === "enqueued" ? "" : formatElapsed(row.elapsedMs)),
 		host: row.host ?? "local",
 		text: recovered ? { ...text, tone: "muted" } : text,
@@ -493,11 +509,12 @@ export function runTable(items: ReadonlyArray<DispatchBoardItem>, width: number,
 	}
 	const label = (column: BoardColumn): string =>
 		column === "state" && context.cursor ? `  ${BOARD_HEADER.state}` : BOARD_HEADER[column];
+	const ownerRoom = Math.max(0, ...items.map((item) => visibleWidth(ownerTag(theme, item, safe))));
 	const cap = (column: BoardColumn): number =>
 		column === "state" && safe < 60
 			? NARROW_STATE_MAX + (context.cursor ? 2 : 0)
 			: column === "agent"
-				? 30
+				? AGENT_MAX + ownerRoom
 				: column === "host"
 					? 12
 					: Number.POSITIVE_INFINITY;
@@ -607,6 +624,7 @@ export function rowSignature(row: DispatchBoardRow): string {
 		row.outcomeDetail ?? "",
 		row.phase ? `${row.phase.wave}/${row.phase.stepId}` : "",
 		row.host ?? "",
+		row.otherSession ?? "",
 		row.taskSummary?.length ?? 0,
 		row.plan ? row.plan.steps.map((step) => step.state).join(",") : "",
 	].join("|");

@@ -288,7 +288,12 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 	/** The turn and session blocks the newest meter frame computed. */
 	let framedTurn: TurnUsage | null = null;
 	let framedSession: SessionTotals | null = null;
-	const foldWaiters = new Set<{ check(): void; release(): void }>();
+	const foldWaiters = new Set<() => void>();
+	// Settled by dispose: with the client gone, no wait below holds the exit for an answer nobody reads.
+	let releaseWaits = (): void => {};
+	const clientGone = new Promise<void>((resolve) => {
+		releaseWaits = resolve;
+	});
 	let pendingUsage: ReturnType<typeof setImmediate> | null = null;
 	let workspaceView: AcpWorkspaceView | null = null;
 	let workspaceSignature: string | null = null;
@@ -403,14 +408,17 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 	const awaitFold = async (settling: AcpPromptTurn): Promise<void> => {
 		if (!deps.sessionTelemetry || !deps.subscribeUsage || folded(settling)) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		let waiter: { check(): void; release(): void } | undefined;
-		await new Promise<void>((resolve) => {
-			waiter = { check: () => (folded(settling) ? resolve() : undefined), release: resolve };
-			foldWaiters.add(waiter);
-			timer = setTimeout(resolve, FOLD_SETTLE_BOUND_MS);
-			timer.unref?.();
-		});
-		if (waiter) foldWaiters.delete(waiter);
+		let check = (): void => {};
+		await Promise.race([
+			clientGone,
+			new Promise<void>((resolve) => {
+				check = () => (folded(settling) ? resolve() : undefined);
+				foldWaiters.add(check);
+				timer = setTimeout(resolve, FOLD_SETTLE_BOUND_MS);
+				timer.unref?.();
+			}),
+		]);
+		foldWaiters.delete(check);
 		if (timer !== undefined) clearTimeout(timer);
 		if (!disposed && !folded(settling))
 			deps.diagnostics?.("prompt response sent before the telemetry read model folded all of its calls");
@@ -459,7 +467,7 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 
 	// A model response can land before the writer's batch holding its call is folded, so a folded batch flushes again.
 	const unsubscribeUsage = deps.subscribeUsage?.(() => {
-		for (const waiter of [...foldWaiters]) waiter.check();
+		for (const check of [...foldWaiters]) check();
 		if (disposed || !deps.sessionTelemetry || deps.sessionId() === null || pendingUsage !== null) return;
 		const view = deps.sessionTelemetry();
 		if (view === null) return;
@@ -516,6 +524,7 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			await Promise.race([
 				inFlight,
+				clientGone,
 				new Promise<void>((resolve) => {
 					timer = setTimeout(resolve, WORKSPACE_SETTLE_BOUND_MS);
 					timer.unref?.();
@@ -542,7 +551,7 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 		},
 		dispose() {
 			disposed = true;
-			for (const waiter of foldWaiters) waiter.release();
+			releaseWaits();
 			unsubscribeUsage?.();
 			clearPendingUsage();
 		},

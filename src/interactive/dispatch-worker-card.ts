@@ -42,7 +42,7 @@ import {
 	type RunEvidencePresentation,
 	retryCountdown,
 	rowOutcomeCode,
-	runOriginWords,
+	runStartedUnits,
 	SEP,
 	terminalDetail,
 	trustVerdictMark,
@@ -400,22 +400,10 @@ export function dispatchCardBody(
 					...fullTask.slice(0, 2),
 					theme.fg("annotation", `${GLYPH.ellipsis} ${options.detailKey ?? "Enter"} detail for full task`),
 				];
-	const started = runOriginWords(row);
+	const started = runStartedUnits(theme, row);
 	const bodyLines = [
 		cardUnitsLine(theme, "status", statusUnits, contentWidth),
-		...(minimal || (started === null && row.earlier !== true)
-			? []
-			: [
-					cardUnitsLine(
-						theme,
-						"started",
-						[
-							...(started === null ? [] : [theme.fg("body", started)]),
-							...(row.earlier === true ? [theme.fg("annotation", "recorded in an earlier session")] : []),
-						],
-						contentWidth,
-					),
-				]),
+		...(minimal || started.length === 0 ? [] : [cardUnitsLine(theme, "started", started, contentWidth)]),
 	];
 	// One current-operation row is useful at a glance; prose and policy expand on demand.
 	if (row.progress) {
