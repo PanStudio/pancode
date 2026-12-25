@@ -228,7 +228,13 @@ export async function askGoalLink(
 		const branch = `refs/heads/${name}`;
 		const local = await git("rev-parse", "--verify", "-q", `refs/heads/${into}`);
 		const targetRef = `refs/${local ? "heads" : "remotes"}/${into}`;
-		const startOid = (await git("merge-base", branch, targetRef)) || "0".repeat(40);
+		// Linked again, the branch keeps its first start: once it is merged, its merge base is its own tip.
+		const prior = thread.links?.local;
+		const relinked = prior?.branch === branch && prior.targetRef === targetRef;
+		const startOid =
+			(relinked && (await git("merge-base", prior.startOid, branch))) ||
+			(await git("merge-base", targetRef, branch)) ||
+			"0".repeat(40);
 		links = { local: { worktree, branch, targetRef, startOid } };
 	}
 	const read = await reader.readThreadEvidence({ ...thread, links }, row.members, new AbortController().signal);

@@ -119,7 +119,8 @@ async function localEvidence(local: NonNullable<ThreadLinks["local"]>, signal: A
 		const base = await git(["rev-parse", "--verify", "--quiet", `${local.targetRef}^{commit}`]);
 		if (tip.exitCode !== 0) return unknown("unknown", `branch ${topic} does not exist`);
 		if (base.exitCode !== 0) return unknown("unknown", `branch ${topic}: target ${target} does not exist`);
-		if (tip.stdout.trim() === local.startOid) return { value: "neutral", reason: `branch ${topic} has no new commits` };
+		if (tip.stdout.trim() === local.startOid)
+			return { value: "neutral", reason: `branch ${topic}: no commits since it was linked` };
 		// `--is-ancestor` exits 1 for "not an ancestor"; any other status is git failing.
 		const advanced = await git(["merge-base", "--is-ancestor", local.startOid, local.branch]);
 		if (advanced.exitCode === 1) return { value: "neutral", reason: `branch ${topic} diverged from its start` };
