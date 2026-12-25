@@ -73,34 +73,46 @@ export function untrackedPaths(path: string): string[] {
 }
 
 /**
- * Files a run authored that the repository's ignore rules keep out of every
- * host commit. They are never forced into history and never copied into the
- * checkout, so they live only in the worktree, which must outlive the landing.
- * With no write record, every ignored path counts (collapsed per directory).
+ * Files a run authored that git never lists, so no host commit takes them: the
+ * repository ignores them, or they sit in a submodule's folder. They are never
+ * forced into history and never copied into the checkout, so they live only in
+ * the worktree, which must outlive the landing. With no write record, every
+ * ignored path counts (collapsed per directory).
  */
 export function ignoredAuthoredPaths(
 	path: string,
 	authoredPaths: Iterable<string> | null,
 	excludedPaths: ReadonlyArray<string> = [],
 ): string[] {
-	const listing = ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"];
 	const excluded = new Set(excludedPaths);
 	if (authoredPaths === null) {
-		return nullDelimitedPaths(gitBytes(path, [...listing, "--directory"]))
+		return nullDelimitedPaths(
+			gitBytes(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--directory"]),
+		)
 			.map((entry) => entry.replace(/\/$/u, ""))
 			.filter((entry) => !excluded.has(entry))
 			.sort();
 	}
-	const authored = [...worktreeRelativePaths(path, authoredPaths)].filter((entry) => !excluded.has(entry));
-	const ignored = new Set<string>();
+	const authored = [...worktreeRelativePaths(path, authoredPaths)].filter(
+		(entry) => !excluded.has(entry) && lstatSync(join(path, entry), { throwIfNoEntry: false })?.isDirectory() === false,
+	);
+	const listed = new Set<string>();
 	for (let index = 0; index < authored.length; index += GIT_PATHSPEC_BATCH) {
 		const batch = authored.slice(index, index + GIT_PATHSPEC_BATCH);
 		for (const entry of nullDelimitedPaths(
-			gitBytes(path, [...listing, "--", ...batch.map((entry) => `:(top,literal)${entry}`)]),
+			gitBytes(path, [
+				"ls-files",
+				"--cached",
+				"--others",
+				"--exclude-standard",
+				"-z",
+				"--",
+				...batch.map((entry) => `:(top,literal)${entry}`),
+			]),
 		))
-			ignored.add(entry);
+			listed.add(entry);
 	}
-	return [...ignored].sort();
+	return authored.filter((entry) => !listed.has(entry)).sort();
 }
 
 /** Top-relative POSIX spellings of the absolute `paths` that sit inside the worktree at `path`. */

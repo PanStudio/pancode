@@ -22,6 +22,7 @@ import {
 	drawFirstLight,
 	FIRST_LIGHT_INK,
 	FIRST_LIGHT_MIN_COLS,
+	FIRST_LIGHT_MIN_ROWS,
 	type FirstLightWords,
 	TAGLINE,
 } from "./theme/first-light.js";
@@ -38,13 +39,14 @@ import { skinEpoch } from "./theme/tokens.js";
 
 /** What the welcome leaves below itself: the input box at rest and the footer, three rows each. */
 const ROWS_BELOW = 6;
-/** A shorter terminal keeps its rows for the chat. */
-const MIN_PICTURE_ROWS = 20;
 /** The rising line leaves these to the first message, so that it stands on the screen from the first frame on. */
 const MESSAGE_ROWS = 4;
 /** How long the line takes to rise, and the shortest time between two pictures of it. */
 const RISE_MS = 300;
 const RISE_STEP_MS = 16;
+/** While something holds the event loop the line waits: one picture moves it on by at most the first, and after the second it stands. */
+const RISE_JUMP_MS = 40;
+const RISE_LAST_MS = 600;
 const DAY_MS = 86_400_000;
 
 interface WelcomeLastSession {
@@ -121,7 +123,7 @@ const hasPicture = (width: number, rows: number): boolean =>
 	!asciiOnly() &&
 	!screenReaderMode() &&
 	width >= FIRST_LIGHT_MIN_COLS &&
-	rows >= MIN_PICTURE_ROWS;
+	rows >= FIRST_LIGHT_MIN_ROWS;
 
 /** `risen` is how far the line has come from the welcome at 0 to the header at rest at 1. */
 function draw(
@@ -272,13 +274,15 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 			const was = launchpad;
 			launchpad = false;
 			if (was && pictured && !scrollsAway && deps.motionClock && tuiMotionAllowed()) {
-				const start = performance.now();
+				let last = performance.now();
+				const latest = last + RISE_LAST_MS;
 				risen = 0;
 				deps.motionClock.start("first-light", {
 					kind: "oneshot",
 					intervalMs: RISE_STEP_MS,
-					onTick() {
-						risen = Math.min(1, (performance.now() - start) / RISE_MS);
+					onTick(at) {
+						risen = at < latest ? Math.min(1, risen + Math.min(at - last, RISE_JUMP_MS) / RISE_MS) : 1;
+						last = at;
 						return risen < 1;
 					},
 					onFinish() {

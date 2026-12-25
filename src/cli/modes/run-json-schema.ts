@@ -348,6 +348,8 @@ export interface RunJsonResultFrame {
 	failedChecks?: string[];
 	/** Why a failed run's assignment ran no further attempt (a suppressed or pinned retry); absent for a run that succeeded. */
 	notRetried?: string;
+	/** Where a `--worktree` run's change is kept and the commands that preview and land it; absent when none is kept. */
+	worktree?: import("../../domains/dispatch/fleet-task-worktree.js").FleetKeptWorktree;
 }
 
 // ---------------------------------------------------------------------------

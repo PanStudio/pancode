@@ -12,6 +12,10 @@ export interface MachineTurnRequest {
 	/** What the session titler reads in place of `text`; empty leaves the title alone. */
 	titleText?: string;
 	origin: string;
+	/** What a person reads in place of `text`. */
+	display?: { text: string; note?: string };
+	/** Ended background work `text` names, so its collection is not announced again. */
+	announcedWork?: ReadonlyArray<string>;
 	/** The text is the operator's own (an operator-created loop's task), so the safety judge may read it. */
 	operatorAuthored?: boolean;
 	sessionId: string;

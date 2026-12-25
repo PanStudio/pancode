@@ -9,11 +9,11 @@
 
 import type { TurnSurfaceState } from "../../core/views/surface-state.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
+import type { DetachedBatchWake } from "../../session-control/detached-batch-wake.js";
 import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import type { ApplicationController } from "../application-controller.js";
 import type { ArcadeSession } from "../arcade-overlay.js";
 import type { ContextBoard } from "../context-board.js";
-import type { createDetachedBatchWake } from "../detached-batch-wake.js";
 import type { EditorSubmitController } from "../editor-submit.js";
 import type { createExitSummaryCollector } from "../exit-summary-collector.js";
 import type { GoalProjection } from "../goal-actions.js";
@@ -123,7 +123,7 @@ export interface ApplicationScope {
 	/** Installed after first paint; until then a no-op. */
 	readonly removeDiagnosticSink: () => void;
 	readonly operatorSubscriptions: readonly (() => void)[];
-	readonly detachedBatchWake: ReturnType<typeof createDetachedBatchWake>;
+	readonly detachedBatchWake: DetachedBatchWake;
 	readonly appProjection: ReturnType<typeof createAppProjection>;
 	readonly appEditor: ReturnType<typeof createAppEditor>;
 	readonly appOverlays: ReturnType<typeof createAppOverlays>;

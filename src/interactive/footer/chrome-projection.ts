@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Pure presentation projections over `HarnessFactsSnapshot` / `HarnessFactsSource`.
+ * Pure presentation projections over `HarnessFactsSnapshot`.
  *
  * Every glyph, theme token, width calculation, spinner frame, and English chrome phrase
  * lives here (beside the footer renderers), keeping `src/interactive/harness-facts.ts`
@@ -12,15 +12,8 @@ import { dataClassOf } from "../../core/data-class.js";
 import { dataClassWord } from "../../core/views/data-class-words.js";
 import { copilotContextTierLabel } from "../../domains/providers/index.js";
 import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
-import type {
-	HarnessFactsSnapshot,
-	HarnessFactsSource,
-	HarnessRouteReadinessData,
-	HarnessThinkingFacts,
-} from "../harness-facts.js";
-import type { EditorChrome } from "../pancode-editor-model.js";
+import type { HarnessFactsSnapshot, HarnessRouteReadinessData, HarnessThinkingFacts } from "../harness-facts.js";
 import { animationStep, collapseHomePath, formatConnectionLabel, GLYPH } from "../theme/index.js";
-import { abbreviateModelId, modelNickname } from "../theme/labels.js";
 import { thinkingNoteWords } from "../thinking-note.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
@@ -35,9 +28,6 @@ export interface FooterRenderUiContext {
 	readonly extensionFacts?: ReadonlyArray<ExtensionFact>;
 	readonly workspaceLine?: string | null;
 }
-
-/** The harness-backed callback on `EditorChrome`. */
-export type HarnessEditorChrome = Pick<EditorChrome, "getApprovalActor">;
 
 function formatPancodeMdState(value: HarnessFactsSnapshot["context"]["pancodeMdState"]): string | null {
 	return value ? `PANCODE.md ${value}` : null;
@@ -203,16 +193,5 @@ export function projectFooterRenderState(
 		thinking: projectThinkingRail(snapshot.thinking),
 		loops: snapshot.work.loops,
 		...(ui.readiness !== undefined ? { readiness: ui.readiness } : {}),
-	};
-}
-
-/** The harness-backed callback on `EditorChrome`: who asks on a docked approval card. */
-export function harnessEditorChrome(facts: HarnessFactsSource): HarnessEditorChrome {
-	return {
-		// The card names the model as the status bar below it does, `gpt-6-luna` rather than the rail's `GPT-6-luna`.
-		getApprovalActor: () => {
-			const modelId = facts.modelIdentity().modelId;
-			return modelId ? abbreviateModelId(modelId) : modelNickname(modelId);
-		},
 	};
 }

@@ -48,7 +48,7 @@ const TALL_STOPS = {
 	resume: { t: [28, 5.7, 6.5], az: -630 - 4, el: 2, s: 15.2, w: 6.9, fov: 40 },
 };
 export const stopCam = (name, tall) => (tall ? TALL_STOPS : WIDE_STOPS)[name];
-const MARK = { t: [0, 13, 0], az: -360, el: 90, s: 70, fov: 3, fit: 1 };
+export const MARK = { t: [0, 13, 0], az: -360, el: 90, s: 70, fov: 3, fit: 1 };
 function keys(tall) {
 	const S = tall ? TALL_STOPS : WIDE_STOPS,
 		k = [];
@@ -64,8 +64,8 @@ function keys(tall) {
 	k.push([
 		0,
 		tall
-			? { t: [0.6, 15.4, 26], az: 9, el: 2.4, s: 82, fov: 34 }
-			: { t: [-11.5, 18.6, 29], az: 14, el: 2.2, s: 47, w: 68, fov: 34 },
+			? { t: [0.4, 8.8, 9.7], az: 20, el: 5, s: 68.9, w: 34, fov: 34 }
+			: { t: [-14.1, 12.2, 19.8], az: 31, el: 5, s: 40.4, w: 66, fov: 32 },
 	]);
 	stop("ask");
 	stop("steer");

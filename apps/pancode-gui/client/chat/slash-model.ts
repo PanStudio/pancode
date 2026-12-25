@@ -577,15 +577,19 @@ function tokens(text: string): { value: string; start: number }[] {
 }
 
 /**
- * `/loop` sends its task as one typed argv element, so a task the operator wrapped whole in one pair of quotes
- * is the words inside them, as the terminal's tokenizer reads it. Anything else, including a quote or a backslash
- * inside the pair, is left as typed and the grammar check refuses it with its usual message.
+ * The argv elements a typed rest text goes as. `/loop` and `/tasks` read every element as one word, so a flag
+ * written after the text goes on its own, with its value: inside the text it was only more words. Which of them
+ * belong to the text is then the program's to say, as it is for a line typed in the terminal. A `/loop` task in
+ * one pair of quotes is the words inside them, flags included. Any other quote is left as typed and the grammar
+ * check refuses it with its usual message.
  */
-function unquotedTask(text: string): string {
-	const quote = text[0];
-	if ((quote !== '"' && quote !== "'") || text.length < 3 || text.at(-1) !== quote) return text;
-	const inner = text.slice(1, -1);
-	return inner.includes(quote) || inner.includes("\\") || inner.trim() === "" ? text : inner;
+function restArgv(command: string, text: string): string[] {
+	if (command !== "loop" && command !== "tasks") return [text];
+	const quoted = command === "loop" ? /^(?:"([^"\\]+)"|'([^'\\]+)')(?=\s|$)/u.exec(text) : null;
+	const words = (quoted?.[1] ?? quoted?.[2] ?? "").trim();
+	const typed = words === "" ? text : text.slice(quoted?.[0].length);
+	const pieces = typed.split(/(?:^|\s+)(--\S*)(?:\s+(?!--)(\S+))?(?=\s|$)/u);
+	return [words, ...pieces.map((piece) => piece?.trim() ?? "")].filter((piece) => piece !== "");
 }
 
 /**
@@ -615,6 +619,7 @@ export function parseSlashLine(text: string, catalog: CommandCatalog | undefined
 	const fields: Record<string, string | boolean> = subcommand !== null ? { subcommand } : {};
 	const positionals = args?.positionals ?? [];
 	let position = 0;
+	let restWords: string[] = [];
 	for (let index = subcommand !== null ? 1 : 0; index < words.length; index += 1) {
 		const word = words[index];
 		if (word === undefined) break;
@@ -638,8 +643,8 @@ export function parseSlashLine(text: string, catalog: CommandCatalog | undefined
 		if (!positional)
 			return invalid(`/${command.name} takes no more arguments after ${words[index - 1]?.value ?? "its name"}.`);
 		if (positional.rest) {
-			const text = rest.slice(word.start).trim();
-			fields[`pos:${position}`] = command.name === "loop" ? unquotedTask(text) : text;
+			restWords = restArgv(command.name, rest.slice(word.start).trim());
+			fields[`pos:${position}`] = restWords.join(" ");
 			position += 1;
 			break;
 		}
@@ -647,7 +652,10 @@ export function parseSlashLine(text: string, catalog: CommandCatalog | undefined
 		position += 1;
 	}
 	const planned = planCommand(command, fields as CommandFields);
-	return planned.plan ? { kind: "command", command, plan: planned.plan, hint } : invalid(planned.error);
+	if (!planned.plan) return invalid(planned.error);
+	// The checked text stands last.
+	if (restWords.length > 1) planned.plan.request.argv?.splice(-1, 1, ...restWords);
+	return { kind: "command", command, plan: planned.plan, hint };
 }
 
 export interface ArgumentSuggestion {

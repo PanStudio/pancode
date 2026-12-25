@@ -567,8 +567,9 @@ function renderSelectControl(
 	const layout = layoutOptionRows(items, focusedIndex, width, -1, otherPointer);
 	const totalRows = layout.rows.reduce((sum, rows) => sum + rows.length, 0);
 	ctx.controlWindowed = totalRows > rowBudget;
+	// Between the options only: the row under the last one belongs to what follows, and is counted here so that it stays free.
 	if (totalRows + items.length <= Math.min(rowBudget, spacingRoom)) {
-		for (const rows of layout.rows) rows.push("");
+		for (const rows of layout.rows.slice(0, -1)) rows.push("");
 	}
 	if ((layout.rows[focusedIndex]?.length ?? 0) >= rowBudget) {
 		ctx.optionDetailRows = [

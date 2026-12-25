@@ -34,6 +34,8 @@ export interface TaskWorktreePreview {
 export interface TaskWorktreeDrift {
 	detail: string;
 	paths: string[];
+	/** Only files git never lists are left, which no later landing takes. */
+	unlandable?: true;
 }
 
 /** Record what an operator is about to be shown for `commit`, before the card that shows it. */
@@ -67,7 +69,7 @@ function heldDrift(
 	if (directory !== undefined)
 		return { detail: `has untracked directory ${directory}; destructive cleanup refused`, paths };
 	if (changed.length > 0) return { detail: "has new or changed untracked files", paths };
-	return ignored.length > 0 ? { detail: "holds authored files the repository ignores", paths } : null;
+	return ignored.length > 0 ? { detail: "holds files git does not track", paths, unlandable: true } : null;
 }
 
 /**
@@ -127,7 +129,7 @@ export function keptTaskWorktreeDetail(worktree: TaskWorktree, commit: string, d
 	const named = drift.paths.slice(0, LEFT_UNCOMMITTED_LIST_LIMIT);
 	const more = drift.paths.length - named.length;
 	const listing = named.length > 0 ? ` (${named.join(", ")}${more > 0 ? ` and ${more} more` : ""})` : "";
-	return `kept worktree ${worktree.path} and branch ${worktree.branch}: it ${drift.detail}${listing} beyond commit ${commit.slice(0, 7)}; inspect them, and \`pancode fleet land ${worktree.branch}\` lands what the worktree holds`;
+	return `kept worktree ${worktree.path} and branch ${worktree.branch}: it ${drift.detail}${listing} beyond commit ${commit.slice(0, 7)}; ${drift.unlandable ? `copy out what you need, then \`pancode fleet land ${worktree.runId} --discard\` removes them` : `inspect them, and \`pancode fleet land ${worktree.branch}\` lands what the worktree holds`}`;
 }
 
 /** A merged run's receipt once `drift` kept its worktree. */

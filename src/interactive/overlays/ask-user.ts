@@ -433,7 +433,6 @@ class AskUserOverlayView implements Component {
 		this.questionScroll = 0;
 	}
 
-	/** The active control's keys in the order they should give way, without the way out. */
 	/**
 	 * What Esc backs out of, innermost first. A view opened on the card (details,
 	 * the answers so far) folds; a text field goes back to the options it was

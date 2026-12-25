@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { gitCommitAttributionEnabled, landCommitAttribution } from "../core/git-commit-attribution.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
@@ -11,8 +11,61 @@ import {
 	scheduleWikiLandingOffer,
 } from "../domains/context/index.js";
 import { WORKTREE_DESTINATION_BUSY } from "./task-worktree-reasons.js";
-import { hostCommitIdentity } from "./worktree-commit.js";
-import { git, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
+import { hostCommitIdentity, nullDelimitedPaths } from "./worktree-commit.js";
+import { git, gitBytes, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
+
+const PUT_BACK_BATCH = 256;
+
+function onDisk(path: string): boolean {
+	try {
+		// Not `existsSync`: a dangling symlink is the operator's too.
+		lstatSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Git checks every path of a merge before it writes one, but a write that then fails (a folder the operator may not
+ * write, a full disk) stops it halfway: HEAD stays, and the files it had replaced read as the operator's own edits,
+ * which every later landing refuses over. Call this before the merge. The step it returns puts exactly those files
+ * back and answers "", or a clause naming the ones it could not.
+ */
+export function undoHalfMerge(root: string, target: string): () => string {
+	const top = git(root, ["rev-parse", "--show-toplevel"]);
+	const head = git(top, ["rev-parse", "HEAD"]);
+	const changed = (range: string): string[] =>
+		nullDelimitedPaths(
+			gitBytes(top, ["diff", "--name-only", "--no-renames", "-z", range], { maxBuffer: 64 * 1024 * 1024 }),
+		);
+	const incoming = new Set(changed(`${head}...${target}`));
+	const edited = new Set(changed(head));
+	// The outermost path that is not there yet for each file the merge adds, so a folder it made goes too.
+	const added = new Set<string>();
+	for (const entry of incoming) {
+		if (onDisk(join(top, entry))) continue;
+		let path = entry;
+		while (dirname(path) !== "." && !onDisk(join(top, dirname(path)))) path = dirname(path);
+		added.add(path);
+	}
+	const replaced = (): string[] => changed(head).filter((entry) => incoming.has(entry) && !edited.has(entry));
+	return () => {
+		try {
+			if (git(top, ["rev-parse", "HEAD"]) !== head) return "";
+			for (const path of added) rmSync(join(top, path), { recursive: true, force: true });
+			const paths = replaced();
+			// From the index, which a stopped merge never wrote; `checkout` would need to lock it on the same full disk.
+			for (let index = 0; index < paths.length; index += PUT_BACK_BATCH)
+				git(top, ["checkout-index", "-f", "--", ...paths.slice(index, index + PUT_BACK_BATCH)]);
+		} catch {
+			// What is still changed is read and named below.
+		}
+		const left = [...[...added].filter((path) => onDisk(join(top, path))), ...replaced()].sort();
+		if (left.length === 0) return "";
+		return `Git stopped halfway and could not put back ${left.slice(0, 10).join(", ")}${left.length > 10 ? ` and ${left.length - 10} more` : ""} in ${top}, which hold the branch's version`;
+	};
+}
 
 /**
  * The receipt of a landing that moved the destination from `before` to `landed`, the same commit when nothing merged.
@@ -51,6 +104,7 @@ export function mergeWorktreeBranch(
 	let mergeAttempted = false;
 	let targetCommit: string | undefined;
 	let mergeHeadPath: string | undefined;
+	let undo: (() => string) | undefined;
 	// Conflict-path reporting parses Git diagnostics, so merge subprocesses need a stable locale.
 	const { authorship, message: attributed } = landCommitAttribution(
 		root,
@@ -75,6 +129,7 @@ export function mergeWorktreeBranch(
 		const landingBefore = captureWikiLandingBefore(root);
 		// The wiki capture is null on a detached HEAD, which a merge still moves.
 		const headBefore = landingBefore?.before ?? git(root, ["rev-parse", "HEAD"]);
+		undo = undoHalfMerge(root, targetCommit);
 		mergeAttempted = true;
 		git(
 			root,
@@ -125,12 +180,13 @@ export function mergeWorktreeBranch(
 				};
 			}
 		}
+		const left = mergeLeftInProgress ? "" : (undo?.() ?? "");
 		const reason = reportsConflict
 			? `Merge conflict: ${conflictLines.join(" ")}`
 			: gitFailureReason(error, "Git could not merge the branch.");
 		return {
 			ok: false,
-			reason: `${reason}${mergeLeftInProgress ? ` ; this task merge was left in progress; run git merge --abort in ${root}` : ""}`,
+			reason: `${reason}${mergeLeftInProgress ? ` ; this task merge was left in progress; run git merge --abort in ${root}` : left.length > 0 ? `; ${left}` : ""}`,
 		};
 	}
 }

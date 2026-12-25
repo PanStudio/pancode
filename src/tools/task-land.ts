@@ -7,7 +7,7 @@
  * commit is built with plumbing (`merge-tree --write-tree`, `commit-tree`), so
  * a conflict is found and reported before anything changes, and the only step
  * that touches the operator's checkout is `merge --ff-only`, which Git refuses
- * when it would overwrite a local change.
+ * when it would overwrite a local change and which is undone when it stops halfway.
  */
 
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -19,6 +19,7 @@ import { sha256Hex } from "../core/hash.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { withStateFileLock } from "../core/state-file-lock.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
@@ -30,6 +31,7 @@ import {
 	type WikiLandingCapture,
 	type WikiLandingExpected,
 } from "../domains/context/index.js";
+import { taskLanding } from "../domains/dispatch/run-result-facts.js";
 import {
 	type CompeteDiscardPlan,
 	cleanupCompeteGroup,
@@ -54,8 +56,9 @@ import {
 	taskWorktreeChangedSincePreview,
 } from "./task-worktree-preview.js";
 import { protectedPathsChangedBetween, protectedPathsChangedByWorktreeBranch } from "./worktree-branch-diff.js";
-import { COMMIT_IDENTITY, commitWorktreePath, hostCommitIdentity } from "./worktree-commit.js";
-import { gitOperationInProgress, landingReceipt } from "./worktree-merge.js";
+import { COMMIT_IDENTITY, commitWorktreePath, hostCommitIdentity, ignoredAuthoredPaths } from "./worktree-commit.js";
+import { gitOperationInProgress, landingReceipt, undoHalfMerge } from "./worktree-merge.js";
+import { diskWorktreeParent } from "./worktree-root.js";
 
 export type TaskLandMode = "merge" | "squash";
 
@@ -69,7 +72,7 @@ export interface TaskLandPlan {
 	uncommitted: number;
 	/** Files the run's commit left out and that have not changed since, with their stamps: they do not land. */
 	leftOut: ReadonlyMap<string, string>;
-	/** Authored files ignore rules kept out of the run's commit: they never land and keep the worktree. */
+	/** Files the run wrote that git never lists: they never land and keep the worktree. */
 	ignored: ReadonlyArray<string>;
 	tip: string;
 	/** Tree of the branch tip plus any uncommitted work: what the task contributes. */
@@ -204,6 +207,34 @@ export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray
 	}
 }
 
+/** What a kept worktree holds that its branch does not: `TaskLandPlan` says what becomes of each. */
+function workBesideCommits(
+	path: string,
+	tip: string,
+	accounted: TaskWorktreePreview | undefined,
+): Pick<TaskLandPlan, "uncommitted" | "leftOut" | "ignored"> {
+	const status = git(path, ["status", "--porcelain", "--untracked-files=all"]);
+	const leftOut = leftOutOfLanding(path, tip, accounted);
+	return {
+		uncommitted: (status.length > 0 ? status.split("\n").length : 0) - leftOut.size,
+		leftOut,
+		// A crash records nothing, so nobody can say which ignored file was the run's own work.
+		ignored: accounted === undefined ? ignoredAuthoredPaths(path, null) : (accounted.ignored ?? []),
+	};
+}
+
+/**
+ * Plan, land and record a task with no other landing in `root` at work, so of two started at once the second plans what
+ * the first left: its branch is gone and its record says as which commit it landed.
+ */
+export function withTaskLandLock<T>(root: string, land: () => Promise<T>): Promise<T> {
+	const top = run(root, ["rev-parse", "--show-toplevel"]).stdout.trim();
+	// Outside a checkout there is nothing to hold, and the plan says so itself.
+	return top.length === 0
+		? land()
+		: withStateFileLock(join(diskWorktreeParent(top), "land"), land, { timeoutMs: 60_000 });
+}
+
 export function planTaskLand(input: {
 	root: string;
 	ref: string;
@@ -220,8 +251,14 @@ export function planTaskLand(input: {
 	const worktree = loaded?.worktree ?? null;
 	const branch = worktree?.branch ?? `pancode/task/${runId}`;
 	const tipLookup = run(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/heads/${branch}^{commit}`]);
-	if (tipLookup.status !== 0)
-		throw new Error(`no branch ${branch} for task ${runId}; run 'pancode fleet status' to list runs`);
+	if (tipLookup.status !== 0) {
+		const landed = taskLanding(runId);
+		throw new Error(
+			landed === null
+				? `no branch ${branch} for task ${runId}; run 'pancode fleet status' to list runs`
+				: `task ${runId} already landed ${landed.changed ? "as" : "at or before"} commit ${landed.after.slice(0, 9)}; its branch is gone and nothing is left to land or drop`,
+		);
+	}
 	const tip = tipLookup.stdout.trim();
 	const destinationHead = git(root, ["rev-parse", "HEAD"]);
 	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? git(root, ["merge-base", "HEAD", tip]);
@@ -231,6 +268,7 @@ export function planTaskLand(input: {
 	let uncommitted = 0;
 	let offBranch: string | null = null;
 	let leftOut: ReadonlyMap<string, string> = new Map();
+	let ignored: ReadonlyArray<string> = [];
 	let sourceTree = git(root, ["rev-parse", `${tip}^{tree}`]);
 	if (worktree !== null && existsSync(worktree.path)) {
 		const head = run(worktree.path, ["symbolic-ref", "-q", "HEAD"]).stdout.trim();
@@ -238,9 +276,7 @@ export function planTaskLand(input: {
 			offBranch = `the kept worktree ${worktree.path} is on ${head || "a detached HEAD"}, not ${branch}; move its work onto ${branch} first`;
 			refusals.push(offBranch);
 		} else {
-			const status = git(worktree.path, ["status", "--porcelain", "--untracked-files=all"]);
-			leftOut = leftOutOfLanding(worktree.path, tip, loaded?.kind === "kept" ? loaded.accounted : undefined);
-			uncommitted = (status.length > 0 ? status.split("\n").length : 0) - leftOut.size;
+			({ uncommitted, leftOut, ignored } = workBesideCommits(worktree.path, tip, loaded?.accounted));
 			if (uncommitted > 0) sourceTree = snapshotTree(worktree.path, tip, landedUntrackedPaths(worktree.path, leftOut));
 		}
 	}
@@ -304,7 +340,7 @@ export function planTaskLand(input: {
 		worktree,
 		uncommitted,
 		leftOut,
-		ignored: loaded?.kind === "kept" ? (loaded.accounted?.ignored ?? []) : [],
+		ignored,
 		tip,
 		sourceTree,
 		base,
@@ -415,10 +451,11 @@ export async function executeTaskLand(
 		if (git(plan.root, ["rev-parse", "HEAD"]) !== plan.destinationHead)
 			throw new Error(`${plan.destination} moved since it was planned; plan again`);
 		const landingBefore = captureWikiLandingBefore(plan.root);
+		const undo = undoHalfMerge(plan.root, landing);
 		const fastForwarded = run(plan.root, ["merge", "--ff-only", "--quiet", landing]);
 		if (fastForwarded.status !== 0)
 			throw new Error(
-				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; nothing changed on ${plan.destination}${source !== plan.tip ? `, and the worktree's work is committed on ${plan.branch}` : ""}`,
+				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; ${undo() || `nothing changed on ${plan.destination}`}, and the work is committed on ${plan.branch}; once that is settled, \`pancode fleet land ${plan.runId}${plan.mode === "squash" ? " --squash" : ""} --yes\` lands it`,
 			);
 		landed = landing;
 		wikiLanding = captureWikiLandingAfter(plan.root, landingBefore, expected);
@@ -696,6 +733,10 @@ interface LandableTask {
 	/** `branch only` is a task branch whose claim was released. */
 	state: TaskWorktreeState | "branch only";
 	commits: number | null;
+	/** Paths in the worktree that landing commits first; null when the worktree is gone or Git cannot read it. */
+	uncommitted: number | null;
+	/** Files the run wrote that Git never lists. */
+	ignored: ReadonlyArray<string>;
 	worktreePresent: boolean;
 	reason: string;
 }
@@ -707,12 +748,24 @@ export function listLandableTasks(root: string, allowedParents?: ReadonlyArray<s
 		const value = Number.parseInt(run(top, ["rev-list", "--count", `${base}..refs/heads/${branch}`]).stdout, 10);
 		return Number.isSafeInteger(value) ? value : null;
 	};
+	const besideCommits = (entry: Pick<TaskWorktree, "runId" | "path" | "branch">) => {
+		try {
+			const loaded = loadKeptTaskWorktree(top, entry.runId, allowedParents);
+			const accounted = loaded?.kind === "kept" ? loaded.accounted : undefined;
+			const { uncommitted, ignored } = workBesideCommits(entry.path, `refs/heads/${entry.branch}`, accounted);
+			return { uncommitted, ignored };
+		} catch {
+			// The preview of the one task says what is wrong with its worktree.
+			return { uncommitted: null, ignored: [] };
+		}
+	};
 	const kept = listPreservedTaskWorktrees(top, allowedParents).filter((entry) => !entry.stale);
 	const out: LandableTask[] = kept.map((entry) => ({
 		runId: entry.runId,
 		branch: entry.branch,
 		state: entry.state,
 		commits: count(entry.base, entry.branch),
+		...besideCommits(entry),
 		worktreePresent: existsSync(entry.path),
 		reason: entry.reason,
 	}));
@@ -729,6 +782,8 @@ export function listLandableTasks(root: string, allowedParents?: ReadonlyArray<s
 			branch,
 			state: "branch only",
 			commits: base.length > 0 ? count(base, branch) : null,
+			uncommitted: null,
+			ignored: [],
 			worktreePresent: false,
 			reason: "its claim was released and the branch kept",
 		});

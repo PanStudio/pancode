@@ -10,7 +10,6 @@ import { subscribeHarnessProfile } from "../../core/harness-profile.js";
 import { dockTop, setDockFooterRows } from "../dock.js";
 import type { FooterDashboardDeps } from "../footer/dashboard.js";
 import { createDropAlerts } from "../telemetry-drops.js";
-import { GLYPH } from "../theme/index.js";
 import type { PresentationScope } from "./scope.js";
 
 /** From this height on a card or a menu stands above the opened footer; below it the footer closes for as long. */
@@ -23,16 +22,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 		facts: harnessFacts,
 		providers: deps.providers,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
-		getAsk: () => {
-			const ask = dockTop(deps.tui)?.frame.dockAsk?.() ?? null;
-			if (ask === null || deps.isApprovalSteerFocused?.() !== true) return ask;
-			// Under a note typed on the card, Enter and Esc work on the note.
-			const keys = [
-				{ key: GLYPH.enterKey, long: "send note", short: "send" },
-				{ key: "Esc", long: "back", short: "back" },
-			];
-			return { ...ask, keys };
-		},
+		getAsk: () => dockTop(deps.tui)?.frame.dockAsk?.() ?? null,
 		isScrolledAway: () => scope.transcriptView?.isFollowingEnd === false,
 		isSurfaceOpen: () => {
 			const docked = dockTop(deps.tui);

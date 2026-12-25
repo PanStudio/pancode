@@ -132,6 +132,12 @@ export interface DispatchRequest extends JobSpec {
 	expect?: "red";
 	/** Inline-summary allowance for a mutation-report worker, range-checked at the tool boundary. */
 	resultSummary?: DispatchResultSummaryAllowance;
+	/**
+	 * The write roots are the host's own staging files in this checkout, which no merge-back could deliver. Where the
+	 * placement cannot confine commands to them the run stays in the checkout without its command tools, as it does
+	 * outside git, instead of moving to a task worktree. It widens nothing. Never model-authored.
+	 */
+	rootsInPlace?: true;
 	/** Orchestrator-prepared task worktree state. Model arguments cannot author it. */
 	taskWorktree?: {
 		root: string;
