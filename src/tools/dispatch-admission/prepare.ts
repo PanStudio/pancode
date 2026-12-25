@@ -24,7 +24,6 @@ import {
 } from "../../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requirements.js";
-import type { ReservationTopology } from "../../domains/dispatch/reservation-store.js";
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
 import { parseCompeteBranch } from "../compete-worktrees.js";
@@ -584,8 +583,7 @@ export function prepareStrippedArguments(
 	}
 	try {
 		const topology = dispatchPlanTopology(args);
-		const waveTopology: ReservationTopology = topology === "fleet" ? "parallel" : topology;
-		const openWave = (width: number) => (width > 1 ? deps.dispatch.beginPreviewWave?.(waveTopology, width) : undefined);
+		const openWave = (width: number) => (width > 1 ? deps.dispatch.beginPreviewWave?.(width) : undefined);
 		const tasks: ResolvedDispatchPlanArtifact["tasks"] = [];
 		if (reviewResult.review !== undefined) {
 			const base = parsed.requests[0];

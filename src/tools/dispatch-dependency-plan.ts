@@ -293,7 +293,7 @@ export function admitDependencyPlan(
 					return entry !== undefined && isExplicitPin(entry.request);
 				});
 				if (allPinned) continue;
-				const wave = admission.deps.dispatch.beginPreviewWave("parallel", waveIndices.length);
+				const wave = admission.deps.dispatch.beginPreviewWave(waveIndices.length);
 				for (const idx of waveIndices) {
 					const entry = resolved[idx];
 					if (entry === undefined) continue;

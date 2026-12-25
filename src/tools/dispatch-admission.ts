@@ -477,8 +477,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 			};
 		});
 		const reservation = deps.dispatch.reservations.prepare({
-			// A council keeps its own name so a capacity denial can say that its
-			// width has a floor. A fleet's waves are already parallel by shape.
+			// A fleet's waves are already parallel by shape.
 			topology: artifact.topology === "fleet" ? "parallel" : artifact.topology,
 			tasks,
 		});

@@ -628,7 +628,7 @@ export interface DispatchContract {
 	 * Start a wave-aware preview scope for a simultaneous planning group so later members see earlier tentative
 	 * placements and virtual spend before sealing the plan or reservation.
 	 */
-	beginPreviewWave?(topology: ReservationTopology, batchSize: number): DispatchPreviewWave;
+	beginPreviewWave?(batchSize: number): DispatchPreviewWave;
 	/**
 	 * Pre-dispatch advisory for visible worker recipes whose singleton native route has one slot, is full, or is near
 	 * quota; null when no visible worker route is constrained.

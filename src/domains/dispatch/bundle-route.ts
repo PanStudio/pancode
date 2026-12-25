@@ -43,7 +43,6 @@ import type {
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { agentRoleFactsResolver, dispatchResultContract, requestRunRole } from "./execution-role.js";
 import { requestedWriteNone } from "./obligation.js";
-import type { ReservationTopology } from "./reservation-store.js";
 import type { LiveRetryOrder } from "./retry-route-plan.js";
 import type { RouteResolutionSummary } from "./route-decision.js";
 import type { RouteHistorySnapshot } from "./route-observer.js";
@@ -281,7 +280,6 @@ function collectWorkerRouteHints(
 
 function createPreviewWaveFactory(input: {
 	rt: DispatchRuntime;
-	topology: ReservationTopology;
 	batchSize: number;
 	settings: EffectiveSettings;
 	baseReads: RouteReads;
@@ -293,7 +291,7 @@ function createPreviewWaveFactory(input: {
 		waveView?: LiveWaveView,
 	) => DispatchPlanTaskResolution;
 }): DispatchPreviewWave {
-	const { rt, topology, batchSize, settings, baseReads, withPreviewAdmission } = input;
+	const { rt, batchSize, settings, baseReads, withPreviewAdmission } = input;
 	const waveCapacity = rt.capacity.waveSplitCapacity(settings);
 	const width = Math.max(1, batchSize);
 	let subwaveGlobal = 0;
@@ -312,8 +310,7 @@ function createPreviewWaveFactory(input: {
 				predictedHostId = null;
 			}
 			const rollsBeforeChoice =
-				predictedHostId !== null &&
-				rt.capacity.wouldStartNextWave(counts, { hostId: predictedHostId }, waveCapacity, topology);
+				predictedHostId !== null && rt.capacity.wouldStartNextWave(counts, { hostId: predictedHostId }, waveCapacity);
 			let effectiveView: LiveWaveView = rollsBeforeChoice
 				? { batchSize: width, placedEndpoints: new Map(), virtualSpendUsd }
 				: { batchSize: width, placedEndpoints: subwaveEndpoints, virtualSpendUsd };
@@ -328,7 +325,6 @@ function createPreviewWaveFactory(input: {
 						...(endpointKey !== undefined ? { endpointKey } : {}),
 					},
 					waveCapacity,
-					topology,
 				);
 				if (rollsOnEndpoint) {
 					effectiveView = { batchSize: width, placedEndpoints: new Map(), virtualSpendUsd };
@@ -350,7 +346,6 @@ function createPreviewWaveFactory(input: {
 						...(endpointKey !== undefined ? { endpointKey } : {}),
 					},
 					waveCapacity,
-					topology,
 				)
 			) {
 				subwaveGlobal = 0;
@@ -539,11 +534,10 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		});
 	};
 
-	function beginPreviewWave(topology: ReservationTopology, batchSize: number): DispatchPreviewWave {
+	function beginPreviewWave(batchSize: number): DispatchPreviewWave {
 		const settings = getEffectiveSettings();
 		return createPreviewWaveFactory({
 			rt,
-			topology,
 			batchSize,
 			settings,
 			baseReads: routeReads(checkoutRootLookup(), settings),

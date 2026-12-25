@@ -33,19 +33,12 @@ import {
 	withAdmissionLockSync,
 	writeCapacityStateUnsafe,
 } from "./capacity-lease.js";
-import { COUNCIL_MIN_MEMBERS } from "./gate-role-prompts.js";
 import { leaseInstant, leaseLapsed } from "./lease-clock.js";
 
 /** The last plans to settle are kept, so a late member of one still learns how it ended; they hold no capacity. */
 const MAX_SETTLED_RESERVATIONS = 64;
 const DEFAULT_RESERVATION_TTL_MS = 15 * 60_000;
 
-/**
- * `council` is carried rather than flattened into `parallel` because it is the
- * one topology with a floor on its own width. Every other plan can answer a
- * capacity denial by dispatching fewer at once; a council of two cannot, and a
- * denial that tells it to is advice it cannot take.
- */
 export type ReservationTopology =
 	| "parallel"
 	| "detached"
@@ -127,12 +120,8 @@ function endpointCapacityDenial(input: {
 	leases: number;
 	reservations: number;
 	foregroundStreams: number;
-	topology?: ReservationTopology;
 }): string {
-	const remedy = endpointCapacityRemedy(
-		input.endpointKey,
-		input.topology === "council" ? { rosterFloor: COUNCIL_MIN_MEMBERS } : undefined,
-	);
+	const remedy = endpointCapacityRemedy(input.endpointKey);
 	return `dispatch: admission denied: endpoint '${endpointLabel(input.endpointKey)}' capacity exceeded (${input.used + input.requested}/${input.limit} slots): ${describeEndpointCapacityHolders(input)}; ${remedy}`;
 }
 
@@ -226,17 +215,16 @@ export interface ReservationWaveCounts {
 }
 
 /**
- * Pure wave-split predicate shared by reservation preparation and wave-aware preview planning: never splits a council,
- * otherwise triggers on a nonempty prefix when the global limit, selected host limit, or selected endpoint limit minus
- * foreground streams is reached (each clamped to at least one).
+ * Pure wave-split predicate shared by reservation preparation and wave-aware preview planning: triggers on a nonempty
+ * prefix when the global limit, selected host limit, or selected endpoint limit minus foreground streams is reached
+ * (each clamped to at least one).
  */
 export function wouldStartNextWave(
 	counts: ReservationWaveCounts,
 	task: Pick<ReservationPlanTask, "hostId" | "endpointKey">,
 	capacity: Pick<ReservationCapacitySnapshot, "global" | "hosts" | "endpoints">,
-	topology?: ReservationTopology,
 ): boolean {
-	if (topology === "council" || counts.global <= 0) return false;
+	if (counts.global <= 0) return false;
 	const limitOf = (limit: number | undefined): number =>
 		limit === undefined || !Number.isFinite(limit) ? Number.POSITIVE_INFINITY : Math.max(1, limit);
 	// The main turn's own request holds its endpoint slot until the dispatch call returns, so a wave wider than the
@@ -250,22 +238,17 @@ export function wouldStartNextWave(
 	return counts.global >= limitOf(capacity.global.limit) || hostFull || endpointFull;
 }
 
-/**
- * Split each wave whose width passes a concurrency limit into consecutive waves that fit it (DESIGN 4.5, fleet M8). A
- * council runs its whole roster at once, so its waves stay as given. Pure.
- */
+/** Split each wave whose width passes a concurrency limit into consecutive waves that fit it (DESIGN 4.5, fleet M8). Pure. */
 function splitReservationWaves(
 	tasks: ReadonlyArray<ReservationPlanTask>,
 	capacity: Pick<ReservationCapacitySnapshot, "global" | "hosts" | "endpoints">,
-	topology?: ReservationTopology,
 ): ReservationPlanTask[] {
-	if (topology === "council") return tasks.map((task) => ({ ...task }));
 	const out: ReservationPlanTask[] = [];
 	let next = 0;
 	for (const wave of [...new Set(tasks.map((task) => task.wave))].sort((a, b) => a - b)) {
 		let counts = { global: 0, hosts: new Map<string, number>(), endpoints: new Map<string, number>() };
 		for (const task of tasks.filter((entry) => entry.wave === wave)) {
-			if (wouldStartNextWave(counts, task, capacity, topology)) {
+			if (wouldStartNextWave(counts, task, capacity)) {
 				next += 1;
 				counts = { global: 0, hosts: new Map(), endpoints: new Map() };
 			}
@@ -288,7 +271,6 @@ function splitReservationWaves(
 function allocateReservation(
 	tasks: ReadonlyArray<ReservationPlanTask>,
 	capacity: ReservationCapacitySnapshot,
-	topology?: ReservationTopology,
 ): ReservationPlanResult {
 	if (tasks.length === 0) return { ok: false, reason: "reservation requires at least one task" };
 	const duplicate = tasks.find((task, index) => tasks.slice(0, index).some((entry) => entry.memberId === task.memberId));
@@ -321,7 +303,6 @@ function allocateReservation(
 					leases: endpoint.leases ?? endpoint.active - (endpoint.foregroundStreams ?? 0),
 					reservations: 0,
 					foregroundStreams: endpoint.foregroundStreams ?? 0,
-					...(topology === undefined ? {} : { topology }),
 				}),
 			};
 		}
@@ -350,8 +331,8 @@ export function createDispatchReservation(input: {
 			writeCapacityStateUnsafe(state);
 			throw new Error(capacityDrainRefusal("reservation", drain));
 		}
-		const tasks = splitReservationWaves(input.tasks, input.capacity, input.topology);
-		const planned = allocateReservation(tasks, input.capacity, input.topology);
+		const tasks = splitReservationWaves(input.tasks, input.capacity);
+		const planned = allocateReservation(tasks, input.capacity);
 		if (!planned.ok) {
 			replaceReservations(state, records);
 			writeCapacityStateUnsafe(state);
