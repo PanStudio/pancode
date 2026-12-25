@@ -7,6 +7,7 @@ import { Type } from "typebox";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import { packedSourceDirectory, packedSourcePathsUnder } from "../core/source-pack.js";
 import { ToolNames } from "../core/tool-names.js";
+import { leaveListedLinkUnread } from "../core/unread-links.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { resolveFdBinary } from "./executables.js";
@@ -104,7 +105,9 @@ async function fdFind(
 		onStderrLine: diagnostics.onLine,
 		onLine(rawLine, stop) {
 			const line = rawLine.replace(/\r$/, "");
-			if (line.length === 0 || !allows(resolve(searchPath, line))) return;
+			if (line.length === 0) return;
+			leaveListedLinkUnread(resolve(searchPath, line));
+			if (!allows(resolve(searchPath, line))) return;
 			lines.push(line);
 			if (lines.length >= collectLimit) stop();
 		},
@@ -166,6 +169,7 @@ async function fallbackFind(
 		for (const entry of entries) {
 			if (out.length >= collectLimit || signal?.aborted) return;
 			const absPath = join(dir, entry.name);
+			if (entry.isSymbolicLink()) leaveListedLinkUnread(absPath);
 			if (!allows(absPath)) continue;
 			if (entry.isDirectory() && !entry.isSymbolicLink()) {
 				if (ignored.has(entry.name)) continue;

@@ -210,7 +210,7 @@ function wayOut(
 }
 
 /** The text of the link at a path, or null when there is none or it cannot be inspected; the walk says what is wrong then. */
-function linkAt(entry: string): string | null {
+export function linkAt(entry: string): string | null {
 	try {
 		const name = path.toNamespacedPath(entry);
 		return lstatSync(name, { throwIfNoEntry: false })?.isSymbolicLink() ? readlinkSync(name) : null;

@@ -12,7 +12,7 @@ import fs, { type Dirent, lstatSync, readdirSync, readlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { folderAsOnDisk, freeComputers, realFolder, wayToAnother } from "./path-canonical.js";
+import { folderAsOnDisk, freeComputers, linkAt, realFolder, wayToAnother } from "./path-canonical.js";
 import { projectLookupDirs } from "./project-root.js";
 
 /** Folders of coding agents. PanCode reads what lies in them by itself, down to a skill of a plugin. */
@@ -62,23 +62,24 @@ function keyOf(target: string): string {
 		.toLowerCase();
 }
 
-/** Take the link for unread when its text leads to another computer. */
-function leaveUnread(at: string, entered: string, free: () => ReadonlySet<string>): boolean {
+/** Take the link for unread when its text leads to another computer; `entered` is null when a call lists it. */
+function leaveUnread(at: string, entered: string | null, free: () => ReadonlySet<string>): boolean {
 	const key = keyOf(at);
 	const known = unread.find((link) => link.key === key);
 	if (known !== undefined) {
+		if (entered === null) return true;
 		known.entered.add(entered);
 		// Met again at its place in the folder's own order, which is the one the notice names them in.
 		unread.push(...unread.splice(unread.indexOf(known), 1));
 		return true;
 	}
-	const way = wayToAnother(at, entered, free());
+	const way = wayToAnother(at, path.dirname(at), free());
 	if (way === undefined) return false;
 	const text = readlinkSync(at);
 	const computer = way.computer ?? /\\Mup\\([^\\]+)/iu.exec(text)?.[1] ?? "unknown";
 	if (unread.length === 0) replaceFileCalls();
 	const awayKey = way.at === null ? null : keyOf(way.at);
-	unread.push({ path: at, text, computer, entered: new Set([entered]), key, awayKey });
+	unread.push({ path: at, text, computer, entered: new Set(entered === null ? [] : [entered]), key, awayKey });
 	return true;
 }
 
@@ -89,6 +90,15 @@ function entriesOf(folder: string): Dirent[] {
 		// Not a folder, or one nobody may list: nothing in it is read either.
 		return [];
 	}
+}
+
+/**
+ * Leave a link unread that a call only lists, whatever its name: the call was allowed for the folder, not for the
+ * computer the link leads to.
+ */
+export function leaveListedLinkUnread(at: string): void {
+	if (process.platform !== "win32" || linkAt(at) === null) return;
+	leaveUnread(at, null, () => freeComputers(path.dirname(at)));
 }
 
 /** Find the links to other computers PanCode would follow by itself in a session entered at this folder. */
