@@ -265,11 +265,10 @@ type WriteRootGrantVerdict =
  * attended operator decides, and with nobody to ask it is denied.
  */
 export function evaluateWriteRootGrant(input: {
-	autonomy: AutonomyLevel;
-	operatorAutonomy?: AutonomyLevel;
+	operatorAutonomy: AutonomyLevel;
 	attended: boolean;
 }): WriteRootGrantVerdict {
-	if ((input.operatorAutonomy ?? input.autonomy) === "yolo") return { kind: "grant" };
+	if (input.operatorAutonomy === "yolo") return { kind: "grant" };
 	if (input.attended) {
 		return { kind: "ask-operator", reason: "the main agent runs at autonomy default, so the operator decides" };
 	}

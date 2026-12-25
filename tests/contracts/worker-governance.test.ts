@@ -472,20 +472,15 @@ describe("worker grant broker", () => {
 			ok(headless.kind === "deny" && /--autonomy yolo/u.test(headless.reason), JSON.stringify(headless));
 			strictEqual(evaluateMainGrant({ record, autonomy: "default", attended: true, safety }).kind, "ask-operator");
 			strictEqual(evaluateMainGrant({ record, autonomy: "yolo", attended: false, safety }).kind, "grant");
-			// Contained yolo decides as default does, and its refusal says so instead of pointing at --autonomy yolo.
-			for (const verdict of [
-				evaluateMainGrant({ record, autonomy: "default", operatorAutonomy: "yolo", attended: false, safety }),
-				evaluateWriteRootGrant({ autonomy: "default", operatorAutonomy: "yolo", attended: false }),
-			]) {
-				strictEqual(verdict.kind, "deny");
-				ok(
-					verdict.kind === "deny" &&
-						/runs contained yolo, which grants a worker's ask as default does; with no operator to ask it is refused \(an attended operator, or unconfined yolo, can grant it\)$/u.test(
-							verdict.reason,
-						),
-					JSON.stringify(verdict),
-				);
+			// Contained yolo grants no worker call and asks nobody; the main agent's approval of a wider write root stands.
+			for (const attended of [false, true]) {
+				const contained = evaluateMainGrant({ record, autonomy: "default", operatorAutonomy: "yolo", attended, safety });
+				strictEqual(contained.kind, "deny");
+				ok(contained.kind === "deny" && /no operator is asked here/u.test(contained.reason), JSON.stringify(contained));
+				strictEqual(evaluateWriteRootGrant({ operatorAutonomy: "yolo", attended }).kind, "grant");
 			}
+			strictEqual(evaluateWriteRootGrant({ operatorAutonomy: "default", attended: false }).kind, "deny");
+			strictEqual(evaluateWriteRootGrant({ operatorAutonomy: "default", attended: true }).kind, "ask-operator");
 			broker.dispose();
 		});
 	});
