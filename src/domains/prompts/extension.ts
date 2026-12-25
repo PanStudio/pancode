@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isAbsolute, relative, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { PancodeSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
@@ -11,6 +12,7 @@ import { detectPancodeRepo } from "../../core/pancode-repo.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { projectPythonLine } from "../../core/project-python.js";
 import { detectRunIdentity } from "../../core/run-identity.js";
+import { runInOwnTurn } from "../../core/timers.js";
 import { type FragmentTable, loadFragments } from "../../lib/fragments/fragment-loader.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import { headForRedaction } from "../../lib/secrets/redact.js";
@@ -35,9 +37,10 @@ import {
 	selectActiveRules,
 	selectProjectPreload,
 } from "../context/index.js";
-import { readHubInventory } from "../hub/index.js";
+import { discoverHub, readHubInventory } from "../hub/index.js";
 import { suggestableSkills } from "../hub/skills/loader.js";
 import { loadMcpServerConfig } from "../mcp/config.js";
+import { withPluginDiscoveryPass } from "../plugins/index.js";
 import { loadValidationContract } from "../safety/index.js";
 import { parseRigorOverride, rigorResolution } from "../safety/rigor.js";
 import type { SchedulingContract } from "../scheduling/contract.js";
@@ -164,15 +167,8 @@ export function createPromptsBundle(
 	}
 
 	/** Names and purposes only; every route below re-checks readiness and admission when used. */
-	function captureCatalogs(cwd: string): CatalogSnapshot {
-		const snapshot: CatalogSnapshot = {
-			skills: [],
-			explicitSkills: [],
-			agents: [],
-			playbooks: [],
-			mcpServers: [],
-			bundledPacks: [],
-		};
+	function captureSkills(cwd: string): SkillCatalogs {
+		const snapshot: SkillCatalogs = { skills: [], explicitSkills: [] };
 		try {
 			const list = context.getContract("hub")?.skills(cwd);
 			if (list) {
@@ -194,6 +190,11 @@ export function createPromptsBundle(
 		} catch {
 			// A skill catalog that cannot load lists nothing; context(scope="skills") reports why.
 		}
+		return snapshot;
+	}
+
+	function captureCatalogs(cwd: string): Omit<CatalogSnapshot, keyof SkillCatalogs> {
+		const snapshot: ReturnType<typeof captureCatalogs> = { agents: [], playbooks: [], mcpServers: [], bundledPacks: [] };
 		try {
 			snapshot.agents = (agentsDomain()?.listSpecs() ?? [])
 				.filter((spec) => isUserVisibleAgent(spec) || spec.audience === "shadow")
@@ -267,18 +268,12 @@ export function createPromptsBundle(
 		// pending-snapshot adoption still compares the actual capture instant.
 		const createdAt = sessionStartedAt === undefined ? Number.NaN : Date.parse(sessionStartedAt);
 		const orientationCutoff = Number.isFinite(createdAt) ? createdAt : capturedAt;
-		let projectContext: ProjectPromptContext | null = null;
-		if (!suppressContextFiles) {
-			projectContext = context.getContract("context")?.renderPromptContext(cwd) ?? null;
-			for (const warning of projectContext?.warnings ?? []) writeDiagnostic(`${warning}\n`);
-		}
 		let workspace: WorkspaceSnapshot | null = null;
 		try {
 			workspace = await probeWorkspaceAsync(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS });
 		} catch {
 			// Git facts are orientation, not authority; a failed probe renders none.
 		}
-		const customization = captureCustomizationSources(cwd, options);
 		const homeMapSettings = config()?.get().context.homeMap;
 		let homeMap: RenderedPromptFragment[] = [];
 		if (homeMapSettings?.enabled === true) {
@@ -288,23 +283,48 @@ export function createPromptsBundle(
 				homeMap = [inlineFragment("context.home-map", "inline/home-map", renderedMap.text)];
 			}
 		}
-		return {
-			cwd,
-			capturedAt,
-			projectContext,
-			customization,
-			compiledScopedRules: compileScopedRules(customization.rules),
-			renderedScopedRuleIds: new Set(),
-			workspaceRoot: workspaceRootFragment(cwd),
-			homeMap,
-			sessionContext: renderSessionContext(
-				sessionStartFacts(cwd, sessionId, orientationCutoff, workspace, suppressContextFiles),
-				projectContext?.orientationObservedAt,
-			),
-			pancodeRepoAwareness: pancodeRepoAwarenessFragments(cwd),
-			catalogs: captureCatalogs(cwd),
-			mailLaunchedChild: isMailLaunchedChild(sessionId),
+		const startFacts = await runInOwnTurn(() =>
+			sessionStartFacts(cwd, sessionId, orientationCutoff, workspace, suppressContextFiles),
+		);
+		await runInOwnTurn(() => discoverHub({ cwd, includeInstalled: false })).catch(() => {
+			// Only parses the hub index ahead of the catalogs, which report nothing when it cannot be read.
+		});
+		const epoch = sessionSourceEpoch;
+		const readRest = () => {
+			const projectContext = suppressContextFiles
+				? null
+				: (context.getContract("context")?.renderPromptContext(cwd) ?? null);
+			const customization = captureCustomizationSources(cwd, options);
+			return {
+				projectContext,
+				customization,
+				compiledScopedRules: compileScopedRules(customization.rules),
+				workspaceRoot: workspaceRootFragment(cwd),
+				pancodeRepoAwareness: pancodeRepoAwarenessFragments(cwd),
+				catalogs: captureCatalogs(cwd),
+			};
 		};
+		const before = await runInOwnTurn(() => withPluginDiscoveryPass(readRest));
+		const skills = await runInOwnTurn(() => captureSkills(cwd));
+		// The skills belong with the rest when it still is what it was before them. Otherwise this one block reads them
+		// again, so a source that moves between two turns is never half in the prompt.
+		return runInOwnTurn(() =>
+			withPluginDiscoveryPass(() => {
+				const rest = readRest();
+				const still = epoch === sessionSourceEpoch && isDeepStrictEqual(rest, before);
+				for (const warning of rest.projectContext?.warnings ?? []) writeDiagnostic(`${warning}\n`);
+				return {
+					...rest,
+					cwd,
+					capturedAt,
+					renderedScopedRuleIds: new Set<string>(),
+					homeMap,
+					sessionContext: renderSessionContext(startFacts, rest.projectContext?.orientationObservedAt),
+					catalogs: { ...rest.catalogs, ...(still ? skills : captureSkills(cwd)) },
+					mailLaunchedChild: isMailLaunchedChild(sessionId),
+				};
+			}),
+		);
 	}
 
 	function pinWorkspaceFacts(key: string, snapshot: SessionPromptSourceSnapshot): void {
@@ -416,11 +436,11 @@ export function createPromptsBundle(
 			if (table.byId.size === 0) {
 				throw new Error("prompts: no fragments loaded, check startup logs");
 			}
-			const configContract = config();
-			const settings: Readonly<PancodeSettings> | undefined = configContract?.get();
-			const safety = input.autonomy ?? settings?.safety.autonomy ?? "default";
 			const cwd = resolve(input.cwd ?? process.cwd());
 			const sources = await sessionSourceSnapshot(input.sessionId, cwd, input.sessionStartedAt);
+			// Taken after the sources, so a reload while they were read is in both.
+			const settings: Readonly<PancodeSettings> | undefined = config()?.get();
+			const safety = input.autonomy ?? settings?.safety.autonomy ?? "default";
 			let contextFiles = "";
 			let projectPreload: ProjectPreloadClass | null = null;
 			let projectHandbookFiles: string[] = [];
@@ -798,9 +818,12 @@ interface CatalogEntry {
 	markers?: string;
 }
 
-interface CatalogSnapshot {
+interface SkillCatalogs {
 	skills: CatalogEntry[];
 	explicitSkills: CatalogEntry[];
+}
+
+interface CatalogSnapshot extends SkillCatalogs {
 	agents: CatalogEntry[];
 	playbooks: CatalogEntry[];
 	mcpServers: string[];
