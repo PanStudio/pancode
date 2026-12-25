@@ -15,8 +15,9 @@
  * inbox uses, so it runs under the same permissions, budget and cost caps as
  * any other turn, and the turn controller collects a settled batch into it
  * before the model call. It starts only when nothing is running, nothing is
- * queued and the operator is not in the middle of something (a draft in the
- * composer, an open dialog). Until then it waits and looks again.
+ * queued and the surface says the operator is not in the middle of something
+ * (in the terminal a draft in the composer or an open dialog). Until then it
+ * waits and looks again.
  *
  * Only a batch this session watched while it was still running can wake it,
  * and each settled batch and each decision wakes it at most once. A decision
@@ -31,12 +32,17 @@
 import { countNoun } from "../core/views/count-words.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { fleetRootResultNotSavedMessage } from "../domains/dispatch/fleet-root-record.js";
-import type { DetachedBatchNudgeView } from "../domains/dispatch/nudges/dispatch-nudge.js";
+import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
+import {
+	type DetachedBatchNudgeView,
+	openDetachedBatchViews,
+	uncollectedFleetRootViews,
+} from "../domains/dispatch/nudges/dispatch-nudge.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import { WRITE_ROOTS_GRANT_TOOL } from "../domains/dispatch/write-root-requests.js";
-import type { ChatLoop } from "../session-control/chat-loop.js";
-import { BACKGROUND_SHELL_PREFIX } from "../tools/background-work.js";
+import { BACKGROUND_SHELL_PREFIX, type BackgroundWork } from "../tools/background-work.js";
 import { grantRequestLines, requestsAwaitingMain } from "../tools/grant-request-text.js";
+import type { ChatLoop } from "./chat-loop.js";
 
 /**
  * How often watched batches are looked at again. A run's terminal event can
@@ -95,7 +101,7 @@ export interface DetachedBatchWakeDeps {
 	pendingDecisions(): ReadonlyArray<DetachedBatchDecision>;
 	chat: Pick<ChatLoop, "submit" | "turnPhase" | "queuedMessages" | "getSessionId"> &
 		Partial<Pick<ChatLoop, "personActivity">>;
-	/** True while the operator has nothing in progress: an empty composer and no dialog open. */
+	/** True while the operator has nothing in progress on this surface, such as a draft or an open dialog. */
 	operatorIdle(): boolean;
 	/** Paint the wake turn's line for the person once it is admitted, as the composer does for typed text. */
 	showTurn(text: string, origin: string): void;
@@ -324,6 +330,41 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 			watching.clear();
 			decisionWakes.clear();
 			syncTimer();
+		},
+	};
+}
+
+/** What a session can leave running after its turn ends. */
+export interface BackgroundWorkSources {
+	dispatch: Pick<DispatchContract, "detached" | "grants" | "owner" | "getRun" | "assignments">;
+	fleetRuns?: Pick<FleetRunLauncher, "uncollected" | "markCollected"> | undefined;
+	backgroundWork?: Pick<BackgroundWork, "views" | "subscribe"> | undefined;
+}
+
+/** The wake over all of a session's background work: detached batches, fleet roots and background commands. */
+export function createBackgroundWorkWake(
+	{ dispatch, fleetRuns, backgroundWork }: BackgroundWorkSources,
+	surface: Pick<DetachedBatchWakeDeps, "chat" | "operatorIdle" | "showTurn">,
+): DetachedBatchWake {
+	const wake = createDetachedBatchWake({
+		...surface,
+		openBatches: () => [
+			...openDetachedBatchViews(dispatch),
+			...uncollectedFleetRootViews(fleetRuns),
+			...(backgroundWork?.views() ?? []),
+		],
+		pendingDecisions: () => detachedBatchDecisions(dispatch),
+		...(fleetRuns !== undefined ? { onUnsavedNotified: fleetRuns.markCollected } : {}),
+	});
+	// Poke only on finish so a shell that settled inside its own turn stays with the turn-end nudge (#58).
+	const unsubscribe = backgroundWork?.subscribe((_shell, change) => {
+		if (change === "finished") wake.poke();
+	});
+	return {
+		poke: wake.poke,
+		dispose(): void {
+			unsubscribe?.();
+			wake.dispose();
 		},
 	};
 }
