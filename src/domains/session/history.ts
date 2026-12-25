@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, type Stats, statSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, readFileSync, type Stats, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { realFolder } from "../../core/path-canonical.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
@@ -187,7 +188,7 @@ export interface WorkspaceSessionListing {
 export function canonicalDirOrResolve(path: string, base?: string): string {
 	const resolved = base !== undefined ? resolve(base, path) : resolve(path);
 	try {
-		return realpathSync(resolved);
+		return realFolder(resolved);
 	} catch {
 		return resolved;
 	}
@@ -208,7 +209,7 @@ export function listWorkspaceSessions(cwd: string): WorkspaceSessionListing {
 		if (cached !== undefined) return cached;
 		let match = false;
 		try {
-			match = realpathSync(resolve(canonicalCwd, recordedCwd)) === canonicalCwd;
+			match = realFolder(resolve(canonicalCwd, recordedCwd)) === canonicalCwd;
 		} catch {
 			// A recorded directory that no longer resolves cannot belong to this workspace.
 		}
@@ -456,10 +457,10 @@ export function validateReadableSessionForHome(
 	}
 	if (meta.id !== id) return { ok: false, unreadable: false, message: "Session is no longer available." };
 	try {
-		if (realpathSync(meta.cwd) !== expectedRealCwd) {
+		if (realFolder(meta.cwd) !== expectedRealCwd) {
 			return { ok: false, unreadable: false, message: "Session belongs to another folder." };
 		}
-		if (recordedCwd !== undefined && realpathSync(recordedCwd) !== expectedRealCwd) {
+		if (recordedCwd !== undefined && realFolder(recordedCwd) !== expectedRealCwd) {
 			return { ok: false, unreadable: false, message: "Session folder changed." };
 		}
 	} catch {

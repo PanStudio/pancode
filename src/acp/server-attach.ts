@@ -14,8 +14,8 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { realFolder } from "../core/path-canonical.js";
 import { isRecord } from "../core/type-guards.js";
 import type { SessionControlView } from "../core/views/session-control.js";
 import { applyAttachEvent, attachReplayBlocks, createAttachClientView } from "../domains/attach/client.js";
@@ -184,7 +184,7 @@ export function registerAcpServerAttach(scope: AcpServerScope): AcpAttachObserve
 		if (live === undefined) throw attachError("session_not_live", `session ${sessionId} is not live on this host`);
 		let liveCwd: string | null = null;
 		try {
-			liveCwd = realpathSync(resolvePath(live.record.cwd));
+			liveCwd = realFolder(resolvePath(live.record.cwd));
 		} catch {
 			// Unreadable path fails the canonical workspace check below.
 		}

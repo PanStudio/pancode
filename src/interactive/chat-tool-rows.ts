@@ -13,7 +13,7 @@ import type { AssistantSegment, ToolSegment, WorkerTranscriptEntry } from "./cha
 import { LiveToolView } from "./renderers/live-tool-view.js";
 import { previewBudget } from "./renderers/preview.js";
 import { renderToolAwaitingApproval, renderToolAwaitingJudge } from "./renderers/tool-approval-cards.js";
-import type { ToolExecutionFinished } from "./renderers/tool-call-model.js";
+import { refusedTasksOf, type ToolExecutionFinished } from "./renderers/tool-call-model.js";
 import { renderToolExecution, renderToolPreview, stopSentRow } from "./renderers/tool-execution.js";
 import { type ToolFoldFamily, toolFoldFamily } from "./renderers/tool-fold.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
@@ -216,7 +216,7 @@ const ONE_RUN_PER_TASK: ReadonlySet<unknown> = new Set([undefined, "parallel", "
 /** Rows nested under a dispatch header indent 2 cells (2.2). */
 const NESTED_INDENT = "  ";
 
-/** The tasks a dispatch call's arguments name, in order, or none when their shape says nothing certain. */
+/** The tasks a dispatch call asked workers for and admission let run, in order, or none when nothing is certain. */
 export function dispatchTasks(seg: ToolSegment): DispatchTask[] {
 	const args = seg.args;
 	if (seg.name !== "dispatch" || args === null || typeof args !== "object") return [];
@@ -236,7 +236,8 @@ export function dispatchTasks(seg: ToolSegment): DispatchTask[] {
 		const agent = typeof fields?.agent === "string" ? fields.agent : shared;
 		tasks.push({ agent: agent === undefined || agent === "auto" ? "worker" : agent, task });
 	}
-	return tasks;
+	const refused = new Set(refusedTasksOf(seg.result ?? seg.partialResult).map(({ position }) => position));
+	return tasks.filter((_, index) => !refused.has(index + 1));
 }
 
 /**

@@ -37,9 +37,13 @@ const PLAYBOOK_COMMAND_DEFAULT_TIMEOUT_MS = 600_000;
  * Variables every registered command receives. Code steps run with a closed
  * environment rather than the operator's, so a subprocess cannot read a
  * provider key that happens to be exported in the orchestrator's shell. A
- * command that genuinely needs one more variable names it in `env`.
+ * command that genuinely needs one more variable names it in `env`. On Windows the places npm, pip and cmd look in
+ * come too: without them npm takes `${APPDATA}` for a folder name and Python misses the user's own packages.
  */
-export const PLAYBOOK_COMMAND_BASE_ENV: ReadonlyArray<string> = ["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"];
+export const PLAYBOOK_COMMAND_BASE_ENV: ReadonlyArray<string> = [
+	...["PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR"],
+	...(process.platform === "win32" ? ["APPDATA", "LOCALAPPDATA", "COMSPEC", "PATHEXT", "TEMP", "TMP"] : []),
+];
 
 export interface PlaybookCommandArgumentSlot {
 	name: string;

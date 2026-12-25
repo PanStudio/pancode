@@ -38,7 +38,7 @@ import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls } from "./tool-env-controls.js";
-import { spawnUtf8Console } from "./win32-console.js";
+import { spawnProjectCommand } from "./win32-console.js";
 import { killWin32ProcessTree, win32TreeAlive } from "./win32-taskkill.js";
 
 // Defaults for an internal tool subprocess whose caller names no bound; every caller with a budget passes its own (#66).
@@ -152,7 +152,8 @@ export const SAFE_EXEC_DEFAULT_KILL_GRACE_MS = 3000;
 export const SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS = 1000;
 /** Maximum time to drain inherited output pipes after leader exit. */
 export const SAFE_EXEC_PIPE_DRAIN_BOUND_MS = 1000;
-const GROUP_POLL_INTERVAL_MS = 25;
+/** How often a cancelled command's process group is asked whether it is gone. */
+export const GROUP_POLL_INTERVAL_MS = 25;
 
 export interface RunCommandVectorOptions {
 	/** A host-launched stdio server owns the three descriptors and receives the host's signals and plugin environment. */
@@ -177,8 +178,8 @@ export interface RunCommandVectorOptions {
 	/** The main session's `safety.resources.main` ceilings for an agent command; a worker's come from its spec. */
 	resourceLimits?: ResourceLimits;
 	output?: SafeCommandOutputSink;
-	/** Windows: the program may start others that print in the console's code page; see {@link spawnUtf8Console}. */
-	utf8Console?: boolean;
+	/** A command the project or the user names; what that takes on Windows, see {@link spawnProjectCommand}. */
+	projectCommand?: boolean;
 	/**
 	 * Milliseconds between SIGTERM and SIGKILL when the runner stops the
 	 * process group (default 3000). Zero sends both at once.
@@ -819,14 +820,21 @@ export function runCommandVector(
 		const stdio: Array<"inherit" | "ignore" | "pipe"> = inherit
 			? ["inherit", "inherit", "inherit"]
 			: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"];
-		const start = options.utf8Console ? spawnUtf8Console : spawn;
-		const child = start(contained.spawnFile, contained.spawnArgs, {
-			cwd,
-			env: contained.spawnEnv,
-			detached: process.platform !== "win32",
-			windowsHide: true,
-			stdio: contained.stdio(stdio),
-		});
+		const start = options.projectCommand ? spawnProjectCommand : spawn;
+		let child: ChildProcess;
+		try {
+			child = start(contained.spawnFile, contained.spawnArgs, {
+				cwd,
+				env: contained.spawnEnv,
+				detached: process.platform !== "win32",
+				windowsHide: true,
+				stdio: contained.stdio(stdio),
+			});
+		} catch (error) {
+			// A command line the system refuses, such as one that is too long, throws instead of reporting through `error`.
+			deliver(contained.cancelBeforeSpawn(notLaunched(error instanceof Error ? error.message : String(error))));
+			return;
+		}
 		contained.attach(child);
 		// A spawn that fails (ENOENT, EACCES) leaves no pid and reports through `error` later.
 		const launched = child.pid !== undefined;
