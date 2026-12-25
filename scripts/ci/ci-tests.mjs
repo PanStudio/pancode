@@ -95,14 +95,17 @@ function lastTimes() {
 
 /**
  * Runs the files of every named tier from one queue, longest first, so no tier's slots stand empty while another still
- * has files waiting. Returns each tier's test count and skipped count: skips are how a missing tool or sandbox hides.
+ * has files waiting. `mine(index)` picks this machine's share by a file's place in the fixed list, never by its time:
+ * two machines that know other times would both leave out the same file. Returns each tier's test count and skipped
+ * count: skips are how a missing tool or sandbox hides.
  */
-export async function runTests(...tiers) {
+export async function runTests(tiers, mine = () => true) {
 	const plans = tiers.map(planTier);
 	const known = lastTimes();
 	const queue = plans
 		.flatMap((plan) => plan.jobs)
-		.sort((a, b) => (known[b.label] ?? Infinity) - (known[a.label] ?? Infinity) || a.at - b.at);
+		.filter((_, index) => mine(index))
+		.sort((a, b) => (known[b.label] ?? Infinity) - (known[a.label] ?? Infinity));
 	const compileCache = process.env.NODE_COMPILE_CACHE
 		? null
 		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
@@ -118,7 +121,8 @@ export async function runTests(...tiers) {
 	const counts = {};
 	const skipped = {};
 	const failures = [];
-	for (const { tier, jobs } of plans) {
+	for (const tier of tiers) {
+		const jobs = queue.filter((job) => job.tier === tier);
 		const failed = jobs.filter((job) => job.code !== 0);
 		console.log(`\n══ ${tier} ══`);
 		if (failed.length) {
@@ -165,8 +169,8 @@ function planTier(tier) {
 		mkdirSync(fixtureClient, { recursive: true });
 		writeFileSync(join(fixtureClient, "index.html"), "<h1>Fixture client</h1>");
 	}
-	const jobs = files.map((file, at) => ({ file, at, cwd, preloads, label: gui ? `apps/pancode-gui/${file}` : file }));
-	return { tier, jobs, fixtureClient };
+	const jobs = files.map((file) => ({ tier, file, cwd, preloads, label: gui ? `apps/pancode-gui/${file}` : file }));
+	return { jobs, fixtureClient };
 }
 
 const summaryFields = ["tests", "suites", "pass", "fail", "cancelled", "skipped", "todo"];
@@ -295,7 +299,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		if (args[0] === "coverage") {
 			await runCoverage(args[1] ?? "core");
 		} else if (args[0] === "local") {
-			await runTests("core", "gui", "package");
+			await runTests(["core", "gui", "package"]);
 		} else if (args[0] === "list") {
 			if (args[1]) {
 				for (const file of selectTier(args[1]).files) console.log(file);
@@ -311,7 +315,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 				}
 			}
 		} else {
-			await runTests(args[0]);
+			await runTests([args[0]]);
 		}
 	} catch (error) {
 		console.error(`ci-tests: ${error.message}`);
