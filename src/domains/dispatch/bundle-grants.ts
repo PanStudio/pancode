@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { emitApproval } from "../../core/telemetry/approvals.js";
-import { bootClock } from "../../core/timers.js";
 import { countNoun } from "../../core/views/count-words.js";
 import {
 	discardCompeteResult,
@@ -45,7 +44,7 @@ import {
 import { dispatchOwnership } from "./ownership.js";
 import { recordRunLanding } from "./run-directory-records.js";
 import { keptTaskRun, type RunResultRead } from "./run-result-facts.js";
-import { createWorkerApprovalWindows } from "./worker-approval-window.js";
+import { bootClock, createWorkerApprovalWindows } from "./worker-approval-window.js";
 
 type DiscardOutcome = DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">;
 

@@ -22,8 +22,17 @@
  * on waking, as every attached client already shows it.
  */
 
+import { uptime } from "node:os";
 import { onceClockReaches } from "../../core/timers.js";
 import { WORKER_APPROVAL_BACKSTOP_MARGIN_MS, WORKER_PERMISSION_HOLD_LIMIT_MS } from "../../lib/worker-wire/protocol.js";
+
+/**
+ * Milliseconds that keep counting while the machine sleeps and that no wall-clock change moves. `performance.now()`
+ * stands still through a suspend on Linux, so a deadline on it is still open after a night with the lid closed.
+ */
+export function bootClock(): number {
+	return uptime() * 1000;
+}
 
 /** The longest a first hold waits, counted from when the ask was opened; a renewal waits this long from the key that renewed it. */
 const WORKER_APPROVAL_HOLD_CEILING_MS = 15 * 60_000;
