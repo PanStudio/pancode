@@ -73,7 +73,13 @@ export function observeAfterTool(
 	// The model tiers of bank maintenance and correction run only when their surface says `model`; the rules tier below
 	// (failure entries, repeated-failure annotation and reminder) runs either way. Bank maintenance waits until context
 	// can be lost: restoration after a fold and a reminder citing a fact the model lost are its only consumers.
-	if (live.surfaces.bank === "model" && scope.toolsSinceMemoryStep >= live.everyNTools && contextAtRisk(scope))
+	if (
+		live.surfaces.bank === "model" &&
+		scope.toolsSinceMemoryStep >= live.everyNTools &&
+		// Already asked for: the projection behind the risk would be counted again for the same answer.
+		!scope.pendingTriggers.has("interval") &&
+		contextAtRisk(scope)
+	)
 		scope.pendingTriggers.add("interval");
 	if (outcome === "error") {
 		for (const watch of scope.deliveries) {

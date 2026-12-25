@@ -5,7 +5,6 @@ import {
 	createAssistantMessageEventStream,
 	createInitialSystemMessage,
 	getSystemMessageText,
-	toToolDeclaration,
 } from "@earendil-works/pi-ai";
 import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createHostPolicyMessage, isHostPolicyMessage } from "../core/host-policy-message.js";
@@ -16,7 +15,7 @@ import { acceptsImageInput } from "../domains/providers/image-input.js";
 import { compactOpenAI, providerCheckpointCompatibility } from "./apis/openai-compaction.js";
 import { normalizeContext, resolvedRequestContext } from "./context.js";
 import { omitImageBlocks } from "./image-context.js";
-import { withLiveToolDeclarations } from "./live-declarations.js";
+import { toolDeclaration, withLiveToolDeclarations } from "./live-declarations.js";
 import { createRequestStructures } from "./request-structure.js";
 import type {
 	AgentMessage,
@@ -582,7 +581,7 @@ export function engineInitialSystemPrompt(agent: EngineAgent): string {
  * output floor too.
  */
 export function estimateEngineRequestTokens(agent: EngineAgent, messages: ReadonlyArray<AgentMessage>): number {
-	const initial = createInitialSystemMessage(engineInitialSystemPrompt(agent), agent.state.tools.map(toToolDeclaration));
+	const initial = createInitialSystemMessage(engineInitialSystemPrompt(agent), agent.state.tools.map(toolDeclaration));
 	let tokens = initial ? estimateMessageTokens(initial) : 0;
 	for (const message of messages)
 		if (LLM_MESSAGE_ROLES.has(message.role)) tokens += estimateMessageTokens(message as Message);
@@ -594,7 +593,7 @@ export function replaceEngineMessages(
 	messages: AgentMessage[],
 	systemPrompt = engineInitialSystemPrompt(agent),
 ): void {
-	const initial = createInitialSystemMessage(systemPrompt, agent.state.tools.map(toToolDeclaration));
+	const initial = createInitialSystemMessage(systemPrompt, agent.state.tools.map(toolDeclaration));
 	agent.state.messages = [
 		...(initial ? [initial] : []),
 		...messages.filter((message) => message.role !== "system" || isHostPolicyMessage(message)),

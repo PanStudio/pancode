@@ -7,6 +7,12 @@ import { observeWireEffort, wireEffortOf } from "../core/telemetry/call-effort.j
 import type { RelayStage } from "./stream-relay.js";
 
 /**
+ * APIs whose SDK posts the whole payload as one JSON text, which is then the request text. A completions route that
+ * takes tool-call arguments as objects has rewritten them by the time it posts.
+ */
+const POSTS_PAYLOAD_AS_TEXT: ReadonlySet<string> = new Set(["openai-completions", "openai-responses"]);
+
+/**
  * Under transport option B Pi serializes and sends the request, so the payload it hands its provider is the request
  * PanCode can see. Its size is taken once the call settles, off the send path, and rides the terminal message the way
  * the Codex transport observation does, so stream wrappers that copy the message keep it (#434). So does the prompt
@@ -15,12 +21,14 @@ import type { RelayStage } from "./stream-relay.js";
  * breakpoints it carried.
  */
 export function payloadBytesStage(
-	_model: Model<Api>,
-	/** Research capture's copy of the serialized payload, handed over once when the call ends (#434). */
+	model: Model<Api>,
+	/** Research capture's copy of the request text, handed over once when the call ends (#434). */
 	onSettled?: (serialized: string | undefined) => void,
 	main = false,
 ): RelayStage {
 	let payload: unknown;
+	// The text posted for `payload`, which saves serializing the whole request a second time.
+	let posted: string | undefined;
 	// Each payload a Pi provider hands over is a whole request, a retry included, so the last one names the effort sent
 	// and one that names none sent none. A route whose requests are partial (Copilot sessions) claims its message and
 	// stamps the effort itself.
@@ -40,7 +48,7 @@ export function payloadBytesStage(
 			(message as AssistantMessage & { pancodePromptCacheKey?: string }).pancodePromptCacheKey = cacheKey;
 		if (payload !== undefined) {
 			try {
-				serialized = JSON.stringify(payload);
+				serialized = posted ?? JSON.stringify(payload);
 				(message as AssistantMessage & { pancodeRequestBytes?: number }).pancodeRequestBytes =
 					Buffer.byteLength(serialized);
 			} catch {
@@ -48,6 +56,7 @@ export function payloadBytesStage(
 			}
 		}
 		payload = undefined;
+		posted = undefined;
 		if (!handedOver) {
 			handedOver = true;
 			onSettled?.(serialized);
@@ -57,11 +66,21 @@ export function payloadBytesStage(
 		name: "payload-bytes",
 		options(options) {
 			const onPayload = options?.onPayload;
+			const send = POSTS_PAYLOAD_AS_TEXT.has(model.api) ? options?.fetch : undefined;
 			return {
 				...options,
+				...(send
+					? {
+							fetch: (...[input, init]: Parameters<typeof send>) => {
+								if (typeof init?.body === "string") posted = init.body;
+								return send(input, init);
+							},
+						}
+					: {}),
 				onPayload: async (body: unknown, payloadModel: Model<Api>) => {
 					const replacement = await onPayload?.(body, payloadModel);
 					payload = replacement === undefined ? body : replacement;
+					posted = undefined;
 					requested = true;
 					effort = wireEffortOf(payload);
 					if (main) marks = cacheMarksOf(payload);
