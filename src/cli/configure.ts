@@ -508,14 +508,17 @@ export async function runConfigureCommand(
 	}
 
 	const rl = new ConfigurePrompts(inStream, outStream);
+	let code: number;
 	try {
-		return await runInteractive(rl, runtime, args, { in: inStream, out: outStream }, startsChat);
+		code = await runInteractive(rl, runtime, args, { in: inStream, out: outStream }, startsChat);
 	} catch (err) {
-		if (err instanceof ConfigureNavigation) {
-			if (readSettings().connections.length > 0) return 0;
-			return firstRunCancelled();
+		if (err instanceof ConfigureNavigation) code = readSettings().connections.length > 0 ? 0 : firstRunCancelled();
+		else {
+			printError(err instanceof Error ? err.message : String(err));
+			code = 1;
 		}
-		printError(err instanceof Error ? err.message : String(err));
-		return 1;
 	}
+	// fetch keeps connecting to a silent address for 10 s after its probe gave up, and the process with it. Setup is over.
+	if (inStream === input && !(startsChat && code === 0)) outStream.write("", () => process.exit(code));
+	return code;
 }
