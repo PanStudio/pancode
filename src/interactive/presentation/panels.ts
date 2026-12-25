@@ -126,7 +126,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		// The launchpad's `last here` fact; session history loads lazily, off the Stage 0 closure.
 		readLastSession: async (cwd, now) => {
-			const prior = (await import("../../domains/session/history.js")).latestPriorSession(cwd, "", now, 1);
+			const prior = (await import("../../domains/session/history.js")).latestPriorSession(cwd, "", now);
 			return prior && { lastActiveAt: prior.lastActiveAt, preview: prior.firstMessagePreview, name: prior.name };
 		},
 	});
