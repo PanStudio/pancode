@@ -96,6 +96,8 @@ export interface RunCliArgs {
 	onPermission?: "deny" | "fail";
 	/** `--dry-run`: print what the run would do, with no session, model call or `--verify` command. */
 	dryRun?: boolean;
+	/** `--show-system-prompt`: the `--dry-run` plan carries the whole system prompt (#115). */
+	showSystemPrompt?: boolean;
 	/** Priced spend this run may add, in US dollars; with `--agent`, the bound on that one worker run. */
 	maxCostUsd?: number;
 	/** `--max-requests`: main-loop provider requests this run may send. */
@@ -231,6 +233,8 @@ function runModeMatrixErrors(parsed: RunCliArgs): CliArgDiagnostic[] {
 			message: "--fork branches the session --resume <id> or --continue names; pass one of them",
 		});
 	}
+	if (parsed.showSystemPrompt === true && parsed.dryRun !== true)
+		errors.push({ type: "error", message: "--show-system-prompt applies only with --dry-run" });
 	if (parsed.idempotencyKey === undefined) {
 		if (parsed.idempotencyTtlSeconds !== undefined)
 			errors.push({ type: "error", message: "--idempotency-ttl applies only with --idempotency-key" });
@@ -711,6 +715,10 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 		}
 		if (arg === "--dry-run") {
 			parsed.dryRun = true;
+			continue;
+		}
+		if (arg === "--show-system-prompt") {
+			parsed.showSystemPrompt = true;
 			continue;
 		}
 		if (arg === "--require-priced") {

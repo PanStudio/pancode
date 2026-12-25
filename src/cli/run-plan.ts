@@ -142,7 +142,7 @@ function withoutNulls(value: unknown): unknown {
  * Prints the plan: under `--output-format json|stream-json` the v2 envelope carries it as `plan` with absent values
  * left out, else it is JSON on stdout as before.
  */
-export function writeRunPlan(parsed: RunCliArgs, plan: RunPlan): number {
+export function writeRunPlan(parsed: RunCliArgs, plan: object): number {
 	if (parsed.outputFormat === "json" || parsed.outputFormat === "stream-json") noteRunPlan(withoutNulls(plan) as object);
 	else process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
 	return 0;

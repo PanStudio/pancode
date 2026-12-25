@@ -98,8 +98,10 @@ Flags:
                             fail ends the run at the first one: exit 3, cause permission_required. An ask the
                             safety judge allowed or blocked is settled and never reaches either (see --autonomy)
   --dry-run                 print what the run would do (route, tools, autonomy, sandbox, limits, --verify checks
-                            with authority host) and exit 0: no session, no model call, no check runs; with
+                            with authority host, and each unit of the system prompt with its source, bytes and
+                            estimated tokens) and exit 0: no session, no model call, no check runs; with
                             --output-format json it is the run_end envelope with outcome previewed and plan
+  --show-system-prompt      with --dry-run: the plan also carries the whole system prompt, as prompt.text
   --sandbox required        tighten-only, this run: safety.sandbox required for its workers and a default or
                             contained-yolo main agent (unconfined yolo stays unsandboxed); a host without an OS
                             sandbox exits 2 before boot
