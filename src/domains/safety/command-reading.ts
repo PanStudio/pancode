@@ -15,7 +15,7 @@ import { isInterestingWriteTarget, redirectWriteTarget } from "./command-write-t
 import type { GitInvocation } from "./git-policy.js";
 import { gitInvocations } from "./git-policy.js";
 import { withoutHeredocBodies } from "./heredoc-bodies.js";
-import { homeExpanded, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
+import { homeExpanded, INNER_SHELL_MAX_DEPTH, segmentShellScript, windowsShellScript } from "./shell-segments.js";
 import type { ShellScript } from "./shell-syntax.js";
 import { parseShellScript } from "./shell-syntax.js";
 import { checkStepMatch } from "./validation-check-match.js";
@@ -111,7 +111,9 @@ function walkLevel(
 	const scriptDeeps: ShellToken[][] = [];
 	for (const segment of segments) {
 		state.nest.push({ tokens: segment, depth, via });
-		const script = segmentShellScript(shellCommandArguments(segment));
+		const words = shellCommandArguments(segment);
+		let script = segmentShellScript(words);
+		if (script === null) script = windowsShellScript(words);
 		if (script === undefined) state.unparsed = true;
 		for (const token of segment) {
 			for (const substitution of token.substitutions ?? []) {

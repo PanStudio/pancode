@@ -38,6 +38,75 @@ export function segmentShellScript(segment: ReadonlyArray<string>): string | nul
 	return invocation.kind === "inline" ? invocation.script : undefined;
 }
 
+/** The commands of cmd and PowerShell that change a file, by the name the scanners know them under. */
+const WINDOWS_WRITERS = new Map(
+	Object.entries({
+		"rm -r": "del erase rd rmdir ri remove-item",
+		mv: "move ren mi move-item rni rename-item",
+		cp: "copy xcopy cpi copy-item",
+		tee: "sc set-content ac add-content clc clear-content out-file ni new-item",
+	}).flatMap(([known, names]) => names.split(" ").map((name) => [name, known] as const)),
+);
+
+/** What `powershell` is told to run: after `-Command`, decoded after `-EncodedCommand`, or from its first word that is no option. */
+function powershellScriptWords(words: ReadonlyArray<string>): string[] | null {
+	for (let index = 0; index < words.length; index += 1) {
+		const word = words[index] ?? "";
+		if (/^[-/]{1,2}c(?:o(?:m[a-z]*)?)?$/iu.test(word)) return words.slice(index + 1);
+		if (/^[-/]{1,2}e(?:c|n[a-z]*)?$/iu.test(word))
+			return [Buffer.from(words[index + 1] ?? "", "base64").toString("utf16le")];
+		if (/^[-/]{1,2}f/iu.test(word)) return null;
+		if (!/^[-/]/u.test(word)) return words.slice(index);
+		if (/^[-/]{1,2}(?:ex|ep|v|w|in|if|o|ps|config|custom|settings)/iu.test(word)) index += 1;
+	}
+	return null;
+}
+
+/**
+ * The script a segment hands `cmd /c` or PowerShell, written the way the scanners read a shell script: `/` between
+ * folders, the variables that name a folder filled in from the environment the command inherits, and the commands that
+ * change a file under their POSIX names. It shows what such a command touches and never makes one safe: no recognizer
+ * reads it. Null for anything else.
+ */
+export function windowsShellScript(segment: ReadonlyArray<string>): string | null {
+	if (process.platform !== "win32") return null;
+	const commandIndex = commandTokenIndex(segment);
+	if (commandIndex === null) return null;
+	const shell = shellName(segment[commandIndex]).toLowerCase();
+	const words = segment.slice(commandIndex + 1);
+	let given: string[] | null = null;
+	if (shell === "cmd") {
+		const start = words.findIndex((word) => /^\/{1,2}[ckr]/iu.test(word));
+		if (start !== -1) given = [(words[start] ?? "").replace(/^\/{1,2}[ckr]/iu, ""), ...words.slice(start + 1)];
+	} else if (shell === "powershell" || shell === "pwsh") given = powershellScriptWords(words);
+	if (given === null) return null;
+	const script = given
+		.filter((word) => word !== "")
+		.map((word, _index, all) => (all.length > 1 && /\s/u.test(word) ? `"${word}"` : word))
+		.join(" ")
+		// Out go the marks that take the next character as it is; a list of files and `-Path:x` come apart into words.
+		.replace(shell === "cmd" ? /\^/gu : /'[^']*'|"[^"]*"|`|,|(?<=\s-\w+):/gu, (mark) =>
+			mark === "," || mark === ":" ? " " : mark.replace(/^\^$|`/gu, ""),
+		);
+	const variable =
+		shell === "cmd" ? /%(?<name>[^%\s]+)%/gu : /\$(?:\{?env:(?<name>\w+)\}?|(?<own>HOME|PWD)\b(?:\.Path)?)/giu;
+	let read = "";
+	let from = 0;
+	for (const match of script.matchAll(variable)) {
+		const name = (match.groups?.name ?? match.groups?.own ?? "").toUpperCase();
+		const value = name === "CD" || name === "PWD" ? "." : process.env[name === "HOME" ? "USERPROFILE" : name];
+		if (value === undefined) continue;
+		read += script.slice(from, match.index).replaceAll("\\", "/");
+		const quoted = (read.match(/["']/gu)?.length ?? 0) % 2 === 1;
+		const folder = value.replaceAll("\\", "/");
+		read += quoted ? folder : folder.replaceAll(" ", "\\ ");
+		from = match.index + match[0].length;
+	}
+	read += script.slice(from).replaceAll("\\", "/");
+	if (shell === "cmd") read = read.replace(/(?<=\s)\/[a-z?](?::\S*)?(?=\s|$)/giu, "");
+	return read.replace(/(?<=^|[&|;({\n]\s*)[\w-]+(?=\s|$)/gu, (name) => WINDOWS_WRITERS.get(name.toLowerCase()) ?? name);
+}
+
 /**
  * How a segment hands a shell its script: not a shell at all, inline through
  * `-c`, from a named file operand, from standard input, or through a startup
