@@ -172,10 +172,7 @@ const ContestBody = Type.Union([
 		/** Measured pairs per comparison of a climb, and the smallest median gain it keeps, as a fraction. */
 		trials: Type.Optional(Count(1)),
 		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
-		/**
-		 * What one of a round's two coders does without, and when the other one has it: `always` in its prompt, once it
-		 * reads a file under `paths` (absent when they do not fit), or as a skill it may load.
-		 */
+		/** What one of a round's two coders does without. `paths` are the files it is for, absent when they do not fit. */
 		without: Type.Optional(
 			Type.Object(
 				{
