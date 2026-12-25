@@ -219,52 +219,7 @@ function latestSettlement(next: EconomyContribution, prior: EconomyContribution)
 	return settledAt(next) > settledAt(prior);
 }
 
-/**
- * The one economics projection over the read model's selected contributions. A contribution counted twice (the same
- * attempt reached through two parts) is counted once, as its latest settlement, in a stable order, so every reader
- * sums identically.
- */
-export function foldEconomy(
-	selected: readonly EconomyContribution[],
-	options: EconomyFoldOptions = {},
-): EconomyProjection {
-	const unique = new Map<string, EconomyContribution>();
-	for (const contribution of selected) {
-		const key = refKey(contribution.ref);
-		const prior = unique.get(key);
-		if (!prior || latestSettlement(contribution, prior)) unique.set(key, contribution);
-	}
-	const contributions = [...unique].sort(([a], [b]) => a.localeCompare(b)).map(([, contribution]) => contribution);
-	const times = contributions.flatMap(({ at }) =>
-		at === null || !Number.isFinite(Date.parse(at)) ? [] : [Date.parse(at)],
-	);
-	const window = options.window ?? (times.length > 0 ? { from: Math.min(...times), to: Math.max(...times) } : null);
-	const fees = declaredFees(options.pools ?? {}, window);
-	const total = quantities(contributions);
-	// A session on one route has one group per cut, and each holds every contribution in the same order as the total.
-	const quantitiesOf = (members: readonly EconomyContribution[]): EconomyQuantities =>
-		members.length === contributions.length ? total : quantities(members);
-	const cut = (dimension: keyof EconomyContribution["cut"]): EconomyGroup[] =>
-		[...groupBy(contributions, (contribution) => contribution.cut[dimension])].map(([key, members]) => ({
-			key,
-			...quantitiesOf(members),
-		}));
-	const keyed = contributions.map((contribution) => ({ contribution, ...fundingKeys(contribution) }));
-	const poolKeys = [...new Set([...keyed.map(({ pool }) => pool), ...fees.map(({ poolId }) => poolId)])].sort();
-	const pool: EconomyPoolRow[] = poolKeys.map((key) => {
-		const members = keyed.filter((entry) => entry.pool === key);
-		const poolFees = fees.filter((fee) => fee.poolId === key);
-		const periods = [...new Set([...members.map(({ period }) => period), ...poolFees.map(feeKey)])].sort();
-		return {
-			key,
-			...quantitiesOf(members.map(({ contribution }) => contribution)),
-			periods: periods.map((period) => ({
-				key: period,
-				...quantitiesOf(members.filter((entry) => entry.period === period).map(({ contribution }) => contribution)),
-				fees: poolFees.filter((fee) => feeKey(fee) === period),
-			})),
-		};
-	});
+function cashOf(contributions: readonly EconomyContribution[], fees: readonly EconomyFee[]): EconomyProjection["cash"] {
 	const cashParts: UnitQuantity[] = [
 		...fees.filter((fee) => fee.payer === "personal").map((fee) => ({ unit: fee.currency, fact: fee.amount })),
 		...moneyQuantities(contributions.map(({ economics }) => economics.additive.marginalCharge)),
@@ -284,6 +239,10 @@ export function foldEconomy(
 		unknownCount += parts.length;
 		return [];
 	});
+	return { currencies, unknownCount, display: renderCash(currencies, unknownCount) };
+}
+
+function referencesOf(contributions: readonly EconomyContribution[]): EconomyReference[] {
 	const references = new Map<string, EconomyReference>();
 	for (const { economics } of contributions) {
 		const equivalent = economics.comparison.apiEquivalent;
@@ -299,17 +258,97 @@ export function foldEconomy(
 				contributions: 1,
 			});
 	}
-	return {
-		version: ECONOMY_FOLD_VERSION,
-		total,
-		fees,
-		cash: { currencies, unknownCount, display: renderCash(currencies, unknownCount) },
-		groups: { role: cut("role"), model: cut("model"), connection: cut("connection"), pool },
-		references: [...references.values()].sort((a, b) => a.referenceRowId.localeCompare(b.referenceRowId)),
-		sources: {
+	return [...references.values()].sort((a, b) => a.referenceRowId.localeCompare(b.referenceRowId));
+}
+
+/**
+ * An object whose parts are computed when first read. A live view reads the total on every change of a session and the
+ * cuts only for a report, and each cut is another pass over every call the session made.
+ */
+function onRead<T extends object>(parts: { [K in keyof T]: () => T[K] }): T {
+	const read = {} as T;
+	for (const key of Object.keys(parts) as (keyof T)[])
+		Object.defineProperty(read, key, {
+			enumerable: true,
+			configurable: true,
+			get: () => {
+				const value = parts[key]();
+				Object.defineProperty(read, key, { enumerable: true, value });
+				return value;
+			},
+		});
+	return read;
+}
+
+/**
+ * The one economics projection over the read model's selected contributions. A contribution counted twice (the same
+ * attempt reached through two parts) is counted once, as its latest settlement, in a stable order, so every reader
+ * sums identically.
+ */
+export function foldEconomy(
+	selected: readonly EconomyContribution[],
+	options: EconomyFoldOptions = {},
+): EconomyProjection {
+	const unique = new Map<string, EconomyContribution>();
+	for (const contribution of selected) {
+		const key = refKey(contribution.ref);
+		const prior = unique.get(key);
+		if (!prior || latestSettlement(contribution, prior)) unique.set(key, contribution);
+	}
+	const contributions = [...unique].sort(([a], [b]) => a.localeCompare(b)).map(([, contribution]) => contribution);
+	const total = quantities(contributions);
+	// A session on one route has one group per cut, and each holds every contribution in the same order as the total.
+	const quantitiesOf = (members: readonly EconomyContribution[]): EconomyQuantities =>
+		members.length === contributions.length ? total : quantities(members);
+	const cut = (dimension: keyof EconomyContribution["cut"]): EconomyGroup[] =>
+		[...groupBy(contributions, (contribution) => contribution.cut[dimension])].map(([key, members]) => ({
+			key,
+			...quantitiesOf(members),
+		}));
+	const feesOf = (): EconomyFee[] => {
+		const times = contributions.flatMap(({ at }) =>
+			at === null || !Number.isFinite(Date.parse(at)) ? [] : [Date.parse(at)],
+		);
+		const window = options.window ?? (times.length > 0 ? { from: Math.min(...times), to: Math.max(...times) } : null);
+		return declaredFees(options.pools ?? {}, window);
+	};
+	const byPool = (): EconomyPoolRow[] => {
+		const { fees } = projection;
+		const keyed = contributions.map((contribution) => ({ contribution, ...fundingKeys(contribution) }));
+		const poolKeys = [...new Set([...keyed.map(({ pool }) => pool), ...fees.map(({ poolId }) => poolId)])].sort();
+		return poolKeys.map((key) => {
+			const members = keyed.filter((entry) => entry.pool === key);
+			const poolFees = fees.filter((fee) => fee.poolId === key);
+			const periods = [...new Set([...members.map(({ period }) => period), ...poolFees.map(feeKey)])].sort();
+			return {
+				key,
+				...quantitiesOf(members.map(({ contribution }) => contribution)),
+				periods: periods.map((period) => ({
+					key: period,
+					...quantitiesOf(members.filter((entry) => entry.period === period).map(({ contribution }) => contribution)),
+					fees: poolFees.filter((fee) => feeKey(fee) === period),
+				})),
+			};
+		});
+	};
+	const projection: EconomyProjection = onRead<EconomyProjection>({
+		version: () => ECONOMY_FOLD_VERSION,
+		total: () => total,
+		fees: feesOf,
+		cash: () => cashOf(contributions, projection.fees),
+		groups: () =>
+			onRead<EconomyProjection["groups"]>({
+				role: () => cut("role"),
+				model: () => cut("model"),
+				connection: () => cut("connection"),
+				pool: byPool,
+			}),
+		references: () => referencesOf(contributions),
+		sources: () => ({
 			attempts: contributions.filter(({ ref }) => ref.kind === "attempt").length,
 			runs: contributions.filter(({ ref }) => ref.kind === "run").length,
 			gaps: contributions.filter(({ ref }) => ref.kind === "gap").length,
-		},
-	};
+		}),
+	});
+	return projection;
 }
