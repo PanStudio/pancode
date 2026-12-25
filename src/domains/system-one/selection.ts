@@ -10,6 +10,8 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
+import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
+import { attachRouteLayers, buildRouteLayer, overlayRouteLayer, routeLayersOf } from "../../core/route-layers.js";
 import { formatRouteTarget } from "../../core/routes.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { connectionImplementsDecide, resolveSideRoute, type SideRouteResolution } from "../providers/cold-route.js";
@@ -40,6 +42,20 @@ export function parseRouteList(text: string): string | string[] {
 		.map((name) => name.trim())
 		.filter((name) => name.length > 0);
 	return names.length === 1 ? (names[0] as string) : names;
+}
+
+/** The settings a call with `--systemone <use>` decides by; without one, the settings as they are. */
+export function withDecideRoute(
+	settings: Readonly<PancodeSettings>,
+	use: string | undefined,
+): Readonly<PancodeSettings> {
+	if (use === undefined) return settings;
+	const next = structuredClone(settings);
+	keepConnectionOrigins(settings.connections, next.connections);
+	const baseLayers = routeLayersOf(settings, { includeDefault: false });
+	const callLayer = buildRouteLayer("call", { decide: parseRouteList(use) }, next.routeSets);
+	attachRouteLayers(next, overlayRouteLayer(baseLayers, callLayer));
+	return next;
 }
 
 function matchingDeclaredEngine(
