@@ -30,6 +30,7 @@ import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import {
+	applyWin32PythonUtf8,
 	createProcessGroupCleanup,
 	type ProcessGroupCleanupStatus,
 	SAFE_EXEC_DEFAULT_KILL_GRACE_MS,
@@ -237,7 +238,7 @@ function codeStepEnv(command: PlaybookCommand, source: NodeJS.ProcessEnv): NodeJ
 		if (value !== undefined) env[name] = value;
 	}
 	env.AI_AGENT = AI_AGENT_NAME;
-	return env;
+	return applyWin32PythonUtf8(env);
 }
 
 const ARGV_PLACEHOLDER = /^\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}$/u;

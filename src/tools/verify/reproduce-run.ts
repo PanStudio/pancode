@@ -213,6 +213,7 @@ async function pythonVersion(
 			cwd: workspaceRoot,
 			workspaceRoot,
 			timeoutMs: PYTHON_VERSION_TIMEOUT_MS,
+			projectCommand: true,
 			...(shellSandbox !== undefined ? { shellSandbox } : {}),
 			...(resourceLimits !== undefined ? { resourceLimits } : {}),
 		});

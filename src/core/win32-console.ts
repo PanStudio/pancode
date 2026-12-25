@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
 import { join } from "node:path";
+import { resolvePython3Command } from "../lib/programs/resolve.js";
 import { batchLine, CMD_LINE_MAX, win32Program } from "./self-update.js";
 import { watchWin32Command } from "./win32-command-watch.js";
 import { quoteWindowsArgument } from "./windows-launcher.js";
@@ -40,7 +41,16 @@ export function spawnProjectCommand(
  * many an .exe uses, ends the argument there.
  */
 function cmdLine(file: string, args: ReadonlyArray<string>, options: SpawnOptions & { cwd?: string }): string | null {
-	const program = win32Program(file, options.cwd ?? process.cwd(), options.env ?? process.env);
+	const env = options.env ?? process.env;
+	let program = win32Program(file, options.cwd ?? process.cwd(), env);
+	if (program === null && /^python3?$/iu.test(file)) {
+		// Windows has Python as `python` or only as its launcher `py`. A direct start would find the stub that sends the
+		// user to the Store and exits 9009, as if Python had run and failed.
+		const python = resolvePython3Command({ env });
+		if (python === null) throw new Error(`spawn ${file} ENOENT`);
+		program = python.file;
+		args = [...python.prefixArgs, ...args];
+	}
 	// A program that is not there starts directly too, for the spawn error the caller reports.
 	if (program === null) return null;
 	const batch = batchLine(program, args);
