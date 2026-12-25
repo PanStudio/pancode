@@ -7,7 +7,7 @@ Source: plugin discovery and validation are in
 lifecycle is in `src/domains/hub/hub.ts`, `src/domains/hub/hub-actions.ts` and
 `src/domains/hub/hub-packs.ts`; plugin state and digest logic are
 in `src/domains/plugins/state.ts`, `src/domains/plugins/integrity.ts`, and
-`src/core/verified-tree.ts`; plugin MCP declaration and trust are in
+`src/domains/plugins/verified-tree.ts`; plugin MCP declaration and trust are in
 `src/domains/mcp/` and `src/cli/mcp.ts`. The digest check proves which bytes
 PanCode installed and read; it does not make a script that a tool later runs
 harmless.
