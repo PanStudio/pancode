@@ -12,7 +12,6 @@ import {
 	utimesSync,
 	writeSync,
 } from "node:fs";
-import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -45,12 +44,14 @@ import {
  * liveness is what protects it.
  */
 
-/** Consulted only when the owner cannot be identified. */
+/** Consulted only for a recorded owner that cannot be probed from here. */
 const STALE_LOCK_MS = 30_000;
-/** How far ahead of the clock a fresh lockfile's mtime may read: file systems and `Date.now()` round differently. */
-const FUTURE_LOCK_SLACK_MS = 1_000;
-/** Well under STALE_LOCK_MS, so a slow holder never reads as an abandoned one. */
-const REFRESH_LOCK_MS = 5_000;
+/** A lock without a readable owner is lost once its mtime is this far from the clock in either direction... */
+const OWNERLESS_LOCK_MS = 5_000;
+/** ...and a second look this much later finds neither an owner nor another mtime. */
+const OWNERLESS_LOCK_CONFIRM_MS = 50;
+/** Well under both ages, so a slow holder never reads as an abandoned one, even to a user who may not read its lock. */
+const REFRESH_LOCK_MS = 2_000;
 /**
  * Default acquisition budget. Deliberately under the lease TTL (LEASE_TTL_MS):
  * the sync path blocks the event loop, so a process waiting here also stalls its
@@ -136,9 +137,9 @@ function readLockOwner(lockPath: string): LockOwner | null {
 	}
 }
 
-function lockfileAgeMs(lockPath: string): number | null {
+function lockfileMtimeMs(lockPath: string): number | null {
 	try {
-		return Date.now() - statSync(lockPath).mtimeMs;
+		return statSync(lockPath).mtimeMs;
 	} catch {
 		return null;
 	}
@@ -161,6 +162,8 @@ function createLock(lockPath: string, note?: string): string | null {
 			throw err;
 		}
 		closeSync(fd);
+		// A process stopped between create and write, as by a suspend, may find its lock taken over when it resumes.
+		if (readLockOwner(lockPath)?.token !== token) return null;
 		activeTokens.add(token);
 		return token;
 	} catch (err) {
@@ -171,27 +174,36 @@ function createLock(lockPath: string, note?: string): string | null {
 
 /**
  * Whether a lock's recorded owner is provably gone, the same test a stale takeover uses. `foreignExpiresMs` is the
- * option of the same name: only for a lock whose holders all refresh it asynchronously.
+ * option of the same name: only for a lock whose holders all refresh it asynchronously. The second look at an ownerless
+ * lock blocks for OWNERLESS_LOCK_CONFIRM_MS; a caller that yields passes `sightings` and looks again that much later.
  */
-export function stateLockIsAbandoned(lockPath: string, foreignExpiresMs?: number): boolean {
+export function stateLockIsAbandoned(
+	lockPath: string,
+	foreignExpiresMs?: number,
+	sightings?: Map<string, number>,
+): boolean {
 	const owner = readLockOwner(lockPath);
 	if (owner?.token?.startsWith(LOCK_INSTANCE_PREFIX)) return !activeTokens.has(owner.token);
-	if (owner !== null && foreignExpiresMs !== undefined && !ownerInSameEnvironment(owner)) {
-		const ageMs = lockfileAgeMs(lockPath);
-		return ageMs !== null && ageMs > foreignExpiresMs;
-	}
 	const state = owner === null ? "unknown" : ownerState(owner);
 	if (state !== "unknown") return state === "gone";
 	// Another host or OS/WSL environment without an opted-in lease is never adjudicated.
-	if (owner !== null && !ownerInSameEnvironment(owner)) return false;
-	// An unreadable record, or this host's record from a pid namespace not visible here (a container that has exited,
-	// or the host seen from inside one): the age backstop, which an async holder's refresh keeps from firing.
-	const ageMs = lockfileAgeMs(lockPath);
-	if (ageMs === null) return false;
+	if (owner !== null && foreignExpiresMs === undefined && !ownerInSameEnvironment(owner)) return false;
+	const mtimeMs = lockfileMtimeMs(lockPath);
+	if (mtimeMs === null) return false;
+	const ageMs = Date.now() - mtimeMs;
+	// A foreign lease, or this host's record from a pid namespace not visible here (a container that has exited, or the
+	// host seen from inside one): the age backstop, which an async holder's refresh keeps from firing.
 	if (owner !== null) return ageMs > (foreignExpiresMs ?? STALE_LOCK_MS);
-	// A power cut can keep a lock file and lose its text. No holder is left behind one dated before this boot, or ahead
-	// of a clock the boot set back, and waiting for it to age outlasts the acquisition budget (#112).
-	return ageMs > Math.min(STALE_LOCK_MS, uptime() * 1000) || ageMs < -FUTURE_LOCK_SLACK_MS;
+	// A power cut can keep a lock file and lose its text (#112). A live lock is without text only between its create and
+	// its write, and its mtime may be far off when another machine's clock stamps the files, so the mtime alone is no proof.
+	if (Math.abs(ageMs) <= OWNERLESS_LOCK_MS) return false;
+	if (sightings !== undefined) {
+		const seenMtimeMs = sightings.get(lockPath);
+		sightings.set(lockPath, mtimeMs);
+		return seenMtimeMs === mtimeMs;
+	}
+	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, OWNERLESS_LOCK_CONFIRM_MS);
+	return readLockOwner(lockPath) === null && lockfileMtimeMs(lockPath) === mtimeMs;
 }
 
 /** Remove a lock whose owner is provably gone, under the same reclaim guard a waiter uses. */
@@ -214,18 +226,18 @@ function removeLockFile(lockPath: string): void {
  * unlink. The guard is held for a few synchronous syscalls. A guard left by a holder that died in that window is itself
  * reclaimed by owner, and two waiters racing that recovery in the same instant is an accepted double fault.
  */
-function reclaimAbandonedLock(lockPath: string, foreignExpiresMs?: number): boolean {
+function reclaimAbandonedLock(lockPath: string, foreignExpiresMs?: number, sightings?: Map<string, number>): boolean {
 	// Ends in .lock so a forced release of a dead owner's locks also clears a guard it left (#439).
 	const guardPath = `${lockPath}.reclaim.lock`;
 	let guardToken = createLock(guardPath);
 	if (guardToken === null) {
-		if (!stateLockIsAbandoned(guardPath, foreignExpiresMs)) return false;
+		if (!stateLockIsAbandoned(guardPath, foreignExpiresMs, sightings)) return false;
 		removeLockFile(guardPath);
 		guardToken = createLock(guardPath);
 		if (guardToken === null) return false;
 	}
 	try {
-		if (stateLockIsAbandoned(lockPath, foreignExpiresMs)) removeLockFile(lockPath);
+		if (stateLockIsAbandoned(lockPath, foreignExpiresMs, sightings)) removeLockFile(lockPath);
 	} finally {
 		release(guardPath, guardToken);
 	}
@@ -233,11 +245,16 @@ function reclaimAbandonedLock(lockPath: string, foreignExpiresMs?: number): bool
 }
 
 /** Acquire token once the lock is ours, or null. Steals only from an owner that is gone or our own unreleased lock. */
-function tryAcquire(lockPath: string, note?: string, foreignExpiresMs?: number): string | null {
+function tryAcquire(
+	lockPath: string,
+	note?: string,
+	foreignExpiresMs?: number,
+	sightings?: Map<string, number>,
+): string | null {
 	const token = createLock(lockPath, note);
 	if (token !== null) return token;
-	if (!stateLockIsAbandoned(lockPath, foreignExpiresMs) || !reclaimAbandonedLock(lockPath, foreignExpiresMs))
-		return null;
+	if (!stateLockIsAbandoned(lockPath, foreignExpiresMs, sightings)) return null;
+	if (!reclaimAbandonedLock(lockPath, foreignExpiresMs, sightings)) return null;
 	// Acquire in the same attempt as the reclaim: a caller with no wait budget, such as a recovery writer, would
 	// otherwise reclaim a dead owner's lock and still give up (#434).
 	return createLock(lockPath, note);
@@ -273,7 +290,8 @@ function holderCommand(owner: LockOwner): string | null {
  */
 function lockTimeoutRemedy(lockPath: string): string {
 	const owner = readLockOwner(lockPath);
-	if (owner === null) return `its owner record cannot be read; it is reclaimed once it is ${STALE_LOCK_MS / 1000} s old`;
+	if (owner === null)
+		return `its owner record cannot be read; it is reclaimed once its file time is more than ${OWNERLESS_LOCK_MS / 1000} s from this machine's clock`;
 	const foreign = !ownerInSameEnvironment(owner);
 	const host = foreign ? ownerHostLabel(owner) : owner.host;
 	const state = ownerState(owner);
@@ -388,11 +406,13 @@ async function acquireAsync<T>(
 		makeDirectorySync(dirname(lockPath));
 		const deadlineMs = performance.now() + timeoutMs;
 		let reported: number | null | undefined;
+		const sightings = new Map<string, number>();
 		for (let attempt = 1; ; attempt += 1) {
-			token = tryAcquire(lockPath, options.note, options.foreignExpiresMs);
+			token = tryAcquire(lockPath, options.note, options.foreignExpiresMs, sightings);
 			if (token !== null) break;
 			options.signal?.throwIfAborted();
-			if (performance.now() > deadlineMs) throw timeoutError(lockPath, timeoutMs);
+			// A wait without a budget still gets the second look at an ownerless lock, or it would give up on it every time.
+			if (performance.now() > deadlineMs && sightings.size < attempt) throw timeoutError(lockPath, timeoutMs);
 			if (options.onContended) {
 				const holder = lockHolder(lockPath);
 				if ((holder?.pid ?? null) !== reported) {
@@ -400,7 +420,7 @@ async function acquireAsync<T>(
 					options.onContended(holder);
 				}
 			}
-			const base = backoffMs(attempt);
+			const base = Math.max(backoffMs(attempt), sightings.size > 0 ? OWNERLESS_LOCK_CONFIRM_MS : 0);
 			const delayMs = base + Math.floor(Math.random() * base);
 			if (options.signal) await sleep(delayMs, undefined, { signal: options.signal });
 			else await sleep(delayMs);
