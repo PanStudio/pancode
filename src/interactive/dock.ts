@@ -5,16 +5,13 @@ import type { StoneAsk } from "./footer/stone.js";
 import { FIRST_LIGHT_ROWS } from "./theme/first-light.js";
 
 /**
- * The dock: the composer's own slot, where every modal surface now lives.
+ * The dock: every menu, card and page the composer draws in its own rows.
  *
- * A picker, a settings inspector or a permission card used to float over the
- * transcript through the engine's overlay compositor, anchored at the center
- * or a corner, covering whatever was there and stealing the rows from mouse
- * selection. The engine still keeps one overlay per frame so focus and input
- * routing are unchanged, but that overlay paints nothing: the frame registers
- * here and the composer draws it in normal flow between its rails, the way a
- * slash autocomplete already draws. The transcript stays where it was, keeps
- * its scrollback, and stays selectable.
+ * The engine keeps one overlay per frame for focus and input routing, but that
+ * overlay paints nothing: the frame registers here and the composer draws it
+ * above the input box, which stays where it is. A menu lies over the last rows
+ * of the chat, a decision card leaves them in view, and a page alone takes the
+ * box's rows too.
  */
 
 /** What the composer knows and a title may use: the columns the rail has and who is asking. */
@@ -184,25 +181,25 @@ function terminalRows(tui: object): number {
 	return typeof rows === "number" && Number.isFinite(rows) && rows > 0 ? Math.floor(rows) : DEFAULT_TERMINAL_ROWS;
 }
 
-/** A page fills the remaining space, down to one body row on a short terminal. */
+/** A page fills the space between header and footer, down to one body row on a short terminal. */
 export function dockCanvasRows(tui: object): number {
 	return Math.max(1, terminalRows(tui) - DOCK_RESERVED_ROWS - dockFooterRows(tui));
 }
 
 /** Body rows the dock draws on this terminal. */
 export function dockBodyRows(tui: object): number {
-	return Math.max(DOCK_BODY_ROWS_MIN, Math.min(DOCK_BODY_ROWS_MAX, dockCanvasRows(tui)));
+	return Math.min(DOCK_BODY_ROWS_MAX, decisionRows(tui));
 }
 
 /** Rows an adaptive surface keeps when its content is small, so one or two options never leave a tall empty dock. */
 const DOCK_COMPACT_ROWS = 6;
 
 /**
- * Body rows a docked decision (an approval) may spend: every row the two rails, the footer and a sliver of transcript
- * leave, with no shared ceiling, so a long plan never pushes the choices out of the window (7.4).
+ * Body rows a docked decision (an approval) may spend: every row the header, the input box, the footer and a sliver of
+ * transcript leave, with no shared ceiling, so a long plan never pushes the choices out of the window (7.4).
  */
 export function decisionRows(tui: object): number {
-	return Math.max(DOCK_BODY_ROWS_MIN, dockCanvasRows(tui));
+	return Math.max(DOCK_BODY_ROWS_MIN, dockCanvasRows(tui) - MIN_EDITOR_ROWS);
 }
 
 function resolveRowBudget(source: object | number): { rows: number; canvas: number } {
@@ -218,9 +215,10 @@ function resolveRowBudget(source: object | number): { rows: number; canvas: numb
  * the terminal's current height breakpoint (`H3 >= 30`, `H2 = 20-29`, `H1 < 20`).
  */
 export function dockTierRows(source: object | number, size: DockSizeTier): number {
-	const { rows, canvas } = resolveRowBudget(source);
-	if (size === "full") return canvas;
-	if (rows < DOCK_H2_ROWS) return Math.max(DOCK_BODY_ROWS_MIN, canvas);
+	const { rows, canvas: page } = resolveRowBudget(source);
+	if (size === "full") return page;
+	const canvas = Math.max(DOCK_BODY_ROWS_MIN, page - MIN_EDITOR_ROWS);
+	if (rows < DOCK_H2_ROWS) return canvas;
 	if (size === "half") {
 		return rows >= DOCK_H3_ROWS
 			? Math.min(canvas, Math.max(DOCK_BODY_ROWS_MAX, Math.floor(rows * 0.5)))

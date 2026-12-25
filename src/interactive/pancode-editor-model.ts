@@ -16,8 +16,8 @@ import { GLYPH } from "./theme/index.js";
 // finds the cursor by those markers rather than by an SGR sequence.
 const FAKE_CURSOR_BLANK = renderFakeCursor(" ");
 export const FAKE_CURSOR_START = FAKE_CURSOR_BLANK.slice(0, FAKE_CURSOR_BLANK.indexOf(" "));
+const FAKE_CURSOR_END = FAKE_CURSOR_BLANK.slice(FAKE_CURSOR_START.length + 1);
 const EMPTY_PROMPT = `Ask Panos${GLYPH.ellipsis}`;
-const CONFIRM_PROMPT = "A parked call is waiting for your decision";
 // The status line owns the word `preparing`; the row tail and this line each say their own fact once.
 const PREPARING_PROMPT = "PanCode has your prompt";
 const COMPACTING_PROMPT = "PanCode is compacting the session context";
@@ -68,7 +68,6 @@ export function composerMode(chrome: EditorChrome, willSteer: boolean): Composer
 
 /** The line the empty composer shows for the mode it is in. */
 export function emptyPromptFor(mode: ComposerMode): string {
-	if (mode === "CONFIRM") return CONFIRM_PROMPT;
 	if (mode === "PREPARING") return PREPARING_PROMPT;
 	if (mode === "COMPACTING") return COMPACTING_PROMPT;
 	return EMPTY_PROMPT;
@@ -81,6 +80,11 @@ export function renderEmptyPrompt(line: string, width: number, text: string, pai
 	const at = cursorAt + FAKE_CURSOR_BLANK.length;
 	const prompt = truncateToWidth(text, Math.max(0, width - 1), GLYPH.ellipsis, false);
 	return `${line.slice(0, at)}${paint(prompt)}${line.slice(at + visibleWidth(prompt))}`;
+}
+
+/** A draft row without its cursor cell's reverse video, while another surface has the keyboard. */
+export function withoutFakeCursor(line: string): string {
+	return line.replaceAll(FAKE_CURSOR_START, "").replaceAll(FAKE_CURSOR_END, "");
 }
 
 const MIN_GHOST_TEXT_CELLS = 4;

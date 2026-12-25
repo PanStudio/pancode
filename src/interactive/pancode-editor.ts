@@ -46,6 +46,7 @@ import {
 	FAKE_CURSOR_START,
 	ghostSuggestionText,
 	renderEmptyPrompt,
+	withoutFakeCursor,
 } from "./pancode-editor-model.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
 import { boxInk, drawBox } from "./theme/box.js";
@@ -115,6 +116,8 @@ export class PancodeEditor extends Editor {
 	private sentSteer: { runId: string; agentId: string } | null = null;
 	/** How many rows the last frame drew here. */
 	private renderedRows = MIN_EDITOR_ROWS;
+	/** Rows of the open menu or page, which the pointer answers in. */
+	private dockRows = 0;
 
 	get draftRevision(): number {
 		return this.revision;
@@ -406,9 +409,9 @@ export class PancodeEditor extends Editor {
 		this.dockHost = tui;
 	}
 
-	/** Rows the suggestion list may show: the dock's growth ceiling less the input, rule and detail panel, at most eight. */
+	/** Rows the suggestion list may show: the dock's growth ceiling less its title, keys and detail panel, at most eight. */
 	private static suggestionListRows(tui: TUI): number {
-		return Math.min(SUGGESTION_MAX_LIST_ROWS, Math.max(3, dockGrowthRows(tui) - 3 - SUGGESTION_PANEL_ROWS));
+		return Math.min(SUGGESTION_MAX_LIST_ROWS, Math.max(3, dockGrowthRows(tui) - 2 - SUGGESTION_PANEL_ROWS));
 	}
 
 	/** The row the list has selected. The engine keeps its list private and the dock already reads its rendered rows. */
@@ -556,11 +559,8 @@ export class PancodeEditor extends Editor {
 		line: string,
 		info: { logicalLine: number; chunkIndex: number; isContinuation: boolean; tight: boolean; paddingX: number },
 	): string {
-		// Regular-screen mode does not strip APC copy marks, docked approval drafts prepend a gutter before each row,
-		// and empty-prompt placeholder rows should stay unmarked.
-		if (this.dockHost instanceof TuiMainScreen || dockTop(this.dockHost) !== null || this.getText().length === 0) {
-			return line;
-		}
+		// Regular-screen mode does not strip APC copy marks, and empty-prompt placeholder rows should stay unmarked.
+		if (this.dockHost instanceof TuiMainScreen || this.getText().length === 0) return line;
 		const kind = !info.isContinuation ? "row" : info.tight ? "tight" : "join";
 		return `${copyMark(kind, info.paddingX)}${line}`;
 	}
@@ -658,8 +658,11 @@ export class PancodeEditor extends Editor {
 		return dockTop(this.dockHost) === null ? 0 : this.renderedRows;
 	}
 
-	/** A docked command or menu: its title on the band above it, its body below, its keys on its last row. */
-	private renderDock(entry: DockEntry, width: number, imageRows: number): string[] {
+	/**
+	 * A docked command or menu: its title on the band above it, its body below, its keys on its last row. `spent` rows
+	 * of its budget are taken: by a kept image above a page, by a draft of more than one line under a menu.
+	 */
+	private renderDock(entry: DockEntry, width: number, spent: number): string[] {
 		const theme = onRaisedTheme(pancodeTheme());
 		const pad = " ".repeat(PancodeEditor.DOCK_GUTTER);
 		const contentWidth = Math.max(1, width - PancodeEditor.DOCK_GUTTER * 2);
@@ -668,14 +671,15 @@ export class PancodeEditor extends Editor {
 		const waits = entry.frame.dockAwaitingInput?.() === true;
 		// An adaptive surface waiting on the operator's answer (the interview) may fill the screen, so its question reads whole.
 		const fill = adaptive && waits;
-		const bodyRows = entry.canvas
-			? Math.max(1, dockCanvasRows(this.dockHost) - imageRows)
+		const budget = entry.canvas
+			? dockCanvasRows(this.dockHost)
 			: grows
 				? dockGrowthRows(this.dockHost, fill)
 				: dockBodyRows(this.dockHost);
+		const bodyRows = Math.max(1, budget - spent);
 		entry.frame.setRailRoom?.(contentWidth);
 		if (entry.canvas) entry.frame.setDisplayedBodyRows?.(bodyRows);
-		let body = entry.frame.renderDockBody(contentWidth, Math.max(1, bodyRows));
+		let body = entry.frame.renderDockBody(contentWidth, bodyRows);
 		// The frame pads to its budget, and blank rows above the keys say nothing. A short surface keeps the rows its content
 		// has used so far, so a filter that narrows a list or a tab with less to show does not make the band jump. That
 		// height belongs to the layout it was measured in: a resize or a tier change starts it again, or the rows a wider
@@ -690,7 +694,7 @@ export class PancodeEditor extends Editor {
 			}
 			entry.rowsUsed = Math.max(entry.rowsUsed ?? 0, used);
 			// A body that stops asking to grow returns to the shared height, so the slice is also capped at what it was given.
-			const shown = adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows);
+			const shown = Math.min(bodyRows, adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : entry.rowsUsed);
 			// An island is framed, so it takes the rows it uses and no compact floor.
 			body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		}
@@ -743,7 +747,7 @@ export class PancodeEditor extends Editor {
 		const raised = onRaisedTheme(theme);
 		// The list opens compact and grows with its rows toward the growth ceiling; an open viewer takes the full height.
 		const viewed = this.viewedFile();
-		const ceiling = dockGrowthRows(this.dockHost, viewed !== null) - inputRows;
+		const ceiling = dockGrowthRows(this.dockHost, viewed !== null) - inputRows + MIN_EDITOR_ROWS;
 		const last = suggestions.at(-1);
 		const hasCount = last !== undefined && /^\s*\(\d+\/\d+\)\s*$/u.test(stripTerminalSequences(last));
 		const engineItems = hasCount ? suggestions.slice(0, -1) : suggestions;
@@ -929,7 +933,7 @@ export class PancodeEditor extends Editor {
 		const y = event.y - (docked.island ? 0 : 1);
 		const x = event.x - PancodeEditor.DOCK_GUTTER;
 		const width = Math.max(1, event.width - PancodeEditor.DOCK_GUTTER * 2);
-		const height = Math.max(0, event.height - (docked.island ? 0 : 1));
+		const height = this.dockRows - (docked.island ? 0 : 1);
 		if (y < 0 || y >= height || x < 0 || x >= width) return undefined;
 		return docked.frame.handleDockMouse?.({ ...event, x, y, width, height });
 	}
@@ -944,7 +948,7 @@ export class PancodeEditor extends Editor {
 		super.invalidate();
 	}
 
-	/** A docked menu or card holds the composer's rows. */
+	/** A menu, a card or a page stands above the box or in its place. */
 	isDocked(): boolean {
 		return dockTop(this.dockHost) !== null;
 	}
@@ -993,8 +997,10 @@ export class PancodeEditor extends Editor {
 			this.fileViewOpen = false;
 			this.fileView = null;
 		}
-		if (docked !== null && !docked.keepComposer) {
-			return this.paintMenu(this.renderDock(docked, width, imageRows), width);
+		if (docked?.canvas) {
+			const page = this.paintMenu(this.renderDock(docked, width, imageRows), width);
+			this.dockRows = page.length;
+			return page;
 		}
 		const ink = boxInk(pancodeTheme());
 		const frame = this.readFrame();
@@ -1047,8 +1053,7 @@ export class PancodeEditor extends Editor {
 		const border = lines.indexOf("", 1);
 		if (border < 1) return lines;
 		let drafted = lines.slice(1, border);
-		const steerFocused =
-			(mode === "CONFIRM" || docked?.approval === true) && this.chrome.isApprovalSteerFocused?.() === true;
+		const steerFocused = docked !== null && this.chrome.isApprovalSteerFocused?.() === true;
 		if (text.length === 0 && drafted[0] !== undefined) {
 			const prompt = steerFocused
 				? `Steer ${this.approvalSteerLabel()}${GLYPH.ellipsis}`
@@ -1062,16 +1067,21 @@ export class PancodeEditor extends Editor {
 			const words = visibleGhost === null ? prompt : ghostSuggestionText(visibleGhost);
 			drafted[0] = renderEmptyPrompt(drafted[0], room, words, ink.dim);
 		}
-		const most = docked !== null ? APPROVAL_DRAFT_ROWS : this.fileViewOpen ? 2 : MAX_DRAFT_ROWS;
+		const most = docked?.keepComposer ? APPROVAL_DRAFT_ROWS : this.fileViewOpen ? 2 : MAX_DRAFT_ROWS;
 		if (drafted.length > most) {
 			const cursor = drafted.findIndex((line) => line.includes(FAKE_CURSOR_START));
 			const [start, end] = centeredWindow(drafted.length, Math.max(0, cursor), most);
 			drafted = drafted.slice(start, end);
 		}
+		// One cursor on the screen: the surface above the box holds the keyboard.
+		if (docked !== null && !steerFocused) drafted = drafted.map(withoutFakeCursor);
 		const box = drawBox(drafted, width, ink);
 		if (docked !== null) {
-			const draft = steerFocused || text.length > 0 ? box : [];
-			return [...this.paintMenu(this.renderApproval(docked, width, draft, steerFocused), width), ...draft];
+			const above = docked.keepComposer
+				? this.renderApproval(docked, width, box, steerFocused)
+				: this.renderDock(docked, width, box.length - MIN_EDITOR_ROWS);
+			this.dockRows = above.length;
+			return [...this.paintMenu(above, width), ...box];
 		}
 		const over = keys === null ? [] : [keys];
 		const menu = completing ? this.renderSuggestions(lines.slice(border + 1), box.length + over.length, width) : [];
