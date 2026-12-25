@@ -26,17 +26,28 @@ function nextStatusTimeout(current: number, ranOut: boolean): number {
 /**
  * The footer polls every five seconds, and each Git subprocess is a fork of the whole session: 7 ms at 500 MB of
  * resident memory, on the event loop. Whether the workspace is a work tree, whether it is ignored, and its remote
- * rarely change, so a positive answer stands this long and a poll in between asks only for the branch and the
- * status: two forks instead of five.
+ * rarely change, so a positive answer stands this long and a poll in between asks only for the status, which names
+ * the branch too: one fork instead of four.
  */
 const SETTLED_FACTS_MS = 60_000;
 const settledFacts = new Map<string, { at: number; remoteUrl: string | null }>();
 
-async function statusAsync(cwd: string): Promise<string | null> {
+const BRANCH_HEAD = "# branch.head ";
+
+/** The branch as `rev-parse --abbrev-ref HEAD` names it, `HEAD` while detached and none before the first commit. */
+async function branchAndStatusAsync(cwd: string): Promise<{ branch: GateAnswer; dirty: boolean | null }> {
 	const timeout = statusTimeouts.get(cwd) ?? TIMEOUT_MS;
-	const answer = await askGit(cwd, ["status", "--porcelain", "--", "."], timeout);
+	const answer = await askGit(cwd, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--", "."], timeout);
 	statusTimeouts.set(cwd, nextStatusTimeout(timeout, answer.timedOut));
-	return answer.out;
+	const [oid = "", head = "", ...changes] = (answer.out ?? "").split("\n");
+	// A status that ran out of time says nothing about the branch, which Git names at once.
+	if (!head.startsWith(BRANCH_HEAD))
+		return { branch: await gateAsync(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]), dirty: null };
+	const name = head.slice(BRANCH_HEAD.length);
+	return {
+		branch: { out: oid.endsWith(" (initial)") ? null : name === "(detached)" ? "HEAD" : name, timedOut: false },
+		dirty: changes.some((line) => !line.startsWith("# ")),
+	};
 }
 
 export interface GitProbeResult {
@@ -320,9 +331,8 @@ export async function probeGitStatusAsync(cwd: string): Promise<GitStatusProbeRe
 		if (ignored.timedOut) return UNDETERMINED_STATUS_PROBE;
 		if (ignored.out !== null) return EMPTY_STATUS_PROBE;
 	}
-	const [branch, status, remoteRaw] = await Promise.all([
-		gateAsync(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
-		statusAsync(cwd),
+	const [{ branch, dirty }, remoteRaw] = await Promise.all([
+		branchAndStatusAsync(cwd),
 		settled === null ? gitOkAsync(cwd, ["remote", "get-url", "origin"]) : null,
 	]);
 	if (branch.timedOut) return UNDETERMINED_STATUS_PROBE;
@@ -338,7 +348,7 @@ export async function probeGitStatusAsync(cwd: string): Promise<GitStatusProbeRe
 	return {
 		isGit: true,
 		branch: branchFrom(branch.out),
-		dirty: dirtyFrom(status),
+		dirty,
 		remoteUrl,
 		...detached,
 	};

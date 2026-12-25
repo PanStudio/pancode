@@ -290,7 +290,8 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 				cacheEstimateOut = false;
 				deps.dismissNotification(CACHE_REUSE_NOTICE_KEY);
 			}
-			if (event.type === "agent_end") deps.refreshLiveWorkspaceGit(true);
+			// A turn that ends in the middle of a run is followed by the next one's request; Git is asked once that is out.
+			if (event.type === "agent_end") setTimeout(() => deps.refreshLiveWorkspaceGit(true), 250).unref();
 			deps.refreshFooter();
 			deps.requestRender();
 		}),
