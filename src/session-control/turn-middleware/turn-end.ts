@@ -16,7 +16,7 @@ import type { TurnMiddleware } from "../turn-middleware.js";
 import type { AgentRuntime } from "../turn-state.js";
 import type { createReminderBuffer } from "./buffer.js";
 import type { createEffectAppliers } from "./effects.js";
-import type { createHookRunners } from "./hooks.js";
+import { type createHookRunners, NO_HOOK_RESULT } from "./hooks.js";
 import type { PendingReminder, TurnMiddlewareScope } from "./scope.js";
 
 const lastAssistantMessage = (messages: ReadonlyArray<AgentMessage>): AgentMessage | null => {
@@ -49,7 +49,7 @@ const lastAssistantReplyText = (messages: ReadonlyArray<AgentMessage>): string =
 
 /** The turn_end hook: the host's seal of the ended turn, and the effects that carry the turn on or close it. */
 export function createTurnEnd(
-	scope: Pick<TurnMiddlewareScope, "deps" | "state" | "pendingReminders" | "armed">,
+	scope: Pick<TurnMiddlewareScope, "deps" | "state" | "pendingReminders" | "armed" | "owedEnd">,
 	buffer: ReturnType<typeof createReminderBuffer>,
 	hooks: ReturnType<typeof createHookRunners>,
 	appliers: ReturnType<typeof createEffectAppliers>,
@@ -60,6 +60,24 @@ export function createTurnEnd(
 	const { runMiddlewareTurnHook, runMiddlewareTurnHookAsync } = hooks;
 	const { applyTurnEndReminder, pairedReminderPersists, announceAssessment, notifyOperator, applyRequestContinuation } =
 		appliers;
+
+	/** The last declared hooks' run, which a stopped turn leaves going and the next turn's start waits for. */
+	let ending: Promise<unknown> = Promise.resolve();
+	const runOwedHooks = async (priorEffects: ReadonlyArray<MiddlewareEffect>): Promise<typeof NO_HOOK_RESULT> => {
+		const owed = scope.owedEnd;
+		if (owed === null) return NO_HOOK_RESULT;
+		scope.owedEnd = null;
+		const run = runMiddlewareTurnHookAsync(owed.input, priorEffects, true);
+		ending = run;
+		return run;
+	};
+
+	const endTurn: TurnMiddleware["endTurn"] = async (token) => {
+		if (token === undefined) await ending;
+		else if (scope.owedEnd?.token !== token) return;
+		// No run is left to apply an effect to.
+		suppressUnentered((await runOwedHooks([])).firings, new Set());
+	};
 
 	const fireTurnEnd: TurnMiddleware["fireTurnEnd"] = async (
 		agentRuntime,
@@ -161,103 +179,119 @@ export function createTurnEnd(
 		// `finish` is turn-terminal: a declared turn never continues, and what a nudge would have asked is sealed
 		// as a fact above. An undeclared turn keeps today's continuations.
 		const declaredTurn = state.turnCompletion !== null;
-		// Esc can arrive while a hook is running, after the assistant already reported a normal stop.
-		const interrupted = stopReason === "aborted" || state.activeInterruptReason !== null;
-		if (interrupted) {
-			const removed: PendingReminder[] = [];
-			for (let index = pendingReminders.length - 1; index >= 0; index--) {
-				if (pendingReminders[index]?.deferred) removed.push(...pendingReminders.splice(index, 1));
+		/** Esc can arrive while a hook is running, after the assistant already reported a normal stop. */
+		const cutShort = (): boolean => {
+			const interrupted = stopReason === "aborted" || state.activeInterruptReason !== null;
+			if (interrupted) {
+				const removed: PendingReminder[] = [];
+				for (let index = pendingReminders.length - 1; index >= 0; index--) {
+					if (pendingReminders[index]?.deferred) removed.push(...pendingReminders.splice(index, 1));
+				}
+				releaseFirings(entryFirings(removed));
 			}
-			releaseFirings(entryFirings(removed));
-		}
-		if (stopReason === "error" || interrupted) {
+			if (stopReason !== "error" && !interrupted) return false;
 			suppressUnentered(firings, entered);
-			return false;
-		}
-		// A continuation paired with a reminder of the same text is written to the ledger by the reminder alone.
-		const paired = new Set(
-			effects.flatMap((effect) =>
-				effect.kind === "inject_reminder" && pairedReminderPersists(effect) ? [effect.message] : [],
-			),
-		);
+			return true;
+		};
+		const owed = scope.owedEnd;
+		if (owed !== null) owed.input = input;
+		if (cutShort()) return false;
 		// FX-38: a declared turn is over, so a finish-gate reminder from any producer (one that tags a completion fact,
 		// footer advisories included, or voices a continuation the turn drops) is sealed, not delivered: the operator
 		// reads the assessment in one footer line and the model is not reminded. A model-only fact is context for the
 		// next turn and still rides its request; a factless advisory the footer already carries stays there.
-		const voiced = new Set(
-			declaredTurn ? effects.flatMap((effect) => (effect.kind === "request_continuation" ? [effect.message] : [])) : [],
-		);
-		const sealedOnly = (effect: MiddlewareEffect): boolean =>
-			declaredTurn &&
-			effect.kind === "inject_reminder" &&
-			effect.audience !== "model" &&
-			effect.severity !== "hard-block" &&
-			(effect.fact !== undefined || (pairedReminderPersists(effect) && voiced.has(effect.message)));
 		if (declaredTurn) announceAssessment(effects);
-		// The stalled-turn nudge yields only when nothing else carries the turn on: another continuation, already asked or
-		// asked in this pass, goes out instead of the pinned round, so the nudge then takes its own path (MD14).
-		const otherContinuation =
-			state.continuation.requested ||
-			effects.some(
-				(effect) =>
-					effect.kind === "request_continuation" &&
-					effect.message !== STALLED_TURN_REQUEST_CONTINUATION_MESSAGE &&
-					!sealedOnly(effect) &&
-					turnAllowsContinuation(state.currentTurnConstraints) &&
-					(effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock)),
-			);
 		let yieldedToFinish: string | null = null;
-		for (const effect of effects) {
-			if (sealedOnly(effect)) continue;
-			if (effect.kind === "inject_reminder") {
-				const carried = applyTurnEndReminder(
-					agentRuntime,
-					effect.message,
-					effect.severity ?? "info",
-					effect.source === "memory" ? "memory" : "reminder",
-					effect.audience === "model",
-					firings.get(effect),
-					effect.failedChecks,
-					effect.retired,
+		const apply = (effects: ReadonlyArray<MiddlewareEffect>): void => {
+			// A continuation paired with a reminder of the same text is written to the ledger by the reminder alone.
+			const paired = new Set(
+				effects.flatMap((effect) =>
+					effect.kind === "inject_reminder" && pairedReminderPersists(effect) ? [effect.message] : [],
+				),
+			);
+			const voiced = new Set(
+				declaredTurn ? effects.flatMap((effect) => (effect.kind === "request_continuation" ? [effect.message] : [])) : [],
+			);
+			const sealedOnly = (effect: MiddlewareEffect): boolean =>
+				declaredTurn &&
+				effect.kind === "inject_reminder" &&
+				effect.audience !== "model" &&
+				effect.severity !== "hard-block" &&
+				(effect.fact !== undefined || (pairedReminderPersists(effect) && voiced.has(effect.message)));
+			// The stalled-turn nudge yields only when nothing else carries the turn on: another continuation, already asked or
+			// asked in this pass, goes out instead of the pinned round, so the nudge then takes its own path (MD14).
+			const otherContinuation =
+				state.continuation.requested ||
+				effects.some(
+					(effect) =>
+						effect.kind === "request_continuation" &&
+						effect.message !== STALLED_TURN_REQUEST_CONTINUATION_MESSAGE &&
+						!sealedOnly(effect) &&
+						turnAllowsContinuation(state.currentTurnConstraints) &&
+						(effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock)),
 				);
-				enter(effect, carried);
-				continue;
-			}
-			if (effect.kind === "request_continuation" && declaredTurn) continue;
-			// Memory design 4.6 (MD14): on an unattended turn the stalled-turn nudge yields to the turn's pinned `finish`
-			// round, which asks for the typed declaration instead of prose. Its firing rides that round's request. Where no
-			// pinned round can go out (an attended turn, a spent round, locked tools, no `finish`), the nudge stands.
-			if (
-				effect.kind === "request_continuation" &&
-				effect.message === STALLED_TURN_REQUEST_CONTINUATION_MESSAGE &&
-				!declaredTurn &&
-				!otherContinuation &&
-				turnAllowsContinuation(state.currentTurnConstraints) &&
-				pinFinishRound?.() === true
-			) {
-				const firingId = firings.get(effect);
-				yieldedToFinish = firingId ?? "";
-				if (firingId !== undefined) armed.add(firingId);
-				enter(effect, true);
-				continue;
-			}
-			if (effect.kind === "request_continuation" && turnAllowsContinuation(state.currentTurnConstraints)) {
-				// A locked request cannot call the tool a nudge asks for: a plan close
-				// here reasoned over that conflict for 131k tokens until max_tokens.
-				if (effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock))
-					enter(
-						effect,
-						applyRequestContinuation(
-							effect.message,
-							effect.note,
-							effect.reserved,
-							paired.has(effect.message),
-							firings.get(effect),
-						),
+			for (const effect of effects) {
+				if (sealedOnly(effect)) continue;
+				if (effect.kind === "inject_reminder") {
+					const carried = applyTurnEndReminder(
+						agentRuntime,
+						effect.message,
+						effect.severity ?? "info",
+						effect.source === "memory" ? "memory" : "reminder",
+						effect.audience === "model",
+						firings.get(effect),
+						effect.failedChecks,
+						effect.retired,
 					);
-				continue;
+					enter(effect, carried);
+					continue;
+				}
+				if (effect.kind === "request_continuation" && declaredTurn) continue;
+				// Memory design 4.6 (MD14): on an unattended turn the stalled-turn nudge yields to the turn's pinned `finish`
+				// round, which asks for the typed declaration instead of prose. Its firing rides that round's request. Where no
+				// pinned round can go out (an attended turn, a spent round, locked tools, no `finish`), the nudge stands.
+				if (
+					effect.kind === "request_continuation" &&
+					effect.message === STALLED_TURN_REQUEST_CONTINUATION_MESSAGE &&
+					!declaredTurn &&
+					!otherContinuation &&
+					turnAllowsContinuation(state.currentTurnConstraints) &&
+					pinFinishRound?.() === true
+				) {
+					const firingId = firings.get(effect);
+					yieldedToFinish = firingId ?? "";
+					if (firingId !== undefined) armed.add(firingId);
+					enter(effect, true);
+					continue;
+				}
+				if (effect.kind === "request_continuation" && turnAllowsContinuation(state.currentTurnConstraints)) {
+					// A locked request cannot call the tool a nudge asks for: a plan close
+					// here reasoned over that conflict for 131k tokens until max_tokens.
+					if (effect.toolFree === true || !(state.synthesisToolLock || state.toolBudgetLock))
+						enter(
+							effect,
+							applyRequestContinuation(
+								effect.message,
+								effect.note,
+								effect.reserved,
+								paired.has(effect.message),
+								firings.get(effect),
+							),
+						);
+					continue;
+				}
+				if (effect.kind === "notify_operator") notifyOperator(effect.message, effect.key);
 			}
-			if (effect.kind === "notify_operator") notifyOperator(effect.message, effect.key);
+		};
+		apply(effects);
+		// The declared hooks run once, here where nothing carries the turn on; the pinned `finish` round only declares
+		// what already ended. A hook that asks to continue keeps the turn going, so its end is still to come.
+		if (!state.continuation.requested && agentRuntime.agent.hasQueuedMessages?.() !== true) {
+			const declared = await runOwedHooks(effects);
+			for (const [effect, firingId] of declared.firings) firings.set(effect, firingId);
+			if (cutShort()) return false;
+			apply(declared.effects);
+			if (state.continuation.requested) scope.owedEnd = owed;
 		}
 		// The yielded firing is armed only for the pinned round: if a continuation was asked after all, that request is not
 		// the round's, and the firing never enters it.
@@ -273,5 +307,5 @@ export function createTurnEnd(
 		return yieldedToFinish !== null;
 	};
 
-	return { fireTurnEnd };
+	return { fireTurnEnd, endTurn };
 }

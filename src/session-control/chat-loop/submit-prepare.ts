@@ -326,6 +326,9 @@ export async function prepareSubmittedTurn(
 	// next prompt. Its effects apply after the synchronous turn_start phase.
 	let awaitedTurnStart: AwaitedTurnStart | undefined;
 	if (options.requestContinuation !== true) {
+		// A stopped or superseded turn's end comes before this start; an Esc or a quit during it starts nothing.
+		await middleware.endTurn();
+		if (!admissionCurrent()) return null;
 		const gate = await middleware.awaitTurnStart(agentRuntime, text, pendingSkillRequests.length, reservedUserTurnId);
 		if (!admissionCurrent()) return null;
 		// A blocking turn_start hook that failed refuses the turn before its first model request.

@@ -348,18 +348,21 @@ function formatShellRow(
 	shells: readonly BackgroundShell[],
 	now: number,
 	room: number,
+	stopPick: string | undefined,
 ): { body: string; right: string; tone: PancodeToken } {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const sepWidth = visibleWidth(sep);
 	const running = shells.filter((shell) => shell.state === "running");
 	const finished = shells.filter((shell) => shell.state === "finished");
-	const ordered = [...running, ...finished];
+	// The one a second `x` would stop leads, so it is never among the ones a narrow row leaves out.
+	const ordered = [...running, ...finished].sort((a, b) => Number(b.id === stopPick) - Number(a.id === stopPick));
 	const items = ordered.map((shell) => {
 		const failed = shellFailed(shell);
 		const idToken: PancodeToken = failed ? "warning" : "fieldValue";
 		const stateToken: PancodeToken = shell.state === "running" ? "annotation" : failed ? "warning" : "success";
 		const label = clean(backgroundShellLabel(shell.command));
 		const elapsed = formatElapsed(Math.max(0, now - shell.startedAt));
+		if (shell.id === stopPick) return theme.style("warning", `x again stops ${shell.id} ${label}`, { bold: true });
 		return `${theme.fg(idToken, shell.id)} ${theme.fg(stateToken, shell.state)} ${theme.fg("fieldValue", label)} ${theme.fg("counter", elapsed)}`;
 	});
 	const kept: string[] = [];
@@ -469,7 +472,7 @@ export function renderDeckDrawer(
 
 	const voice = state.session.voice ?? null;
 	const voiceKey = `${voice?.phase ?? ""}:${voice?.detail ?? ""}:${voice?.stopLabel ?? ""}:${actionKeyLabel("pancode.dictation.toggle") ?? ""}`;
-	const shellsKey = activeShells.map((shell) => `${shell.id}:${shell.state}`).join(",");
+	const shellsKey = `${state.stopPick ?? ""}:${activeShells.map((shell) => `${shell.id}:${shell.state}`).join(",")}`;
 	const memoKey =
 		options.themeOverride === undefined && state.factsRevision !== undefined
 			? [
@@ -749,9 +752,11 @@ export function renderDeckDrawer(
 		const loopRow = formatLoopRow(theme, activeLoops, state.now);
 		rows.push(taggedRow(theme, "LOOP", loopRow.tone, loopRow.body, loopRow.right, innerW));
 	}
+	// The command a second `x` stops is always named, on a short terminal in the last row's place.
+	if (state.stopPick !== undefined) rows.length = Math.min(rows.length, preTraceLimit - 1);
 	if (activeShells.length > 0 && rows.length < preTraceLimit) {
 		const tagW = innerW < 68 ? TAG_COL_NARROW : TAG_COL_WIDTH;
-		const shellRow = formatShellRow(theme, activeShells, state.now, Math.max(8, innerW - tagW));
+		const shellRow = formatShellRow(theme, activeShells, state.now, Math.max(8, innerW - tagW), state.stopPick);
 		rows.push(taggedRow(theme, "SHELL", shellRow.tone, shellRow.body, shellRow.right, innerW));
 	}
 	if (state.session.autonomy === "yolo" && state.session.autonomyWindow && rows.length < preTraceLimit) {

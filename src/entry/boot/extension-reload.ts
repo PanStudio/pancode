@@ -117,6 +117,7 @@ export function wireBootExtensions(input: BootExtensionsInput) {
 		// The gateway is registered after this coordinator; the lookup runs at call time.
 		mcpOwner: (tool) => cells.toolBootstrap.mcpCapabilities?.ownerIdOf(tool) ?? null,
 		cwd: () => process.cwd(),
+		sessionId: () => session?.reserveId?.(),
 		...(options.trustCardNotices !== undefined ? { holdBootTrustNotices: true } : {}),
 		recordReceipt: extensionHookReceiptSink(() => session?.current()?.id),
 		report: (line) => {

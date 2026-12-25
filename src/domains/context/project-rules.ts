@@ -23,6 +23,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { sha256Hex } from "../../core/hash.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { yamlErrorSummary } from "../../core/settings-issues.js";
 import { isRecord } from "../../core/type-guards.js";
 import { compileGlobRegex, normalizeGlobInput } from "../../tools/ignore-policy.js";
 import { ceilChars } from "../session/context-accounting.js";
@@ -127,13 +128,13 @@ function parseRule(filePath: string, root: string, issues: string[]): ProjectRul
 				frontmatterIssues.push("frontmatter must be a mapping");
 			}
 		} catch (err) {
-			frontmatterIssues.push(`invalid frontmatter: ${err instanceof Error ? err.message : String(err)}`);
+			frontmatterIssues.push(`invalid frontmatter: ${yamlErrorSummary(err, 1)}`);
 		}
 	} else if (text.startsWith("---\n")) {
 		frontmatterIssues.push("invalid frontmatter: missing closing marker");
 	}
 	if (frontmatterIssues.length > 0) {
-		issues.push(`${id}: ${frontmatterIssues.join("; ")}`);
+		issues.push(`.pancode/rules/${id} is not used: ${frontmatterIssues.join("; ")}`);
 		return undefined;
 	}
 

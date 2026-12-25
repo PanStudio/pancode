@@ -292,7 +292,7 @@ export interface InteractiveDeps {
 	 */
 	onBackgroundDispatch?: () => { ok: boolean; message: string };
 	/** Backgroundable running calls and backgrounded shell commands (#58). */
-	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe">;
+	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe" | "stop">;
 	onShutdown: () => Promise<void>;
 }
 

@@ -705,7 +705,9 @@ and fleet islands read the same cached readings the overlay does.
   usage under each live one, and live notices. Its heading names the running build
   (`0.9.0-dev@67b3247`, as the process title does) when the row has room for it beside the model. It is at most eight rows, a third of the
   terminal when shorter, and `Alt+PgUp`/`Alt+PgDn` scroll a longer workers list. Its last
-  line names `/context`, `/usage` and `/fleet` for detail. The local machine block (CPU,
+  line names `/context`, `/usage` and `/fleet` for detail. Its `SHELL` row lists the commands running in the
+  background: with the page focused, `x` picks one, `Left`/`Right` pick another, `x` again stops it, and any other
+  key lets it run. The local machine block (CPU,
   memory, GPU, network and disk) is on the Health view of `/usage`, sampled only while
   that view is shown.
 

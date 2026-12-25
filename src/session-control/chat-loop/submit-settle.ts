@@ -89,6 +89,7 @@ export async function settleSubmittedTurn(
 		deps,
 		emit,
 		emitNotice,
+		middleware,
 		outcomeCollector,
 		persistence,
 		queues,
@@ -429,6 +430,8 @@ export async function settleSubmittedTurn(
 		if (state.lastStepPipeline !== null && userTurnId !== null)
 			await recordStepPipelineSettled(userTurnId, state.lastStepPipeline);
 	}
+	// Before a waiting message starts the next turn, or the countdown to a continuation of this one.
+	if (!state.continuation.requested) await middleware.endTurn();
 	if (
 		!state.disposed &&
 		ownsLiveState() &&

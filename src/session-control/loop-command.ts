@@ -24,11 +24,11 @@ import type { NoticeLevel } from "./notice-source.js";
  *
  * Three rules keep the grammar honest:
  *
- *   - Flags end at the first task word or at `--command`. The words after
- *     `--command` are argv elements, never a shell line, so nothing here
- *     expands, pipes or substitutes. A single quoted element holding spaces is
- *     refused with the spelling that works instead of being split behind the
- *     operator's back.
+ *   - Flags stand before the task or after its last word; one inside the task,
+ *     or in quotes, is the task's own text. The words after `--command` are argv
+ *     elements, never a shell line, so nothing here expands, pipes or
+ *     substitutes. A single quoted element holding spaces is refused with the
+ *     spelling that works instead of being split behind the operator's back.
  *   - A predicate is data: one comparison of a path into the command's JSON
  *     output against a scalar. No expression is evaluated.
  *   - Limits stay with the controller. This file checks that a number or
@@ -93,10 +93,12 @@ function fail(reason: string): LoopParseResult {
  * everything literal; double quotes keep it literal except `\"` and `\\`.
  * Adjacent quoted and bare pieces join (`a"b c"` is one word). This groups
  * words and nothing else: there is no variable, glob or command expansion, and
- * an unterminated quote is an error rather than a guess.
+ * an unterminated quote is an error rather than a guess. `quoted` holds the
+ * places of the words written in quotes, which are never flags.
  */
-export function tokenizeLoopLine(line: string): { tokens: string[] } | { error: string } {
+export function tokenizeLoopLine(line: string): { tokens: string[]; quoted: Set<number> } | { error: string } {
 	const tokens: string[] = [];
+	const quoted = new Set<number>();
 	let current = "";
 	let open = false;
 	let quote: "'" | '"' | null = null;
@@ -118,6 +120,7 @@ export function tokenizeLoopLine(line: string): { tokens: string[] } | { error: 
 		if (char === "'" || char === '"') {
 			quote = char;
 			open = true;
+			quoted.add(tokens.length);
 			continue;
 		}
 		if (/\s/u.test(char)) {
@@ -131,7 +134,7 @@ export function tokenizeLoopLine(line: string): { tokens: string[] } | { error: 
 	}
 	if (quote !== null) return { error: `Unterminated ${quote === '"' ? "double" : "single"} quote` };
 	if (open || current.length > 0) tokens.push(current);
-	return { tokens };
+	return { tokens, quoted };
 }
 
 /** `30s`, `5m`, `2h`, `1d`, `1500ms` as milliseconds; null when the text is not one positive duration. */
@@ -232,13 +235,32 @@ function taskText(words: ReadonlyArray<string>): string {
 	return joined;
 }
 
-function parseCreate(tokens: ReadonlyArray<string>): LoopParseResult {
+/** Where the flags written after a task begin: only known ones, with nothing but flags up to the line's end. A bare `--` leaves none. */
+function flagsAfterTask(tokens: ReadonlyArray<string>, task: number, quoted: ReadonlySet<number>): number {
+	let from: number | null = null;
+	for (let index = task; index < tokens.length; index++) {
+		const token = quoted.has(index) ? "" : (tokens[index] as string);
+		if (token === "--") return tokens.length;
+		if (token === "--command") return from ?? index;
+		if ((VALUE_FLAGS as ReadonlyArray<string>).includes(token)) {
+			from ??= index;
+			index++;
+		} else if (token === UNTIL_STOPPED_FLAG) from ??= index;
+		else from = null;
+	}
+	return from ?? tokens.length;
+}
+
+function parseCreate(tokens: ReadonlyArray<string>, quoted: ReadonlySet<number>): LoopParseResult {
 	const args: LoopCreateArgs = { action: "create", runner: "main", every_ms: 0 };
 	let every: number | null = null;
 	let index = 0;
 	let command: string[] | undefined;
 	let task: string | undefined;
 	const seen = new Set<string>();
+	/** A refused flag that follows a task may be the task's own words. */
+	const refuse = (reason: string): LoopParseResult =>
+		fail(task === undefined ? reason : `${reason}. To keep a flag as part of the task, put the task in quotes`);
 	while (index < tokens.length) {
 		const token = tokens[index] as string;
 		if (token === "--command") {
@@ -252,11 +274,12 @@ function parseCreate(tokens: ReadonlyArray<string>): LoopParseResult {
 			task = taskText(tokens.slice(index + 1));
 			break;
 		}
-		if (!token.startsWith("--")) {
-			// Options may come before or after the interval, and both end at the first task word.
+		if (quoted.has(index) || !token.startsWith("--")) {
 			if (every !== null) {
-				task = taskText(tokens.slice(index));
-				break;
+				const end = flagsAfterTask(tokens, index, quoted);
+				task = taskText(tokens.slice(index, end));
+				index = end;
+				continue;
 			}
 			every = parseLoopDuration(token);
 			if (every === null) {
@@ -267,7 +290,7 @@ function parseCreate(tokens: ReadonlyArray<string>): LoopParseResult {
 			index++;
 			continue;
 		}
-		if (seen.has(token)) return fail(`${token} was given twice`);
+		if (seen.has(token)) return refuse(`${token} was given twice`);
 		if (token === UNTIL_STOPPED_FLAG) {
 			seen.add(token);
 			args.until_stopped = true;
@@ -279,23 +302,23 @@ function parseCreate(tokens: ReadonlyArray<string>): LoopParseResult {
 		}
 		seen.add(token);
 		const value = tokens[index + 1];
-		if (value === undefined) return fail(`${token} needs a value`);
+		if (value === undefined) return refuse(`${token} needs a value`);
 		index += 2;
 		const durationFlag = DURATION_FLAGS.find((entry) => entry.flag === token);
 		if (durationFlag !== undefined) {
 			const ms = parseLoopDuration(value);
-			if (ms === null) return fail(`${token} needs a duration such as 30s, 5m or 2h; got "${value}"`);
+			if (ms === null) return refuse(`${token} needs a duration such as 30s, 5m or 2h; got "${value}"`);
 			args[durationFlag.field] = ms;
 		} else if (token === "--count") {
 			const count = parseCount(value);
-			if (count === null) return fail(`--count needs a whole number of runs, at least 1; got "${value}"`);
+			if (count === null) return refuse(`--count needs a whole number of runs, at least 1; got "${value}"`);
 			args.count = count;
 		} else if (token === "--until") {
 			const parsed = parseLoopPredicate(value);
-			if ("error" in parsed) return fail(parsed.error);
+			if ("error" in parsed) return refuse(parsed.error);
 			args.until = parsed.predicate;
 		} else if (token === "--on-match") {
-			if (value !== "notice" && value !== "main_turn") return fail(`--on-match is notice or main_turn; got "${value}"`);
+			if (value !== "notice" && value !== "main_turn") return refuse(`--on-match is notice or main_turn; got "${value}"`);
 			args.on_match = value;
 		} else if (token === "--follow-up") {
 			if (value.trim().length === 0) return fail("--follow-up needs the text to send when the condition matches");
@@ -307,7 +330,7 @@ function parseCreate(tokens: ReadonlyArray<string>): LoopParseResult {
 		return fail(`${UNTIL_STOPPED_FLAG} runs until /loop cancel, so it takes no --count or --for`);
 	args.every_ms = every;
 	if (command !== undefined) {
-		if (task !== undefined) return fail("Give either a task or --command, not both");
+		if (task !== undefined) return refuse("Give either a task or --command, not both");
 		const [program] = command;
 		if (program === undefined) return fail("--command needs a program, for example --command gh run view 123");
 		if (command.length === 1 && /\s/u.test(program)) {
@@ -328,12 +351,12 @@ function parseCreate(tokens: ReadonlyArray<string>): LoopParseResult {
 		args.argv = command;
 		return { ok: true, command: { kind: "create", args } };
 	}
-	if (args.until !== undefined) return fail("--until reads a command's output, so it needs --command");
+	if (args.until !== undefined) return refuse("--until reads a command's output, so it needs --command");
 	if (task === undefined || task.trim().length === 0) {
 		return fail("Give the task to run each time, or --command <program> [args...]");
 	}
 	if (args.on_match !== undefined || args.follow_up !== undefined) {
-		return fail("--on-match and --follow-up belong to --command polling");
+		return refuse("--on-match and --follow-up belong to --command polling");
 	}
 	args.prompt = task;
 	return { ok: true, command: { kind: "create", args } };
@@ -352,7 +375,7 @@ function parseId(verb: string, tokens: ReadonlyArray<string>): { id: string } | 
  * here, so an element with spaces stays one element; the slash command gets
  * the same words from {@link tokenizeLoopLine}.
  */
-export function parseLoopArgv(argv: ReadonlyArray<string>): LoopParseResult {
+export function parseLoopArgv(argv: ReadonlyArray<string>, quoted: ReadonlySet<number> = new Set()): LoopParseResult {
 	let tokens = argv;
 	// Bare `/loop` lists the jobs.
 	if (tokens.length === 0) return { ok: true, command: { kind: "list" } };
@@ -378,13 +401,13 @@ export function parseLoopArgv(argv: ReadonlyArray<string>): LoopParseResult {
 			? fail(parsed.error)
 			: { ok: true, command: { kind: "control", action, id: parsed.id, ...(now ? { now: true } : {}) } };
 	}
-	return parseCreate(tokens);
+	return parseCreate(tokens, quoted);
 }
 
 /** The words of a typed `/loop` line, or the reason it cannot be split. */
 export function parseLoopLine(text: string): LoopParseResult {
 	const split = tokenizeLoopLine(text);
-	return "error" in split ? fail(split.error) : parseLoopArgv(split.tokens);
+	return "error" in split ? fail(split.error) : parseLoopArgv(split.tokens, split.quoted);
 }
 
 /* -------------------------------------------------------------------------- */

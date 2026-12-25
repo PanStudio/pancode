@@ -241,12 +241,12 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 				active.sawTurnEnd = true;
 			} else if (command !== undefined) {
 				let argv = commandMatch?.[2]?.trim().split(/\s+/u) ?? [];
-				// `/tasks` parses the typed line itself, so quoting and verbatim rest text match the terminal;
-				// argv keeps the whitespace words, whose first is the subcommand the guards read.
-				const rawArgs = command === "tasks" ? (commandMatch?.[2] ?? "").trim() : undefined;
+				// `/tasks` and `/loop` parse the typed line itself, so quoting and verbatim rest text match the terminal;
+				// argv keeps the words, whose first is the subcommand the guards read.
+				const rawArgs = command === "tasks" || command === "loop" ? (commandMatch?.[2] ?? "").trim() : undefined;
 				if (command === "loop") {
 					// A whitespace split would cut a quoted task or program argument into words and keep the quotes.
-					const words = tokenizeLoopLine(commandMatch?.[2] ?? "");
+					const words = tokenizeLoopLine(rawArgs ?? "");
 					if ("error" in words) throw new AcpRequestError(-32602, words.error, { code: "invalid_params" });
 					argv = words.tokens;
 				}

@@ -39,7 +39,12 @@ export function createPresentationFooter(scope: PresentationScope) {
 					getWorkspaceLine: (width: number) => deps.workspaceSurfaces?.footerLine(width) ?? null,
 				}
 			: {}),
-		...(deps.backgroundWork ? { getBackgroundShells: () => deps.backgroundWork?.list() ?? [] } : {}),
+		...(deps.backgroundWork
+			? {
+					getBackgroundShells: () => deps.backgroundWork?.list() ?? [],
+					stopBackgroundShell: (id: string) => deps.backgroundWork?.stop(id, "stopped by the operator"),
+				}
+			: {}),
 		getTerminalColumns: () => deps.terminal.columns,
 		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
 		onHeightChange: (rows) => {

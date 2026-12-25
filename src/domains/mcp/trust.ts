@@ -13,7 +13,8 @@
  * also binds where the link points, so repointing it makes the record stale.
  * User-scope declarations are trusted by authorship; they carry no record.
  * A plugin's declarations need the same explicit record as a project's, and
- * their digest covers the plugin's content digest.
+ * their digest covers the plugin's content digest. The record counts only for
+ * the copy it was given to: a plugin removed and installed again asks again.
  *
  * A record may also carry the operator's network grant for that server's
  * sandboxed process in a fleet worker. The grant sits outside the digest and
@@ -377,6 +378,13 @@ function unreadableEntryMessage(id: string, entry: { path: string; error: string
 	return `project-scope server '${id}' runs entry script '${entry.path}', which cannot be read to bind its trust (${entry.error})`;
 }
 
+/** Whether `record` trusts this declaration and, for a plugin's server, was given to the copy installed now. */
+function recordCovers(record: McpTrustRecord, server: McpServerDeclaration): boolean {
+	return (
+		record.digest === server.digest && (server.plugin === undefined || record.trustedAt >= server.plugin.installedAt)
+	);
+}
+
 function trustStatusFor(server: McpServerDeclaration, projectRoot: string, state: McpTrustState): McpTrustStatus {
 	if (server.scope === "user") {
 		const recorded = state.surfaces?.find((item) => item.id === server.id && item.digest === server.digest)?.surface;
@@ -395,7 +403,7 @@ function trustStatusFor(server: McpServerDeclaration, projectRoot: string, state
 	}
 	const record = state.records.find((item) => item.projectRoot === projectRoot && item.id === server.id);
 	const origin = server.plugin !== undefined ? ` from plugin ${server.plugin.id}` : "";
-	if (server.plugin?.core === true && record?.digest !== server.digest) {
+	if (server.plugin?.core === true && (record === undefined || !recordCovers(record, server))) {
 		// The files are the ones PanCode ships pinned; per-tool classes come from its mcp.json.
 		const recorded = state.surfaces?.find((item) => item.id === server.id && item.digest === server.digest)?.surface;
 		return { status: "trusted", actionClass: "unknown", ...(recorded !== undefined ? { surface: recorded } : {}) };
@@ -426,6 +434,13 @@ function trustStatusFor(server: McpServerDeclaration, projectRoot: string, state
 			status: "stale",
 			actionClass: "unknown",
 			reason: `declaration of '${server.id}'${origin} changed (${server.url !== undefined ? "url, headers" : "command, args, env, cwd"}, timeout, ${server.plugin !== undefined ? "tool action classes, or the plugin's content" : entries.length > 0 ? "tool action classes, or entry scripts" : "or tool action classes"}) since it was trusted; review it and run pancode mcp trust ${server.id} again`,
+		};
+	}
+	if (!recordCovers(record, server)) {
+		return {
+			status: "stale",
+			actionClass: "unknown",
+			reason: `plugin ${server.plugin?.id} was installed again since '${server.id}' was trusted; review it and run pancode mcp trust ${server.id} again`,
 		};
 	}
 	return {
@@ -545,12 +560,15 @@ function trustMcpServerLocked(options: TrustMcpServerOptions): TrustMcpServerRes
 			? trust.state.surfaces?.find((entry) => entry.id === server.id && entry.digest === server.digest)?.surface
 			: undefined;
 	const carriedSurface = previous?.surface ?? coreSurface;
+	const now = (options.now?.() ?? new Date()).toISOString();
+	const installedAt = server.plugin?.installedAt ?? "";
 	const record: McpTrustRecord = {
 		projectRoot,
 		id: server.id,
 		digest: server.digest,
 		actionClass,
-		trustedAt: (options.now?.() ?? new Date()).toISOString(),
+		// Never before the install it trusts: another machine's clock, running ahead, may have dated a project copy.
+		trustedAt: now > installedAt ? now : installedAt,
 		...(options.network === true ? { network: true as const } : {}),
 		...(options.allow !== undefined && options.allow.length > 0 ? { allow: [...new Set(options.allow)] } : {}),
 		...(Object.keys(hashes).length > 0 ? { entryScriptHashes: hashes } : {}),
@@ -679,7 +697,7 @@ function approveMcpSurfaceLocked(options: ApproveMcpSurfaceOptions): ApproveMcpS
 	let records = trust.records;
 	let surfaces = trust.surfaces ?? [];
 	const onRecord = records.some(
-		(entry) => entry.projectRoot === projectRoot && entry.id === server.id && entry.digest === server.digest,
+		(entry) => entry.projectRoot === projectRoot && entry.id === server.id && recordCovers(entry, server),
 	);
 	if (server.scope === "user" || (server.plugin?.core === true && !onRecord)) {
 		surfaces = [

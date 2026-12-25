@@ -149,11 +149,20 @@ function foldToOneLine(text: string): string {
  * fault; the excerpt is the operator's own file and they are being sent to it.
  *
  * The summary ends on the colon that introduced the excerpt, so dropping the
- * excerpt leaves it dangling in front of whatever follows.
+ * excerpt leaves it dangling in front of whatever follows. `linesBefore` is
+ * how many lines of the file stand above the parsed text, so a frontmatter
+ * mistake is named by its line in the file. An unresolved alias is reported
+ * without a position and with its name from the file, which goes as well.
  */
-export function yamlErrorSummary(error: unknown): string {
+export function yamlErrorSummary(error: unknown, linesBefore = 0): string {
 	const raw = error instanceof Error ? error.message : String(error);
-	return (raw.split("\n")[0] ?? raw).trim().replace(/:$/u, "");
+	return (raw.split("\n")[0] ?? raw)
+		.trim()
+		.replace(/:$|(?<=^Unresolved alias .*): .*$/u, "")
+		.replace(
+			/ at line (\d+)(, column \d+)$/u,
+			(_, line: string, column: string) => ` at line ${Number(line) + linesBefore}${column}`,
+		);
 }
 
 /** The failure in three words, for a line whose tail may not survive clamping. */

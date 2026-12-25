@@ -114,6 +114,8 @@ export interface FooterDashboardDeps {
 	getBackgroundCalls?: () => ReadonlyArray<BackgroundCall>;
 	/** Unretired background shell commands for the Alt+U deck's SHELL row (#58). */
 	getBackgroundShells?: () => ReadonlyArray<BackgroundShell>;
+	/** Stop the running background command the operator picked in that row. */
+	stopBackgroundShell?: (id: string) => void;
 	/** Who answers the keyboard right now; the hint row follows it. Absent reads as the idle composer. */
 	getKeyContext?: () => ComposerKeyContext;
 	getKeyHintFacts?: (snapshot?: HarnessFactsSnapshot) => KeyHintFacts;
@@ -194,6 +196,8 @@ export interface FooterDashboardRenderState {
 	loops?: ReadonlyArray<JobRecord>;
 	/** Background shell commands for the Alt+U deck's SHELL row (#58). */
 	backgroundShells?: ReadonlyArray<BackgroundShell>;
+	/** The background command a second `x` stops. */
+	stopPick?: string;
 	/** Route readiness data for idle blocker/fault display on Row 1. */
 	readiness?: HarnessRouteReadinessData | null;
 	/** Learned capabilities snapshot (with hydration flag) for quieting cues. */
@@ -685,14 +689,37 @@ function createExpandedFooterFocusOwner(controls: {
 	readonly notifyFocusChanged: () => void;
 	readonly promote: () => void;
 	readonly watchPress: () => () => void;
-}): RailFocusOwner {
+	/** The running background commands the shown board lists. */
+	readonly runningShells: () => ReadonlyArray<string>;
+	readonly stopShell: (id: string) => void;
+}): RailFocusOwner & { stopPick(): string | undefined } {
+	let picked: string | undefined;
+	/** The command picked to stop; losing the focus, or the command's own end, drops the pick. */
+	const stopPick = (): string | undefined => {
+		if (!controls.isFocused() || !controls.runningShells().includes(picked ?? "")) picked = undefined;
+		return picked;
+	};
+	/** `x` picks a command and `x` again stops it; Left and Right pick another, and any other key lets it run. */
+	const handleStopKey = (data: string): boolean => {
+		const running = controls.runningShells();
+		const at = running.indexOf(stopPick() ?? "");
+		if (at < 0 && (data !== "x" || running.length === 0)) return false;
+		const step = matchesKey(data, "right") ? 1 : matchesKey(data, "left") ? running.length - 1 : 0;
+		if (at < 0) picked = running[0];
+		else picked = step === 0 ? undefined : running[(at + step) % running.length];
+		if (at >= 0 && data === "x") controls.stopShell(running[at] as string);
+		controls.notifyFocusChanged();
+		return true;
+	};
 	return {
+		stopPick,
 		isFocused: () => controls.isFocused() && controls.canFocus() && controls.isExpanded(),
 		canFocus: controls.canFocus,
 		focus: controls.focus,
 		blur: controls.blur,
 		handleFocusKey(data: string): boolean {
 			if (!controls.isFocused() || !controls.canFocus() || !controls.isExpanded()) return false;
+			if (handleStopKey(data)) return true;
 			if (matchesKey(data, "escape") || matchesKey(data, "up")) {
 				controls.blur();
 				return true;
@@ -740,6 +767,7 @@ function createExpandedFooterFocusOwner(controls: {
 				moves: `${GLYPH.left}${GLYPH.right}/1-4`,
 				enter: boardPromoteLabel(controls.activeBoard()),
 				escBack: false,
+				...(controls.runningShells().length > 0 ? { extra: ["x stop a command"] } : {}),
 			};
 		},
 		watchPress: controls.watchPress,
@@ -957,6 +985,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			activeMoment = null;
 		}
 		const backgroundShells = deps.getBackgroundShells?.() ?? [];
+		const stopPick = focusOwner.stopPick();
 		const hasTimed =
 			mainBusy ||
 			snapshot.work.loops.length > 0 ||
@@ -1024,6 +1053,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				...(approvalDocked ? { approvalDocked: true } : {}),
 				...(pantermShellAvailable ? { pantermShellAvailable: true } : {}),
 				...(backgroundShells.length > 0 ? { backgroundShells } : {}),
+				...(stopPick !== undefined ? { stopPick } : {}),
 			};
 			const moment = !deckOpen
 				? selectContextualMoment(baseState, width, profile.lessons, activeMoment?.id ?? null)
@@ -1190,6 +1220,11 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		activeBoard: () => activeBoard,
 		selectBoard,
 		notifyFocusChanged,
+		runningShells: () =>
+			activeBoard === "details" && deps.stopBackgroundShell !== undefined
+				? (deps.getBackgroundShells?.() ?? []).filter((shell) => shell.state === "running").map((shell) => shell.id)
+				: [],
+		stopShell: (id) => deps.stopBackgroundShell?.(id),
 		promote: () => {
 			blurDeck();
 			actionHandler?.({ kind: "deck-promote" });

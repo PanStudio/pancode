@@ -54,13 +54,15 @@ export function createChatLoopNotices(
 		};
 		const missing = requests.find((request) => !request.installed);
 		if (missing !== undefined) {
-			const { name, unadopted, marketplaceRef } = missing;
+			const { name, problem, unadopted, marketplaceRef } = missing;
 			return refuse(
-				unadopted !== undefined
-					? `Skill "${name}" is not adopted yet; \`pancode interop adopt ${unadopted.host} --kind skill\` imports ${unadopted.filePath}.`
-					: marketplaceRef === undefined
-						? `Skill "${name}" is not installed or in the hub catalog; \`pancode hub components --kind skill\` lists what you can use.`
-						: `Skill "${name}" is not installed; \`pancode hub install skill:${name}\` installs it.`,
+				problem !== undefined
+					? `Skill "${name}" does not load. Fix the file, then send the line again. ${problem}`
+					: unadopted !== undefined
+						? `Skill "${name}" is not adopted yet; \`pancode interop adopt ${unadopted.host} --kind skill\` imports ${unadopted.filePath}.`
+						: marketplaceRef === undefined
+							? `Skill "${name}" is not installed or in the hub catalog; \`pancode hub components --kind skill\` lists what you can use.`
+							: `Skill "${name}" is not installed; \`pancode hub install skill:${name}\` installs it.`,
 				"skill-not-installed",
 			);
 		}

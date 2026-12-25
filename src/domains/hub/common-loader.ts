@@ -4,6 +4,7 @@ import { type Dirent, existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { pancodeProjectRoot } from "../../core/project-root.js";
+import { yamlErrorSummary } from "../../core/settings-issues.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { committedPluginResourceRoots, enabledPluginResourceRoots, type PluginResourceKind } from "../plugins/index.js";
 import type { ResourceDiagnostic, ResourceScope, ResourceSourceInfo } from "./collision.js";
@@ -174,8 +175,7 @@ export function splitYamlFrontmatter(
 	try {
 		parsed = parseFrontmatterText(frontmatterText);
 	} catch (err) {
-		const reason = err instanceof Error ? err.message : String(err);
-		return { ok: false, reason: `invalid YAML: ${reason}`, body };
+		return { ok: false, reason: `invalid YAML: ${yamlErrorSummary(err, 1)}`, body };
 	}
 
 	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {

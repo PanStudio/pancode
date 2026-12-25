@@ -113,6 +113,8 @@ export interface ExtensionReloadCoordinatorDeps {
 	recordReceipt: HookReceiptSink;
 	runCommand?: UserHookCommandRunner;
 	now?: () => number;
+	/** The id user hooks name the session by, known before its first turn is filed. */
+	sessionId?: () => string | undefined;
 	/** One operator line per issue; stderr in headless runs, dropped or noticed by the host in interactive runs. */
 	report: (line: string) => void;
 	/** The launch trust card already told the operator project configuration is not active; boot repeats none of it. */
@@ -353,6 +355,7 @@ export function createExtensionReloadCoordinator(deps: ExtensionReloadCoordinato
 			...(captured !== null ? { capturedSources: captured } : {}),
 			recordReceipt: deps.recordReceipt,
 			report: deps.report,
+			...(deps.sessionId !== undefined ? { sessionId: deps.sessionId } : {}),
 			...(deps.runCommand !== undefined ? { runCommand: deps.runCommand } : {}),
 			...(deps.now !== undefined ? { now: deps.now } : {}),
 		});
