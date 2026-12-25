@@ -68,10 +68,12 @@ export function describeMainCallConsequences(call: ClassifierCall): string[] {
 	const effective = terminalShellCall(call) ?? call;
 	const cwd =
 		typeof effective.args?.cwd === "string" && effective.args.cwd.length > 0 ? effective.args.cwd : process.cwd();
-	const described = describeBashCallConsequences(effective.tool, effective.args, {
-		pathKind: pathKindIn(resolve(process.cwd(), cwd)),
-		home: homedir,
-	});
+	const described = judgeByText(() =>
+		describeBashCallConsequences(effective.tool, effective.args, {
+			pathKind: pathKindIn(resolve(process.cwd(), cwd)),
+			home: homedir,
+		}),
+	);
 	if (described.length > 0) return described;
 	// A step the sandbox refuses as outward says why, so a card titled outward names what reaches out.
 	const outward = shellOutwardReason(effective);
@@ -128,7 +130,7 @@ export function projectScriptConsequences(
 		typeof effective.args?.cwd === "string" && effective.args.cwd.length > 0 ? effective.args.cwd : process.cwd();
 	const manifestPath = resolve(process.cwd(), cwd, "package.json");
 	if (admitPath !== undefined) {
-		const canonical = canonicalizePath(manifestPath);
+		const canonical = judgeByText(() => canonicalizePath(manifestPath));
 		const checkPaths = canonical !== null && canonical !== manifestPath ? [manifestPath, canonical] : [manifestPath];
 		let refusal: string | null;
 		try {
@@ -142,7 +144,7 @@ export function projectScriptConsequences(
 	}
 	let scripts: Record<string, unknown> | undefined;
 	try {
-		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+		const manifest = JSON.parse(judgeByText(() => readFileSync(manifestPath, "utf8"))) as {
 			scripts?: Record<string, unknown>;
 		};
 		scripts = manifest.scripts;

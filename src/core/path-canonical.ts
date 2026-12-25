@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { isIPv6, SocketAddress } from "node:net";
 import { hostname, networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 
 /** Linux MAXSYMLINKS. The kernel refuses a lookup that follows more links. */
 const MAX_SYMLINK_HOPS = 40;
+/** Windows follows this many. */
+const WINDOWS_SYMLINK_HOPS = 63;
 
 /** Windows accepts either separator in a raw path; POSIX allows `\` in a name. */
 export const RAW_SEPARATORS = path.sep === "\\" ? /[\\/]/u : /\//u;
@@ -16,7 +18,7 @@ export const RAW_SEPARATORS = path.sep === "\\" ? /[\\/]/u : /\//u;
  * share ancestors inside it inspect each component once. Create one per call
  * and drop it when the call is decided: an operator may replace a link between
  * calls, and a memo that outlives the call would judge the next one against
- * the old link.
+ * the old link. Inside judgeByText every one is that judgement's own.
  */
 export interface PathWalkMemo {
 	/** Absolute path to its realpath, or null when realpath threw. */
@@ -26,7 +28,7 @@ export interface PathWalkMemo {
 }
 
 export function createPathWalkMemo(): PathWalkMemo {
-	return { realpath: new Map(), readlink: new Map() };
+	return judging ?? { realpath: new Map(), readlink: new Map() };
 }
 
 /** Return `realpathSync(entry)`, or null when the entry does not exist or cannot be resolved. */
@@ -125,20 +127,35 @@ export function canonicalizeRawPath(rawPath: string, base: string, memo?: PathWa
 
 /** Computers the workspace, its roots or a rule lies on. Asking those is part of the work. */
 const ownHosts = new Set<string>();
-let judging = false;
+/** The folders above the workspace, its roots and rules that are no links. No work in the workspace replaces them. */
+const settled = new Map<string, null>();
+/**
+ * In the middle of a judgement: the answers so far, and each path looked at with the text of the link it is or null for
+ * no link. Nothing changes the disk before the judgement ends, so every walk in it shares them.
+ */
+let judging:
+	| (PathWalkMemo & { readonly links: Map<string, string | null>; addresses?: ReadonlyArray<{ address: string }> })
+	| undefined;
 
 /** The computer a path like `//server/share/x` names, or undefined for a path on a drive. */
 function hostOf(target: string): string | undefined {
-	if (process.platform !== "win32") return undefined;
 	return /^[\\/]{2}(?:[?.][\\/]UNC[\\/])?([^\\/?.][^\\/]*)[\\/]/iu.exec(target)?.[1]?.toLowerCase();
 }
 
 /** Take the computer that holds one of these folders as part of the work: `judgeByText` goes on looking there. */
 export function knowHostsOf(folders: ReadonlyArray<string>): void {
-	for (const folder of folders) {
-		const host = hostOf(folder);
-		if (host !== undefined) ownHosts.add(host);
-	}
+	if (process.platform !== "win32") return;
+	judgeByText(() => {
+		for (const folder of folders) {
+			for (let at: string | null | undefined = path.resolve(folder); at; at = wayOut(path.resolve(folder))) {
+				const host = hostOf(at);
+				if (host !== undefined) ownHosts.add(host);
+			}
+		}
+		for (const [entry, link] of judging?.links ?? []) {
+			if (link === null && !entry.startsWith(`${process.cwd()}\\`)) settled.set(entry, null);
+		}
+	});
 }
 
 /**
@@ -147,8 +164,9 @@ export function knowHostsOf(folders: ReadonlyArray<string>): void {
  * for 21 seconds.
  */
 export function judgeByText<T>(judge: () => T): T {
+	if (process.platform !== "win32") return judge();
 	const outer = judging;
-	judging = true;
+	judging ??= { ...createPathWalkMemo(), links: new Map(settled) };
 	try {
 		return judge();
 	} finally {
@@ -156,15 +174,58 @@ export function judgeByText<T>(judge: () => T): T {
 	}
 }
 
-/** Whether a question to the disk about this path would leave this computer in the middle of a judgement. */
-export function isOutOfSight(target: string): boolean {
-	return judging && isOnAnotherComputer(target);
+/**
+ * In the middle of a judgement, where on another computer a path leads, by its own text or through a link on its way.
+ * Undefined for a path that stays on this one. Windows follows every link at the first question about a path, so each
+ * link is read before anything below it is asked about. Null when it cannot be said where a link leads.
+ */
+function wayOut(target: string): string | null | undefined {
+	if (judging === undefined || judging.links.get(target) === null) return undefined;
+	let from = target;
+	for (let hops = 0; hops <= WINDOWS_SYMLINK_HOPS; hops += 1) {
+		const host = hostOf(from);
+		if (host !== undefined && !ownHosts.has(host) && !isThisMachine(host)) return from;
+		const below: string[] = [];
+		let entry = from;
+		while (judging.links.get(entry) !== null && path.dirname(entry) !== entry) {
+			below.push(path.basename(entry));
+			entry = path.dirname(entry);
+		}
+		let link: string | null = null;
+		while (link === null) {
+			const part = below.pop();
+			if (part === undefined) return undefined;
+			entry = path.join(entry, part);
+			link = judging.links.get(entry) ?? linkAt(entry);
+			judging.links.set(entry, link);
+		}
+		// `\??\GLOBALROOT\Device\Mup\server\share` leads to a server too, and other devices to who knows where.
+		const text = link.replace(/^\\\?\?\\/u, "\\\\?\\");
+		if (/^\\\\\?\\(?!volume\{)/iu.test(text)) return null;
+		from = path.resolve(path.dirname(entry), text, ...below.reverse());
+	}
+	return undefined;
 }
 
-/** Whether a path names a computer that is no part of the work. */
+/** The text of the link at a path, or null when there is none or it cannot be inspected; the walk says what is wrong then. */
+function linkAt(entry: string): string | null {
+	try {
+		const name = path.toNamespacedPath(entry);
+		return lstatSync(name, { throwIfNoEntry: false })?.isSymbolicLink() ? readlinkSync(name) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Whether a question to the disk about this path would leave this computer in the middle of a judgement. */
+export function isOutOfSight(target: string): boolean {
+	if (judging === undefined || judging.links.get(target) === null) return false;
+	return wayOut(path.resolve(target)) !== undefined;
+}
+
+/** Whether a path leads to a computer that is no part of the work. */
 export function isOnAnotherComputer(target: string): boolean {
-	const host = hostOf(target);
-	return host !== undefined && !ownHosts.has(host);
+	return judgeByText(() => isOutOfSight(target));
 }
 
 /** The stream a file or a folder already is: `key.txt::$DATA` opens key.txt. */
@@ -173,8 +234,8 @@ const DEFAULT_STREAM = /:(?::\$DATA|(?:\$I30)?:\$INDEX_ALLOCATION)$/iu;
 /** Whether a UNC path's host is this machine, so that its `C$` is drive C. */
 function isThisMachine(host: string): boolean {
 	const name = host.toLowerCase().replace(/@.*$|\.$/gu, "");
-	const own = hostname().toLowerCase();
-	if (name === "localhost" || name === own || name.startsWith(`${own}.`) || /^127\.[\d.]+$/u.test(name)) return true;
+	const self = hostname().toLowerCase();
+	if (name === "localhost" || name === self || name.startsWith(`${self}.`) || /^127\.[\d.]+$/u.test(name)) return true;
 	// Windows opens `[::1]`, `0:0:0:0:0:0:0:1` and `--1.ipv6-literal.net` alike.
 	const bare = name
 		.replace(/(?:s\d+)?\.ipv6-literal\.net$/u, "")
@@ -183,7 +244,10 @@ function isThisMachine(host: string): boolean {
 		.replace(/%.*$/u, "");
 	const address = isIPv6(bare) ? new SocketAddress({ address: bare, family: "ipv6" }).address : name;
 	if (address === "::1") return true;
-	return Object.values(networkInterfaces()).some((list) => list?.some((entry) => entry.address === address));
+	// Windows takes milliseconds to list them.
+	const own = judging?.addresses ?? Object.values(networkInterfaces()).flatMap((list) => list ?? []);
+	if (judging !== undefined) judging.addresses = own;
+	return own.some((entry) => entry.address === address);
 }
 
 /**
@@ -243,7 +307,7 @@ function plainWindowsPath(raw: string, from: string): string | null {
 		const dropped = name.replace(index === parts.length - 1 ? /[. ]+$/u : /(?<!\.)\.$/u, "");
 		if (dropped === name || dropped === "") continue;
 		const folder = root + parts.slice(0, index).join("\\");
-		if (outOfSight) parts[index] = verbatim ? name : dropped;
+		if (outOfSight || isOutOfSight(folder)) parts[index] = verbatim ? name : dropped;
 		else if (!existsSync(`${folder}\\${name}`)) {
 			// No other program could open a new file of that name, and without the prefix it would be another file.
 			if (verbatim) return null;
@@ -304,8 +368,10 @@ function readlinkOf(target: string, memo: PathWalkMemo | undefined): { target: s
 }
 
 /** Resolve prefix, which holds no `..`, then walk the rest one component at a time. */
-function walkFrom(prefix: string, rest: ReadonlyArray<string>, memo: PathWalkMemo | undefined): string | null {
-	if (isOutOfSight(prefix)) return path.resolve(prefix, ...rest);
+function walkFrom(prefix: string, rest: ReadonlyArray<string>, given: PathWalkMemo | undefined): string | null {
+	const memo = given ?? judging;
+	const away = wayOut(prefix);
+	if (away !== undefined) return away && path.resolve(away, ...rest);
 	// Fast path on POSIX when the parent directory is already canonical in `memo` and there are no trailing `..`
 	// segments: one `readlink` proves plain file/dir (`EINVAL`) or missing entry (`ENOENT`) without a redundant
 	// `realpath` syscall. Any symlink falls through to the full walk below.
@@ -373,6 +439,8 @@ function walkFrom(prefix: string, rest: ReadonlyArray<string>, memo: PathWalkMem
 			return null;
 		}
 		const { target } = link;
+		const out = wayOut(next);
+		if (out !== undefined) return out && path.resolve(out, ...pending);
 		hops += 1;
 		if (hops > MAX_SYMLINK_HOPS) return null;
 		if (path.isAbsolute(target)) current = path.parse(target).root;

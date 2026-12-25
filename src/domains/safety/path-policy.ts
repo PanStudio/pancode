@@ -6,6 +6,7 @@ import {
 	canonicalizeExistingPath,
 	canonicalizeRawPath,
 	createPathWalkMemo,
+	judgeByText,
 	knowHostsOf,
 	type PathWalkMemo,
 } from "../../core/path-canonical.js";
@@ -46,10 +47,17 @@ export type PathPolicyDecision =
 
 const ORDERED_KINDS: readonly PathPolicyKind[] = ["zeroAccessPaths", "readOnlyPaths", "noWritePaths", "noDeletePaths"];
 
-function normalizePolicyEntry(rawPath: string, root: string, memo: PathWalkMemo): string {
+/**
+ * The path a rule holds. A link in the workspace is the repository's word and not the author's, so where one leads to
+ * another computer the rule goes by the link's text. The computer a rule outside the workspace lies on joins `places`.
+ */
+function normalizePolicyEntry(rawPath: string, root: string, memo: PathWalkMemo, places: string[]): string {
 	const expanded = expandHome(rawPath.trim());
 	const resolved = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(root, expanded);
-	return canonicalizeExistingPath(resolved, memo);
+	if (isSameOrDescendantResolved(resolved, root)) return judgeByText(() => canonicalizeExistingPath(resolved, memo));
+	const canonical = canonicalizeExistingPath(resolved, memo);
+	places.push(canonical);
+	return canonical;
 }
 
 function blocksOperation(kind: PathPolicyKind, operation: PathPolicyOperation): boolean {
@@ -125,6 +133,8 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 	// The entries share most of their folders. The memo ends with this call, so a later compile reads the disk again.
 	const memo = createPathWalkMemo();
 	const resolvedRoot = canonicalizeExistingPath(path.resolve(root), memo);
+	knowHostsOf([resolvedRoot]);
+	const places: string[] = [];
 	const entries: PathPolicyEntry[] = [];
 	const diagnostics: string[] = [];
 	for (const kind of ORDERED_KINDS) {
@@ -134,7 +144,11 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 				diagnostics.push(`${kind}: path must not be empty`);
 				continue;
 			}
-			const entry: PathPolicyEntry = { kind, path: normalizePolicyEntry(trimmed, resolvedRoot, memo), source: trimmed };
+			const entry: PathPolicyEntry = {
+				kind,
+				path: normalizePolicyEntry(trimmed, resolvedRoot, memo, places),
+				source: trimmed,
+			};
 			const pattern = compilePathPattern(trimmed, resolvedRoot);
 			if (pattern !== null) entry.pattern = pattern;
 			entries.push(entry);
@@ -146,7 +160,7 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 		diagnostics,
 	};
 	policyIndex(compiled);
-	knowHostsOf([resolvedRoot, ...entries.map((entry) => entry.path)]);
+	knowHostsOf(places);
 	return compiled;
 }
 

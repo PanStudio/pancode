@@ -19,6 +19,7 @@ import path from "node:path";
 import { expandHome } from "../expand-home.js";
 import { sha256Hex } from "../hash.js";
 import { gitExecFileSync } from "../internal-git-run.js";
+import { isOnAnotherComputer, knowHostsOf } from "../path-canonical.js";
 import { isStrictDescendant } from "../path-containment.js";
 import { taskWorktreeClaimParent } from "../task-worktree-claim.js";
 import { bareGitDirLayout, gitConfigScopeFiles, mainSandboxGitLayout, unreadGitPointer } from "./main-session.js";
@@ -332,12 +333,14 @@ function realFolder(link: string): string {
  * since the walk that cached the folder, its entries. A task worktree
  * PanCode made in the workspace has the depth of a workspace of its own.
  * A link to a folder is not walked, since it can lead anywhere: git started
- * there finds the repository holding the folder, so that one counts.
+ * there finds the repository holding the folder, so that one counts. One that leads to another computer is only noted:
+ * this runs at every start, before the user has agreed to anything.
  */
 function* walkRepositories(
 	root: string,
 	memory: Pick<GitHooksMemory, "walked">,
 ): Generator<{ dir: string; read: "stat" | "list" }, Walked, Stats | Dirent[] | null> {
+	knowHostsOf([root]);
 	const next = new Map<string, ListedDirectory>();
 	const tops: string[] = [];
 	const unread = new Map<string, GitHookFile>();
@@ -378,6 +381,10 @@ function* walkRepositories(
 	}
 	memory.walked = next;
 	for (const link of links) {
+		if (isOnAnotherComputer(link)) {
+			noteUnread(unread, link, UNREAD_FOLDER);
+			continue;
+		}
 		const stat = (yield { dir: link, read: "stat" }) as Stats | null;
 		const id = stat?.isDirectory() === true ? folderId(stat) : null;
 		if (id !== null && visited.has(id)) continue;
