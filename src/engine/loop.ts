@@ -24,12 +24,11 @@ import {
 	createInitialSystemMessage,
 	getCurrentSystemPrompt,
 	getCurrentTools,
-	getToolStateChanges,
 	normalizeContext,
-	toToolDeclaration,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
 import { pancodeClientIdentity } from "./client-identity.js";
+import { toolDeclaration, toolStateChanges } from "./live-declarations.js";
 import { isMutatingToolCall, MutationHoldTracker } from "./mutation-hold.js";
 import type {
 	AgentContext,
@@ -106,7 +105,7 @@ function providerMessages(messages: AgentMessage[]): Message[] {
 function loopState(initial: AgentOptions["initialState"]): LoopState {
 	let tools = initial?.tools?.slice() ?? [];
 	let messages = initial?.messages?.slice() ?? [];
-	const leading = createInitialSystemMessage(initial?.systemPrompt, tools.map(toToolDeclaration));
+	const leading = createInitialSystemMessage(initial?.systemPrompt, tools.map(toolDeclaration));
 	if (messages[0]?.role !== "system" && leading) messages.unshift(leading);
 	return {
 		get systemPrompt() {
@@ -557,10 +556,7 @@ function declareToolChanges(context: AgentContext, pending: AgentMessage[]): Age
 	const baseline = system
 		? pending.map((message, index) => (index === systemIndex ? withToolChanges(system, NO_TOOL_CHANGES) : message))
 		: pending;
-	const changes = getToolStateChanges(
-		getCurrentTools([...context.messages, ...baseline]),
-		(context.tools ?? []).map(toToolDeclaration),
-	);
+	const changes = toolStateChanges(getCurrentTools([...context.messages, ...baseline]), context.tools ?? []);
 	const unchanged = changes.toolsAdded.length === 0 && changes.toolsRemoved.length === 0;
 	if (system) {
 		// The caller's message object stays when it already declares no change.
@@ -577,7 +573,7 @@ function declareToolChanges(context: AgentContext, pending: AgentMessage[]): Age
 /** A copy of a system message with its tool fields replaced; an empty list leaves the field out. */
 function withToolChanges(
 	message: SystemMessage,
-	{ toolsAdded, toolsRemoved }: ReturnType<typeof getToolStateChanges>,
+	{ toolsAdded, toolsRemoved }: ReturnType<typeof toolStateChanges>,
 ): SystemMessage {
 	const { toolsAdded: _added, toolsRemoved: _removed, ...rest } = message;
 	return {

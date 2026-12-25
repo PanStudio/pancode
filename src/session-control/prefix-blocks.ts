@@ -3,6 +3,7 @@
 
 import { sha256Hex } from "../core/hash.js";
 import type { EventPayload } from "../core/telemetry/events.js";
+import { createTracedList } from "../core/value-trace.js";
 import type { CompiledSessionPrompt } from "../domains/prompts/compiler.js";
 
 /** Blocks past this many are counted, not named, so a long session's record stays bounded (#434). */
@@ -11,12 +12,23 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const estimate = (text: string): number => Math.ceil(text.length / 4);
 
+const commit = (value: unknown): { hash: string; tokens: number } => {
+	const json = JSON.stringify(value) ?? "null";
+	return { hash: sha256Hex(json), tokens: estimate(json) };
+};
+
+export function createPrefixCommitments() {
+	return { tools: createTracedList(commit), messages: createTracedList(commit) };
+}
+type PrefixCommitments = ReturnType<typeof createPrefixCommitments>;
+
 /**
  * The request's prefix as commitment hashes, in send order: the compiled sections when the sent system prompt is
- * the compiled one (one block for any other), the tool set, then each message. Research capture only, since every
- * message is serialized and hashed once per request (#423, #434).
+ * the compiled one (one block for any other), the tool set, then each message. Research capture only (#423, #434). One
+ * runtime's requests share `commitments`, so a request serializes and hashes only what it adds to the one before.
  */
 export function prefixBlocksOf(
+	commitments: PrefixCommitments,
 	compiled: Pick<CompiledSessionPrompt, "systemPrompt" | "sections"> | null,
 	sent: { systemPrompt?: string; messages: ReadonlyArray<unknown>; tools?: ReadonlyArray<unknown> },
 ): EventPayload<"prompt.prefix_captured"> | undefined {
@@ -43,19 +55,11 @@ export function prefixBlocksOf(
 	} else if (system.length > 0) {
 		add({ kind: "system-section", id: "system-prompt", hash: sha256Hex(system.trim()), tokens: estimate(system) });
 	}
-	if (sent.tools && sent.tools.length > 0) {
-		const tools = JSON.stringify(sent.tools);
-		add({ kind: "tools", hash: sha256Hex(tools), tokens: estimate(tools) });
-	}
-	for (const message of sent.messages) {
-		const json = JSON.stringify(message) ?? "null";
-		const role = (message as { role?: unknown } | null)?.role;
-		add({
-			kind: "message",
-			...(typeof role === "string" && role.length > 0 ? { id: role } : {}),
-			hash: sha256Hex(json),
-			tokens: estimate(json),
-		});
+	if (sent.tools && sent.tools.length > 0)
+		for (const commitment of commitments.tools([sent.tools])) add({ kind: "tools", ...commitment });
+	for (const [index, commitment] of commitments.messages(sent.messages).entries()) {
+		const role = (sent.messages[index] as { role?: unknown } | null)?.role;
+		add({ kind: "message", ...(typeof role === "string" && role.length > 0 ? { id: role } : {}), ...commitment });
 	}
 	if (blocks.length === 0) return undefined;
 	return {

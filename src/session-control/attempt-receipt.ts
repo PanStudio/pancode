@@ -40,11 +40,10 @@ const short = (digest: string) => digest.slice(0, 16);
 type Context = Parameters<ReturnType<typeof createRequestStructures>>[1];
 type Message = Parameters<typeof providerHistory>[0][number];
 
-/** The fold records on the path a cursor renders: rows through `hwm`, the path to `leaf`. */
-function viewRecords(entries: ReadonlyArray<SessionEntry>, cursor: FoldCursor): string[] {
-	const truncated = throughHwm(entries, cursor.hwm);
-	if (truncated.length === 0) return [];
-	return activePath(truncated, cursor.leaf ?? undefined)
+/** The fold records on the path to `leaf`. */
+function pathRecords(entries: ReadonlyArray<SessionEntry>, leaf: string | null): string[] {
+	if (entries.length === 0) return [];
+	return activePath(entries, leaf ?? undefined)
 		.filter((entry) => FOLD_RECORD_KINDS.has(entry.kind))
 		.map((entry) => entry.turnId);
 }
@@ -62,7 +61,8 @@ export function requestCursorOf(
 			? { owner: { sessionId: owner.sessionId, ...(owner.fork ? { fork: owner.fork } : {}) } }
 			: {}),
 		...(owner.nowMs !== undefined ? { continuityAtMs: owner.nowMs } : {}),
-		records: viewRecords(entries, cursor),
+		// The cursor ends at the ledger's last row, so the live snapshot, whose path is kept between requests, is the view.
+		records: pathRecords(entries, leaf),
 	};
 }
 
@@ -179,7 +179,7 @@ function verifyReceipt(
 	const rendered = renderedElements(entries, receipt);
 	if (receipt.checkpoints.some((digest) => !rendered.checkpoints.includes(digest)))
 		return unverifiable("native checkpoint unavailable");
-	if (!sameList(viewRecords(entries, receipt.cursor), receipt.records))
+	if (!sameList(pathRecords(throughHwm(entries, receipt.cursor.hwm), receipt.cursor.leaf), receipt.records))
 		return { status: "mismatch", reason: "fold records differ" };
 	if (sameList(rendered.elements, sent)) return { status: "verified" };
 	let index = 0;
