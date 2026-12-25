@@ -18,6 +18,8 @@ export type Entry = {
 	row: ChildRow;
 	/** What this session's turn is doing. Only `nextTurn` makes a new value. */
 	turn: TurnLife;
+	/** The admitted turn whose control grant is still being asked for, so its agent has not heard of it. */
+	unsent?: string;
 	closing: boolean;
 	bound: boolean;
 	permissions?: Permissions;
