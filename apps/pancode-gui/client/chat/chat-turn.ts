@@ -88,9 +88,7 @@ export function requestView(turn: ChatTurn, row?: Pick<Turn, "startedAt">): Requ
 export function turnAriaLabel(turn: ChatTurn, row?: Pick<Turn, "startedAt">): string {
 	const request = requestView(turn, row);
 	if (request.missing) return request.replay ? "Earlier turn" : "Turn";
-	return request.selfSent
-		? `${request.heading}. ${request.text.slice(0, 80)}`
-		: `Request: ${request.text.slice(0, 80)}`;
+	return request.selfSent ? `${request.heading}. ${request.text.slice(0, 80)}` : `Request: ${request.text.slice(0, 80)}`;
 }
 
 export interface ResponseAuthor {
