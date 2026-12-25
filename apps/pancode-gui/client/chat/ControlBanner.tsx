@@ -18,8 +18,8 @@ import { ConversationBanner } from "./SessionStates.js";
 
 /**
  * Who holds input control of a live session, plus explicit holder-only handover and reclaim.
- * Updates arrive over the event stream (`session.control`). An owner that stays away for 30 s sends none, so a
- * window without control also asks every 15 s.
+ * Updates arrive over the event stream (`session.control`). An owner that stays away for 30 s sends none, so every
+ * window but the owner's own also asks every 15 s. The answer makes a window that was handed control the owner then.
  */
 export function useSessionControl(client: Client, sessionId: string, live: boolean) {
 	const queries = useQueryClient();
@@ -31,7 +31,10 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 			return mergeSessionControl(queries.getQueryData<SessionControl>(["session-control", sessionId]), incoming, "query");
 		},
 		enabled: live,
-		refetchInterval: ({ state }) => (["viewing", "reserved"].includes(controlState(state.data).kind) ? 15_000 : false),
+		refetchInterval: ({ state: { data } }) => {
+			const { kind } = controlState(data);
+			return kind === "unknown" || (kind === "yours" && data?.holder?.isOwner) ? false : 15_000;
+		},
 	});
 	const transfer = useMutation({
 		mutationFn: (body: SessionControlAction) =>
@@ -47,12 +50,15 @@ export function useSessionControl(client: Client, sessionId: string, live: boole
 			queries.setQueryData<SessionControl>(["session-control", sessionId], (current) =>
 				mergeSessionControl(current, updated, "transfer"),
 			);
-			void queries.invalidateQueries({ queryKey: ["session-control", sessionId] });
+			// The window takes the link a claim opened only from this read, so the button stays pending until it is here.
+			return queries.invalidateQueries({ queryKey: ["session-control", sessionId] });
 		},
 	});
 	// Fail closed to unknown while the query is pending or errored.
 	const state = control.isError ? ({ kind: "unknown" } as const) : controlState(control.data);
-	return { state, error: control.error, transfer };
+	// The window with control hands it over and the others reclaim it, so an error of the other action is an old one.
+	const current = transfer.variables?.action === (state.kind === "yours" ? "handover" : "reclaim");
+	return { state, error: control.error, transfer: { ...transfer, error: current ? transfer.error : null } };
 }
 
 /** Shared explicit handover/reclaim controls for Composer and pending interview/elicitation surfaces. */
