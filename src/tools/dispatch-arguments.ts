@@ -38,18 +38,23 @@ import { isToolProfileName, TOOL_PROFILE_NAMES } from "./profiles.js";
 const COUNCIL_DEFAULT_AGENT_ID = "scout";
 
 /**
- * The persona a council member runs under. A seat on a recipe whose result is
- * a scout report (the council default recipe) answers under the coordinator's
- * bounded voter or adviser prompt rather than its findings persona, whose
- * terminal shape contradicts the ballot (FL-23) and the prose answer; a seat on
- * any other recipe keeps that recipe's body.
+ * The persona a council member runs under. A voter on a recipe whose result is
+ * a scout report votes under the coordinator's bounded voter prompt rather than
+ * its findings persona, whose terminal shape contradicts the ballot (FL-23).
+ * When nobody votes, only the default seat answers under the adviser prompt:
+ * any other recipe keeps its body, and a caller's persona goes on to admission,
+ * which refuses it where it cannot be used.
  */
 export function councilMemberPersona(
-	spec: Pick<AgentSpec, "resultContract"> | null | undefined,
+	spec: Pick<AgentSpec, "id" | "resultContract"> | undefined,
 	synthesis: DispatchCouncilSettings["synthesis"],
+	callerPersona: string | undefined,
 ): { systemPrompt?: string } {
-	if (spec?.resultContract?.kind !== "scout-report") return {};
-	return { systemPrompt: synthesis === "vote" ? COUNCIL_VOTER_PROMPT : COUNCIL_ADVISER_PROMPT };
+	if (synthesis === "vote")
+		return spec?.resultContract?.kind === "scout-report" ? { systemPrompt: COUNCIL_VOTER_PROMPT } : {};
+	return spec?.id === COUNCIL_DEFAULT_AGENT_ID && callerPersona === undefined
+		? { systemPrompt: COUNCIL_ADVISER_PROMPT }
+		: {};
 }
 
 /** Last-resort baseline when the job's recipe is not installed. */

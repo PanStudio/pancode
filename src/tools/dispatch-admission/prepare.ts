@@ -266,6 +266,7 @@ function resolveCouncilBatchTasks(input: {
 				...councilMemberPersona(
 					deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId)),
 					council.synthesis,
+					base.systemPrompt,
 				),
 				...(council.synthesis === "vote"
 					? {
