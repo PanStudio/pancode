@@ -418,7 +418,7 @@ export function openQueueNavigatorOverlay(tui: TUI, deps: QueueNavigatorDeps): O
 		size: "half",
 		title: () => {
 			const count = deps.entries().length;
-			return `Steering Queue (${count})${count > 0 && deps.isHeld?.() === true ? ` ${GLYPH.sep} ${HELD_WORDS}` : ""}`;
+			return `Steering Queue (${count})${count > 0 && deps.isHeld?.() === true ? ` ${GLYPH.sep} held` : ""}`;
 		},
 		footerHint: (innerWidth) => body.footerHint(innerWidth),
 	});
