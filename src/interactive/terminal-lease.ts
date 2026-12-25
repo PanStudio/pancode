@@ -24,7 +24,6 @@ import {
 	isKeyRelease,
 	isKeyRepeat,
 	matchesKey,
-	ScrollView,
 	truncateToWidth,
 	VStack,
 } from "../engine/tui.js";
@@ -108,6 +107,8 @@ export interface TerminalLease {
 
 interface CreateProcessTerminalLeaseOptions {
 	settings: Readonly<PancodeSettings>;
+	/** The start opens on an earlier session, so the header stands at rest from the first frame. */
+	resumes?: boolean;
 	onStage0Commit?: (frameId: number) => void;
 	shutdown?: (code: number) => void | Promise<void>;
 	/** Narrow construction seams used by deterministic ownership contracts. */
@@ -227,45 +228,33 @@ class BootSubmissionPanel implements Component {
 	invalidate(): void {}
 }
 
+/** The finished screen's rows, so that nothing moves when it takes over: the top, the input box and three for the footer. */
 function stageZeroRoot(
-	settings: Readonly<PancodeSettings>,
+	{ settings, resumes = false }: CreateProcessTerminalLeaseOptions,
 	editor: PancodeEditor,
 	pending: Component,
 	shutdownArmed: () => boolean,
 ): Component {
-	const theme = pancodeTheme();
-	const heading = createWelcomeDashboard({});
+	const fullscreen = settings.interface.mode === "fullscreen";
+	const heading = createWelcomeDashboard({ scrollsAway: !fullscreen });
+	if (resumes) heading.collapseToSessionHeader();
 	const footer: Component = {
-		render: (width) =>
-			shutdownArmed()
-				? [
-						truncateToWidth(
-							theme.fg("warning", `Ctrl+C again to exit ${GLYPH.sep} typed input will be recovered`),
-							width,
-							GLYPH.ellipsis,
-						),
-					]
-				: [""],
+		render(width) {
+			const leaving = pancodeTheme().fg("warning", ` Ctrl+C again to exit ${GLYPH.sep} typed input will be recovered`);
+			return ["", shutdownArmed() ? truncateToWidth(leaving, width, GLYPH.ellipsis) : "", ""];
+		},
 		invalidate: () => {},
 	};
-	if (settings.interface.mode === "fullscreen") {
-		const document = new Container();
-		document.addChild(heading);
-		const transcript = new ScrollView(document, { follow: "end", primary: true, overscroll: "chain" });
-		const dock = new VStack();
-		dock.addChild(pending, { shrink: 1, minSize: 0 });
-		dock.addChild(editor, { shrink: 1, minSize: 3 });
-		dock.addChild(footer, { shrink: 1, minSize: 1 });
+	if (fullscreen) {
 		const root = new VStack();
-		root.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
-		root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
+		root.addChild(heading, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+		root.addChild(pending, { minSize: 0 });
+		root.addChild(editor, { minSize: 3 });
+		root.addChild(footer, { minSize: 1 });
 		return root;
 	}
 	const root = new Container();
-	root.addChild(heading);
-	root.addChild(pending);
-	root.addChild(editor);
-	root.addChild(footer);
+	for (const part of [heading, pending, editor, footer]) root.addChild(part);
 	return root;
 }
 
@@ -325,7 +314,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	editor.focused = true;
 	const pendingPanel = new BootSubmissionPanel();
 	let exitArm: ExitArm = EXIT_IDLE;
-	const stage0 = stageZeroRoot(settings, editor, pendingPanel, () => exitArm.kind === "armed");
+	const stage0 = stageZeroRoot(options, editor, pendingPanel, () => exitArm.kind === "armed");
 	const host: RootHost =
 		settings.interface.mode === "fullscreen" ? new FlexRootHost(stage0) : new DirectRootHost(stage0);
 
