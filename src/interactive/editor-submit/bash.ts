@@ -14,7 +14,6 @@ import { runOperatorShellLine } from "../../domains/session/operator-shell.js";
 import { parseEditorBashCommand } from "../editor-bash.js";
 import type { BashTranscriptExecution } from "../renderers/tool-execution.js";
 import { renderBashTranscriptExecution } from "../renderers/tool-execution.js";
-import { nextIdleTurn } from "../session-switch-settlement.js";
 import type { EditorSubmitScope } from "./scope.js";
 
 const SUDO_PASSWORD_NOTICE =
@@ -149,7 +148,7 @@ export function createEditorBash(scope: EditorSubmitScope) {
 				if (deps.chat.turnPhase().kind === "idle") refresh();
 				else
 					void (async () => {
-						while (deps.chat.turnPhase().kind !== "idle") await nextIdleTurn(deps.chat);
+						while (deps.chat.turnPhase().kind !== "idle") await deps.chat.whenIdle();
 						if (!scope.shuttingDown) refresh();
 					})().catch((err) => {
 						deps.io.stderr(`[bash] context refresh failed: ${err instanceof Error ? err.message : String(err)}\n`);

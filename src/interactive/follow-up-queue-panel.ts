@@ -60,6 +60,8 @@ function edgeRow(left: string, right: string, width: number): string {
 	return `${shown}${" ".repeat(Math.max(RIGHT_GAP, width - visibleWidth(shown) - rightWidth))}${right}`;
 }
 
+const NO_ROWS: string[] = [];
+
 /**
  * Control strip above the composer for the actionable steering queue. The transcript's live preview tail owns
  * operator prompt words; this panel avoids repeating them. Compact shows only a held warning with the review hint;
@@ -74,6 +76,7 @@ export function createFollowUpQueuePanel(options: FollowUpQueuePanelOptions = {}
 	let cachedLines: string[] = [];
 
 	const render = (width: number): string[] => {
+		if (messages.length === 0) return NO_ROWS;
 		const overlay = options.getOverlayState?.() ?? "closed";
 		const now = (options.now ?? Date.now)();
 		const held = options.isHeld?.() === true;
@@ -89,7 +92,7 @@ export function createFollowUpQueuePanel(options: FollowUpQueuePanelOptions = {}
 			...(policy.queueRowDetail ? messages.map((message) => formatQueueAge(now - message.enqueuedAt)) : []),
 		].join("|");
 		if (!dirty && cachedWidth === width && cachedKey === key) return cachedLines;
-		cachedLines = messages.length === 0 || overlay === "queue-navigator" ? [] : lines(width, overlay, held, now);
+		cachedLines = overlay === "queue-navigator" ? [] : lines(width, overlay, held, now);
 		cachedWidth = width;
 		cachedKey = key;
 		dirty = false;

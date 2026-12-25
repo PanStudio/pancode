@@ -102,8 +102,8 @@ export type TurnPhase =
 	| { readonly kind: "idle"; readonly submits: 0; readonly held: 0 }
 	/** A prompt has left the editor and is not on the stream yet (#251). A prompt typed now waits behind it. */
 	| (TurnInFlight & { readonly kind: "preparing"; readonly compacting: boolean })
-	/** A run owns the stream. A prompt typed now steers it or queues. */
-	| (TurnInFlight & { readonly kind: "streaming" })
+	/** A run owns the stream. A prompt typed now steers it or queues. `continues`: it carries on the turn before it. */
+	| (TurnInFlight & { readonly kind: "streaming"; readonly continues: boolean })
 	/** A stopped turn counts down to its own continuation (#445). A prompt typed now replaces that continuation. */
 	| (TurnInFlight & { readonly kind: "waiting" })
 	/** The run is over and its submit still records the outcome or starts what follows. */
@@ -117,6 +117,7 @@ export type TurnPhaseEvent =
 	| "compaction_started"
 	| "compaction_ended"
 	| "run_started"
+	| "run_continued"
 	| "run_ended"
 	| "countdown_started"
 	| "countdown_ended";
@@ -139,6 +140,19 @@ function recountTurn(prev: TurnPhase, submits: number, held: number): TurnPhase 
 /**
  * The turn's only transition. An event its phase does not admit is a late or superseded one, such as the end of a run
  * a session reset already ended: it is ignored, `prev` itself comes back, and nobody is told because nothing changed.
+ *
+ * "Rests" is `preparing` with a prompt held, else `settling` with a submit open, else `idle`.
+ *
+ * | event                          | idle     | preparing          | streaming | waiting   | settling  |
+ * | ------------------------------ | -------- | ------------------ | --------- | --------- | --------- |
+ * | `run_started`, `run_continued` | refused  | streaming, or refused with no submit open | refused | streaming | streaming |
+ * | `run_ended`                    | refused  | refused            | rests     | refused   | refused   |
+ * | `countdown_started`            | refused  | waiting, or refused with no submit open   | refused | refused | waiting |
+ * | `countdown_ended`              | refused  | refused            | refused   | rests     | refused   |
+ * | `compaction_started`, `_ended` | refused  | marks it           | refused   | refused   | refused   |
+ * | `prompt_held`, `submit_opened` | rests    | counts, stays      | counts    | counts    | counts, rests |
+ * | `prompt_released`              | refused  | counts, rests at 0 | counts, or refused at 0 | same | same |
+ * | `submit_closed`                | refused  | counts, or refused at 0 | counts, rests at 0 | counts, rests at 0 | counts, rests at 0 |
  */
 export function nextTurnPhase(prev: TurnPhase, event: TurnPhaseEvent): TurnPhase {
 	const { submits, held } = prev;
@@ -159,7 +173,10 @@ export function nextTurnPhase(prev: TurnPhase, event: TurnPhaseEvent): TurnPhase
 		}
 		// Only an open submit can own the stream, and only one can own it at a time.
 		case "run_started":
-			return submits === 0 || prev.kind === "streaming" ? prev : { kind: "streaming", submits, held };
+		case "run_continued":
+			return submits === 0 || prev.kind === "streaming"
+				? prev
+				: { kind: "streaming", submits, held, continues: event === "run_continued" };
 		case "run_ended":
 			return prev.kind === "streaming" ? restingPhase(submits, held) : prev;
 		case "countdown_started":
@@ -169,6 +186,14 @@ export function nextTurnPhase(prev: TurnPhase, event: TurnPhaseEvent): TurnPhase
 		case "countdown_ended":
 			return prev.kind === "waiting" ? restingPhase(submits, held) : prev;
 	}
+}
+
+/**
+ * Whether this change ends the turn that last ran. The end of an attempt or of a run does not: a retry, a compaction
+ * or a continuation may still carry the turn on. It is over once nothing is out, or once another prompt's run starts.
+ */
+export function turnIsOver(next: TurnPhase, prev: TurnPhase): boolean {
+	return next.kind === "idle" || (next.kind === "streaming" && prev.kind !== "streaming" && !next.continues);
 }
 
 /** A local request stage must stay distinct from an invoked stream stall (#424). */
@@ -515,6 +540,7 @@ export type TurnRuntimeState = TurnStateView<
 	| "activeUserTurnId"
 	| "continuation"
 	| "currentAskUserPolicy"
+	| "currentTurnConstraints"
 	| "currentTurnOrigin"
 	| "promptOrigin"
 	| "lastRunSnapshot"

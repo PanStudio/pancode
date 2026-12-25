@@ -6,6 +6,7 @@ import {
 	DEFAULT_TERMINATION_GRACE_MS,
 	DEFAULT_TERMINATION_WAIT_MS,
 } from "../../acp/transport.js";
+import { SSH_ANSWER_BOUND_MS } from "./remote-worker-state.js";
 import { WORKER_PROCESS_CLEANUP_BOUND_MS } from "./worker-spawn.js";
 
 /**
@@ -21,6 +22,7 @@ export function dispatchDrainAllowanceMs(): number {
 	return (
 		Math.max(
 			WORKER_PROCESS_CLEANUP_BOUND_MS,
+			SSH_ANSWER_BOUND_MS,
 			DEFAULT_CANCEL_GRACE_MS + DEFAULT_TERMINATION_GRACE_MS + DEFAULT_TERMINATION_WAIT_MS,
 		) + DISPATCH_DRAIN_GRACE_MS
 	);

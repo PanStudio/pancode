@@ -35,8 +35,6 @@ import {
 	type RoutePlan,
 	routeUnusableForInventory,
 } from "../../domains/providers/index.js";
-import { quotaProviderIdForRuntime } from "../../domains/quota/registry.js";
-import type { UsageSnapshot } from "../../domains/quota/types.js";
 
 /** Effective keymap projection (registry plus operator overrides) served by `context(scope="keys")`. */
 export interface KeymapView {
@@ -98,16 +96,13 @@ interface HarnessReviewInput {
 	readonly plan: RoutePlan;
 	readonly agents?: ReadonlyArray<SettingsAwarenessAgent>;
 	readonly routeBreakers?: ReadonlyArray<RouteBreakerView>;
-	readonly quotaSnapshots?: ReadonlyArray<UsageSnapshot>;
+	readonly quotaDenied?: (connectionId: string, model: string) => boolean;
 	readonly doctorFindings?: ReadonlyArray<DoctorFinding>;
 	readonly agentListings?: ReadonlyArray<AgentListing>;
 }
 
 const OPTIONAL_UNROUTED = new Set(["decide", "embed", "vision"]);
 const sameTarget = (a: RouteTarget, b: RouteTarget): boolean => a.connection === b.connection && a.model === b.model;
-const isQuotaExhausted = (s: UsageSnapshot): boolean =>
-	s.access === "denied" ||
-	(s.overage !== "permitted" && s.windows.some((w) => w.access === "denied" || w.usedPct >= 100));
 const routeFix = (key: string, value: RouteEntryValue | null, scope?: "session" | "project" | "user"): ReviewFix => ({
 	kind: "route",
 	key,
@@ -185,7 +180,6 @@ export function buildHarnessReview(input: HarnessReviewInput): {
 	const mainFirst = mainRes ? norm(mainRes) : mainRoute(settings);
 	const connById = new Map(plan.inventory.connections.map((c) => [c.id, c]));
 	const breakers = input.routeBreakers ?? [];
-	const quotas = input.quotaSnapshots ?? [];
 	const findings: HarnessReviewFinding[] = [];
 	const activeResolved: Array<{ role: string; target: RouteTarget }> = [];
 	const unroutedRoles = new Set<string>();
@@ -327,15 +321,13 @@ export function buildHarnessReview(input: HarnessReviewInput): {
 			});
 		}
 
-		const quotaId = conn ? quotaProviderIdForRuntime(conn.runtimeId) : null;
-		const exhausted = quotaId ? quotas.find((s) => s.providerId === quotaId && isQuotaExhausted(s)) : undefined;
-		if (exhausted) {
+		if (first.model !== null && input.quotaDenied?.(first.connection, first.model)) {
 			findings.push({
 				id: `quota:${spec.id}`,
 				source: "target-quota",
 				severity: "warn",
 				role: spec.id,
-				message: `${spec.id}'s first target ${firstText} is out of quota on ${exhausted.displayName}.`,
+				message: `${spec.id}'s first target ${firstText} is out of quota.`,
 				fix: routeOrAction(
 					spec.id,
 					sessionFallback(res, planned, first),

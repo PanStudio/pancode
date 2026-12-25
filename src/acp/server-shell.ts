@@ -69,8 +69,14 @@ export function registerAcpServerShell(scope: AcpServerScope): void {
 				code: "prompt_active",
 			});
 		}
-		if (scope.contextCommandInFlight !== null || scope.activeShell !== null) {
-			throw new AcpRequestError(-32602, "a shell line is already running; cancel it first", { code: "shell_active" });
+		const holder =
+			scope.activeShell !== null
+				? "a shell line is already running"
+				: scope.contextCommandInFlight !== null
+					? "a /context or /compact command is running"
+					: null;
+		if (holder !== null) {
+			throw new AcpRequestError(-32602, `${holder}; wait for it or cancel it first`, { code: "shell_active" });
 		}
 		if (durable.current()?.id !== session.id) durable.resume(session.id);
 		const abort = new AbortController();

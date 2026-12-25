@@ -4,6 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { isRecord } from "../core/type-guards.js";
+import { runsInBackground } from "../core/views/context-work.js";
 import type { SessionLinkSurface, SessionPrincipalKind } from "../core/views/session-control.js";
 import { ACP_CONTEXT_META_KEY } from "./context-ledger.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
@@ -431,6 +432,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 				operation.kind === "context-clear"
 			) {
 				if (options.cancelContextOperation?.(session.id, scope.canonicalCwd, operationId) !== true) return false;
+				if (runsInBackground(operation)) return true;
 			} else if (operation.kind !== "compaction" && operation.kind !== "context-recover") return false;
 		} else if (session.id === scope.boundSessionId) options.cancelContextOperation?.(session.id, scope.canonicalCwd);
 		// A shell line never runs beside a prompt, so this stops whichever of the two is running.
@@ -699,12 +701,11 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 						? { workingContextPaths: [...taken.referencedPaths] }
 						: {}),
 				});
-				// Observed here so a rejection that lands before the prompt handler
-				// reaches its continuation is not reported as unhandled; the handler
-				// still awaits `run` and records the failure on the turn.
-				run.catch(() => {});
-				const previous = active.continuation;
-				active.continuation = previous === null ? run : Promise.all([previous, run]).then(() => {});
+				// The request waits for the phase, which this submit already holds, so its failure is recorded here.
+				run.catch((err: unknown) => {
+					active.errored = true;
+					active.errorMessage = err instanceof Error ? err.message : String(err);
+				});
 				return answer({
 					applied: true,
 					delivery: refusal === null ? "interrupt" : "next-slot",

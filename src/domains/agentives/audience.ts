@@ -17,8 +17,8 @@ import {
 
 /**
  * Who reads. `coord` is the host, the operator and main (a fork included); a member reads its own collective plus
- * shared result and coordination kinds across non-isolated collectives on the same ledger unless
- * `shareAcrossCollectives` is `false`. A reader without `flowAdmits` sees no restricted entry.
+ * shared result and coordination kinds across non-isolated collectives on the same ledger. A reader without
+ * `flowAdmits` sees no restricted entry.
  */
 export type LedgerReader =
 	| { role: "coord"; flowAdmits?: (set: FlowRestrictionSet) => boolean }
@@ -27,7 +27,6 @@ export type LedgerReader =
 			collective: string;
 			member: string;
 			flowAdmits?: (set: FlowRestrictionSet) => boolean;
-			shareAcrossCollectives?: boolean;
 	  };
 
 /** Entry kinds shared across non-isolated collectives on the same ledger for member readers. */
@@ -147,7 +146,7 @@ function audienceAdmits(reader: LedgerReader, entry: LedgerEntry, barriers: Barr
 		const [, round, seat] = aud.split(":");
 		return seat === reader.member || (barriers.get(entry.collective) ?? 0) >= Number(round);
 	}
-	if (reader.shareAcrossCollectives === false || !CROSS_COLLECTIVE_SHARED_KINDS.has(entry.body.kind)) return false;
+	if (!CROSS_COLLECTIVE_SHARED_KINDS.has(entry.body.kind)) return false;
 	if (aud === "all") return true;
 	if (aud.startsWith("round:")) {
 		const [, round] = aud.split(":");

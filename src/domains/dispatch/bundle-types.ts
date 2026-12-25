@@ -18,7 +18,6 @@ import type { WorkerDecisionBinding } from "../../worker/stdin-demux.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { AgentAudience, AgentCapabilityClass } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
-import type { CapabilityGate } from "../middleware/capability-gate.js";
 import type { QuotaProvider } from "../quota/types.js";
 import type { GitHookDriftGuard } from "../safety/hook-drift.js";
 import type { FlowRestrictionSet, WorkerFlowPolicyInput } from "../safety/information-flow.js";
@@ -139,7 +138,7 @@ export interface ActiveRun {
 	awaitingOperator?: boolean;
 	/** True while a detachable remote worker's SSH link is down and the transport is reattaching. */
 	isDetached?: () => boolean;
-	/** True when remote worker cleanup could not be verified, so automatic retry must not duplicate work. */
+	/** True when the remote worker may still be running, so only a run that could only read is retried. */
 	remoteCleanupIncomplete?: boolean;
 	/** Budget admission exempted the route (unpriced or zero-rate), so the session cost-ceiling stop leaves it running. */
 	budgetExempt?: boolean;
@@ -169,7 +168,6 @@ export interface DispatchHostPlacement {
 }
 
 export interface DispatchBundleOptions {
-	getCapabilityGate?: () => CapabilityGate;
 	/** `--no-mcp`: a worker of this run is offered no MCP capability or MCP skill, whatever its recipe names. */
 	noMcp?: boolean;
 	spawnWorker?: (spec: WorkerSpec, opts?: WorkerSpawnOptions) => SpawnedWorker;

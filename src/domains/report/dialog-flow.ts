@@ -214,12 +214,12 @@ export function createReportDialogHost(deps: ReportDialogDeps): ReportDialogHost
 			const result = outcome.result;
 			const state = outboxEntry(deps.stateDir, outcome.draft.id)?.state ?? "draft";
 			if (result.status === "failed")
-				return { status: "failed", draftId: outcome.draft.id, state, line: sentLine(result) };
+				return { status: "failed", draftId: outcome.draft.id, state, line: sentLine(outcome) };
 			return {
 				status: "sent",
 				draftId: outcome.draft.id,
 				state,
-				line: `${sentLine(result)}\n${REPORT_THANKS}`,
+				line: `${sentLine(outcome)}\n${REPORT_THANKS}`,
 				url: result.url,
 			};
 		},

@@ -28,7 +28,8 @@ import {
 	resolveEndpointCapacities,
 	resolveModelCapabilities,
 } from "../providers/index.js";
-import { createLiveQuotaLookup } from "./bundle-quota.js";
+import { isQuotaExhausted } from "../quota/index.js";
+import { createLiveQuotaLookup, createSharedPollReader, streamedRouteQuotaFor } from "./bundle-quota.js";
 import { budgetExemptRoute, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD } from "./bundle-support.js";
 import { endpointCapacityUsage } from "./capacity-lease.js";
 import { createDurableQualitySourceCache, type DurableQualitySources } from "./durable-quality-sources.js";
@@ -331,6 +332,25 @@ export function createLiveRouteOrderer(input: {
 			batchSize: 1,
 		});
 		return applyLiveRouteOrder(resolution, ordered);
+	};
+}
+
+/** Whether a route's account is out of quota for a model, by every reading already held; one instance per view. */
+export function createRouteQuotaDenial(providers: ProvidersContract): (connectionId: string, model: string) => boolean {
+	const nowMs = Date.now();
+	const polled = createSharedPollReader({ providers, nowMs }, Number.POSITIVE_INFINITY);
+	return (connectionId, model) => {
+		const connection = providers.getConnection(connectionId);
+		const runtime = connection === null ? null : providers.getRuntime(connection.runtime);
+		if (connection === null || runtime === null) return false;
+		try {
+			const streamed = streamedRouteQuotaFor(providers, connection, runtime, nowMs, true)?.snapshot ?? null;
+			const held = [polled(connection, runtime), streamed].filter((reading) => reading !== null);
+			return isQuotaExhausted(held, model, nowMs);
+		} catch {
+			// A credential that cannot be read matches no reading.
+			return false;
+		}
 	};
 }
 

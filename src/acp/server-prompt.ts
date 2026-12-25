@@ -107,6 +107,9 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 		const promptCeiling = requestCeiling(params, "ACP prompt ceiling");
 		assertCeilingEnforceable(options, promptCeiling);
 		if (scope.contextCommandInFlight !== null || session.activePrompt || options.chat.isStreaming()) {
+			// A job holds the session before its turn's first frame. Its client hears of the job first, so it can tell a
+			// message that waits for the job from one that failed.
+			session.activePrompt?.scheduled?.open();
 			throw new AcpRequestError(-32602, "this session already has an active prompt", { code: "prompt_active" });
 		}
 		// The line rebuilds the chat's context when it settles, which aborts a
@@ -356,16 +359,10 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 					}
 				}
 			}
-			// A queue send-now interrupted the run this request started and
-			// resubmitted the entry. This request carries that run to its end, so
-			// it is never a turn with no request to report its stop reason on.
-			while (active.continuation !== null) {
-				const next = active.continuation;
-				active.continuation = null;
-				await next;
-			}
-			// A triage stop interrupts the run the same way and starts its delivery itself; this request carries it too (bt-41).
-			await options.chat.whenSettled?.();
+			// A queue send-now or a triage stop interrupts the run this request started, and the run that delivers the
+			// message can be interrupted in turn. Each holds the phase from its submit on, so the request carries every one
+			// to its end and none is a turn with no request to report its reply and stop reason on (bt-41).
+			await options.chat.whenIdle?.();
 		} catch (err) {
 			if (err instanceof AcpRequestError) throw err;
 			active.errored = true;
