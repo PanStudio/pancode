@@ -404,6 +404,7 @@ export async function runDoctorModelChecks(
 		{
 			findSingleModelSwapWarnings,
 			listKnownModelsForRuntime,
+			listRulesOutModel,
 			ollamaModelIds,
 			planRoutes,
 			readConnectionModelSnapshot,
@@ -652,6 +653,9 @@ export async function runDoctorModelChecks(
 				}
 			}
 			row.detail += " Run `pancode doctor --fix`.";
+			const ruledOut = missing.filter((entry) => live && listRulesOutModel(connection, advertised, entry.model));
+			for (const model of new Set(ruledOut.map((entry) => entry.model)))
+				row.detail += ` ${describeMissing({ kind: "model", connection: connection.id, model }).sentence}`;
 			return [connectionFinding, row, ...cache];
 		}),
 	);

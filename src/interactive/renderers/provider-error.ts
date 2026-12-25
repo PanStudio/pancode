@@ -182,6 +182,8 @@ export interface ProviderFailureRoute {
 	projectFile?: string;
 	/** The connection's runtime reads no key, so no setting on this connection gives it a credential. */
 	keyless?: boolean;
+	/** The model the endpoint said it does not have. */
+	unknownModel?: string;
 	/** Quota exhaustion kind when `errorClass` is `usage_limit_reached`. */
 	quotaKind?: ProviderQuotaKind;
 	/** Provider-stated reset time when `errorClass` is `usage_limit_reached`. */
@@ -199,6 +201,7 @@ export function readProviderFailureRoute(value: unknown): ProviderFailureRoute |
 				noCredential?: unknown;
 				projectFile?: unknown;
 				keyless?: unknown;
+				unknownModel?: unknown;
 				quotaKind?: unknown;
 				quotaResetAt?: unknown;
 		  }
@@ -216,6 +219,7 @@ export function readProviderFailureRoute(value: unknown): ProviderFailureRoute |
 		...(route.noCredential === true ? { noCredential: true } : {}),
 		...(typeof route.projectFile === "string" && route.projectFile.length > 0 ? { projectFile: route.projectFile } : {}),
 		...(route.keyless === true ? { keyless: true } : {}),
+		...(typeof route.unknownModel === "string" ? { unknownModel: route.unknownModel } : {}),
 		...(quotaKind !== undefined ? { quotaKind } : {}),
 		...(typeof route.quotaResetAt === "string" && route.quotaResetAt.length > 0
 			? { quotaResetAt: route.quotaResetAt }
@@ -291,6 +295,8 @@ export function providerFailureAdvice(route: ProviderFailureRoute, text?: string
 		return `${configure} replaces it ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 	}
 	const unanswered = missingFromFailedCall(route);
+	if (unanswered?.kind === "model")
+		return `${describeMissing(unanswered, { inSession: true }).sentence} ${configure} edits this connection.`;
 	if (unanswered !== null)
 		return `${describeMissing(unanswered, { inSession: true }).sentence} ${RESEND} ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 	if (route.stage === "transport") {

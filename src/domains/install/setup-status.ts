@@ -196,7 +196,7 @@ export function describeMissing(
 	missing: Missing,
 	/**
 	 * Inside the TUI: a missing sign-in also names /config, where Enter on the connection signs in, and an endpoint
-	 * that did not answer is re-addressed there; a shell caller gets the `pancode configure` command instead.
+	 * that did not answer is re-addressed there; a shell caller gets the `pancode` command instead.
 	 */
 	options: { inSession?: boolean } = {},
 ): { sentence: string; command?: string } {
@@ -237,10 +237,15 @@ export function describeMissing(
 			return { sentence: `${unanswered}. Run: ${command}`, command };
 		}
 		case "model": {
-			if (missing.model !== undefined)
-				return { sentence: `${missing.model} is not available on ${missing.connection}. Pick another with /model.` };
-			const command = `pancode connections use ${missing.connection} --model <model>`;
-			return { sentence: `Connection '${missing.connection}' has no chat model. Run: ${command}`, command };
+			if (missing.model === undefined) {
+				const command = `pancode connections use ${missing.connection} --model <model>`;
+				return { sentence: `Connection '${missing.connection}' has no chat model. Run: ${command}`, command };
+			}
+			const cause = `${missing.model} is not available on ${missing.connection}. Pick another`;
+			if (options.inSession) return { sentence: `${cause} with /model.` };
+			// The route names the model, so changing the connection's default would leave it in place.
+			const command = `pancode routes set main ${missing.connection}/<model>`;
+			return { sentence: `${cause}. Run: ${command}`, command };
 		}
 		case "runtime":
 			return {
@@ -272,14 +277,18 @@ export function describeMissing(
 
 /**
  * The first missing item for a connection the providers domain has already checked, for the terminal's model banner.
- * Reads only the status fields: `reason` is the domain's `missing auth (ENV or store:PROVIDER)` text.
+ * Reads only the status fields: `reason` is the domain's `missing auth (ENV or store:PROVIDER)` text. `unlistedModel` is
+ * the chat model when the connection's list rules it out.
  */
-export function missingFromConnectionStatus(status: {
-	connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } };
-	available: boolean;
-	reason: string;
-	health: { status: string; lastError: string | null };
-}): Missing | null {
+export function missingFromConnectionStatus(
+	status: {
+		connection: { id: string; url?: string; auth?: { apiKeyEnvVar?: string } };
+		available: boolean;
+		reason: string;
+		health: { status: string; lastError: string | null };
+	},
+	unlistedModel?: string,
+): Missing | null {
 	const connection = status.connection;
 	if (!status.available) {
 		const component = missingRuntimeComponent(status.reason);
@@ -291,7 +300,9 @@ export function missingFromConnectionStatus(status: {
 			? { kind: "env", connection: connection.id, variable }
 			: { kind: "credential", connection: connection.id, provider };
 	}
-	if (status.health.status === "down" && connection.url !== undefined) {
+	// An HTTP status is an answer, so a check that ended with one never reads as "did not answer".
+	const replied = /\bHTTP \d{3}\b/u.test(status.health.lastError ?? "");
+	if (status.health.status === "down" && connection.url !== undefined && !replied) {
 		return {
 			kind: "unreachable",
 			connection: connection.id,
@@ -299,12 +310,12 @@ export function missingFromConnectionStatus(status: {
 			detail: status.health.lastError ?? "no reply",
 		};
 	}
-	return null;
+	return unlistedModel !== undefined ? { kind: "model", connection: connection.id, model: unlistedModel } : null;
 }
 
 /**
- * A request that never reached the endpoint, or reached it with no credential, from the route record a failed call
- * carries. A connection that dropped after the reply began is not an unreachable endpoint and gives null.
+ * A request that never reached the endpoint, reached it with no credential, or named a model the endpoint refused by
+ * name, from the route record a failed call carries. A connection that dropped after the reply began is not an unreachable endpoint and gives null.
  */
 export function missingFromFailedCall(route: {
 	connectionId: string;
@@ -315,7 +326,10 @@ export function missingFromFailedCall(route: {
 	noCredential?: boolean;
 	projectFile?: string;
 	keyless?: boolean;
+	unknownModel?: string;
 }): Missing | null {
+	if (route.unknownModel !== undefined)
+		return { kind: "model", connection: route.connectionId, model: route.unknownModel };
 	if (route.stage === "auth" && route.noCredential === true && /^http_\d{3}$/u.test(route.errorClass))
 		return {
 			kind: "credential",

@@ -10,6 +10,7 @@ import {
 	openAuthStorage,
 	resolveAuthConnection,
 } from "../../../../../src/domains/providers/auth/index.js";
+import { recordedRouteFacts } from "../../../../../src/domains/providers/index.js";
 import { getRuntimeRegistry } from "../../../../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../../../../src/domains/providers/runtimes/builtins.js";
 import type { SetupStatus } from "../../../contracts/setup.js";
@@ -50,6 +51,7 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 									},
 								}
 							: {}),
+						...recordedRouteFacts(connection, main?.model ?? connection.defaultModel),
 					},
 				}
 			: {}),
@@ -81,8 +83,11 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 		connectionId: status.route.connection,
 		model,
 		thinkingLevel,
-		message: model
-			? "Using your saved setup. Live reachability has not been checked."
-			: "Choose a model for your saved connection.",
+		// The files behind these facts can be a day old, so the gap is said and a task may still start.
+		message: !model
+			? "Choose a model for your saved connection."
+			: status.stage === "needs" && status.missing[0] !== undefined
+				? describeMissing(status.missing[0]).sentence
+				: "",
 	};
 }
