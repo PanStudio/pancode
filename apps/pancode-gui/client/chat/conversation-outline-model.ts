@@ -37,7 +37,7 @@ function conversationEntry(turn: ChatTurn, row: Turn | undefined, index: number)
 			? turn.request === null
 				? "Request not recorded"
 				: "Empty request"
-			: conversationExcerpt(request.text, "", 140),
+			: conversationExcerpt(request.selfSent ? `${request.heading}. ${request.text}` : request.text, "", 140),
 		status: row
 			? { running: "In progress", succeeded: "Done", failed: "Failed", cancelled: "Canceled" }[row.status]
 			: turn.origin === "replay"

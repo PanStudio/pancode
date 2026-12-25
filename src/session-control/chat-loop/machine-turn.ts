@@ -150,7 +150,7 @@ export function createChatLoopMachineTurn(
 						text: request.text,
 						kind: "follow-up",
 						origin: request.origin,
-						clientOwnedPrompt: true,
+						clientOwnedPrompt: false,
 					});
 					if (request.notice !== undefined) emitNotice(request.notice, "warning", "job.clock-resumed");
 					if (request.signal.aborted) cancel();
