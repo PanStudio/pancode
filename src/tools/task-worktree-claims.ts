@@ -328,6 +328,8 @@ export async function pruneMergedTaskWorktrees(
 			);
 			if (branch === "unknown") continue;
 			const tip = branch === "missing" ? null : branch;
+			// A worker that left its branch keeps its worktree at every launch, so that is settled before the removal checks.
+			if (existsSync(claim.path)) checkRemovalHead(claimedWorktree(canonical, claim), tip);
 			// The removal forces, so what permits it is read again beside it, with nothing able to run in between.
 			if (!mergedAndClean(canonical, claim, tip)) continue;
 			if (tip !== null && git(canonical, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]) !== tip)
