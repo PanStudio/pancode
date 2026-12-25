@@ -5,7 +5,7 @@ import { semanticUsable } from "./config.js";
 import { DATA_CLASSES, dataClassOf } from "./data-class.js";
 import { parseReplyLanguage } from "./reply-language.js";
 import { detachRouteLayers, mainRoute } from "./route-layers.js";
-import { parseRouteTable } from "./routes.js";
+import { parseRouteTable, routeKeyOf } from "./routes.js";
 import { redactedUpstreamProxy } from "./sandbox/egress/policy.js";
 import { getAtPath, setAtPath } from "./session-routing.js";
 import {
@@ -194,22 +194,6 @@ function sortByRank<T>(entries: readonly T[], rank: (entry: T) => readonly [numb
 		.map((entry) => ({ entry, rank: rank(entry) }))
 		.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1])
 		.map(({ entry }) => entry);
-}
-
-/** `routes.<key>`: one entry of `routes` (a role, group, `use`, or `task.<job>`), the single-route edit configure_pancode offers. */
-export function routeKeyOf(path: string): string | null {
-	if (!path.startsWith("routes.")) return null;
-	const key = path.slice("routes.".length);
-	if (
-		!key ||
-		key !== key.trim() ||
-		/\s/u.test(key) ||
-		key === "__proto__" ||
-		key === "constructor" ||
-		key === "prototype"
-	)
-		return null;
-	return key;
 }
 
 /** Matches the `SettingWrite.path` maxLength contract so oversized connection ids are marked read-only. */

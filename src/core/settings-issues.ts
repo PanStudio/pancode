@@ -3,6 +3,8 @@
 /** Settings issues: the collector the validators fill, its scalar checks and repairs, and the text an operator reads. */
 
 import { join } from "node:path";
+import { routeKeyOf } from "./routes.js";
+import { settingsLeaf } from "./settings-schema.js";
 import { isRecord } from "./type-guards.js";
 import { resolvePancodeDirs } from "./xdg.js";
 
@@ -48,19 +50,35 @@ function settingsRemedy(kind: SettingsIssueKind, path: string): string {
 	return `Fix the named keys in ${path}, then run \`pancode doctor\` to re-check.`;
 }
 
-/** The commands that repair this file, each named only when it does: a list entry or a route set takes an edit. */
+/**
+ * The `config` commands that repair the key at fault, only those that accept it. A map, a list entry, a route set and a
+ * key with a command of its own have none, so their reader edits the line the issue names.
+ */
+function keyCommands({ path, line }: SettingsIssue): string {
+	const leaf = settingsLeaf(path);
+	const routeKey = routeKeyOf(path);
+	if (routeKey === null && (leaf === undefined || leaf.flags?.includes("noControl") || path === "fleet.hosts"))
+		return "";
+	const settable =
+		routeKey !== null
+			? // Words of the route table itself, which no route fits.
+				!["off", "task", "description"].includes(routeKey)
+			: !leaf?.flags?.some((flag) => flag === "structured" || flag === "readOnly") && !Array.isArray(leaf?.default);
+	const commands = [
+		...(settable ? [`\`pancode config set ${path} <value>\` to replace the value`] : []),
+		// Only a key the file holds has a line, and only that one can be dropped.
+		...(line !== undefined ? [`\`pancode config unset ${path}\` to drop it`] : []),
+	];
+	return commands.length > 0 ? `Run ${commands.join(", or ")}.` : "";
+}
+
 function repairCommands(issues: ReadonlyArray<SettingsIssue>): string {
 	if (issuesKind(issues) !== "schema") return "";
-	const key = issues.find((issue) => issue.unknownKey !== true && !/^routeSets\.|[[(]/u.test(issue.path))?.path;
-	const commands = [
-		...(issues.some((issue) => issue.unknownKey === true)
-			? ["Run `pancode doctor --fix --yes` to repair the unknown keys."]
-			: []),
-		...(key !== undefined
-			? [`Run \`pancode config set ${key} <value>\` to replace a value, or \`pancode config unset ${key}\` to drop it.`]
-			: []),
-	];
-	return commands.join(" ");
+	const unknown = issues.some((issue) => issue.unknownKey === true)
+		? "Run `pancode doctor --fix --yes` to repair the unknown keys."
+		: "";
+	const named = issues.map(keyCommands).find((commands) => commands !== "") ?? "";
+	return `${unknown} ${named}`.trim();
 }
 
 function formatSchemaIssue(issue: SettingsIssue, fallbackFile: string): string {
