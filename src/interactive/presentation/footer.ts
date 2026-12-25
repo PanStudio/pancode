@@ -31,6 +31,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 			];
 			return { ...ask, keys };
 		},
+		isScrolledAway: () => scope.transcriptView?.isFollowingEnd === false,
 		isSurfaceOpen: () => dockTop(deps.tui) !== null || scope.composerEditor?.isShowingAutocomplete() === true,
 		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),

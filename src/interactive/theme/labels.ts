@@ -153,6 +153,13 @@ export function modelNickname(modelId: string | null | undefined): string {
 	return name ? name.charAt(0).toUpperCase() + name.slice(1) : "No model";
 }
 
+/** The nickname behind the form that keeps the size, which tells two models of a family apart: `Qwen4-35B`, `Qwen4`. */
+export function modelNames(modelId: string | null | undefined): string[] {
+	const name = modelNickname(modelId);
+	const size = /[-_](\d+(?:\.\d+)?[bm])(?:[-_@].*)?$/iu.exec(modelId ?? "")?.[1];
+	return size ? [`${name}-${size.toUpperCase()}`, name] : [name];
+}
+
 function fitIdentityPrefix(value: string, width: number): string {
 	return stripTerminalSequences(truncateToWidth(value, Math.max(0, width), GLYPH.ellipsis, false));
 }

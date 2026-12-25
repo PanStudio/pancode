@@ -5,7 +5,7 @@ import type { DecisionPresentation } from "../../../domains/safety/decision-pres
 import { getKeybindings, stripTerminalSequences, type TUI, visibleWidth } from "../../../engine/tui.js";
 import type { AskUserAnswer, AskUserQuestion } from "../../../tools/ask-user.js";
 import { type EscapeLayers, escapeHintEntry } from "../../escape-layers.js";
-import type { StoneAsk } from "../../footer/stone.js";
+import { decisionKeys, type StoneAsk } from "../../footer/stone.js";
 import { formatKeyLabel } from "../../keybinding-manager.js";
 import { fitHintEntries, fitHintEntryList, type HintEntry, keyLegendRows } from "../../overlay-frame.js";
 import { GLYPH } from "../../theme/index.js";
@@ -172,15 +172,6 @@ export function railHint(ctx: AskUserHintState, cells: number): string {
 /** The key that takes the answer and the one that leaves, for the footer. */
 export function askKeys(ctx: AskUserHintState): StoneAsk["keys"] {
 	const { entries, esc } = hintEntries(ctx);
-	return [entries.at(-1), esc].flatMap((entry) =>
-		entry === undefined
-			? []
-			: [
-					{
-						key: entry.key === "Enter" ? GLYPH.enterKey : entry.key,
-						long: entry.verb,
-						short: entry.short ?? entry.verb,
-					},
-				],
-	);
+	const enter = ctx.confirmation ? "choose" : "answer";
+	return decisionKeys(entries.length > 0 ? enter : null, esc.short ?? esc.verb);
 }

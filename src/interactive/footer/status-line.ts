@@ -24,7 +24,7 @@ import { routeWeeklyQuota } from "../quota-view.js";
 import { displacedLoopAlertText } from "../renderers/loop-rail.js";
 import type { AgentStatus } from "../status/index.js";
 import { GLYPH, pancodeTheme } from "../theme/index.js";
-import { modelNickname } from "../theme/labels.js";
+import { modelNames } from "../theme/labels.js";
 import { approvalWaitWords, dockedWorkerApprovalRun } from "../worker-activity.js";
 import { type ContextOccupancyFacts, contextUsagePercent } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
@@ -127,14 +127,30 @@ function pendingKey(state: FooterDashboardRenderState): string | null {
 	return `${leader} then a key`.trim();
 }
 
-/** The one thing said at the left end: a pressed key's answer, an error, a notice, then a context operation. */
-function urgentNotice(state: FooterDashboardRenderState): StoneFacts["notice"] {
+/** What a request in trouble is doing. A wait the provider asked for spends no attempt, so it is not counted. */
+function requestTrouble({ silenceNotes, status }: FooterDashboardRenderState): readonly string[] {
+	if (status.phase === "cancelling") return ["stopping"];
+	if (silenceNotes) return silenceNotes;
+	const { retry } = status;
+	if (retry === undefined) return [];
+	if (retry.onProviderWait) return ["waiting as the provider asked", "provider's wait"];
+	return [`retrying ${retry.attempt - (retry.providerWaits ?? 0)} of ${retry.maxAttempts}`];
+}
+
+/** The operator reads older text while new text arrives below; the key that returns stands beside it. */
+function scrolledWords(): readonly string[] {
+	const key = actionKeyLabel("tui.altScreen.bottom");
+	return key === null ? ["scrolled up"] : [`scrolled up, ${key} returns`, `${key} returns`, `${GLYPH.down} ${key}`];
+}
+
+/** The one thing said at the left end, the most urgent first; null leaves it to the tasks. */
+function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean): StoneFacts["notice"] {
 	const { now, status } = state;
-	const say = (text: string | null | undefined, alarm = false): StoneFacts["notice"] => {
-		const line = clean(text ?? "")
-			.split("\n")[0]
-			?.trim();
-		return line ? { text: line, alarm } : null;
+	const say = (words: string | readonly string[] | null | undefined, alarm = false): StoneFacts["notice"] => {
+		const forms = (typeof words === "string" ? [words] : (words ?? []))
+			.map((text) => clean(stripTerminalSequences(text)).split("\n")[0]?.trim() ?? "")
+			.filter(Boolean);
+		return forms.length > 0 ? { forms, alarm } : null;
 	};
 	const live = newestFirst(
 		state.notices.filter(
@@ -142,28 +158,27 @@ function urgentNotice(state: FooterDashboardRenderState): StoneFacts["notice"] {
 		),
 	);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
-	const operation = state.agent.contextActivity;
-	return (
+	const urgent =
 		say(pendingKey(state)) ??
 		say(live.find((entry) => entry.level === "error")?.text, true) ??
 		say(routeFault(state), true) ??
 		say(displacedLoopAlertText(state.loops ?? [], now), true) ??
 		say(weekly?.severity === "critical" ? weekly.label : null, true) ??
-		say(status.phase === "cancelling" ? "Stopping" : status.phase === "retrying" ? "Retrying" : null) ??
-		say(state.silenceNotes?.at(-1)) ??
+		say(requestTrouble(state)) ??
+		say(state.scrolledAway ? scrolledWords() : null);
+	if (urgent !== null || (hasTasks && isMainBusy(status))) return urgent;
+	const operation = state.agent.contextActivity;
+	const passing =
 		say((live.find((entry) => entry.level === "warning") ?? live[0])?.text) ??
-		say(operation && operation.completedAtMs === null ? contextActivityWords(operation)[0] : null)
-	);
-}
-
-/** What stands there for good, so the tasks come before it: a waiting update, then an extension's own line. */
-function standingNotice(state: FooterDashboardRenderState): StoneFacts["notice"] {
+		say(operation && operation.completedAtMs === null ? contextActivityWords(operation) : null);
+	// A waiting update and an extension's own line stand there for good, so the tasks come before them.
+	if (passing !== null || hasTasks) return passing;
 	const [fact] = state.extensionFacts ?? [];
-	const text =
-		state.updateHint ||
-		state.workspaceLine ||
-		(fact ? extensionFactLine(pancodeTheme(), fact, Number.POSITIVE_INFINITY) : "");
-	return text ? { text: clean(stripTerminalSequences(text)), alarm: false } : null;
+	return (
+		say(state.updateHint) ??
+		say(state.workspaceLine) ??
+		say(fact ? extensionFactLine(pancodeTheme(), fact, Number.POSITIVE_INFINITY) : null)
+	);
 }
 
 /** The yolo cap that is nearly used up, or that the window has paused. */
@@ -221,11 +236,11 @@ export function footerFacts(state: FooterDashboardRenderState): StoneFacts {
 	const yolo = session.autonomy === "yolo" ? yoloFacts(state) : null;
 	return {
 		tasks,
-		notice: urgentNotice(state) ?? (tasks === null ? standingNotice(state) : null),
+		notice: leftNotice(state, tasks !== null),
 		running: workers + shells + (state.loops?.length ?? 0),
 		clock: isMainBusy(status) ? turnClock(status.since > 0 ? now - status.since : 0) : null,
 		ask: state.ask ?? (yolo?.paused ? PAUSED : workerAsk(state)),
-		model: modelNickname(session.modelId),
+		model: modelNames(session.modelId),
 		level: !session.modelId || !thinking || thinking.quiet ? "" : (LEVEL_WORDS[thinking.label] ?? thinking.label),
 		autonomy: "asks first",
 		yolo,

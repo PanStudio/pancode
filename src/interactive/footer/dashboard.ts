@@ -132,6 +132,8 @@ export interface FooterDashboardDeps {
 	isSurfaceOpen?: () => boolean;
 	/** The decision a docked card waits for; it opens the footer's point. */
 	getAsk?: () => StoneAsk | null;
+	/** Whether the operator scrolled the transcript away from its newest text. */
+	isScrolledAway?: () => boolean;
 	/** Whether the Ctrl+G leader is armed and waiting for its next key. */
 	getLeaderArmed?: () => boolean;
 	/** Whether a Ctrl+C armed the double tap and its window is still open. */
@@ -173,6 +175,8 @@ export interface FooterDashboardRenderState {
 	silenceNotes?: readonly string[] | null;
 	/** The decision a docked card waits for. */
 	ask?: StoneAsk | null;
+	/** The operator scrolled the transcript away from its newest text. */
+	scrolledAway?: boolean;
 	background?: ReadonlyArray<BackgroundCall>;
 	connections?: { mcp: string[]; plugins: string[] };
 	costCeilingUsd?: number;
@@ -821,6 +825,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				surfaceOpen(),
 				timeBucket(),
 				askKey(deps.getAsk?.()),
+				deps.isScrolledAway?.() === true,
 				deps.getWorkspaceLine?.(width) ?? "",
 				extensionFactsKey(deps.getExtensionFacts?.()),
 			].join("\x1d"),
@@ -904,8 +909,11 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
 		const extensionFacts = deps.getExtensionFacts?.() ?? [];
 		const ask = deps.getAsk?.() ?? null;
+		const scrolledAway = deps.isScrolledAway?.() === true;
 		const uiKey =
-			backgroundShells.length === 0 ? `${askKey(ask)}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}` : null;
+			backgroundShells.length === 0
+				? `${askKey(ask)}|${scrolledAway}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}`
+				: null;
 		let current: FooterDashboardRenderState;
 		if (
 			uiKey !== null &&
@@ -924,6 +932,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 					...(workspace ? { workspaceLine: workspace } : {}),
 				}),
 				ask,
+				scrolledAway,
 				...(backgroundShells.length > 0 ? { backgroundShells } : {}),
 				...(stopPick !== undefined ? { stopPick } : {}),
 			};
