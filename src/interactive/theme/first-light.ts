@@ -76,49 +76,54 @@ const ease = (t: number): number => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3
 /** `rows` are the rows above the input box, and `t` runs from the welcome at 0 to the header at rest at 1. */
 export function drawFirstLight(words: FirstLightWords, cols: number, rows: number, t: number, ink: FirstLightInk) {
 	const e = ease(clamp(t));
-	const cells = new Cells(cols, Math.round(lerp(rows, FIRST_LIGHT_ROWS, e)));
 	const middle = Math.floor(cols / 2);
-	const largest =
-		SIZES.find((size) => word("Code", size).width + size * 0.72 + 3 <= cols / 2 && size <= rows * 0.28) ?? SMALLEST;
+	const [largest] = SIZES.find(([size, wide]) => size <= rows * 0.28 && wide <= cols) ?? [SMALLEST];
 	const line = Math.round(lerp(rows * 0.56, FIRST_LIGHT_ROWS, e));
-	const size = [...SIZES, SMALLEST].reduce((a, b) => {
-		const want = lerp(largest, SMALLEST, e);
-		return Math.abs(b - want) < Math.abs(a - want) ? b : a;
-	});
-	light(cells, ink, rows, line, e);
+	const want = lerp(largest, SMALLEST, e);
+	let size = SMALLEST;
+	for (const [other] of SIZES) if (Math.abs(other - want) <= Math.abs(size - want)) size = other;
+	const cells = new Cells(cols, Math.round(lerp(rows, FIRST_LIGHT_ROWS, e)), light(cols, ink, rows, line, e));
 	heart(cells, ink, middle, line, lerp(Math.round(largest * 0.8), FIRST_LIGHT_ROWS, e));
 	const rest = e > 0.85;
 	const pan = word("Pan", rest ? 0 : size);
 	const air = Math.round(size * 0.72) + 1;
 	cells.fill(pan.shapes, ink.pan, middle - (rest ? 5 : air) - pan.width, line);
 	cells.fill(word("Code", rest ? 0 : size).shapes, ink.code, middle + (rest ? 5.5 : air), line);
-	welcomeWords(cells, words, ink, rows, line, 1 - clamp(e * 5));
-	restWords(cells, words, ink, clamp((e - 0.9) * 10));
+	if (e < 0.2) welcomeWords(cells, words, ink, rows, line, 1 - e * 5);
+	if (e > 0.9) restWords(cells, words, ink, (e - 0.9) * 10);
 	return cells.rows();
 }
 
-/** The light behind the letters, the line they stand on and a little of it on the ground: a column's colour, faded by row. */
-function light(cells: Cells, ink: FirstLightInk, rows: number, line: number, e: number): void {
-	const { cols } = cells;
+/** The light behind the letters, the line they stand on and a little of it on the ground. */
+interface Light {
+	readonly ground: Rgb;
+	/** The row under the line, whose first quarter the line itself takes. */
+	readonly line: number;
+	/** Each column's colour at full strength, and the line's. */
+	readonly lit: readonly Rgb[];
+	readonly edge: readonly Rgb[];
+	/** How much of a column's colour is left `y` rows down. */
+	strength(y: number): number;
+}
+function light(cols: number, ink: FirstLightInk, rows: number, line: number, e: number): Light {
 	const middle = Math.floor(cols / 2);
 	const reach = lerp(Math.min(line, cols * 0.3), 60, e ** 6);
 	const power = lerp(1.7, 0.05, e ** 3);
 	const soft = lerp(cols * 0.22, 0.01, e ** 4);
+	const lit: Rgb[] = [];
+	const edge: Rgb[] = [];
 	for (let x = 0; x < cols; x++) {
 		const from = x + 0.5 - middle;
 		const far = clamp(Math.abs(from) / (cols / 2)) ** lerp(1.5, 0.8, e);
 		const side = clamp(from / soft + 0.5);
 		const blend = side * side * (3 - 2 * side);
 		const wing = mix(mix(ink.left, ink.leftFar, far), mix(ink.right, ink.rightFar, far), blend);
-		const lit = mix(wing, mix(ink.pan, ink.code, blend), 0.22 * (1 - e) * (1 - far));
-		const edge = mix(ink.ground, mix(ink.pan, ink.code, side), 0.75 * (1 - far) ** 1.2);
-		for (let quarter = 0; quarter < cells.height * 4; quarter++) {
-			const y = (quarter + 0.5) / 4;
-			const under = 0.3 * clamp(1 - (y - line) / (rows * 0.16)) ** 2;
-			if (y > line) cells.light(x, quarter, y < line + 0.25 ? edge : mix(ink.ground, lit, under));
-			else cells.light(x, quarter, mix(ink.ground, lit, clamp(1 - (line - y) / reach) ** power));
-		}
+		lit.push(mix(wing, mix(ink.pan, ink.code, blend), 0.22 * (1 - e) * (1 - far)));
+		edge.push(mix(ink.ground, mix(ink.pan, ink.code, side), 0.75 * (1 - far) ** 1.2));
 	}
+	const strength = (y: number): number =>
+		y > line ? 0.3 * clamp(1 - (y - line) / (rows * 0.16)) ** 2 : clamp(1 - (line - y) / reach) ** power;
+	return { ground: ink.ground, line, lit, edge, strength };
 }
 
 /** The V of the mark cut out of the light, a bar on top and the amber heart in it. */
@@ -228,8 +233,16 @@ function evenLines(text: string, width: number, most: number): string[] {
 
 // ---- letters ----
 
-/** Rows to the em at which the outlines fall on whole half rows. */
-const SIZES = [14.2, 11.4, 9.5, 8.5, 7.6, 6.6, 5.7];
+/** Rows to the em at which the outlines fall on whole half rows, and the columns a screen needs for the name at each. */
+const SIZES = [
+	[14.2, 179],
+	[11.4, 150],
+	[9.5, 122],
+	[8.5, 111],
+	[7.6, 98],
+	[6.6, 86],
+	[5.7, 77],
+] as const;
 /** Too few rows for an outline: from here down the letters are drawn by hand. */
 const SMALLEST = 4.9;
 /** A cell is 2.2 times as high as it is wide. */
@@ -367,12 +380,12 @@ function hintDown(paths: readonly (readonly number[])[], size: number): (v: numb
 		return half(SMALL_LETTERS) + above * (half(CAPITALS) - half(SMALL_LETTERS));
 	};
 	const from: number[] = [];
-	for (const [i, v] of edges(paths, 1)
+	const levels = edges(paths, 1)
 		.map((v) => -v)
-		.sort((a, b) => a - b)
-		.entries()) {
+		.sort((a, b) => a - b);
+	for (const [i, v] of levels.entries()) {
 		if (i === 0 || v - (from.at(-1) ?? 0) > 0.4 / size) from.push(v);
-		else if (i === edges(paths, 1).length - 1) from[from.length - 1] = v;
+		else if (i === levels.length - 1) from[from.length - 1] = v;
 	}
 	const to = from.map((v) => Math.round(height(-v) * 2));
 	const top = to.at(-1) ?? 0;
@@ -385,24 +398,18 @@ function hintDown(paths: readonly (readonly number[])[], size: number): (v: numb
 
 // ---- cells ----
 
-/** The block characters, each by the parts of a cell it inks: 0-7 its eighths from the top, 8-15 from the left, 16-19 its quarters. */
-const BLOCKS: ReadonlyArray<readonly [string, readonly number[]]> = [
-	...[..."▁▂▃▄▅▆▇"].map((sign, i) => [sign, [7, 6, 5, 4, 3, 2, 1].slice(0, i + 1)] as const),
-	...[..."▏▎▍▌▋▊▉"].map((sign, i) => [sign, [8, 9, 10, 11, 12, 13, 14].slice(0, i + 1)] as const),
-	["▀", [0, 1, 2, 3]],
-	["▔", [0]],
-	["▐", [12, 13, 14, 15]],
-	["▕", [15]],
-	["▘", [16]],
-	["▝", [17]],
-	["▖", [18]],
-	["▗", [19]],
-	["▚", [16, 19]],
-	["▞", [17, 18]],
-	["▙", [16, 18, 19]],
-	["▛", [16, 17, 18]],
-	["▜", [16, 17, 19]],
-	["▟", [17, 18, 19]],
+/**
+ * The block characters, each by the part of a cell it inks beside those of the one before it: 0-7 its eighths from the
+ * top, 8-15 from the left, 16-19 its quarters. The others are the same cuts with the two colours changed over.
+ */
+const BLOCKS: ReadonlyArray<readonly [sign: string, part: number, eighths: number]> = [
+	...[..."▁▂▃▄▅▆▇"].map((sign, i) => [sign, 7 - i, i + 1] as const),
+	...[..."▏▎▍▌▋▊▉"].map((sign, i) => [sign, 8 + i, i + 1] as const),
+	["▝", 17, 2],
+	["▖", 18, 2],
+	["▗", 19, 2],
+	["▘", 16, 2],
+	["▚", 19, 4],
 ];
 
 interface Written {
@@ -413,12 +420,9 @@ interface Written {
 }
 
 class Cells {
-	/** The light, four values to a cell from top to bottom. */
-	private readonly base: Float32Array;
-	/** The shapes over it, 8 by 8 to a cell: 0 for none, else the colour's place in `paints`. */
+	/** The shapes over the light, 8 by 8 to a cell: 0 for none, else the colour's place in `paints`. */
 	private readonly shapes: Uint8Array;
-	private readonly paints = new Float32Array(256 * 3);
-	private paintCount = 0;
+	private readonly paints: Rgb[] = [BLACK];
 	/** The cells a shape reaches; the others hold nothing but the light. */
 	private readonly shaped: Uint8Array;
 	private readonly over = new Map<number, Written>();
@@ -426,42 +430,36 @@ class Cells {
 	constructor(
 		readonly cols: number,
 		readonly height: number,
+		private readonly behind: Light,
 	) {
-		this.base = new Float32Array(cols * height * 4 * 3);
 		this.shapes = new Uint8Array(cols * height * 64);
 		this.shaped = new Uint8Array(cols * height);
-	}
-
-	light(x: number, quarter: number, colour: Rgb): void {
-		this.base.set(colour, (quarter * this.cols + x) * 3);
 	}
 
 	/** Closed outlines of x y pairs, moved to (`left`, `top`) and filled with a colour or with one for each height. */
 	fill(outlines: Word["shapes"], paint: Rgb | ((y: number) => Rgb), left: number, top: number): void {
 		const wide = this.cols * 8;
-		const lines: [x0: number, y0: number, x1: number, y1: number, turn: number][] = [];
+		/** Where the outlines cross the middle of each row of points, and which way round. */
+		const crossed: [x: number, turn: number][][] = [];
 		for (const path of outlines) {
-			const at = (i: number): [number, number] => [
-				(left + (path[i % path.length] ?? 0)) * 8,
-				(top + (path[(i + 1) % path.length] ?? 0)) * 8,
-			];
 			for (let i = 0; i < path.length; i += 2) {
-				const [a, b] = [at(i), at(i + 2)];
-				if (a[1] < b[1]) lines.push([...a, ...b, 1]);
-				else if (a[1] > b[1]) lines.push([...b, ...a, -1]);
+				const next = (i + 2) % path.length;
+				const x0 = (left + (path[i] as number)) * 8;
+				const y0 = (top + (path[i + 1] as number)) * 8;
+				const x1 = (left + (path[next] as number)) * 8;
+				const y1 = (top + (path[next + 1] as number)) * 8;
+				const end = Math.min(this.height * 8, Math.ceil(Math.max(y0, y1) - 0.5));
+				for (let row = Math.max(0, Math.ceil(Math.min(y0, y1) - 0.5)); row < end; row++) {
+					crossed[row] ??= [];
+					crossed[row]?.push([x0 + ((row + 0.5 - y0) / (y1 - y0)) * (x1 - x0), y0 < y1 ? 1 : -1]);
+				}
 			}
 		}
-		const first = Math.max(0, Math.floor(Math.min(...lines.map((entry) => entry[1]))));
-		const last = Math.min(this.height * 8, Math.ceil(Math.max(...lines.map((entry) => entry[3]))));
-		const mixPaint = (colour: Rgb): void => this.paints.set(colour, ++this.paintCount * 3);
-		if (typeof paint !== "function") mixPaint(paint);
-		for (let row = first; row < last; row++) {
-			const y = row + 0.5;
-			const hits = lines
-				.filter((entry) => y >= entry[1] && y < entry[3])
-				.map(([x0, y0, x1, y1, turn]) => [x0 + ((y - y0) / (y1 - y0)) * (x1 - x0), turn] as const)
-				.sort((a, b) => a[0] - b[0]);
-			if (typeof paint === "function") mixPaint(paint(y / 8));
+		if (typeof paint !== "function") this.paints.push(single(paint));
+		for (const [row, hits] of crossed.entries()) {
+			if (!hits) continue;
+			hits.sort((a, b) => a[0] - b[0]);
+			if (typeof paint === "function") this.paints.push(single(paint((row + 0.5) / 8)));
 			let depth = 0;
 			for (const [i, [from, turn]] of hits.entries()) {
 				depth += turn;
@@ -469,7 +467,7 @@ class Cells {
 				const start = Math.max(0, Math.ceil(from - 0.5));
 				const end = Math.min(wide, Math.ceil((hits[i + 1]?.[0] ?? 0) - 0.5));
 				if (start >= end) continue;
-				this.shapes.fill(this.paintCount, row * wide + start, row * wide + end);
+				this.shapes.fill(this.paints.length - 1, row * wide + start, row * wide + end);
 				this.shaped.fill(1, (row >> 3) * this.cols + (start >> 3), (row >> 3) * this.cols + ((end - 1) >> 3) + 1);
 			}
 		}
@@ -490,121 +488,173 @@ class Cells {
 		return at;
 	}
 
+	/**
+	 * A cell says only the colours it changes. The first picture is drawn before anything is compiled, and the build gives
+	 * every function its name as it is made, so what runs for each cell takes nothing apart and makes no functions.
+	 */
 	rows(): string[] {
+		const { ground, line, lit } = this.behind;
 		return Array.from({ length: this.height }, (_, y) => {
-			let line = "";
-			let last = "";
+			let row = "";
+			let fgNow = -1;
+			let bgNow = -1;
+			let boldNow = false;
+			const strengths = [0, 1, 2, 3].map((quarter) => this.behind.strength(y + (quarter + 0.5) / 4)) as Quarters;
+			const upper = (strengths[0] + strengths[1]) / 2;
+			const lower = (strengths[2] + strengths[3]) / 2;
+			const range = Math.abs(strengths[0] - strengths[3]);
 			for (let x = 0; x < this.cols; x++) {
-				let [sign, fg, bg] = this.cell(x, y);
-				let bold = false;
-				const written = this.over.get(y * this.cols + x);
-				if (written) {
-					if (sign !== " ") bg = mix(fg, bg, 0.5);
-					sign = written.text;
-					fg = written.shown < 1 ? mix(bg, written.colour, written.shown) : written.colour;
-					bold = written.bold;
+				const place = y * this.cols + x;
+				const colour = lit[x] as Rgb;
+				const written = this.over.get(place);
+				const far = apart(colour, ground);
+				let sign = " ";
+				let fg = fgNow;
+				let bg = 0;
+				if (written === undefined && this.shaped[place] === 0 && y !== line && far * range < SHARP) {
+					// Most cells hold only the light, which is the same all across.
+					if (far * Math.abs(upper - lower) < STEP) bg = tint(ground, colour, (upper + lower) / 2);
+					else {
+						sign = "▀";
+						fg = tint(ground, colour, upper);
+						bg = tint(ground, colour, lower);
+					}
+				} else {
+					const look = this.cell(x, y, strengths);
+					const under = written && look[0] !== " " ? mix(look[1], look[2], 0.5) : look[2];
+					sign = written ? written.text : look[0];
+					if (sign !== " ") fg = written ? tint(under, written.colour, written.shown) : tint(look[1], look[1], 0);
+					bg = tint(under, under, 0);
 				}
-				const style = `\x1b[0${bold ? ";1" : ""}${sign === " " ? "" : `;38;2;${channels(fg)}`};48;2;${channels(bg)}m`;
-				line += style === last ? sign : `${style}${sign}`;
-				last = style;
+				const bold = written?.bold === true;
+				let style = bold === boldNow ? "" : bold ? ";1" : ";22";
+				if (fg !== fgNow) style += `;38;2;${fg >> 16};${(fg >> 8) & 255};${fg & 255}`;
+				if (bg !== bgNow) style += `;48;2;${bg >> 16};${(bg >> 8) & 255};${bg & 255}`;
+				row += style ? `\x1b[${style.slice(1)}m${sign}` : sign;
+				fgNow = fg;
+				bgNow = bg;
+				boldNow = bold;
 			}
-			return `${line}\x1b[0m`;
+			return `${row}\x1b[0m`;
 		});
 	}
 
-	/**
-	 * The block character for what was drawn in a cell, with the sign's colour and its ground's. Most cells hold only the
-	 * light, which is the same all across: `points` is 4 there, and 64 where there is a shape or an edge to look at.
-	 */
-	private cell(x: number, y: number, points = this.shaped[y * this.cols + x] === 1 ? 64 : 4): Look {
-		const mean: [number, number, number] = [0, 0, 0];
-		const upper: [number, number, number] = [0, 0, 0];
+	/** The block character for a cell with more in it than the light, with the sign's colour and its ground's. */
+	private cell(x: number, y: number, strengths: Quarters): Look {
+		const { ground, line, lit, edge } = this.behind;
+		const colour = lit[x] as Rgb;
+		// A cell holds a few colours: which, and how many points of each part of it have them.
+		const found: number[] = [];
+		const colours: Rgb[] = [];
+		COUNTS.fill(0);
+		for (let i = 0; i < 64; i++) {
+			const paint = this.shapes[((y * 8 + (i >> 3)) * this.cols + x) * 8 + (i & 7)] as number;
+			const source = paint === 0 ? i >> 4 : paint + 3;
+			let place = found.indexOf(source);
+			if (place < 0) {
+				place = found.push(source) - 1;
+				if (paint > 0) colours.push(this.paints[paint] as Rgb);
+				else
+					colours.push(source === 0 && y === line ? (edge[x] as Rgb) : single(mix(ground, colour, strengths[source as 0])));
+			}
+			(COUNTS[(i >> 3) * 64 + place] as number)++;
+			(COUNTS[(8 + (i & 7)) * 64 + place] as number)++;
+			(COUNTS[(16 + ((i & 7) >> 2) + (i >> 5) * 2) * 64 + place] as number)++;
+			(COUNTS[WHOLE * 64 + place] as number)++;
+		}
 		let range = 0;
-		for (const c of CHANNELS) {
+		for (let c = 0; c < 3; c++) {
 			let low = 255;
 			let high = 0;
-			for (let i = 0; i < points; i++) {
-				const paint = points === 4 ? 0 : (this.shapes[((y * 8 + (i >> 3)) * this.cols + x) * 8 + (i & 7)] as number);
-				const quarter = y * 4 + (points === 4 ? i : i >> 4);
-				const v = (paint === 0 ? this.base[(quarter * this.cols + x) * 3 + c] : this.paints[paint * 3 + c]) as number;
-				PIXELS[i * 3 + c] = v;
-				mean[c] += v / points;
-				if (i * 2 < points) upper[c] += (v * 2) / points;
-				if (v < low) low = v;
-				if (v > high) high = v;
+			for (let i = 0; i < colours.length; i++) {
+				const value = (colours[i] as Rgb)[c as 0];
+				if (value < low) low = value;
+				if (value > high) high = value;
 			}
 			range += high - low;
 		}
-		if (range >= 30) return points === 4 ? this.cell(x, y, 64) : bestBlock(mean);
-		// No edge in here, only a slow change: two halves at most.
-		const lower = mix(upper, mean, 2);
-		const step = Math.abs(upper[0] - lower[0]) + Math.abs(upper[1] - lower[1]) + Math.abs(upper[2] - lower[2]);
-		return step < 2 ? [" ", mean, mean] : ["▀", upper, lower];
+		if (range >= SHARP) return bestBlock(colours);
+		const upper = added(added([0, 0, 0], colours, 16), colours, 17);
+		const lower = added(added([0, 0, 0], colours, 18), colours, 19);
+		return halves(mix(BLACK, upper, 1 / 32), mix(BLACK, lower, 1 / 32));
 	}
 }
+/** From these differences on a cell has an edge in it, and its two halves a step. */
+const SHARP = 30;
+const STEP = 2;
+const BLACK: Rgb = [0, 0, 0];
+/** A cell without an edge, only a slow change: two halves at most. */
+const halves = (upper: Rgb, lower: Rgb): Look => {
+	if (apart(upper, lower) >= STEP) return ["▀", upper, lower];
+	const mean = mix(upper, lower, 0.5);
+	return [" ", mean, mean];
+};
+const apart = (a: Rgb, b: Rgb): number => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+/** `mix`, as one number of eight bits to a colour. */
+const tint = (a: Rgb, b: Rgb, t: number): number =>
+	(Math.round(a[0] + (b[0] - a[0]) * t) << 16) |
+	(Math.round(a[1] + (b[1] - a[1]) * t) << 8) |
+	Math.round(a[2] + (b[2] - a[2]) * t);
+/** How strong the light is in each quarter of a row, from top to bottom. */
+type Quarters = readonly [number, number, number, number];
 /** A sign, its colour and the colour of its ground. */
 type Look = readonly [string, Rgb, Rgb];
-const CHANNELS = [0, 1, 2] as const;
-/** The cell being looked at, 8 by 8. */
-const PIXELS = new Float64Array(64 * 3);
+/** For each part of the cell being looked at, and for the whole of it, how many points have which of its colours. */
+const COUNTS = new Uint8Array(21 * 64);
+const WHOLE = 20;
+/** Rounded as the drawing rounds, which decides between two shades that are equally close. */
+const single = (colour: Rgb): Rgb => [Math.fround(colour[0]), Math.fround(colour[1]), Math.fround(colour[2])];
 
-/** Red, green, blue and their squares added up for the whole cell, and then for each part of it a block can ink. */
-const SUMS = new Float64Array(21 * 4);
-const INKED = new Float64Array(4);
+/** `sum` with the colours of a part's points added to it. */
+function added(sum: [number, number, number], colours: readonly Rgb[], part: number): [number, number, number] {
+	for (let i = 0; i < colours.length; i++) {
+		const count = COUNTS[part * 64 + i] as number;
+		if (count === 0) continue;
+		const colour = colours[i] as Rgb;
+		sum[0] += colour[0] * count;
+		sum[1] += colour[1] * count;
+		sum[2] += colour[2] * count;
+	}
+	return sum;
+}
+
+/** What a side's points have in common: the more both sides have, the less difference is left. */
+const spread = (sum: Rgb, points: number): number => (sum[0] ** 2 + sum[1] ** 2 + sum[2] ** 2) / points;
 
 /** The block that leaves the least difference between a cell's 64 points and the mean colour on either side of its edge. */
-function bestBlock(mean: Rgb): Look {
-	SUMS.fill(0);
-	for (let i = 0; i < 64; i++) {
-		const row = 4 + (i >> 3) * 4;
-		const column = 36 + (i & 7) * 4;
-		const quarter = 68 + ((i & 7) >> 2) * 4 + (i >> 5) * 8;
-		let squares = 0;
-		for (let v = 0; v < 4; v++) {
-			const value = v < 3 ? (PIXELS[i * 3 + v] as number) : squares;
-			squares += value * value;
-			(SUMS[v] as number) += value;
-			(SUMS[row + v] as number) += value;
-			(SUMS[column + v] as number) += value;
-			(SUMS[quarter + v] as number) += value;
-		}
-	}
-	const at = (v: number): number => SUMS[v] as number;
-	const on = (v: number): number => INKED[v] as number;
-	let least = at(3) - (at(0) ** 2 + at(1) ** 2 + at(2) ** 2) / 64;
-	let best: Look = [" ", mean, mean];
-	for (const [sign, parts] of BLOCKS) {
-		if (least < 1) break;
-		const inked = parts.length * ((parts[0] as number) < 16 ? 8 : 16);
-		INKED.fill(0);
-		for (const part of parts) for (let v = 0; v < 4; v++) (INKED[v] as number) += SUMS[(part + 1) * 4 + v] as number;
-		let rest = at(3);
-		for (const v of CHANNELS) rest -= on(v) ** 2 / inked + (at(v) - on(v)) ** 2 / (64 - inked);
+function bestBlock(colours: readonly Rgb[]): Look {
+	const all = added([0, 0, 0], colours, WHOLE);
+	let squares = 0;
+	for (let i = 0; i < colours.length; i++) squares += spread(colours[i] as Rgb, 1) * (COUNTS[WHOLE * 64 + i] as number);
+	let least = squares - spread(all, 64);
+	let best: Look | null = null;
+	let on: [number, number, number] = [0, 0, 0];
+	for (let i = 0; i < BLOCKS.length && least >= 1; i++) {
+		const [sign, part, eighths] = BLOCKS[i] as (typeof BLOCKS)[number];
+		if (eighths === 1 || (part > 15 && eighths === 2)) on = [0, 0, 0];
+		added(on, colours, part);
+		const off: Rgb = [all[0] - on[0], all[1] - on[1], all[2] - on[2]];
+		const rest = squares - spread(on, eighths * 8) - spread(off, 64 - eighths * 8);
 		if (rest >= least - 1) continue;
 		least = rest;
-		const bare = 64 - inked;
-		best = [
-			sign,
-			[on(0) / inked, on(1) / inked, on(2) / inked],
-			[(at(0) - on(0)) / bare, (at(1) - on(1)) / bare, (at(2) - on(2)) / bare],
-		];
+		best = [sign, mix(BLACK, on, 1 / (eighths * 8)), mix(BLACK, off, 1 / (64 - eighths * 8))];
 	}
-	return [best[0], nearest(best[1]), nearest(best[2])];
+	const mean = mix(BLACK, all, 1 / 64);
+	return best ? [best[0], nearest(best[1], colours), nearest(best[2], colours)] : [" ", mean, mean];
 }
 
 /** The colour in the cell closest to `mean`, so that an edge keeps the colours it has. */
-function nearest(mean: Rgb): Rgb {
+function nearest(mean: Rgb, colours: readonly Rgb[]): Rgb {
+	let best = colours[0] as Rgb;
 	let least = Number.POSITIVE_INFINITY;
-	let at = 0;
-	for (let i = 0; i < 64 * 3; i += 3) {
-		let away = 0;
-		for (const c of CHANNELS) away += ((PIXELS[i + c] as number) - mean[c]) ** 2;
+	for (let i = 0; i < colours.length; i++) {
+		const colour = colours[i] as Rgb;
+		const away = (colour[0] - mean[0]) ** 2 + (colour[1] - mean[1]) ** 2 + (colour[2] - mean[2]) ** 2;
 		if (away >= least) continue;
 		least = away;
-		at = i;
+		best = colour;
 	}
-	return [PIXELS[at] as number, PIXELS[at + 1] as number, PIXELS[at + 2] as number];
+	return best;
 }
 
 const graphemes = new Intl.Segmenter();
-const channels = (colour: Rgb): string => `${Math.round(colour[0])};${Math.round(colour[1])};${Math.round(colour[2])}`;
