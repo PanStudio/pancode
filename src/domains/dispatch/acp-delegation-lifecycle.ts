@@ -134,7 +134,7 @@ function acpDelegationRoute(
 	const applyRequestOverrides = req.route === undefined && req.connection === undefined;
 	let resolution = resolveRoute(agentRole(req.agentId, wants), {
 		layers,
-		unusable(target) {
+		unusable(target, _spec, origin) {
 			const peerId = acpPeerIdFromConnection(target.connection);
 			if (peerId !== null) {
 				if (directPeer && peerId !== req.agentId) return `route targets '${peerId}', not '${req.agentId}'`;
@@ -151,6 +151,7 @@ function acpDelegationRoute(
 			// A native target that cannot run must not head the chain, or a peer listed after it is never reached.
 			return nativeTargetUsabilityProblem(target, req, providers, {
 				applyRequestModelOverrides: applyRequestOverrides,
+				namedForCall: origin?.scope === "call",
 			});
 		},
 	});
