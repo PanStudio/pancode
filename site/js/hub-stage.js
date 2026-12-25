@@ -56,10 +56,10 @@ export async function stage(rows, go) {
 	}));
 	let W = 1;
 	let H = 1;
-	// The canvas is taller than the window by this much (hub.css), and so much of it stands above the window.
+	// How much taller the canvas is than the window (hub.css).
 	let spare = 0;
-	let above = 0;
 	let drawn = 0;
+	let up = false;
 	let mark = { x: 0, y: 0, u: 1 };
 	let places = {};
 	let foot = 0;
@@ -196,8 +196,9 @@ export async function stage(rows, go) {
 			busy ||= moved[id] !== goal;
 		}
 		// The spare height lies ahead of the scroll, so what comes into the window before the next picture is on this one.
-		if (scrollY !== drawn) above = scrollY < drawn ? spare : 0;
+		if (scrollY !== drawn) up = scrollY < drawn;
 		drawn = scrollY;
+		const above = up ? spare : 0;
 		const shown = scrollY < foot + above;
 		canvas.style.visibility = shown ? "" : "hidden";
 		if (shown) {
