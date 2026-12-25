@@ -202,8 +202,8 @@ export interface ActivePrompt {
 	/** Set while the prompt's `@path` attachments expand; session/cancel aborts a slow PDF read through it. */
 	expansionAbort?: AbortController;
 	/**
-	 * Set on a scheduled main turn, which no `session/prompt` brackets. The first frame it sends
-	 * opens the client's turn through `job.changed`, and releasing the lease closes it (#411).
+	 * Set on a scheduled main turn, which no `session/prompt` brackets. The first frame it sends, or the
+	 * first message it refuses, opens the client's turn through `job.changed`; releasing the lease closes it (#411).
 	 */
 	scheduled?: { readonly jobId: string; opened: boolean; open(): void };
 }
@@ -941,7 +941,7 @@ export function sendUpdate(
 	meta: Record<string, unknown> = ORCHESTRATOR_UPDATE_META,
 ): void {
 	const params: AcpSessionUpdateParams = { sessionId, update, _meta: meta };
-	if (active.scheduled !== undefined && !active.scheduled.opened) active.scheduled.open();
+	active.scheduled?.open();
 	active.updatesSent += 1;
 	transport.notify("session/update", params);
 }
