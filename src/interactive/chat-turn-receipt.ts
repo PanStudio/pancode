@@ -39,10 +39,10 @@ export function isReceiptSettling(usage: ChatPanelTurnUsage | undefined, nowMs: 
 	return outcome !== "Cancelled" && outcome !== TURN_ENDED;
 }
 
-/** A turn that ended before its workers did has ended, but its work was not done then. */
+/** A turn that ended before its workers or background commands did has ended, but its work was not done then. */
 const receiptOutcome = (usage: ChatPanelTurnUsage): string => {
 	const outcome = usage.outcome ?? "Done";
-	return outcome === "Done" && usage.workers !== undefined ? TURN_ENDED : outcome;
+	return outcome === "Done" && (usage.workers !== undefined || usage.commandsLeft !== undefined) ? TURN_ENDED : outcome;
 };
 
 /**
@@ -70,6 +70,10 @@ export function renderTurnUsageLine(
 	const glyph = receiptGlyph(outcome, settleProgress);
 	const room = Math.max(1, width - PROSE_GUTTER_WIDTH);
 	const callsNotRun = usage.ending?.kind === "call_not_run" ? writtenCallsFact(usage.ending.writtenTools) : null;
+	const commandsLeft =
+		usage.commandsLeft === undefined
+			? null
+			: `${usage.commandsLeft} ${usage.commandsLeft === 1 ? "command" : "commands"} left running`;
 	// A turn with no answer states why at every tier: compact drops the spend, not this.
 	const noAnswer =
 		usage.ending?.kind === "no_answer"
@@ -106,7 +110,7 @@ export function renderTurnUsageLine(
 	};
 	const briefFacts = (label: string): string[] => {
 		const notes = [
-			...(callsNotRun === null ? [] : [callsNotRun]),
+			...[callsNotRun, commandsLeft].filter((fact): fact is string => fact !== null),
 			...(receipt === "summary" && usage.promptRecall === true ? [PROMPT_RECALL_FACT] : []),
 		];
 		const facts = [label, ...receiptDuration(usage), ...notes];
@@ -185,7 +189,7 @@ export function renderTurnUsageLine(
 	}
 	const facts: string[] = [
 		word,
-		...[callsNotRun, retries, moved].filter((fact): fact is string => fact !== null),
+		...[callsNotRun, commandsLeft, retries, moved].filter((fact): fact is string => fact !== null),
 		...receiptDuration(usage),
 	];
 	// Detailed states what the turn spent, one fact per field, as the read model

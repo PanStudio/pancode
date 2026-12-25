@@ -100,6 +100,7 @@ interface ProcessTreeTerminator {
 type OwnedChild = {
 	pid?: number | undefined;
 	exitCode: number | null;
+	signalCode?: NodeJS.Signals | null;
 	kill(signal?: NodeJS.Signals): boolean;
 	stdout?: Readable;
 	stderr?: Readable;
@@ -161,8 +162,11 @@ export function createProcessTreeTerminator(
 				return (error as NodeJS.ErrnoException).code !== "ESRCH";
 			}
 		}
+		// Windows can have given the pid of a child that has exited to another program.
 		if (
 			platform === "win32" &&
+			child.exitCode === null &&
+			!child.signalCode &&
 			signalWin32ProcessTree(
 				child.pid,
 				name,
@@ -203,11 +207,6 @@ export function createProcessTreeTerminator(
 		closed = true;
 		exitCode = code ?? exitCode;
 		if (!group) {
-			if (windowsTimer) {
-				clearTimeout(windowsTimer);
-				windowsTimer = undefined;
-				signal("SIGKILL");
-			}
 			status = { descendantsCleaned: sent, incomplete: false };
 		}
 		finish();

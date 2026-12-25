@@ -14,7 +14,7 @@ import {
 	redactStreamingUrlCredentials,
 	redactUrlCredentials,
 } from "../lib/secrets/redaction.js";
-import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import { AcpRequestError, acpErrorMessage, unknownSession } from "./errors.js";
 import { boundString } from "./server-bounds.js";
 import { assertParamKeys } from "./server-guards.js";
 import { branchesWired } from "./server-options.js";
@@ -60,7 +60,7 @@ export function registerAcpServerShell(scope: AcpServerScope): void {
 			);
 		}
 		if (scope.closingSessions.has(session.id)) {
-			throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+			throw unknownSession(session.id);
 		}
 		// The terminal's two admission guards. A turn's context would change
 		// underneath it when the line's entry lands, and one line runs at a time.

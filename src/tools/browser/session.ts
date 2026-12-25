@@ -142,6 +142,7 @@ class BrowserWorker {
 				cwd: workspace,
 				env: buildSafeToolEnv({ TMPDIR: scratchDir }),
 				detached: process.platform !== "win32",
+				windowsHide: true,
 				stdio: ["pipe", "pipe", "pipe"],
 			});
 		} catch (error) {

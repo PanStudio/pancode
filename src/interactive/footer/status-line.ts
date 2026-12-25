@@ -19,6 +19,7 @@ import { SURFACE_GLYPH } from "../../core/glyphs.js";
 import { presentationTier, type TierPolicy, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { asciiOnly } from "../../core/terminal-preferences.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { describeMissing } from "../../domains/install/setup-status.js";
 import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
 import { focusTask, taskBoardCounts } from "../../domains/session/task-board.js";
@@ -248,6 +249,12 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 
 	if (!busy) {
 		const readiness: HarnessRouteReadinessData | null | undefined = state.readiness;
+		if (readiness?.missing !== undefined) {
+			const down = readiness.missing.kind === "unreachable";
+			const token = down ? "error" : "warning";
+			const { sentence } = describeMissing(readiness.missing, { inSession: true });
+			return fitRoom(`${theme.fg(token, down ? GLYPH.error : GLYPH.warn)} ${theme.fg(token, clean(sentence))}`, room);
+		}
 		if (readiness && !readiness.available) {
 			const why = clean(readiness.reason).trim();
 			const base = width >= 96 ? "route unavailable" : "unavailable";

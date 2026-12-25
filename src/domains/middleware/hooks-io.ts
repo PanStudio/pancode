@@ -41,6 +41,7 @@ import {
 	planMainSandboxSpawn,
 } from "../../core/sandbox/main-session.js";
 import { layeredConfineList, layeredMainHomeReads } from "../../core/settings-layers.js";
+import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
 import {
 	captureProjectSurface,
 	type ProjectSurfaceSnapshot,
@@ -411,7 +412,8 @@ export function spawnAsyncCommandRunner(
 					// Fall back to signaling the direct child if group signaling fails.
 				}
 				try {
-					child.kill(signal);
+					if (process.platform === "win32") void killWin32ProcessTree(child, signal);
+					else child.kill(signal);
 				} catch {
 					// Already exited.
 				}

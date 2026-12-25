@@ -196,12 +196,20 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 				// the seal, so a resumed receipt states the end state the live one did.
 				const lowered =
 					replayed === undefined ? loweredCompletion(options.getTurnCompletion?.()) : (replayed.assessed ?? null);
+				const commandsLeft =
+					replayed !== undefined
+						? (replayed.commandsLeft ?? 0)
+						: messages.filter((message) => {
+								const id = (message as { details?: { backgroundId?: unknown } } | null)?.details?.backgroundId;
+								return typeof id === "string" && options.isCommandRunning?.(id) === true;
+							}).length;
 				if (replayed === undefined && elapsedMs !== undefined && turnId !== undefined) {
 					options.recordTurnTiming?.({
 						turnId,
 						elapsedMs,
 						...(humanWaitMs > 0 ? { humanWaitMs } : {}),
 						...(lowered === null ? {} : { assessed: lowered }),
+						...(commandsLeft > 0 ? { commandsLeft } : {}),
 					});
 				}
 				const closing = closingCompletion(messages.at(-1), messages.at(-2))?.state;
@@ -219,6 +227,7 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 					...(scope.runProviderWaits > 0 ? { providerWaits: scope.runProviderWaits } : {}),
 					...(scope.runMovedTo !== undefined ? { movedTo: scope.runMovedTo } : {}),
 					...(ending === null ? {} : { ending }),
+					...(commandsLeft > 0 ? { commandsLeft } : {}),
 					outcome:
 						run.outcome ??
 						abortOutcome(abortReason) ??
