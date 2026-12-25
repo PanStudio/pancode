@@ -701,12 +701,11 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 						? { workingContextPaths: [...taken.referencedPaths] }
 						: {}),
 				});
-				// Observed here so a rejection that lands before the prompt handler
-				// reaches its continuation is not reported as unhandled; the handler
-				// still awaits `run` and records the failure on the turn.
-				run.catch(() => {});
-				const previous = active.continuation;
-				active.continuation = previous === null ? run : Promise.all([previous, run]).then(() => {});
+				// The request waits for the phase, which this submit already holds, so its failure is recorded here.
+				run.catch((err: unknown) => {
+					active.errored = true;
+					active.errorMessage = err instanceof Error ? err.message : String(err);
+				});
 				return answer({
 					applied: true,
 					delivery: refusal === null ? "interrupt" : "next-slot",

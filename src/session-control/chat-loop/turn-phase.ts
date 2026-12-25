@@ -46,5 +46,16 @@ export function createTurnPhase(state: ChatLoopPhaseState) {
 		state.activeSubmit = Promise.all([prior, run.catch(() => {})]).then(() => {});
 		return run;
 	};
-	return { phaseListeners, moveTurn, holdPrompt, trackSubmit };
+	/** A submit's own promise settles a few steps after its phase closes, so this resolves a task later. */
+	const whenIdle = (): Promise<void> =>
+		new Promise((resolve) => {
+			const listener: TurnPhaseListener = (next) => {
+				if (next.kind !== "idle") return;
+				phaseListeners.delete(listener);
+				setImmediate(resolve);
+			};
+			phaseListeners.add(listener);
+			listener(state.phase, state.phase);
+		});
+	return { phaseListeners, moveTurn, holdPrompt, trackSubmit, whenIdle };
 }

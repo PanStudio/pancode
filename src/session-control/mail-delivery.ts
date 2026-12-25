@@ -42,6 +42,7 @@ import type { TeamRouting } from "../core/session-routing.js";
 import { type MailDelivery, type MailHost, openMailHost } from "../domains/agentives/index.js";
 import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
+import { type TurnPhase, turnIsOver } from "./turn-state.js";
 
 /** How often the seam looks for a session change, and retries mail a busy or blocked loop could not take. */
 const RECONCILE_MS = 1000;
@@ -283,8 +284,12 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let turnInFlight = false;
 	/** Whether the run in flight still ends on the route it had before the lead's table. */
 	let oldRouteRuns = false;
-	let unsubscribe: (() => void) | null = null;
-	let unsubscribeReset: (() => void) | null = null;
+	/**
+	 * How the last attempt of the turn out ended, read once that turn is over. A sender must never hear a task failed
+	 * while a retry, a compaction or a continuation can still carry it out; the end of each one replaces this.
+	 */
+	let lastEnd: Extract<ChatLoopEvent, { type: "agent_end" }> | null = null;
+	let unsubscribers: ReadonlyArray<(() => void) | undefined> = [];
 
 	const publishActiveTool = (): void => {
 		if (disposed || host === null || deps.sessionId() !== host.sessionId) return;
@@ -487,57 +492,57 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		}
 		if (event.type !== "agent_end") return;
 		clearActiveTools();
-		if (event.retryPending !== undefined) return;
-		oldRouteRuns = false;
+		lastEnd = event;
+	};
+
+	const onTurnPhase = (next: TurnPhase, prev: TurnPhase): void => {
+		if (prev.kind === "streaming" && next.kind !== "streaming") oldRouteRuns = false;
+		if (lastEnd === null || !turnIsOver(next, prev)) return;
+		const event = lastEnd;
+		lastEnd = null;
+		if (host === null || deps.sessionId() !== host.sessionId) return;
 		const failure = runFailureNote(event);
-		const eventHost = host;
-		const carried = new Set<string>();
-		for (const [task, info] of inRun) {
-			if (info.phase === "injected" || runCarriedText(event, info.text)) carried.add(task);
-		}
-		// The loop resubmits stranded entries from the same settle; read remaining queue state once that has run.
-		setImmediate(() => {
-			if (disposed || host === null || host !== eventHost || deps.sessionId() !== host.sessionId) return;
-			const outcome = failure === null ? "done" : "failed";
-			const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
-			const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
-			const stillQueued = new Set(
-				deps
-					.api()
-					.queueEntries()
-					.map((entry) => entry.id),
-			);
-			for (const [task, info] of [...inRun]) {
-				if (carried.has(task)) {
-					inRun.delete(task);
-					settle(host, task, outcome, note);
-					continue;
-				}
-				if (stillQueued.has(info.entry)) {
-					info.phase = "queued";
-					continue;
-				}
-				if (info.phase !== "queued") continue;
+		const outcome = failure === null ? "done" : "failed";
+		const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
+		const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
+		const stillQueued = new Set(
+			deps
+				.api()
+				.queueEntries()
+				.map((entry) => entry.id),
+		);
+		for (const [task, info] of [...inRun]) {
+			if (info.phase === "injected" || runCarriedText(event, info.text)) {
 				inRun.delete(task);
-				settle(host, task, "failed", unrunNote);
+				settle(host, task, outcome, note);
+				continue;
 			}
-			pending.push(...afterCancel);
-			afterCancel = [];
-			pump();
-		});
+			if (stillQueued.has(info.entry)) {
+				info.phase = "queued";
+				continue;
+			}
+			if (info.phase !== "queued") continue;
+			inRun.delete(task);
+			settle(host, task, "failed", unrunNote);
+		}
+		pending.push(...afterCancel);
+		afterCancel = [];
+		setImmediate(pump);
 	};
 
 	const reconcile = (): void => {
 		if (disposed) return;
-		if (unsubscribe === null) {
+		if (unsubscribers.length === 0) {
 			try {
 				const api = deps.api();
-				unsubscribe = api.onEvent(onEvent);
-				unsubscribeReset =
+				unsubscribers = [
+					api.onEvent(onEvent),
+					api.onTurnPhase(onTurnPhase),
 					api.onSessionReset?.(() => {
 						clearActiveTools();
 						reconcile();
-					}) ?? null;
+					}),
+				];
 			} catch {
 				// The API is bound once composition returns; the next tick subscribes.
 			}
@@ -556,6 +561,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			inRun.clear();
 			inTurn.clear();
 			oldRouteRuns = false;
+			lastEnd = null;
 			sessionId = current;
 			closing?.setActiveTool?.(null);
 			void closing?.close();
@@ -711,8 +717,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (disposed) return;
 		disposed = true;
 		clearInterval(timer);
-		unsubscribe?.();
-		unsubscribeReset?.();
+		for (const stop of unsubscribers) stop?.();
 		activeTools.clear();
 		host?.setActiveTool?.(null);
 		void host?.close();

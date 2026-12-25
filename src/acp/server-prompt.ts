@@ -359,16 +359,10 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 					}
 				}
 			}
-			// A queue send-now interrupted the run this request started and
-			// resubmitted the entry. This request carries that run to its end, so
-			// it is never a turn with no request to report its stop reason on.
-			while (active.continuation !== null) {
-				const next = active.continuation;
-				active.continuation = null;
-				await next;
-			}
-			// A triage stop interrupts the run the same way and starts its delivery itself; this request carries it too (bt-41).
-			await options.chat.whenSettled?.();
+			// A queue send-now or a triage stop interrupts the run this request started, and the run that delivers the
+			// message can be interrupted in turn. Each holds the phase from its submit on, so the request carries every one
+			// to its end and none is a turn with no request to report its reply and stop reason on (bt-41).
+			await options.chat.whenIdle?.();
 		} catch (err) {
 			if (err instanceof AcpRequestError) throw err;
 			active.errored = true;
