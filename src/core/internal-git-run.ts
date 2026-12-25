@@ -119,6 +119,17 @@ function resolveInternalGit(cwd: string | undefined): string {
 	throw err;
 }
 
+/** Whether this computer has a git that PanCode starts. */
+export function gitInstalled(): boolean {
+	try {
+		resolveInternalGit(undefined);
+		return true;
+	} catch {
+		// The one thing it throws: no git on PATH.
+		return false;
+	}
+}
+
 /** `git <subcommand>` past the global options, or `git`: a span label never carries a path or a value. */
 function gitSpanLabel(args: ReadonlyArray<string>): string {
 	for (let index = 0; index < args.length; index += 1) {
