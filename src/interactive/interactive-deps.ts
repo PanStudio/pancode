@@ -79,7 +79,7 @@ export interface InteractiveDeps {
 	onFirstFrameCommit?: (frameId: number) => void;
 	/** See EditorSubmitDeps.labelOperatorCommand. */
 	labelOperatorCommand?: (command: string, cwd: string) => string | null;
-	/** Runs before an operator shell line reaches the ledger, so a ledger fact can precede it. */
+	/** Runs before an operator shell line or command reaches the ledger, so a ledger fact can precede it. */
 	beforeShellEntryRecorded?: () => void;
 	/** Existing Stage 0 owner to hydrate in place. */
 	terminalLease?: TerminalLease;
