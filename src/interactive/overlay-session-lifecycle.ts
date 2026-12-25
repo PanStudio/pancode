@@ -57,7 +57,7 @@ export interface OverlaySessionLifecycleDeps {
 	tui: ApplicationInputTui;
 	transitions: OverlayTransitions;
 	session?: SessionContract;
-	chat: Pick<ChatLoop, "cancel" | "isStreaming" | "resetForSession" | "whenSettled" | "extractHandoff">;
+	chat: Pick<ChatLoop, "cancel" | "turnPhase" | "resetForSession" | "whenSettled" | "extractHandoff">;
 	chatPanel: ChatPanel;
 	/** The one transcript reset: the panel plus every view folded alongside it. */
 	resetTranscript(): void;
@@ -645,7 +645,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			...(deps.session ? { session: deps.session } : {}),
 			extract: (goal, options) => deps.chat.extractHandoff(goal, options ?? {}),
 			readEntries: (sessionId) => deps.readStructuredEntries(sessionId),
-			isTurnInFlight: () => deps.chat.isStreaming(),
+			isTurnInFlight: () => deps.chat.turnPhase().kind !== "idle",
 			...(deps.onNewSession ? { createSession: deps.onNewSession } : {}),
 			...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
 			...(deps.absorbFlow ? { absorbFlow: deps.absorbFlow } : {}),

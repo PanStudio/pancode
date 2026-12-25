@@ -179,13 +179,11 @@ export async function prepareSubmittedTurn(
 		emitAdmissionNotice,
 		emitNotice,
 		headlessObservation,
-		markPreparationStep,
 		middleware,
 		middlewareToolChoice,
 		nullRuntimeAdmissionReason,
 		recordCanceledBeforeAdmission,
 		refuseSkillRequests,
-		setTurnPreparation,
 		stepStarts,
 		submittedTurnOrigin,
 		turnRuntime,
@@ -257,7 +255,6 @@ export async function prepareSubmittedTurn(
 	}
 	let agentRuntime: AgentRuntime | null;
 	try {
-		markPreparationStep("capabilities");
 		await turnRuntime.ensureLiveCapabilitiesForSelectedModel();
 		if (!admissionCurrent()) return null;
 		agentRuntime = turnRuntime.ensureRuntime();
@@ -295,7 +292,6 @@ export async function prepareSubmittedTurn(
 		else if (prior !== "continuation") state.promptOrigin = prior;
 	}
 	if (deps.promptSubmit && options.requestContinuation !== true) {
-		markPreparationStep("prompt-hook");
 		const origin = state.currentTurnOrigin ?? { origin: "operator" as const };
 		const verdict = await deps.promptSubmit({
 			typed: options.display?.text ?? text,
@@ -331,7 +327,6 @@ export async function prepareSubmittedTurn(
 	// next prompt. Its effects apply after the synchronous turn_start phase.
 	let awaitedTurnStart: AwaitedTurnStart | undefined;
 	if (options.requestContinuation !== true) {
-		markPreparationStep("turn-start");
 		const gate = await middleware.awaitTurnStart(agentRuntime, text, pendingSkillRequests.length, reservedUserTurnId);
 		if (!admissionCurrent()) return null;
 		// A blocking turn_start hook that failed refuses the turn before its first model request.
@@ -359,7 +354,6 @@ export async function prepareSubmittedTurn(
 			);
 			try {
 				const question = operatorText.trim() || "Describe the attached image and any visible text.";
-				markPreparationStep("images");
 				const analysis = await sidecar.analyze(options.images, question, controller.signal, {
 					interaction: "foreground",
 					origin: "vision sidecar (image submit)",
@@ -455,8 +449,6 @@ export async function prepareSubmittedTurn(
 		turn.collection = new AbortController();
 		const controllerAbort = owner;
 		state.pendingPreTurnRead = controllerAbort;
-		setTurnPreparation("preparing");
-		markPreparationStep("turn-control");
 		try {
 			turnControl = await deps.turnControl.run({
 				userTurnId: reservedUserTurnId,

@@ -8,7 +8,7 @@
 
 import type { JobRecord } from "../core/job-types.js";
 import { renderFakeCursor, truncateToWidth, visibleWidth } from "../engine/tui.js";
-import type { TurnPreparationPhase } from "../session-control/turn-state.js";
+import type { TurnPhase } from "../session-control/turn-state.js";
 import { fitHintEntries } from "./overlay-frame.js";
 import { type PermissionInspectionHint, type PermissionTermsHint, permissionHintEntries } from "./permission-hint.js";
 import type { SuggestionGhostView } from "./suggestion-controller.js";
@@ -31,8 +31,6 @@ export interface EditorChrome {
 	getApprovalActor?: () => string;
 	/** Effective session autonomy for composer surface theme context (never drawn as a rail badge). */
 	getAutonomy?: () => string;
-	/** Whether Enter currently targets the active PanCode response. */
-	isStreaming?: () => boolean;
 	/** Whether a permission prompt owns the keyboard. */
 	isAwaitingApproval?: () => boolean;
 	/** True while focus is in the explicit steer composer under an open approval card. */
@@ -42,8 +40,8 @@ export interface EditorChrome {
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
 	getPermissionInspection?: () => PermissionInspectionHint;
 	getPermissionTerms?: () => PermissionTermsHint;
-	/** Where a consumed prompt sits between the editor and the stream (issue #251). */
-	getTurnPreparation?: () => TurnPreparationPhase;
+	/** What the conversation is doing: whether Enter steers a run, or waits behind a prompt being prepared (#251). */
+	getTurnPhase?: () => TurnPhase | null;
 	/** The draft is a command or a shell line, which Enter never queues for the run. */
 	getDraftOperator?: (text: string) => "command" | "shell" | null;
 	/** The worker a draft's `@target` resolves to, by agent name, and whether it still waits for a slot; null when none. */
@@ -126,15 +124,10 @@ export const SHELL_RAIL_LEARNED_FORMS: Readonly<Record<"shared" | "private", rea
 
 export function composerMode(chrome: EditorChrome, willSteer: boolean): ComposerMode {
 	if (chrome.isAwaitingApproval?.() ?? false) return "CONFIRM";
-	if (!(chrome.isStreaming?.() ?? false)) {
-		// A prompt PanCode is holding is not an idle composer. Streaming outranks it
-		// because a steer typed during a live run is what the rail is for, and a
-		// steer's own submit passes through this window on its way to the queue.
-		const preparation = chrome.getTurnPreparation?.() ?? "idle";
-		if (preparation === "compacting") return "COMPACTING";
-		if (preparation === "preparing") return "PREPARING";
-		return "MESSAGE";
-	}
+	const turn = chrome.getTurnPhase?.() ?? null;
+	// A prompt PanCode is holding is not an idle composer.
+	if (turn?.kind === "preparing") return turn.compacting ? "COMPACTING" : "PREPARING";
+	if (turn?.kind !== "streaming") return "MESSAGE";
 	return willSteer ? "STEER" : "FOLLOW-UP";
 }
 

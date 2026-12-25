@@ -53,7 +53,7 @@ export function createChatLoopTurnContext(
 	};
 	return createTurnContext({
 		hostInserts,
-		isTurnActive: () => state.turnActive,
+		isTurnActive: () => state.phase.submits > 0,
 		turnSignal: () => state.submitOwner?.signal,
 		standingTurnConstraints: () => state.sessionToolLimits,
 		interactiveGuidance: deps.interactiveGuidance === true,

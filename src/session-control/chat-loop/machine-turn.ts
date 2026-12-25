@@ -20,7 +20,7 @@ export function createChatLoopMachineTurn(
 	loop: ChatLoopScope,
 	state: ChatLoopMachineTurnState,
 ): Required<Pick<ChatLoop, "bindMachineTurnProjection" | "machineTurnAvailable" | "submitMachineTurn">> {
-	const { context, deps, emit, emitNotice, preparingSubmits, queues } = loop;
+	const { context, deps, emit, emitNotice, queues } = loop;
 	let machineTurnOwner: object | null = null;
 	let machineProjectionBinding: { host: MachineTurnProjectionHost } | null = null;
 	let machineProjectionRequired = false;
@@ -36,9 +36,7 @@ export function createChatLoopMachineTurn(
 		!state.machineHostDisposed &&
 		(!machineProjectionRequired || machineProjectionBinding !== null) &&
 		machineTurnOwner === null &&
-		!state.streaming &&
-		preparingSubmits() === 0 &&
-		!state.turnActive &&
+		state.phase.kind === "idle" &&
 		!state.currentAskUserPolicy?.inFlight &&
 		deps.toolRegistry?.hasParkedCalls() !== true &&
 		queues.entries().length === 0;
@@ -71,7 +69,7 @@ export function createChatLoopMachineTurn(
 			if (
 				machineTurnOwner === token &&
 				state.machinePreparation?.token === token &&
-				!state.streaming &&
+				state.phase.kind !== "streaming" &&
 				state.activeUserTurnId === null
 			) {
 				// This preparation still owns the FIFO slot; cancel its ports without aborting a successor runtime (#411).

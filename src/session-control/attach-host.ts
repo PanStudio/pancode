@@ -125,7 +125,7 @@ export interface AttachControllerDeps extends AttachScreenPorts {
 		| "submit"
 		| "steer"
 		| "isStreaming"
-		| "turnPreparation"
+		| "turnPhase"
 		| "getSessionId"
 		| "onEvent"
 		| "onSessionReset"
@@ -883,7 +883,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		screen.notice?.(level, text);
 	};
 	const sessionId = (): string | null => deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
-	const running = (): boolean => deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle";
+	const running = (): boolean => deps.chat.turnPhase().kind !== "idle";
 	const controlFacade = createHostControlFacade({
 		surface,
 		sessionId: () => open?.sessionId ?? sessionId(),

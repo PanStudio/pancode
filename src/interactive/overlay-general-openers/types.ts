@@ -114,7 +114,7 @@ export interface OverlayGeneralOpenersDeps {
 			| "moveQueuedEntry"
 			| "setQueuedEntryKind"
 			| "isStreaming"
-			| "turnPreparation"
+			| "turnPhase"
 			| "interruptRefusal"
 		>;
 		toEditor(entry: QueuedChatMessage): void;

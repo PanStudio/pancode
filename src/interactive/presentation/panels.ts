@@ -181,7 +181,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		isHeld: () => {
 			const pending = deps.chat.pendingOperatorMessages?.();
 			if (pending !== undefined && pending.length > 0) return pending.some((entry) => entry.held);
-			return !deps.chat.isStreaming() && deps.chat.turnPreparation().phase === "idle";
+			return deps.chat.turnPhase().kind === "idle";
 		},
 	});
 	const statusController = factories.createStatusController({

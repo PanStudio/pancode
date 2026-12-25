@@ -427,10 +427,7 @@ function createTourOpener(
 			transitions.state !== "closed" ||
 			isBusy() ||
 			deps.app.toolRegistry?.hasParkedCalls() === true ||
-			(firstRun &&
-				(deps.editor.getText().length > 0 ||
-					deps.app.chat.isStreaming() ||
-					deps.app.chat.turnPreparation().phase !== "idle"));
+			(firstRun && (deps.editor.getText().length > 0 || deps.app.chat.turnPhase().kind !== "idle"));
 		if (opening || blocked()) {
 			if (!firstRun && !opening) deps.notify("info", "Close the open panel first, then run /tour.", "tour:blocked");
 			return false;
@@ -497,10 +494,7 @@ function createWhatsNewOpener(
 			transitions.state !== "closed" ||
 			isBusy() ||
 			deps.app.toolRegistry?.hasParkedCalls() === true ||
-			(startup &&
-				(deps.editor.getText().length > 0 ||
-					deps.app.chat.isStreaming() ||
-					deps.app.chat.turnPreparation().phase !== "idle"));
+			(startup && (deps.editor.getText().length > 0 || deps.app.chat.turnPhase().kind !== "idle"));
 		if (opening || blocked()) {
 			if (!startup && !opening) {
 				deps.notify("info", "Close the open panel first, then run /whatsnew.", "whats-new:blocked");
@@ -742,7 +736,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.commitSettings ? { commitSettings: deps.app.commitSettings } : {}),
 		...(deps.app.settingOrigin ? { settingOrigin: deps.app.settingOrigin } : {}),
 		...(deps.app.onSelectModel ? { onSelectModel: deps.app.onSelectModel } : {}),
-		isTurnInFlight: () => deps.app.chat.isStreaming(),
+		isTurnInFlight: () => deps.app.chat.turnPhase().kind !== "idle",
 		historyTokens: () => {
 			const usage = deps.app.chat.contextUsage();
 			return usage.breakdown && usage.breakdown.messageTokens <= 0 ? null : usage.tokens;
@@ -876,7 +870,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		composer: editor,
 		...(deps.app.agents ? { agents: deps.app.agents } : {}),
 		...(scheduling ? { getBudgetPreflight: () => scheduling.preflight() } : {}),
-		isTurnInFlight: () => deps.app.chat.isStreaming(),
+		isTurnInFlight: () => deps.app.chat.turnPhase().kind !== "idle",
 		standingTurnConstraints: () => deps.app.chat.toolLimits?.(),
 		...(deps.setFleetRunPhase ? { setFleetRunPhase: deps.setFleetRunPhase } : {}),
 		...(deps.fleetPlans ? { fleetPlans: deps.fleetPlans } : {}),

@@ -20,39 +20,16 @@ import { compactionFailureReason } from "./submit-fit.js";
 export function createChatLoopContextCommands(
 	loop: Pick<
 		ChatLoopScope,
-		| "context"
-		| "continuity"
-		| "deps"
-		| "emit"
-		| "endPreparationCompaction"
-		| "enterPreparation"
-		| "keepalive"
-		| "leavePreparation"
-		| "prepareCompactionPaint"
-		| "setTurnPreparation"
-		| "turnRuntime"
+		"context" | "continuity" | "deps" | "emit" | "holdPrompt" | "moveTurn" | "prepareCompactionPaint" | "turnRuntime"
 	>,
 	state: ChatLoopContextCommandsState,
 ): Pick<ChatLoop, "recoverHandoff" | "compact"> {
-	const {
-		context,
-		continuity,
-		deps,
-		emit,
-		endPreparationCompaction,
-		enterPreparation,
-		leavePreparation,
-		prepareCompactionPaint,
-		setTurnPreparation,
-		turnRuntime,
-	} = loop;
+	const { context, continuity, deps, emit, holdPrompt, moveTurn, prepareCompactionPaint, turnRuntime } = loop;
 	/** An operator `/context compact` is between its start and its settled card. */
 	let operatorCompactionRunning = false;
 	return {
 		async recoverHandoff(handoffId, action) {
-			// A tracked submit still preparing (an internal queue resubmit skips the preparation gate) owns the next run.
-			if (state.streaming || state.turnPreparation !== "idle" || state.turnActive)
-				throw new Error("Wait for the current turn to settle before recovery.");
+			if (state.phase.kind !== "idle") throw new Error("Wait for the current turn to settle before recovery.");
 			const runtime = turnRuntime.ensureRuntime();
 			if (!runtime) throw new Error("No native runtime is configured.");
 			clearActiveInterrupt(state);
@@ -86,7 +63,8 @@ export function createChatLoopContextCommands(
 				},
 			);
 			const generation = state.submitGeneration;
-			state.streaming = true;
+			moveTurn("submit_opened");
+			moveTurn("run_started");
 			operation.start("state", "Recovering paused handoff");
 			try {
 				await new Promise<void>((resolve) => setImmediate(resolve));
@@ -106,14 +84,12 @@ export function createChatLoopContextCommands(
 				);
 				throw error;
 			} finally {
-				// Recovery runs outside a tracked submit, so nothing else ends the run, clears an interrupt raised during it,
-				// or stops the keepalive its requests armed. A reset during recovery already handled them, and the stream
-				// and keepalive now belong to whatever ran since.
+				// A reset during recovery already ended its run, and the stream now belongs to whatever ran since.
 				if (state.submitGeneration === generation) {
-					state.streaming = false;
+					moveTurn("run_ended");
 					clearActiveInterrupt(state);
-					loop.keepalive.cancel();
 				}
+				moveTurn("submit_closed");
 				await continuity.pause();
 			}
 		},
@@ -131,7 +107,7 @@ export function createChatLoopContextCommands(
 			// A replay during an active turn can answer running calls as interrupted,
 			// then append the actual results beside those answers when the tools finish.
 			const busy = (): boolean => {
-				if (!state.streaming && !state.turnActive) return false;
+				if (state.phase.submits === 0) return false;
 				reply("[/context compact] Wait for the current turn to finish before compacting.", "error");
 				return true;
 			};
@@ -162,8 +138,8 @@ export function createChatLoopContextCommands(
 			operatorCompactionRunning = true;
 			let compacted = false;
 			const paintCompaction = prepareCompactionPaint();
-			enterPreparation();
-			setTurnPreparation("compacting");
+			const release = holdPrompt();
+			moveTurn("compaction_started");
 			try {
 				await paintCompaction();
 				// A prompt can start preparing or reach the stream while capability discovery or the paint yields.
@@ -189,8 +165,8 @@ export function createChatLoopContextCommands(
 				return;
 			} finally {
 				operatorCompactionRunning = false;
-				leavePreparation();
-				endPreparationCompaction();
+				release();
+				moveTurn("compaction_ended");
 			}
 			if (!compacted && !context.lastCompactionWasNoGain()) {
 				const entries = deps.readSessionEntries?.() ?? [];

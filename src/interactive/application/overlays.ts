@@ -273,7 +273,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 			try {
 				// A busy /new cancels the run first. Say so, and give back any message typed
 				// meanwhile: resetForSession drops the queues, so it vanished silently (p7/A2).
-				if (deps.chat.isStreaming()) {
+				if (deps.chat.turnPhase().kind !== "idle") {
 					notify("info", "/new: canceling the active run before starting a new session", "session:new");
 					unsent.push(...deps.chat.clearQueuedFollowUps());
 				}

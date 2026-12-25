@@ -148,8 +148,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 		providers: deps.providers,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getAgentStatus: currentAgentStatus,
-		isStreaming: () => deps.chat.isStreaming(),
-		getTurnPreparation: () => deps.chat.turnPreparation(),
+		getTurnPhase: () => deps.chat.turnPhase(),
 		getContextUsage: () => deps.chat.contextUsage(),
 		getContextLedger: () => deps.chat.contextLedger(),
 		...(deps.getContextState
@@ -313,11 +312,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 	};
 	const contextProgress = createContextProgressRail(
 		() => contextActivityStore.current(),
-		(activity) =>
-			admissionHint(activity, {
-				streaming: deps.chat.isStreaming(),
-				preparation: deps.chat.turnPreparation().phase,
-			}),
+		(activity) => admissionHint(activity, deps.chat.turnPhase().kind),
 	);
 	return {
 		announceTaskMemorySeedOffer,
