@@ -302,7 +302,7 @@ interface MainGrantDecisionInput {
 	sessionId: string | null;
 	/** The main agent's effective autonomy, as admission runs it: contained yolo reads as default. */
 	autonomy: AutonomyLevel;
-	/** The operator's own level, so a refusal names contained yolo; it never decides. */
+	/** The operator's own level: yolo here lets the main agent widen a worker's write roots, contained or not. */
 	operatorAutonomy?: AutonomyLevel;
 	/** The main turn's host constraints; the delegation ceiling is `delegatedTools ?? allowedTools`. */
 	turnConstraints?: TurnConstraints;

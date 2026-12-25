@@ -12,7 +12,6 @@ import { effectiveToolCall, expandChainMessages } from "../../core/tool-surface.
 import { isRecord } from "../../core/type-guards.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { DispatchRequest, MainGrantOutcome } from "./contract.js";
-import { mainGrantBelowYolo } from "./grant-authority.js";
 import type { GrantBroker, GrantDecision, GrantRecord } from "./grant-broker.js";
 import { withDispatchIntentWriteRoots } from "./intent.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
@@ -254,16 +253,23 @@ type WriteRootGrantVerdict =
 	| { kind: "deny"; reason: string };
 
 /**
- * Who may widen a write root. At unconfined yolo the main agent's approval stands; below it (contained yolo included)
- * an attended operator decides, and with nobody to ask it is denied.
+ * Who may widen a write root. At the operator's yolo, contained or not, the main agent's approval stands; below it an
+ * attended operator decides, and with nobody to ask it is denied.
  */
 export function evaluateWriteRootGrant(input: {
 	autonomy: AutonomyLevel;
 	operatorAutonomy?: AutonomyLevel;
 	attended: boolean;
 }): WriteRootGrantVerdict {
-	if (input.autonomy === "yolo") return { kind: "grant" };
-	return mainGrantBelowYolo(input);
+	if ((input.operatorAutonomy ?? input.autonomy) === "yolo") return { kind: "grant" };
+	if (input.attended) {
+		return { kind: "ask-operator", reason: "the main agent runs at autonomy default, so the operator decides" };
+	}
+	return {
+		kind: "deny",
+		reason:
+			"the main agent runs at autonomy default with no operator to ask; an attended operator, or --autonomy yolo, can grant it",
+	};
 }
 
 /**

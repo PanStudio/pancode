@@ -51,7 +51,7 @@ interface SteerToolDeps {
 	getAgentSpecs?: () => ReadonlyArray<AgentSpec>;
 	/** The main agent's effective autonomy; approval below yolo goes to the operator or is denied. */
 	getAutonomy?: () => AutonomyLevel;
-	/** The operator's own level, which only words a refusal (contained yolo reads as default in `getAutonomy`). */
+	/** The operator's own level, which decides a write-root request (contained yolo reads as default in `getAutonomy`). */
 	getOperatorAutonomy?: () => AutonomyLevel;
 }
 
@@ -230,8 +230,8 @@ function editApproval(
 	options: ToolInvokeOptions | undefined,
 	readOnly: boolean,
 ): LiveGraphEditApproval | undefined {
-	// Plan edits follow the operator's autonomy (matching dispatch), while worker permission grants
-	// in decideAsMain continue to follow admission autonomy (`getAutonomy`, where contained yolo is default).
+	// Plan edits follow the operator's autonomy (matching dispatch), as a write-root request does; a worker's other
+	// permission asks follow admission autonomy (`getAutonomy`, where contained yolo is default).
 	const planAutonomy = deps.getOperatorAutonomy?.() ?? deps.getAutonomy?.() ?? "default";
 	return liveEditApproval(options?.approval, planAutonomy, readOnly);
 }

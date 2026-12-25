@@ -34,7 +34,7 @@ interface MainGrantInput {
 	record: GrantRecord;
 	/** The level admission runs at, where contained yolo reads as default; it decides. */
 	autonomy: AutonomyLevel;
-	/** The operator's own level, which only words a refusal: yolo here over a default `autonomy` is contained yolo. */
+	/** The operator's own level: yolo here over a default `autonomy` is contained yolo, which never asks the operator. */
 	operatorAutonomy?: AutonomyLevel;
 	/** True when an operator surface in this process answers forwarded worker asks. */
 	attended: boolean;
@@ -69,25 +69,23 @@ function inPermit(record: GrantRecord, tool: string): boolean {
 }
 
 /**
- * The main agent cannot grant a worker's ask itself below yolo: an attended operator decides, and with nobody to ask it
- * is refused. Contained yolo grants as default does, so it is worded as itself rather than as the default it decides at.
+ * The main agent cannot grant a worker's call itself below unconfined yolo: an attended operator decides, and with nobody
+ * to ask it is refused. Contained yolo never waits for the operator, so its refusal does not send anyone to a card.
  */
-export function mainGrantBelowYolo(input: {
-	autonomy: AutonomyLevel;
-	operatorAutonomy?: AutonomyLevel;
-	attended: boolean;
-}): { kind: "ask-operator"; reason: string } | { kind: "deny"; reason: string } {
-	const contained = input.operatorAutonomy === "yolo" && input.autonomy === "default";
-	const level = contained
-		? "contained yolo, which grants a worker's ask as default does"
-		: `at autonomy ${input.autonomy}`;
-	if (input.attended) return { kind: "ask-operator", reason: `the main agent runs ${level}, so the operator decides` };
-	return {
-		kind: "deny",
-		reason: contained
-			? `the main agent runs ${level}; with no operator to ask it is refused (an attended operator, or unconfined yolo, can grant it)`
-			: `the main agent runs ${level} with no operator to ask; an attended operator, or --autonomy yolo with safety.yoloConfinement: unconfined, can grant it`,
-	};
+function mainGrantBelowYolo(input: MainGrantInput): MainGrantVerdict {
+	if (input.operatorAutonomy === "yolo") {
+		return {
+			kind: "deny",
+			reason:
+				"contained yolo neither grants a worker's call nor waits for the operator; at default the operator can approve it, and at unconfined yolo the main agent can",
+		};
+	}
+	return input.attended
+		? { kind: "ask-operator", reason: `the main agent runs at autonomy ${input.autonomy}, so the operator decides` }
+		: {
+				kind: "deny",
+				reason: `the main agent runs at autonomy ${input.autonomy} with no operator to ask; an attended operator, or --autonomy yolo with safety.yoloConfinement: unconfined, can grant it`,
+			};
 }
 
 export function evaluateMainGrant(input: MainGrantInput): MainGrantVerdict {
