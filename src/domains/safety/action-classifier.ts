@@ -10,6 +10,7 @@ import {
 	canonicalizePath,
 	canonicalizeRawPath,
 	createPathWalkMemo,
+	judgeByText,
 	type PathWalkMemo,
 	resolveOperand,
 } from "../../core/path-canonical.js";
@@ -1270,6 +1271,10 @@ function classifyScratchpad(args: Record<string, unknown> | undefined): Classifi
 }
 
 export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classification {
+	return judgeByText(() => classifyCall(rawCall, memo));
+}
+
+function classifyCall(rawCall: ClassifierCall, memo: PathWalkMemo | undefined): Classification {
 	const call = normalizeCallPaths(rawCall);
 	if (call.tool === ToolNames.Store) return classifyStore(call.args);
 	if (call.tool === ToolNames.Scratchpad) return classifyScratchpad(call.args);

@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import type { DelegationToolGovernance } from "../core/defaults.js";
 import { expandHome } from "../core/expand-home.js";
-import { canonicalizeExistingPath } from "../core/path-canonical.js";
+import { canonicalizeExistingPath, judgeByText } from "../core/path-canonical.js";
 import { shellJoin } from "../core/shell-quote.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
@@ -247,7 +247,7 @@ function canonicalMutationPath(value: unknown, cwd: string): { path?: string; er
 		}
 	}
 	const absolute = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(cwd, expanded);
-	return { path: canonicalizeExistingPath(absolute) };
+	return { path: judgeByText(() => canonicalizeExistingPath(absolute)) };
 }
 
 function appendUnique(target: string[], value: string): void {

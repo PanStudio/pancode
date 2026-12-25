@@ -3,7 +3,7 @@
 import { homedir } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
 import { expandHome } from "../../core/expand-home.js";
-import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo } from "../../core/path-canonical.js";
+import { canonicalizePath, canonicalizeRawPath, createPathWalkMemo, judgeByText } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { storeReplacedBlob, storeWriteSet } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -446,7 +446,10 @@ export function mainCallReach(
 	workspace: string = process.cwd(),
 ): MainCallReach {
 	if (decision.policy?.readScope === "outside-workspace" || asksToLeaveSandbox(decision)) return "outside-workspace";
-	const effective = terminalShellCall(call) ?? call;
+	return judgeByText(() => reachOfPlaces(terminalShellCall(call) ?? call, workspace));
+}
+
+function reachOfPlaces(effective: ClassifierCall, workspace: string): MainCallReach {
 	const memo = createPathWalkMemo();
 	const root = canonicalizePath(workspace, memo) ?? resolve(workspace);
 	const shell = effective.tool === ToolNames.Bash || effective.tool === ToolNames.RunScript;

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import path from "node:path";
+import { judgeByText } from "../../core/path-canonical.js";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
@@ -654,7 +655,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				}
 			}
 		}
-		const admittedLanding = admittedPathLanding(factSpec, admissionCall) ?? undefined;
+		const admittedLanding = judgeByText(() => admittedPathLanding(factSpec, admissionCall)) ?? undefined;
 		return reg.routeAsk(admissionCall, factCall, outcome, options, undefined, admittedLanding);
 	};
 	return { runSpec, invokeAdmitted };

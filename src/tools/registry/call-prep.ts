@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { isOutOfSight, resolveOperand } from "../../core/path-canonical.js";
 import { isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import type { ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
+import { expandPath } from "../path-utils.js";
 import type { ToolResultDisposition } from "../result-disposition.js";
 import { DEFAULT_TOOL_RESULT_MAX_BYTES } from "../result-shaping.js";
 import { pathToolLanding } from "../tool-landing.js";
@@ -78,11 +80,15 @@ export function hookLanding(spec: ToolSpec, call: ClassifierCall): ToolCallLandi
 /**
  * The physical path landing judged at admission for a path-taking tool, or null
  * for tools that do not land a path (such as dispatch, whose hook landing is
- * built only when an awaited extension hook matches it).
+ * built only when an awaited extension hook matches it). Before the operator has
+ * answered, a path named on another computer has no landing either: finding it
+ * would contact that computer, so `runSpec` lands it once the call may run.
  */
 export function admittedPathLanding(spec: ToolSpec | undefined, call: ClassifierCall): ToolCallLanding | null {
 	if (spec === undefined) return null;
 	try {
+		const named = call.args?.path;
+		if (typeof named === "string" && isOutOfSight(resolveOperand(process.cwd(), expandPath(named)))) return null;
 		if (spec.name === ToolNames.Artifact) return spec.describeHookLanding?.(call.args ?? {}) ?? null;
 		return pathToolLanding(spec.name, call.args);
 	} catch {
