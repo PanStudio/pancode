@@ -267,16 +267,11 @@ function referencesOf(contributions: readonly EconomyContribution[]): EconomyRef
  */
 function onRead<T extends object>(parts: { [K in keyof T]: () => T[K] }): T {
 	const read = {} as T;
-	for (const key of Object.keys(parts) as (keyof T)[])
-		Object.defineProperty(read, key, {
-			enumerable: true,
-			configurable: true,
-			get: () => {
-				const value = parts[key]();
-				Object.defineProperty(read, key, { enumerable: true, value });
-				return value;
-			},
-		});
+	for (const key of Object.keys(parts) as (keyof T)[]) {
+		// Kept beside the object, so a frozen projection still computes its parts; boxed, so a null part is computed once.
+		let kept: { value: T[keyof T] } | undefined;
+		Object.defineProperty(read, key, { enumerable: true, get: () => (kept ??= { value: parts[key]() }).value });
+	}
 	return read;
 }
 
