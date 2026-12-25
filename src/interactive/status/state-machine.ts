@@ -874,6 +874,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 				activeTools: [],
 			};
 		case "force_cancelled":
+			if (prev.phase !== "cancelling") return prev;
 			return {
 				...refreshMeaningful(prev, ctx),
 				phase: "ended",

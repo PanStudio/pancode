@@ -108,8 +108,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	let disposed = false;
 	let lastNotifyAt = 0;
 	let lastDispatchProgressAt = Number.NEGATIVE_INFINITY;
-	let settleTimer: unknown = null;
-	let abortCeilingTimer: unknown = null;
+	let phaseTimer: unknown = null;
 	const listeners = new Set<(status: AgentStatus) => void>();
 	const unsubscribes: Array<() => void> = [];
 
@@ -126,16 +125,23 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		};
 	};
 
-	const clearSettle = (): void => {
-		if (settleTimer === null) return;
-		clearTimeoutFn(settleTimer);
-		settleTimer = null;
+	const clearPhaseTimer = (): void => {
+		if (phaseTimer !== null) clearTimeoutFn(phaseTimer);
+		phaseTimer = null;
 	};
 
-	const clearAbortCeiling = (): void => {
-		if (abortCeilingTimer === null) return;
-		clearTimeoutFn(abortCeilingTimer);
-		abortCeilingTimer = null;
+	/**
+	 * The one timer the phase on screen holds, gone when the phase is: a finished turn clears, and a stop that never
+	 * settles is forced. The ceiling therefore never ends a turn nobody asked to stop.
+	 */
+	const armPhaseTimer = (phase: AgentStatus["phase"]): void => {
+		clearPhaseTimer();
+		if (phase === "ended") phaseTimer = setTimeoutFn(() => apply({ type: "reset" }, true), SETTLE_MS);
+		else if (phase === "cancelling")
+			phaseTimer = setTimeoutFn(
+				() => apply({ type: "force_cancelled", reason: "watchdog-forced" }, true),
+				TIER_THRESHOLDS_MS.postAbortCeiling,
+			);
 	};
 
 	const emitPhaseTransition = (prev: AgentStatus, next: AgentStatus, at: number): void => {
@@ -160,21 +166,6 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		if (!force && !phaseChanged && at - lastNotifyAt < STATUS_EMIT_THROTTLE_MS) return;
 		lastNotifyAt = at;
 		for (const listener of listeners) listener(next);
-	};
-
-	const scheduleSettle = (): void => {
-		clearSettle();
-		settleTimer = setTimeoutFn(() => {
-			if (!disposed && status.phase === "ended") apply({ type: "reset" }, true);
-		}, SETTLE_MS);
-	};
-
-	const scheduleAbortCeiling = (): void => {
-		clearAbortCeiling();
-		abortCeilingTimer = setTimeoutFn(() => {
-			if (disposed || status.phase === "idle" || status.phase === "ended") return;
-			apply({ type: "force_cancelled", reason: "watchdog-forced" }, true);
-		}, TIER_THRESHOLDS_MS.postAbortCeiling);
 	};
 
 	/** The submit returning is the observation that a cancelled turn has stopped, whatever else it left unsaid. */
@@ -204,11 +195,8 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 		});
 		if (next === prev) return;
 		status = next;
-		if (event.type === "agent_start") clearSettle();
-		if (status.phase === "ended") {
-			clearAbortCeiling();
-			scheduleSettle();
-		}
+		// News of a finished turn keeps it on screen for the whole span again.
+		if (status.phase !== prev.phase || status.phase === "ended") armPhaseTimer(status.phase);
 		notify(prev, status, force);
 	};
 
@@ -265,7 +253,6 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			// operator's cancel of one worker into `PanCode is cancelling · stop requested` over a main turn
 			// that was still streaming, with Esc still bound to stop it. The main turn's own abort is `turn.aborted`.
 			deps.bus.subscribe("turn.aborted", (payload) => {
-				scheduleAbortCeiling();
 				settleCancelWhenStopped();
 				apply(
 					{
@@ -300,15 +287,11 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 			apply({ type: "approvals_changed" }, true);
 		},
 		reset() {
-			if (disposed) return;
-			clearSettle();
-			clearAbortCeiling();
-			apply({ type: "reset" }, true);
+			if (!disposed) apply({ type: "reset" }, true);
 		},
 		dispose() {
 			disposed = true;
-			clearSettle();
-			clearAbortCeiling();
+			clearPhaseTimer();
 			clearIntervalFn(interval);
 			for (const unsubscribe of unsubscribes) unsubscribe();
 			unsubscribes.length = 0;
