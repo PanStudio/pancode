@@ -31,7 +31,7 @@ import { signalSandboxPayload } from "./sandbox/signal.js";
 import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
-import { signalWin32ProcessTree } from "./win32-taskkill.js";
+import { killWin32ProcessTree } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
 // deliberately far above any display cap (see BASH_DISPLAY_MAX_BYTES in
@@ -952,16 +952,17 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 
 		const killKnown = new Map<number, string>();
 
+		let win32Kill: Promise<void> | null = null;
+
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
-			if (
-				process.platform === "win32" &&
-				signalWin32ProcessTree(pid, signalName, () => {
+			if (process.platform === "win32") {
+				win32Kill = killWin32ProcessTree(pid, () => {
 					if (!settled && child.exitCode === null) child.kill(signalName);
-				})
-			)
+				});
 				return;
-			if (pid && process.platform !== "win32") {
+			}
+			if (pid) {
 				// On Linux, snapshot every live descendant (including children like GNU
 				// `timeout` that call `setpgid(0, 0)` into their own process group) and
 				// verify `/proc/<pid>/stat` start times so PID reuse never kills an
@@ -1028,7 +1029,9 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			}
 			if (killGraceTimer !== null) clearTimeout(killGraceTimer);
 			killGraceTimer = null;
-			finish();
+			// PanCode may exit once this settles, and the kill of what outlived the shell would end with it.
+			if (win32Kill !== null) void win32Kill.then(finish);
+			else finish();
 		};
 
 		const killChild = (): void => {

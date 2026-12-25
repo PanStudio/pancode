@@ -36,6 +36,7 @@ import type { SandboxLaunchOutcome } from "../../core/sandbox/types.js";
 import { planSandboxedSpawn } from "../../core/sandbox/worker-process.js";
 import { sleep } from "../../core/timers.js";
 import { errorText } from "../../core/type-guards.js";
+import { killWin32ProcessTree } from "../../core/win32-taskkill.js";
 import { createLineFramer, encodeJsonRpcMessage, McpError } from "./protocol.js";
 import type {
 	McpOutboundMessage,
@@ -197,7 +198,9 @@ export function createMcpStdioTransport(
 		}
 		// Node's handle knows whether this pid was reaped, so the direct child is always safe to address.
 		try {
-			child?.kill(signalName);
+			if (process.platform === "win32" && child?.exitCode === null)
+				void killWin32ProcessTree(pid, () => child?.kill(signalName));
+			else child?.kill(signalName);
 		} catch {
 			// Already exited.
 		}
