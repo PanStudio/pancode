@@ -108,7 +108,7 @@ export class DispatchPathScopeInferenceError extends Error {
 
 	constructor(code: DispatchPathScopeInferenceErrorCode, source: "task" | "briefing", token: string, detail: string) {
 		const hint = code === "scope_path_absolute" ? `. ${OUTSIDE_READ_FORMS}` : "";
-		super(`the ${source} text contains ${detail} '${token}'; declare the task's intent explicitly${hint}`);
+		super(`the ${source} text contains ${detail} '${token}'; declare the task's intent explicitly${hint} (${code})`);
 		this.name = "DispatchPathScopeInferenceError";
 		this.code = code;
 		this.source = source;
