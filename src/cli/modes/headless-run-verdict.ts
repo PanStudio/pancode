@@ -51,11 +51,14 @@ const PERMISSION_REQUIRED_EXIT_CODE = 3;
  */
 export function headlessNoop(stats: HeadlessMainAgentRunStats): boolean {
 	if (!stats.changeAsked) return false;
-	// A completion declaration is no work: a run whose every other call failed is still a no-op.
-	const work = new Map([...stats.toolStats].filter(([tool]) => tool !== ToolNames.Finish));
-	const totals = toolTotals(work);
 	if (unmetWithoutChange(stats)) return true;
+	const totals = workTotals(stats);
 	return totals.calls > 0 && totals.succeeded === 0;
+}
+
+/** A completion declaration is no work: a run whose every other call failed is still a no-op. */
+function workTotals(stats: HeadlessMainAgentRunStats): ReturnType<typeof toolTotals> {
+	return toolTotals(new Map([...stats.toolStats].filter(([tool]) => tool !== ToolNames.Finish)));
 }
 
 /**
@@ -173,13 +176,14 @@ function blockedCallsNotice(stats: HeadlessMainAgentRunStats): string | null {
 }
 
 function noopFailureMessage(stats: HeadlessMainAgentRunStats, failOnNoop: boolean): string {
-	const totals = toolTotals(stats.toolStats);
+	const totals = workTotals(stats);
+	const besidesFinish = stats.toolStats.has(ToolNames.Finish) ? " besides finish" : "";
 	const cause =
 		stats.unresolvedBlocks.size > 0 && !changedWorkspace(stats)
 			? `${totals.blocked} tool call${totals.blocked === 1 ? " was" : "s were"} blocked without recovery and no write succeeded`
 			: stats.failedDispatch !== null && !changedWorkspace(stats)
 				? `the delegated task ${stats.failedDispatch.canceled ? "was canceled" : stats.failedDispatch.started ? "failed" : "never started"} (${stats.failedDispatch.reason || "dispatch failed"}) and no write succeeded`
-				: `${totals.calls} tool call${totals.calls === 1 ? "" : "s"} ran and none succeeded`;
+				: `${totals.calls} tool call${totals.calls === 1 ? "" : "s"} ran${besidesFinish} and none succeeded`;
 	return `pancode run: no-op${failOnNoop ? " under --fail-on-noop" : ""}: ${cause}`;
 }
 
