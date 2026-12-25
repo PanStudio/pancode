@@ -8,6 +8,7 @@ import {
 	turnAnswer,
 } from "../../core/answer-segments.js";
 import { BUILTIN_TOOLS } from "../../core/builtin-tools.js";
+import { stampLocal } from "../../core/format-time.js";
 import {
 	openRouterUpstreamSummary,
 	type ProviderQuotaKind,
@@ -27,6 +28,7 @@ import { describeMissing, missingFromFailedCall } from "../../domains/install/se
 import { CITATION_CHECK_PREFIX } from "../../domains/safety/citation-grounding.js";
 import { type RunEffectsRecorder, recordToolExecutionEffects } from "../../domains/safety/run-effects.js";
 import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
+import { formatStatedWait } from "../../domains/session/retry.js";
 import { callRepeatsAsRead } from "../../engine/loop-guard.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { redactUrlCredentials } from "../../lib/secrets/redaction.js";
@@ -297,6 +299,19 @@ export function recordRunEffect(recorder: RunEffectsRecorder, event: ChatLoopEve
 function recordedLimitationReason(result: unknown): unknown {
 	const details = (result as { details?: { limitation?: { reason?: unknown } } } | null | undefined)?.details;
 	return details?.limitation?.reason;
+}
+
+/**
+ * A provider wait as its stderr line, or null for one too short to tell. Every output format gets it: `json` writes
+ * nothing to stdout until the run ends, so an hour's wait there read as a hang.
+ */
+export function retryStatusLine(status: Extract<ChatLoopEvent, { type: "retry_status" }>["status"]): string | null {
+	const { attempt, delayMs = 0, retryAfterMs, waitBudgetMs, waitedMs = 0 } = status;
+	if (status.phase === "exhausted" && retryAfterMs !== undefined && waitedMs + retryAfterMs > (waitBudgetMs ?? Infinity))
+		return `provider asked to wait ${formatStatedWait(retryAfterMs)}, until ${stampLocal(Date.now() + retryAfterMs)}, longer than a run waits, so it stopped`;
+	if (status.phase !== "scheduled" || (delayMs < 5000 && attempt % 5 !== 0)) return null;
+	const what = `${retryAfterMs !== undefined ? "provider asked to wait" : "waiting"} ${formatStatedWait(delayMs)}`;
+	return `${what}, retrying (${attempt}) at ${stampLocal(Date.now() + delayMs)}`;
 }
 
 export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopEvent): void {

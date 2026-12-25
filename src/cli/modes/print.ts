@@ -15,7 +15,6 @@ import type { ToolCallStat } from "../../domains/dispatch/types.js";
 import { readToolRounds } from "../../domains/dispatch/types.js";
 import { standingDispatchRuns } from "../../domains/safety/observed-checks.js";
 import { createRunEffectsRecorder, notRunCheckIds, type RunEffectsRecorder } from "../../domains/safety/run-effects.js";
-import { formatStatedWait } from "../../domains/session/retry.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { redactFinalUrlCredentials, redactSecretString, redactUrlCredentials } from "../../lib/secrets/redaction.js";
 import {
@@ -56,6 +55,7 @@ import {
 	recordRunEffect,
 	recordToolEnd,
 	resultFromEvent,
+	retryStatusLine,
 	turnEndAfterCitationCheck,
 } from "./headless-run-events.js";
 import {
@@ -358,14 +358,8 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 			writeJsonHeader(true);
 			for (const frame of frames) writeMainFrame(frame);
 		}
-		if (mode === "text" && event.type === "retry_status" && event.status.phase === "scheduled") {
-			const { attempt, delayMs = 0, retryAfterMs } = event.status;
-			if (delayMs >= 5000 || attempt % 5 === 0) {
-				const wait = formatStatedWait(delayMs);
-				const what = retryAfterMs !== undefined ? `provider asked to wait ${wait}` : `waiting ${wait}`;
-				process.stderr.write(`pancode run: ${what}, retrying (${attempt})\n`);
-			}
-		}
+		const retryLine = event.type === "retry_status" ? retryStatusLine(event.status) : null;
+		if (retryLine !== null) process.stderr.write(`${RUN_STDERR_PREFIX}${retryLine}\n`);
 		if (mode === "text" && event.type === "notice" && event.surface === "transcript") {
 			// A reminder is written to the model; the operator gets the one-line gist the TUI shows.
 			const text =
