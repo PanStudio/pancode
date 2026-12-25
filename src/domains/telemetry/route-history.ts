@@ -14,9 +14,10 @@
  * before without reading and verifying its journal again.
  */
 
-import { appendFileSync, closeSync, lstatSync, openSync, readdirSync, readSync, rmSync, type Stats } from "node:fs";
+import { appendFileSync, closeSync, lstatSync, openSync, readdirSync, readSync, type Stats } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { readPancodeVersion } from "../../core/package-root.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { listStateDirectorySync, withinStateRoot } from "../../core/state-boundary.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
@@ -196,7 +197,10 @@ const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const FOLD_CACHE_FILE = "route-history.json";
 const FOLD_CACHE_FORMAT = 3;
-/** Superseded and pruned runs keep their lines, so a file that outgrew this starts over from its newest runs. */
+/**
+ * Superseded and pruned runs keep their lines, so a file that outgrew this is replaced by one line for each of the
+ * `HISTORY_MAX_RUNS` newest runs, by the directory time the fold bounds them with.
+ */
 const FOLD_CACHE_BYTES_MAX = 96 * 1024 * 1024;
 const FOLD_CACHE_READ_BYTES = 1024 * 1024;
 /** The code that folded, whichever build carries it; a source run names its version, which no built hash equals. */
@@ -245,11 +249,9 @@ const foldCacheHead = (stateDir: string): string =>
 	`${JSON.stringify({ format: FOLD_CACHE_FORMAT, build: foldCacheBuild(), stateDir }).slice(0, -1)},"runs":{`;
 
 /** One write per line, begun by the newline that ends whatever a stopped writer left before it. */
-function appendToFoldCache(line: string | Buffer): void {
+function appendToFoldCache(line: string): void {
 	try {
-		appendFileSync(join(pancodeCacheDir(), FOLD_CACHE_FILE), Buffer.concat([Buffer.from("\n"), Buffer.from(line)]), {
-			mode: 0o600,
-		});
+		appendFileSync(join(pancodeCacheDir(), FOLD_CACHE_FILE), `\n${line}`, { mode: 0o600 });
 	} catch {
 		// The file is disposable: a failed write costs the next process a fold, nothing more.
 	}
@@ -265,11 +267,8 @@ function* readFoldCache(stateDir: string): Parts<Map<string, Buffer>> {
 	const take = (line: Buffer): void => {
 		if (!line.subarray(0, head.length).equals(head)) return;
 		const end = line.indexOf('"', head.length);
-		if (end < 0) return;
-		const runId = line.toString("utf8", head.length, end);
-		// Deleted first, so the map stays in the order the lines were written.
-		lines.delete(runId);
-		lines.set(runId, line);
+		// A later line of the same run replaces the earlier one.
+		if (end > 0) lines.set(line.toString("utf8", head.length, end), line);
 	};
 	let size = 0;
 	try {
@@ -298,11 +297,16 @@ function* readFoldCache(stateDir: string): Parts<Map<string, Buffer>> {
 			closeSync(fd);
 		}
 		if (size > FOLD_CACHE_BYTES_MAX) {
-			rmSync(path);
-			for (const line of [...lines.values()].slice(-HISTORY_MAX_RUNS)) {
-				appendToFoldCache(line);
+			const runs = telemetryRunsDirectory(stateDir);
+			const dated: Array<{ line: Buffer; at: number }> = [];
+			for (const [runId, line] of lines) {
+				const stats = statOrNull(join(runs, runId));
+				if (stats !== null) dated.push({ line, at: stats.mtimeMs });
 				yield;
 			}
+			dated.sort((left, right) => right.at - left.at);
+			const kept = dated.slice(0, HISTORY_MAX_RUNS).flatMap(({ line }) => [line, Buffer.from("\n")]);
+			safeResourceWrite(path, Buffer.concat(kept), { durable: false, mode: 0o600 });
 		}
 	} catch {
 		// No cache yet, or an unreadable one: a run without a line is folded from its journal, which appends one.

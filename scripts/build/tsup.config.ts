@@ -87,9 +87,9 @@ const foldCodePlugin: Plugin = {
 				format: "esm",
 				target: "node24",
 			});
-			const digest = createHash("sha256")
-				.update(fold.outputFiles[0]?.contents ?? "")
-				.digest("hex");
+			const bundle = fold.outputFiles[0];
+			if (!bundle?.contents.length) throw new Error("The route history fold bundled to nothing.");
+			const digest = createHash("sha256").update(bundle.contents).digest("hex");
 			return { contents: `export const foldCode: string | null = "${digest}";\n`, loader: "ts" };
 		});
 	},
