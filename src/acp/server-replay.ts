@@ -14,6 +14,7 @@ import type { BashExecutionEntry, MessageEntry, SessionEntry } from "../domains/
 import { IN_RUN_CONTINUATION_ENTRY } from "../domains/session/entries.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
+import { UNRECORDED_TOOL_RESULT } from "../engine/unrecorded-tool-call.js";
 import { type AutonomyLevel, mapAutonomy } from "../lib/autonomy/autonomy.js";
 import { messageStopCompleted, redactFinalUrlCredentials, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { COMPACTION_LINE_LEAD } from "../session-control/compaction-lines.js";
@@ -164,7 +165,7 @@ function closeUnrecordedReplayCalls(active: ActivePrompt, frames: AcpReplayFrame
 				sessionUpdate: "tool_call_update",
 				toolCallId,
 				status: "failed" satisfies AcpToolCallStatus,
-				content: toolCallContent("unrecorded"),
+				content: toolCallContent(UNRECORDED_TOOL_RESULT),
 			},
 		});
 		active.terminalToolCalls.add(toolCallId);
