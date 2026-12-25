@@ -756,8 +756,8 @@ export interface CreateChatLoopDeps {
 	attachSurface?: "acp" | "tui";
 	/** False when no operator message can arrive mid-run (a headless run without a steer channel). */
 	liveSteering?: boolean;
-	/** The limits a headless run stops at on this route, as one constant line; empty when it has none. */
-	runLimits?: (route: ResolvedRuntimeConnection) => string;
+	/** The limits a headless run stops at on this route and turn, as one constant line; empty when it has none. */
+	runLimits?: (route: ResolvedRuntimeConnection, turn: TurnConstraints | undefined) => string;
 	/** This host's sandbox backend; absent, the session prompt claims no sandbox. */
 	sandboxAvailability?: () => SandboxAvailability;
 	scheduling?: SchedulingContract;

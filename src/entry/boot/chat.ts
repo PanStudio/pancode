@@ -337,7 +337,6 @@ export function startBootChat(input: BootChatInput) {
 		visionSidecar,
 	} = input;
 	const { cells } = input;
-	const { headless } = options;
 	let backgroundLifecycle: ReturnType<typeof wireBackgroundShellLifecycle> | undefined;
 	// No boundary from here to `lease.adopt`. The chat loop starts a connection probe
 	// and a prewarm timer whose notices, like the lease diagnostics taken below,
@@ -371,11 +370,10 @@ export function startBootChat(input: BootChatInput) {
 		...(options.headless !== undefined && options.headless.steerChannel === undefined && options.attach !== "pair"
 			? { liveSteering: false }
 			: {}),
-		...(headless === undefined
+		...(options.headless === undefined
 			? {}
 			: {
-					runLimits: (route) =>
-						headlessRunLimits(headless, getCurrentSettings(), sessionScheduling?.runCostCap?.() ?? null, route),
+					runLimits: headlessRunLimits(options.headless, getCurrentSettings, sessionScheduling, resolveEffectiveAutonomy),
 				}),
 		sandboxAvailability,
 		// The pre-warm holds one slot on its endpoint while it runs, so dispatch

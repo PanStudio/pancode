@@ -542,7 +542,7 @@ export async function prepareSubmittedTurn(
 	const scopeShapes = scopedCapabilityShapes(deps.toolRegistry, state.currentTurnConstraints?.allowedTools);
 	// A run's limits close its first reminder, behind what runs with other limits share (#422). They stay in history
 	// with their own message, so a resumed session states only its new run's; a continuation restates dropped ones.
-	const runLimits = deps.runLimits?.(agentRuntime.runtimeResolution) ?? "";
+	const runLimits = deps.runLimits?.(agentRuntime.runtimeResolution, state.currentTurnConstraints) ?? "";
 	const continues = options.requestContinuation === true || options.yoloContinuation === true;
 	// The prompt delta is read when the text is composed, after
 	// ensureSessionPrompt below has compared the live inputs (#423).
