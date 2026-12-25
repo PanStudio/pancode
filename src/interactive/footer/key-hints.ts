@@ -44,7 +44,6 @@ export interface KeyHintFacts {
 	workers?: number;
 	/** True while a running shell or attached dispatch can be moved to the background (#58). */
 	backgroundable?: boolean;
-	thinkingCycles?: boolean;
 	/** True when the operator already uses `feature` (`?` or `key:<action id>`); a learned key leaves the rotation. */
 	learned?: (feature: string) => boolean;
 	/** The focused rail, for the `focus` context. */
