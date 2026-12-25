@@ -55,7 +55,7 @@ import {
 	type MiddlewareToolChoiceControl,
 } from "../domains/middleware/index.js";
 import type { PromptsContract } from "../domains/prompts/contract.js";
-import type { ProvidersContract } from "../domains/providers/index.js";
+import type { ProvidersContract, ResolvedRuntimeConnection } from "../domains/providers/index.js";
 import type { AutonomyHalt, AutonomyStatus } from "../domains/safety/autonomy-window.js";
 import type { ProtectedArtifactState } from "../domains/safety/protected-artifacts.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
@@ -756,6 +756,8 @@ export interface CreateChatLoopDeps {
 	attachSurface?: "acp" | "tui";
 	/** False when no operator message can arrive mid-run (a headless run without a steer channel). */
 	liveSteering?: boolean;
+	/** The limits a headless run stops at on this route and turn, as one constant line; empty when it has none. */
+	runLimits?: (route: ResolvedRuntimeConnection, turn: TurnConstraints | undefined) => string;
 	/** This host's sandbox backend; absent, the session prompt claims no sandbox. */
 	sandboxAvailability?: () => SandboxAvailability;
 	scheduling?: SchedulingContract;

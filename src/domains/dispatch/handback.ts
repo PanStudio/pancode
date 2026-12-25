@@ -29,6 +29,11 @@ export const HANDBACK_NOTE_SHARE = 0.7;
 /** Share of a run's wall clock at which its next round is the handback round (DESIGN 4.5, fleet M8). */
 export const WALL_HANDBACK_SHARE = 0.85;
 
+const WALL_HANDBACK = `the wall clock moved the run to its handback round at ${Math.round(WALL_HANDBACK_SHARE * 100)}%`;
+
+/** What the parent of a run that reported in its wall-clock handback round reads beside the outcome of that report. */
+export const WALL_HANDBACK_REPORTED = `${WALL_HANDBACK} and it handed back its report`;
+
 /**
  * What a run the wall clock moved to its handback round did next, as the host observed it (fleet M8). The worker's own
  * line is written at the handback, before any report exists, so the sealed detail says whether a report came: a tool
@@ -47,8 +52,8 @@ export function wallHandbackOutcomeDetail(input: {
 	exitCode: number | null;
 	signal: string | null;
 }): string {
-	const share = `worker_run_timeout: the wall clock moved the run to its handback round at ${Math.round(WALL_HANDBACK_SHARE * 100)}%`;
-	if (input.reported) return `${share} and it handed back its report`;
+	if (input.reported) return `worker_run_timeout: ${WALL_HANDBACK_REPORTED}`;
+	const share = `worker_run_timeout: ${WALL_HANDBACK}`;
 	if (!input.hostStopped) {
 		const exit = [
 			input.exitCode === null ? null : `exit code ${input.exitCode}`,

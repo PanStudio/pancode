@@ -11,6 +11,7 @@ import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../core/antigr
 import { delegationAgentFor, isAntigravityConnection } from "../../core/delegation-agents.js";
 import { sha256Hex } from "../../core/hash.js";
 import { agentRole, type RoleWant, resolveRoute } from "../../core/routes.js";
+import { DEFAULT_DELEGATION_TURN_TIMEOUT_MS } from "../../core/settings-schema.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
 import type { AgentsContract } from "../agents/contract.js";
@@ -33,6 +34,7 @@ import { dispatchResultContract } from "./execution-role.js";
 import { type DispatchPathScope, resolveDispatchPathScope } from "./path-scope.js";
 import { routeResolutionSummary } from "./route-decision.js";
 import { orderTargets } from "./route-order.js";
+import { workerLimitsLine } from "./run-limits.js";
 import { acpRuntimeLimitations } from "./runtime-enforceability.js";
 import type {
 	DispatchRequestOrigin,
@@ -344,6 +346,10 @@ export function resolveAcpDelegationLifecycle(
 		projectReadTools: null,
 		projectExternalReadTools: true,
 		workspace: readWorkspaceRootFacts(cwd, req.taskWorktree?.root),
+		limitsLine: workerLimitsLine(req, {
+			native: false,
+			turnTimeoutMs: configured.turnTimeoutMs ?? DEFAULT_DELEGATION_TURN_TIMEOUT_MS,
+		}),
 	});
 	const projectContextProvenance = projectContextProvenanceFor(tier, dynamicPromptMessages);
 	const dynamicText = dynamicPromptMessages.map((message) => message.body).join("\n\n");

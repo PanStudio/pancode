@@ -149,3 +149,15 @@ function hostAppendedToolResultNotes(texts: readonly string[], details: unknown)
 		.filter((note) => texts.some((text) => carriesToolResultNote(text, note)))
 		.map((note) => note.replace(TOOL_RESULT_NOTE_PREFIX, ""));
 }
+
+/**
+ * The block a request sends: empty while the context still carries this exact
+ * block as one host-framed message, so an unchanged block costs its bytes once,
+ * and the block again once a compaction or a step checkpoint dropped it.
+ * `framed` is the context's host-framed text, as `hostFramedTexts` reads it back.
+ */
+export function undeliveredBlock(block: string, framed: ReadonlyArray<string>): string {
+	if (block.length === 0) return "";
+	const sent = neutralizeFraming(block);
+	return framed.some((body) => body.split("\n\n").includes(sent)) ? "" : block;
+}
