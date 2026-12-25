@@ -241,20 +241,20 @@ export async function compactEngineCodex(
 /**
  * Pi loads an API's client on that API's first request, which put 55 ms of module loading between the operator's Enter
  * and the first request. An agent is built while a session resumes or its cache warms, so the load starts there; the
- * request imports the same module and shares its outcome, failure included.
+ * request imports the same module and shares its outcome, failure included. No runtime here speaks Vertex, and the
+ * clients left out load in 10 ms or less.
  */
-const API_CLIENTS: Readonly<Record<string, () => Promise<unknown>>> = {
-	"anthropic-messages": () => import("@earendil-works/pi-ai/api/anthropic-messages"),
-	"openai-completions": () => import("@earendil-works/pi-ai/api/openai-completions"),
-	"openai-responses": () => import("@earendil-works/pi-ai/api/openai-responses"),
-};
+const API_CLIENTS = new Map<string | undefined, () => Promise<unknown>>([
+	["anthropic-messages", () => import("@earendil-works/pi-ai/api/anthropic-messages")],
+	["openai-completions", () => import("@earendil-works/pi-ai/api/openai-completions")],
+	["openai-responses", () => import("@earendil-works/pi-ai/api/openai-responses")],
+	["google-generative-ai", () => import("@earendil-works/pi-ai/api/google-generative-ai")],
+]);
 
 function loadApiClient(api: string | undefined): void {
-	if (api === undefined || !Object.hasOwn(API_CLIENTS, api)) return;
-	setImmediate(() => {
-		// The request that needs the client reports why it cannot load.
-		API_CLIENTS[api]?.().catch(() => {});
-	}).unref();
+	const load = API_CLIENTS.get(api);
+	// The request that needs the client reports why it cannot load.
+	if (load) setImmediate(() => load().catch(() => {})).unref();
 }
 
 export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgentHandle {

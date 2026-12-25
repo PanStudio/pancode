@@ -279,19 +279,10 @@ function liveInvalidLease(value: unknown, nowMs: number): boolean {
 
 type CapacityStateScan = { state: CapacityStateFile; invalid: InvalidAdmissionRecord[] } | { problem: string };
 
-/**
- * The exact text of the newest store in which every record was valid. Validity is a function of the text alone, and a
- * turn reads an unchanged store several times, so the same text is parsed afresh for its caller but not judged again.
- */
-let validStoreText: string | null = null;
-
 function scanCapacityState(nowMs: number): CapacityStateScan {
 	let parsed: CapacityStateFile;
-	let text: string;
 	try {
-		text = readFileSync(capacityStatePath(), "utf8");
-		parsed = JSON.parse(text) as CapacityStateFile;
-		if (text === validStoreText) return { state: parsed, invalid: [] };
+		parsed = JSON.parse(readFileSync(capacityStatePath(), "utf8")) as CapacityStateFile;
 	} catch (error) {
 		return {
 			problem: `dispatch capacity store is unreadable: ${error instanceof Error ? error.message : String(error)}`,
@@ -326,8 +317,7 @@ function scanCapacityState(nowMs: number): CapacityStateScan {
 		invalid.push({ kind: "cache lane", label: recordLabel(record, "conversation", index), live: false });
 		return false;
 	});
-	const { cacheLanes: stored, ...rest } = parsed;
-	if (invalid.length === 0 && (stored === undefined || cacheLanes.length > 0)) validStoreText = text;
+	const { cacheLanes: _stored, ...rest } = parsed;
 	return { state: { ...rest, leases, reservations, ...(cacheLanes.length > 0 ? { cacheLanes } : {}) }, invalid };
 }
 
