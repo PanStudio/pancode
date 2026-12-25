@@ -4,14 +4,14 @@ import { close, open, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePackageRoot } from "./package-root.js";
 
-/** What a start reads from the package, the first screen first: the chunks named `boot-*`, their packages, the texts. */
+/** What a start reads from the package, the first screen first: the chunks, their packages, the texts. */
 const START_FILES: ReadonlyArray<readonly [directory: string, files: RegExp]> = [
 	["dist", /^boot-(?:launch|shell)/],
-	["dist", /^boot-(?!launch|shell)/],
+	["dist", /^(?:boot-(?!launch|shell)|shared-)/],
 	["node_modules/@earendil-works", /\.js$/],
 	["node_modules/smol-toml/dist", /\.js$/],
 	["src/domains/prompts/fragments", /\.md$/],
-	["src/domains/agents/builtins", /\.md$/],
+	["src/domains/agents", /\.md$/],
 	["hub/packs/skills", /SKILL\.md$/],
 ];
 
@@ -36,9 +36,10 @@ export function openStartFilesAhead(compileCache: string | null): void {
 			// This install does not have the directory; the start reads its files as it always did.
 		}
 	};
-	// Of the two only one is new at a time: the package after an update, the cache one start later.
-	if (compileCache !== null) collect(compileCache, /./);
+	// The package first: loading holds the event loop from here on, so only the first OPEN_AT_ONCE are opened in time, and
+	// a compile cache that several versions wrote to holds more files than that.
 	for (const [directory, files] of START_FILES) collect(join(root, directory), files);
+	if (compileCache !== null) collect(compileCache, /./);
 	let next = 0;
 	const openNext = (): void => {
 		const path = paths[next++];
