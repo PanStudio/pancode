@@ -357,22 +357,16 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 				}
 			}
 			// A queue send-now or a triage stop interrupts the run this request started, and the run that delivers the
-			// message can be interrupted in turn. The request carries each one to its end, so none is a turn with no
-			// request to report its reply and stop reason on (bt-41). A failed send-now fails the request.
-			while (active.continuation.kind === "open") {
-				const { run }: { run: Promise<void> | null } = active.continuation;
-				active.continuation = { kind: "open", run: null };
-				await run;
-				await options.chat.whenIdle?.();
-				if (active.continuation.run === null) active.continuation = { kind: "closed" };
-			}
+			// message can be interrupted in turn. Each holds the phase from its submit on, so the request carries every one
+			// to its end and none is a turn with no request to report its reply and stop reason on (bt-41).
+			await options.chat.whenIdle?.();
 		} catch (err) {
 			if (err instanceof AcpRequestError) throw err;
 			active.errored = true;
 			active.errorMessage = err instanceof Error ? err.message : String(err);
 		} finally {
 			if (promptCeiling !== undefined) scope.guards.applyCeilings([session.ceiling], "prompt");
-			active.continuation = { kind: "closed" };
+			active.acceptsContinuation = false;
 			unsubscribe();
 			// The last meter and plan frames precede the response they total, and the response repeats their usage.
 			active.settledUsage = await scope.telemetry.turnSettled();

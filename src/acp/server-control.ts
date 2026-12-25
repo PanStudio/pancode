@@ -26,7 +26,7 @@ import {
 	requireSteerText,
 	restorableWhole,
 } from "./server-session-input.js";
-import { type AcpServerSession, joinRun } from "./server-tool-updates.js";
+import type { AcpServerSession } from "./server-tool-updates.js";
 import {
 	ACP_CONTROL_ANSWER_ELICITATION_METHOD,
 	ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
@@ -672,8 +672,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 			case "send_now": {
 				const active = session.activePrompt;
 				if (active === null) return answer({ applied: false, reason: "no-active-prompt" });
-				if (active.cancelled || active.continuation.kind === "closed")
-					return answer({ applied: false, reason: "prompt-ending" });
+				if (active.cancelled || !active.acceptsContinuation) return answer({ applied: false, reason: "prompt-ending" });
 				if (!options.chat.isStreaming()) return answer({ applied: false, reason: "not-streaming" });
 				const refusal = options.chat.interruptRefusal?.() ?? null;
 				const taken = queue.remove(id, "sent-now");
@@ -700,11 +699,11 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 						? { workingContextPaths: [...taken.referencedPaths] }
 						: {}),
 				});
-				// Observed here so a rejection that lands before the prompt handler
-				// reaches its continuation is not reported as unhandled; the handler
-				// still awaits `run` and records the failure on the turn.
-				run.catch(() => {});
-				active.continuation = joinRun(active.continuation, run);
+				// The request waits for the phase, which this submit already holds, so its failure is recorded here.
+				run.catch((err: unknown) => {
+					active.errored = true;
+					active.errorMessage = err instanceof Error ? err.message : String(err);
+				});
 				return answer({
 					applied: true,
 					delivery: refusal === null ? "interrupt" : "next-slot",
