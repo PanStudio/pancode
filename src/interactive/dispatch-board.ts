@@ -47,7 +47,8 @@ import {
 	isDispatchBoardRowSteerable,
 	isTerminalStatus,
 	type RunEvidencePresentation,
-	runOriginWords,
+	runOwnerWords,
+	runStartedUnits,
 	SEP,
 } from "./dispatch-row-model.js";
 import {
@@ -151,7 +152,7 @@ function boardFactLines(
 			: []),
 		...(firstOutput === null ? [] : [theme.fg("body", firstOutput)]),
 	];
-	const started = runOriginWords(row);
+	const started = runStartedUnits(theme, row);
 	const measured = row.usage.kind === "ready" && compactQuantity(usage.prompt) !== null;
 	const cost = row.usage.kind === "ready" ? compactQuantity(usage.cost) : null;
 	const tokenUnits = [
@@ -172,22 +173,7 @@ function boardFactLines(
 		["doing", doingLines(theme, row, width, now)],
 		["task", firstTask === undefined ? [] : [task.length > 1 ? cutRowWithEllipsis(firstTask, width) : firstTask]],
 		["slots", slots.length === 0 ? [] : [cardUnitsLine(theme, "slots", slots, width)]],
-		[
-			"started",
-			started === null && row.earlier !== true
-				? []
-				: [
-						cardUnitsLine(
-							theme,
-							"started",
-							[
-								...(started === null ? [] : [theme.fg("body", started)]),
-								...(row.earlier === true ? [theme.fg("annotation", "recorded in an earlier session")] : []),
-							],
-							width,
-						),
-					],
-		],
+		["started", started.length === 0 ? [] : [cardUnitsLine(theme, "started", started, width)]],
 		[
 			"connection",
 			[
@@ -836,6 +822,11 @@ const COLLECTIVES_KEY: HintEntry = { key: "c", verb: "collectives" };
 const MARK_READ_KEY: HintEntry = { key: "r", verb: "mark all read", short: "read" };
 const POP_OUT_KEY: HintEntry = { key: "p", verb: "pop out" };
 
+/** What a second `x` cancels: whose run it is and which, because the board lists the work of other sessions too. */
+function cancelConfirmRail(row: DispatchBoardRow): HintEntry[] {
+	return confirmOnceRail("x", "cancel", row.agentId, { owner: runOwnerWords(row), id: row.runId });
+}
+
 /**
  * The keys Agents hub offers for the selected row, without the way out the frame adds. The rail and the board's own
  * key row read this one list, so a key the rail has no room for is named in the body rather than lost (cards r1).
@@ -867,7 +858,7 @@ export function dispatchBoardHintEntries(
 	if (board.takeoverActive?.() === true) {
 		const row = board.selectedRow();
 		if (row !== null && board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row))
-			return confirmOnceRail("x", "cancel", row.agentId);
+			return cancelConfirmRail(row);
 		const entries: HintEntry[] = [
 			{ key: GLYPH.upDown, verb: "scroll" },
 			{ key: "t", verb: "task" },
@@ -888,8 +879,7 @@ export function dispatchBoardHintEntries(
 	if (board.hasVisibleTarget?.() === false) return boardWide;
 	const row = board.selectedRow();
 	if (row === null) return boardWide;
-	if (board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row))
-		return confirmOnceRail("x", "cancel", row.agentId);
+	if (board.cancelArmed?.() === true && isDispatchBoardRowCancellable(row)) return cancelConfirmRail(row);
 	const entries: HintEntry[] = [...boardWide, { key: GLYPH.upDown, verb: "select" }];
 	const steerable = isDispatchBoardRowSteerable(row);
 	const canSteerInline = steerable && board.canOpenInlineSteer?.() !== false;
@@ -921,15 +911,20 @@ export function dispatchBoardEscapeEntry(board: {
 	takeoverActive?: () => boolean;
 	isInlineSteerOpen?: () => boolean;
 	isInlineSteerTargetGone?: () => boolean;
+	cancelArmed?: () => boolean;
 }): HintEntry {
 	if (board.isInlineSteerOpen?.() === true) {
 		return board.isInlineSteerTargetGone?.() === true
 			? { key: "Esc", verb: "dismiss", short: "dismiss" }
 			: { key: "Esc", verb: "cancel reply", short: "cancel" };
 	}
-	if (board.takeoverActive?.() === true) return { key: "Esc", verb: "back to detail", short: "back" };
+	// An armed cancel outlives the way out on a narrow rail: every key but `x` keeps the run, and an armed `x` must show.
+	const critical = board.cancelArmed?.() !== true;
+	if (board.takeoverActive?.() === true) return { key: "Esc", verb: "back to detail", short: "back", critical };
 	// Esc names where it lands, so a folded detail and a closed board never read as one verb.
-	return board.detailExpanded() ? { key: "Esc", verb: "back to runs", short: "back" } : { key: "Esc", verb: "close" };
+	return board.detailExpanded()
+		? { key: "Esc", verb: "back to runs", short: "back", critical }
+		: { key: "Esc", verb: "close", critical };
 }
 
 /** The keys the frame's rail drops at this width, as rows under the table; the arrows are on the position row. */

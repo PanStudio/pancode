@@ -28,7 +28,7 @@ import { edgeRow } from "./footer/status-line.js";
 import type { WorkspaceFacts } from "./footer/widgets.js";
 import { askGoalLink, askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
 import { onRaisedTheme, pancodeTheme } from "./theme/index.js";
-import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
+import { collapseHomePath, fitPathLabel, shortSessionId } from "./theme/labels.js";
 
 /** Other sessions of the thread the card offers, newest first. */
 const CARD_SESSIONS = 3;
@@ -61,8 +61,6 @@ interface ThreadHeader {
 	openCard(): boolean;
 	dispose(): void;
 }
-
-const short = (id: string): string => id.replace(/^t_/u, "").slice(0, 4);
 
 function expandFolder(text: string, cwd: string): string {
 	const expanded = expandHome(text.trim());
@@ -209,7 +207,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (!member || member.id === deps.current()?.id) return;
 		if (sessionLiveOwner(member) !== null) {
 			const tab = threadTabsAvailable() ? await openGoalMemberTab(thread.row, member) : null;
-			if (!tab?.ok) deps.notify(`Session ${short(member.id)} is open in another terminal; switch to it there.`);
+			if (!tab?.ok) deps.notify(`Session ${shortSessionId(member.id)} is open in another terminal; switch to it there.`);
 			return;
 		}
 		const elsewhere = openElsewhereNotice(member);
@@ -267,7 +265,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			...others
 				.slice(0, CARD_SESSIONS)
 				.map((meta): [string, () => unknown] => [
-					`Switch to session #${short(meta.id)}`,
+					`Switch to session #${shortSessionId(meta.id)}`,
 					() => openSession(thread, meta.id),
 				]),
 			...(deps.openWeb ? [["Open in the browser", () => deps.openWeb?.()] as [string, () => unknown]] : []),

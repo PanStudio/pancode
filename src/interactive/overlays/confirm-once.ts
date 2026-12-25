@@ -8,13 +8,26 @@ const LABEL_MAX = 32;
 
 /**
  * The rail a destructive key shows after its first press: the same key again does it, any other key keeps
- * the row. One shape for every list, so a removal never happens on a single stray letter.
+ * the row. One shape for every list, so a removal never happens on a single stray letter. A `run` names whose it is
+ * and which one, in the short spelling too, because the key may stop work of another session.
  */
-export function confirmOnceRail(key: string, verb: string, label: string): HintEntry[] {
+export function confirmOnceRail(
+	key: string,
+	verb: string,
+	label: string,
+	run?: { owner: string; id: string },
+): HintEntry[] {
 	const flat = label.replace(/\s+/gu, " ").trim();
 	const short = flat.length > LABEL_MAX ? `${flat.slice(0, LABEL_MAX - GLYPH.ellipsis.length)}${GLYPH.ellipsis}` : flat;
 	return [
-		{ key: `${key} again`, verb: `to ${verb} "${short}"`, short: verb, critical: true },
+		run === undefined
+			? { key: `${key} again`, verb: `to ${verb} "${short}"`, short: verb, critical: true }
+			: {
+					key: `${key} again`,
+					verb: `to ${verb} ${run.owner}'s "${short}", run ${run.id}`,
+					short: `${verb} ${run.owner}'s run ${run.id.slice(0, 4)}`,
+					critical: true,
+				},
 		{ key: "any other key", verb: "keeps it", short: "keep" },
 	];
 }

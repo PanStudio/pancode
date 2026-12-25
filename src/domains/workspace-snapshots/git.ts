@@ -139,10 +139,12 @@ export function splitNul(text: string): string[] {
 
 export const GITLINK_MODE = "160000";
 
-interface RawDiffEntry {
+export interface RawDiffEntry {
 	/** Mode and status read from `<from>` to `<to>`: A is only in `<to>`, D only in `<from>`. */
 	fromMode: string;
 	toMode: string;
+	/** The object in `<from>`; all zeros when the path is only in `<to>`. */
+	fromId: string;
 	status: string;
 	path: string;
 	/** Which `--stdin` pair the entry belongs to, in input order; 0 for a single diff. */
@@ -164,8 +166,9 @@ export function parseRawDiff(output: string): RawDiffEntry[] {
 			const metaEnd = output.indexOf("\0", index);
 			const pathEnd = metaEnd < 0 ? -1 : output.indexOf("\0", metaEnd + 1);
 			if (metaEnd < 0 || pathEnd < 0) break;
-			const [fromMode = "", toMode = "", , , status = ""] = output.slice(index + 1, metaEnd).split(" ");
-			entries.push({ fromMode, toMode, status: status.slice(0, 1), path: output.slice(metaEnd + 1, pathEnd), pair });
+			const [fromMode = "", toMode = "", fromId = "", , status = ""] = output.slice(index + 1, metaEnd).split(" ");
+			const path = output.slice(metaEnd + 1, pathEnd);
+			entries.push({ fromMode, toMode, fromId, status: status.slice(0, 1), path, pair });
 			index = pathEnd + 1;
 			continue;
 		}
