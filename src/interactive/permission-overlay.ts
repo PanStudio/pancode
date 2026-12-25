@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { tierRevision } from "../core/presentation-tier.js";
 import { DISPATCH_READ_ROOTS_RULE_ID } from "../core/views/approval-words.js";
-import { type Component, wrapTextWithAnsi } from "../engine/tui.js";
+import { type Component, stripTerminalSequences, wrapTextWithAnsi } from "../engine/tui.js";
 import { redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { extractApprovalCommand } from "./command-clipboard.js";
@@ -13,7 +13,10 @@ import { planDetailText } from "./dispatch-plan-summary.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPreview } from "./mutation-preview.js";
 import { pageStep, type RowBudgetedBody } from "./overlay-frame.js";
 import {
+	ALONE,
 	ARTIFACT_TITLES,
+	type CardDesk,
+	draftKeyRow,
 	islandBackRows,
 	islandCallRows,
 	islandParts,
@@ -61,6 +64,7 @@ type PermissionMainTurnReader = () => boolean;
 /** Whole window from configured main wait, worker arrival window, or held worker ceiling; null when none runs. */
 export type PermissionWindowReader = () => number | null;
 type PermissionSettlingReader = () => boolean;
+type PermissionDeskReader = () => CardDesk;
 
 export interface PermissionOverlayBodyHandle extends Component, RowBudgetedBody {
 	canInspect(): boolean;
@@ -133,6 +137,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		private readonly workerWindow?: WorkerWindowReader,
 		private readonly settling?: PermissionSettlingReader,
 		private readonly window?: PermissionWindowReader,
+		private readonly around?: PermissionDeskReader,
 	) {
 		this.rootsShown = view.axis.kind !== "net" || view.axis.ruleId !== DISPATCH_READ_ROOTS_RULE_ID;
 		this.commandToCopy = extractApprovalCommand(view, invocation);
@@ -280,6 +285,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const countdownMs = this.countdownMs();
 		const mainTurn = safeRead(this.mainTurn, undefined);
 		const settling = safeRead(this.settling, false);
+		const desk = safeRead(this.around, ALONE);
 		// Key the countdown by displayed second so timed cards redraw once a second and untimed cards never do.
 		const key = [
 			width,
@@ -299,6 +305,8 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 					: (countdownMs ?? ""),
 			mainTurn,
 			settling,
+			desk.waiting,
+			desk.draft,
 			this.copyStatus ?? "",
 			permissionKeyLabel(PERMISSION_STOP_KEY),
 			permissionCopyKeyLabel() ?? "",
@@ -308,7 +316,13 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			tierRevision(),
 		].join("|");
 		if (this.memo?.key === key) return this.memo.lines;
-		const lines = this.renderView(width, advisory, countdownMs, mainTurn, settling);
+		let lines = this.renderView(width, advisory, countdownMs, mainTurn, settling, desk);
+		if (desk.draft !== null) {
+			// The draft below has the keyboard, so the card goes quiet but for its risk and the keys as they work now.
+			const theme = pancodeTheme();
+			const kept = new Set([...verdictRows(theme, this.view, width, desk), draftKeyRow(desk.draft, width)]);
+			lines = lines.map((row) => (kept.has(row) ? row : theme.fg("annotation", stripTerminalSequences(row))));
+		}
 		this.memo = { key, lines };
 		return lines;
 	}
@@ -342,6 +356,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		countdown: CardCountdown,
 		mainTurn: boolean | undefined,
 		settling: boolean,
+		desk: CardDesk,
 	): string[] {
 		if (this.argumentsOpen && this.invocation) {
 			const theme = pancodeTheme();
@@ -374,12 +389,12 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 				);
 			}
 			const rule = sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation");
-			const verdict = verdictRows(theme, this.view, content);
+			const verdict = verdictRows(theme, this.view, content, desk);
 			const opts = { unboundedRows: MUTATION_PREVIEW_VISIBLE_ROWS };
 			return this.syncInspect(windowReadingRows(verdict, [rule], rows, this.scroll, this.bodyRows, content, opts));
 		}
-		if (this.reviewing && this.standing !== null) return this.renderReview(width, this.standing);
-		if (this.preview === null && this.terms) return this.renderTerms(width, countdown, mainTurn);
+		if (this.reviewing && this.standing !== null) return this.renderReview(width, this.standing, desk);
+		if (this.preview === null && this.terms) return this.renderTerms(width, countdown, mainTurn, desk);
 		if (this.preview === null) {
 			const parts = islandParts(
 				this.view,
@@ -391,19 +406,20 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 				this.invocation,
 				this.canCopyCommand(),
 				this.copyStatus,
+				desk,
 			);
 			const rows = islandFace(pancodeTheme(), parts, width, this.bodyRows, this.face);
 			if (!this.rootsShown) this.noteRootRows(parts.callRows, rows);
 			return rows;
 		}
-		return this.syncInspect(permissionInspectionLines(this.view, this.preview, width, this.scroll, this.bodyRows));
+		return this.syncInspect(permissionInspectionLines(this.view, this.preview, width, this.scroll, this.bodyRows, desk));
 	}
 
 	/**
 	 * The review of a standing grant: the verdict and exact call stay on top, then what allowing keeps and the two
 	 * answers, pinned to the bottom so a short dock never hides the key that commits.
 	 */
-	private renderReview(width: number, standing: string): string[] {
+	private renderReview(width: number, standing: string, desk: CardDesk): string[] {
 		const theme = pancodeTheme();
 		const content = Math.max(8, Math.floor(width));
 		const target = islandCallRows(theme, this.view, content, this.invocation);
@@ -419,7 +435,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			[],
 			content,
 		);
-		const verdict = verdictRows(theme, this.view, content);
+		const verdict = verdictRows(theme, this.view, content, desk);
 		const sub = [...target, rule];
 		const windowed = windowReadingRows(verdict, sub, keeps, 0, this.bodyRows, content, {
 			extra: [
@@ -435,7 +451,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	/** Terms are a layer of their own because folded into the face they had no row left at 40x15. */
-	private renderTerms(width: number, countdown: CardCountdown, mainTurn: boolean | undefined): string[] {
+	private renderTerms(width: number, countdown: CardCountdown, mainTurn: boolean | undefined, desk: CardDesk): string[] {
 		const theme = pancodeTheme();
 		const content = Math.max(8, Math.floor(width));
 		const target = islandCallRows(theme, this.view, content, this.invocation);
@@ -445,7 +461,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			...permissionTermsRows(theme, this.view, content),
 		];
 		this.face.maxScroll = 0;
-		const verdict = verdictRows(theme, this.view, content);
+		const verdict = verdictRows(theme, this.view, content, desk);
 		const windowed = windowReadingRows(verdict, [...target, rule], rows, this.termsScroll, this.bodyRows, content);
 		this.termsPageRows = windowed.visibleRows;
 		this.termsScroll = windowed.start;
@@ -471,25 +487,7 @@ function cardClock(view: ApprovalRequestView, countdown: CardCountdown, windowMs
 
 /** The inspector is the only path mutation text takes: never placed on `view` so forwarded views cannot leak bytes. */
 export function createPermissionOverlayBody(
-	view: ApprovalRequestView,
-	inspect?: MutationInspector,
-	invocation?: () => unknown,
-	advisory?: PermissionAdvisoryReader,
-	countdown?: PermissionCountdownReader,
-	mainTurn?: PermissionMainTurnReader,
-	workerWindow?: WorkerWindowReader,
-	settling?: PermissionSettlingReader,
-	window?: PermissionWindowReader,
+	...card: ConstructorParameters<typeof PermissionOverlayBody>
 ): PermissionOverlayBodyHandle {
-	return new PermissionOverlayBody(
-		view,
-		inspect,
-		invocation,
-		advisory,
-		countdown,
-		mainTurn,
-		workerWindow,
-		settling,
-		window,
-	);
+	return new PermissionOverlayBody(...card);
 }
