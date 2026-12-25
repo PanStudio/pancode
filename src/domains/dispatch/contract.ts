@@ -346,6 +346,8 @@ export interface DispatchPreparationOptions {
 	hostRun?: { readonly runId: string; readonly lineage: Readonly<RunLineage> };
 	signal?: AbortSignal;
 	deadlineAt?: number;
+	/** One of several members admitted at once; its siblings' runs count into its wait for a slot. */
+	batched?: boolean;
 	/** A parallel batch's shared-prefix groups, keyed by prefix; absent outside a staggered batch. */
 	prefixGroups?: Map<string, DispatchPrefixGroup>;
 }
@@ -799,8 +801,11 @@ export interface DispatchContract {
 
 	/** The window this process runs for a worker's ask; null for a main-routed or settled ask, which cannot be held. */
 	workerPermissionWindow?(requestId: string): WorkerApprovalWindowView | null;
-	/** The model has begun to write a dispatch call: start a local worker process for it, which waits for its spec. */
-	warmWorker?(): void;
+	/**
+	 * The model is writing a dispatch call that names `count` tasks so far: start that many local worker processes, which
+	 * load what a run over `api` needs and wait for their specs. Zero ends those no run took.
+	 */
+	warmWorkers?(count: number, api: string): void;
 	/** The main turn is waiting on this run, so cancelling the turn stops the worker too. */
 	workerRunEndsWithTurn?(runId: string): boolean;
 	/** Every command the worker spawns, approved shell calls included, runs inside its OS sandbox or is refused. */

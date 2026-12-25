@@ -9,6 +9,7 @@ import type {
 	WorkerHookRequest,
 	WorkerModelLoad,
 } from "../../lib/worker-wire/protocol.js";
+import { workerSpecCanWrite } from "../../lib/worker-wire/spec-contract.js";
 import { restoreTaskWorktreeOverlay } from "../../tools/task-worktree-overlay.js";
 import { createDirectiveRecorder } from "../agentives/index.js";
 import { resolveClaudeLaunchCredential } from "../providers/auth/index.js";
@@ -95,7 +96,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		} else if ((placement?.spawn ?? rt.core.spawnWorker) === spawnNativeWorker) {
 			// The run holds its capacity lease, so its process may start and load its modules while the spec is built.
 			// A batch follower's loads during its prefix hold: the same peak memory, up to 15 s longer, for a sooner request.
-			attempt.prelaunched = prelaunchNativeWorker(lifecycle.cwd);
+			attempt.prelaunched = prelaunchNativeWorker(lifecycle.cwd, lifecycle.connection.runtimeResolution.apiFamily);
 		}
 		const routeBinding = modelRoute?.binding;
 		const ledgerMember = attempt.ledgerSeat?.member;
@@ -342,7 +343,8 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// check and slate acceptance below keep reading it for a subprocess runtime only.
 	// Taken off the event loop and awaited before the worker gets its spec; runs spawned against this cwd meanwhile
 	// share it.
-	const checkoutBaselineTaken = req.taskWorktree === undefined ? takeCheckoutBaseline(lifecycle.cwd) : null;
+	const checkoutBaselineTaken =
+		req.taskWorktree === undefined && workerSpecCanWrite(attempt.spec) ? takeCheckoutBaseline(lifecycle.cwd) : null;
 	const checkoutBaseline: CheckoutSnapshot | null = null;
 
 	// A held follower's worker starts after its run row exists; this moves the row onto the real process.

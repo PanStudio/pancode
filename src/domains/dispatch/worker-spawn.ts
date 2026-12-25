@@ -1107,47 +1107,56 @@ function attachWorkerChannel(
 	};
 }
 
-/** The process {@link warmNativeWorker} started, until an admitted run takes it. */
-let warm: { cwd: string; worker: PrelaunchedWorker; expiry: ReturnType<typeof setTimeout> } | null = null;
+/** The processes {@link warmNativeWorkers} started, until admitted runs take them or `expiry` ends them. */
+const warm: Array<{ cwd: string; worker: PrelaunchedWorker }> = [];
+let expiry: ReturnType<typeof setTimeout> | undefined;
+/** The provider API the last run streamed through: the next run's, most likely. */
+let lastApi: string | undefined;
 
 /** Longest a worker process waits for the call it was started for: a long call takes the model about a minute. */
 const WARM_WORKER_MAX_MS = 60_000;
+/** The most processes that wait at once: a wider batch starts its other workers as they are admitted. */
+const WARM_WORKERS_MAX = 4;
 
 /**
- * Start a worker process while the model is still writing the dispatch call, so its modules are loaded by the time a
- * run is admitted. A call that is refused, or goes to another host, leaves it unused until it expires.
+ * Keep `count` worker processes loading while the model still writes the dispatch call that will use them. None has a
+ * task before an admitted run takes it, and those no run took end with the model's turn or when they expire.
+ * Returns whether any was started.
  */
-export function warmNativeWorker(): void {
-	if (warm !== null) return;
+export function warmNativeWorkers(count: number, api: string): boolean {
+	const wanted = Math.min(count, WARM_WORKERS_MAX);
+	if (warm.length >= wanted) return false;
 	const cwd = process.cwd();
-	warm = { cwd, worker: launchAhead(cwd), expiry: setTimeout(discardWarmWorker, WARM_WORKER_MAX_MS) };
-	warm.expiry.unref();
+	while (warm.length < wanted) warm.push({ cwd, worker: launchAhead(cwd, lastApi ?? api) });
+	clearTimeout(expiry);
+	expiry = setTimeout(discardWarmWorkers, WARM_WORKER_MAX_MS);
+	expiry.unref();
+	return true;
 }
 
-export function discardWarmWorker(): void {
-	clearTimeout(warm?.expiry);
-	warm?.worker.discard();
-	warm = null;
+export function discardWarmWorkers(): void {
+	clearTimeout(expiry);
+	for (const { worker } of warm.splice(0)) worker.discard();
 }
 
 /**
- * The worker process of an admitted run, loading its modules while the parent builds the spec: the warm one if it fits.
- * A run in another directory, such as a task worktree, discards it: the call it was started for has come.
+ * The worker process of an admitted run, loading its modules while the parent builds the spec: a warm one if it fits.
+ * A run in another directory, such as a task worktree, discards one: the call it was started for has come.
  */
-export function prelaunchNativeWorker(cwd: string): PrelaunchedWorker {
-	if (warm?.cwd !== cwd) discardWarmWorker();
-	const worker = warm?.worker ?? launchAhead(cwd);
-	clearTimeout(warm?.expiry);
-	warm = null;
-	return worker;
+export function prelaunchNativeWorker(cwd: string, api: string): PrelaunchedWorker {
+	lastApi = api;
+	const taken = warm.shift();
+	if (taken?.cwd === cwd) return taken.worker;
+	taken?.worker.discard();
+	return launchAhead(cwd, api);
 }
 
 /**
  * Without a spec the process has no task and calls no model, and it exits once its stdin closes, so a parent that dies
  * leaves none behind.
  */
-function launchAhead(cwd: string): PrelaunchedWorker {
-	const args = [join(resolvePackageRoot(), "dist/worker/entry.js")];
+function launchAhead(cwd: string, api: string): PrelaunchedWorker {
+	const args = [join(resolvePackageRoot(), "dist/worker/entry.js"), `--api=${api}`];
 	// A launch that fails, thrown or emitted, is replaced at the spawn, which reports the failure if it repeats.
 	const ignoreLaunchError = (): void => undefined;
 	let child: ChildProcess | null = null;

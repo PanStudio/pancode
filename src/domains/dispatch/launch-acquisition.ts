@@ -15,6 +15,8 @@ interface LaunchAcquisitionInput {
 	/** This attempt starts its member, so a launch failure releases the member's lease; a retry's chain settles it. */
 	startsMember?: boolean;
 	signal?: AbortSignal | undefined;
+	/** The admission checks that the wait for the slot may have outdated. */
+	recheck?: (() => Promise<void>) | undefined;
 }
 
 export interface LaunchAcquisition {
@@ -56,6 +58,7 @@ export async function acquireLaunch(input: LaunchAcquisitionInput): Promise<Laun
 	};
 	let ledger: RunRegistry;
 	try {
+		await input.recheck?.();
 		input.signal?.throwIfAborted();
 		ledger = input.requireLedger();
 	} catch (error) {

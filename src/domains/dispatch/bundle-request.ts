@@ -239,9 +239,11 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			startedAt: calledAt,
 			deadlineAt: hardDeadlineAt,
 		});
+		// A batch member waits while its siblings run, each on its own wall clock, so only a hard deadline bounds its wait.
+		const queueDeadlineAt = preparation?.batched === true ? hardDeadlineAt : wallClock.deadlineAt;
 		let prepared: DispatchRequest = {
 			...req,
-			assignmentDeadlineAt: wallClock.deadlineAt,
+			...(Number.isFinite(queueDeadlineAt) ? { assignmentDeadlineAt: queueDeadlineAt } : {}),
 			...(Number.isFinite(hardDeadlineAt) ? { assignmentHardDeadlineAt: hardDeadlineAt } : {}),
 			runWallMs: req.runWallMs ?? wallClock.wallMs,
 		};

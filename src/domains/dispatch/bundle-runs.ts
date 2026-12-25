@@ -74,7 +74,7 @@ export function createRunTable(rt: DispatchRuntime) {
 
 	function persistLedgerInBackground(target: RunRegistry, runId: string): Promise<void> {
 		return trackDurableWrite(target.persist()).catch((error) =>
-			reportDispatchDiagnostic(`persist running row for run ${runId}`, error),
+			reportDispatchDiagnostic(`persist row for run ${runId}`, error),
 		);
 	}
 

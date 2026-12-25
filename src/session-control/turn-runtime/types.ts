@@ -56,8 +56,8 @@ export interface TurnRuntimeDeps {
 	turnIdentity?: () => unknown;
 	/** The model is writing a call that names a file; its path stands, the rest is still to come. */
 	expectWrite?: ((call: ClassifierCall) => void) | undefined;
-	/** The model has begun to write a dispatch call. */
-	warmWorker?: (() => void) | undefined;
+	/** The model is writing a dispatch call that names `count` tasks so far; zero once its turn is over. */
+	warmWorkers?: ((count: number, api: string) => void) | undefined;
 	interactiveGuidance?: boolean;
 	state: TurnRuntimeState;
 	/** Host tails (required-tool, continuation) are written durably before they join the live history. */

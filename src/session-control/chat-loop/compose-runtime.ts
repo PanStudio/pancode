@@ -66,7 +66,7 @@ export function createChatLoopTurnRuntime(
 		turnIdentity: () => state.submitGeneration,
 		interactiveGuidance: deps.interactiveGuidance === true,
 		expectWrite: (call) => deps.toolRegistry?.expectWrite(call, loop.currentToolInvokeOptions()),
-		warmWorker: deps.outcomeDispatch?.warmWorker,
+		warmWorkers: deps.outcomeDispatch?.warmWorkers,
 		state,
 		gatewayCapabilityNames: () => deps.toolRegistry?.listGateway().map((spec) => spec.name) ?? [],
 		getSettings: deps.getSettings,

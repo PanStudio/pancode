@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { ownerIdentity, ownerIsThisProcess } from "../../core/process-identity.js";
 import { isSafeId } from "../../core/safe-id.js";
+import { warmWorkspaceLedgers } from "../agentives/index.js";
 import { activeRunPhase, moveActiveRun } from "./active-run-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchContract } from "./contract.js";
@@ -32,7 +33,7 @@ import { isSafeRunId } from "./run-id.js";
 import { subscribeRunRegistry } from "./state.js";
 import { type RunResult, runKindSupportsLiveSteering } from "./types.js";
 import { cleanupWorkerControlDir, initWorkerControlDir } from "./worker-control-mailbox.js";
-import { spawnNativeWorker, warmNativeWorker } from "./worker-spawn.js";
+import { discardWarmWorkers, spawnNativeWorker, warmNativeWorkers } from "./worker-spawn.js";
 
 /**
  * Verify that the resolved target run belongs to `sessionId` (and to this process when checked via ledger),
@@ -359,9 +360,15 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 			return !listDetachedBatches().some((batch) => batch.runs.some((entry) => entry.assignmentId === assignmentId));
 		},
 		holdWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.hold(requestId),
-		warmWorker() {
+		warmWorkers(count, api) {
+			if (count === 0) return discardWarmWorkers();
 			if (rt.drain.draining || rt.core.spawnWorker !== spawnNativeWorker) return;
-			if (getEffectiveSettings()?.safety.workerIsolation !== "process") warmNativeWorker();
+			const settings = getEffectiveSettings();
+			if (settings?.safety.workerIsolation === "process") return;
+			const wanted = Math.min(count, rt.capacity.configuredLocalCapacity(settings).limit);
+			// Every worker's prompt shows the workspace's shared findings, and the session's first read of them is slow.
+			// A list that cannot be read is reported by the prompt that needs it.
+			if (warmNativeWorkers(wanted, api)) warmWorkspaceLedgers(process.cwd()).catch(() => undefined);
 		},
 		workerRunShellConfined: (runId) => rt.control.currentAssignmentRun(runId)?.shellConfined === true,
 		restartWorkerPermission: (requestId) => rt.grants.workerApprovalWindows.restart(requestId),

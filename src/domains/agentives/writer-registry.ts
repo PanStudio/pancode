@@ -172,8 +172,37 @@ interface WorkspaceRead {
 	version: string;
 	source: LedgerSource | null;
 }
-/** The last `readWorkspaceLedgers` result: each worker prompt asks again, and nearly every ledger is long finished. */
+/** What each ledger last read as for one workspace: every worker prompt asks again, and nearly every ledger is finished. */
 let workspaceReads = { key: "", ledgers: new Map<string, WorkspaceRead>() };
+
+/** Ledger `id` as it reads for the workspace `target`, from its last read while its files are unchanged. */
+function readForWorkspace(id: string, root: string, target: string): LedgerSource | null {
+	const key = `${root}\n${target}`;
+	if (workspaceReads.key !== key) workspaceReads = { key, ledgers: new Map() };
+	const version = ledgerFilesVersion(ledgerDir(id, root));
+	let read = workspaceReads.ledgers.get(id);
+	if (read?.version !== version) {
+		const scan = readAgentLedgerFiles(id, root);
+		read = { version, source: (scan.workspace ?? target) === target ? scan : null };
+		workspaceReads.ledgers.set(id, read);
+	}
+	return read.source;
+}
+
+/** Read the workspace's ledgers ahead of the prompt that shows them, one per turn of the event loop so keys get through. */
+export async function warmWorkspaceLedgers(cwd: string): Promise<void> {
+	const target = workspaceKeyOf(cwd);
+	if (target === null) return;
+	const root = agentivesRoot();
+	for (const id of listHostLedgerIds(root)) {
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		try {
+			if (heldLedger(id, root) === undefined) readForWorkspace(id, root, target);
+		} catch {
+			// The prompt's own read meets the same ledger and skips it.
+		}
+	}
+}
 
 /**
  * Read-only ledgers belonging to the same canonical workspace as `options.cwd`, excluding `options.excludeLedger`.
@@ -183,33 +212,24 @@ export function readWorkspaceLedgers(options: { cwd: string; excludeLedger?: str
 	const target = workspaceKeyOf(options.cwd);
 	if (target === null) return [];
 	const root = options.root ?? agentivesRoot();
-	const key = `${root}\n${target}`;
-	const prior = workspaceReads.key === key ? workspaceReads.ledgers : undefined;
-	const ledgers = new Map<string, WorkspaceRead>();
 	const matched: LedgerSource[] = [];
-	for (const id of listHostLedgerIds(root)) {
+	const ids = new Set(listHostLedgerIds(root));
+	for (const id of workspaceReads.ledgers.keys()) if (!ids.has(id)) workspaceReads.ledgers.delete(id);
+	for (const id of ids) {
 		if (id === options.excludeLedger) continue;
-		let source: LedgerSource | undefined = heldLedger(id, root)?.source;
-		if (source === undefined) {
+		let source: LedgerSource | null = heldLedger(id, root)?.source ?? null;
+		if (source === null) {
 			try {
-				const version = ledgerFilesVersion(ledgerDir(id, root));
-				let read = prior?.get(id);
-				if (read?.version !== version) {
-					const scan = readAgentLedgerFiles(id, root);
-					read = { version, source: (scan.workspace ?? target) === target ? scan : null };
-				}
-				ledgers.set(id, read);
-				if (read.source === null) continue;
-				source = read.source;
+				source = readForWorkspace(id, root, target);
 			} catch {
 				continue;
 			}
+			if (source === null) continue;
 		}
 		const sourceWorkspace: string | null =
 			source.workspace ?? (options.root === undefined ? workspaceKeyOf(liveSessionView(id)?.record.cwd) : null);
 		if (sourceWorkspace === target) matched.push(source);
 	}
-	workspaceReads = { key, ledgers };
 	return matched;
 }
 
