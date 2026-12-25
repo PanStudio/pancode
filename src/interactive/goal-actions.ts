@@ -271,42 +271,47 @@ export function createGoalProjection(deps: GoalProjectionDeps): GoalProjection {
 	let members: readonly SessionMeta[] = [];
 	let membersOf: string | null = null;
 	const evidence = new Map<string, { key: string; readAt: number; value: Evidence; abort: AbortController }>();
-	let disposed = false;
+	/** The reads of threads other than the current one, which run one at a time. */
+	let others = Promise.resolve();
 
 	const loadEvidence =
 		deps.loadEvidence ?? (async () => (await import("../domains/dispatch/thread-evidence.js")).readThreadEvidence);
 
 	/**
-	 * Starts a read when the goal or its links changed, and again for the current goal once its last answer is old:
-	 * a branch, a PR or a plan moves without the goal changing. The last answer stands meanwhile.
+	 * Reads a goal when it or its links changed, and the current goal again once its last answer is old: a branch, a PR
+	 * or a plan moves without the goal changing. The last answer stands meanwhile. The current goal is read at once;
+	 * the others, which only the `/resume` picker lists, wait their turn.
 	 */
 	const evidenceFor = (thread: Thread, goalMembers: readonly SessionMeta[]): Evidence => {
 		if (!thread.links) return UNKNOWN_EVIDENCE;
 		const key = `${thread.revision}|${JSON.stringify(thread.links)}`;
 		const last = evidence.get(thread.id);
 		const cached = last?.key === key ? last : undefined;
-		const reread = goalMembers.some((meta) => meta.id === deps.current()?.id);
-		if (cached && !(reread && performance.now() - cached.readAt > EVIDENCE_FRESH_MS)) return cached.value;
+		const current = goalMembers.some((meta) => meta.id === deps.current()?.id);
+		if (cached && !(current && performance.now() - cached.readAt > EVIDENCE_FRESH_MS)) return cached.value;
 		last?.abort.abort();
-		const value = cached?.value ?? UNKNOWN_EVIDENCE;
-		// In flight counts as fresh until it settles.
-		const entry = { key, readAt: Number.POSITIVE_INFINITY, value, abort: new AbortController() };
+		const abort = new AbortController();
+		// Older than any answer until its turn comes, so a goal that becomes the current one does not wait for it.
+		const entry = { key, readAt: Number.NEGATIVE_INFINITY, value: cached?.value ?? UNKNOWN_EVIDENCE, abort };
 		evidence.set(thread.id, entry);
-		void loadEvidence()
-			.then((read) => read(thread, goalMembers, entry.abort.signal))
-			.then(
-				(value) => {
-					if (disposed || evidence.get(thread.id) !== entry || entry.abort.signal.aborted) return;
-					entry.value = value;
-					entry.readAt = performance.now();
-					deps.refresh();
-					// A plan's end is no event here, so a running one is looked at again.
-					if (value.plan === "running") setTimeout(deps.refresh, EVIDENCE_FRESH_MS + 50).unref();
-				},
-				() => {
-					// Missing auth, network or refs read as unknown evidence, never success.
-				},
-			);
+		const read = async (): Promise<void> => {
+			if (abort.signal.aborted) return;
+			// In flight counts as fresh until it settles.
+			entry.readAt = Number.POSITIVE_INFINITY;
+			try {
+				const value = await (await loadEvidence())(thread, goalMembers, abort.signal);
+				if (abort.signal.aborted) return;
+				entry.value = value;
+				entry.readAt = performance.now();
+				deps.refresh();
+				// A plan's end is no event here, so a running one is looked at again.
+				if (value.plan === "running") setTimeout(deps.refresh, EVIDENCE_FRESH_MS + 50).unref();
+			} catch {
+				// Missing auth, network or refs read as unknown evidence, never success.
+			}
+		};
+		if (current) void read();
+		else others = others.then(read);
 		return entry.value;
 	};
 
@@ -410,7 +415,6 @@ export function createGoalProjection(deps: GoalProjectionDeps): GoalProjection {
 		readCurrent,
 		rowsFor,
 		dispose: () => {
-			disposed = true;
 			for (const entry of evidence.values()) entry.abort.abort();
 			evidence.clear();
 		},
