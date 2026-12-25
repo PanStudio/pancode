@@ -41,7 +41,7 @@ import {
 } from "../domains/safety/safety-judge.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { SessionEntry } from "../domains/session/entries.js";
-import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "../domains/session/history.js";
+import { isOperatorTypedUserPayload, operatorTextOfUserPayload } from "../domains/session/listing-scan.js";
 import { activePath, extendsSnapshot, findLastEntry } from "../domains/session/tree/active-path.js";
 import type { EngineDestination, SystemOne } from "../domains/system-one/index.js";
 import type { JudgeScreenResult } from "../domains/system-one/points/index.js";

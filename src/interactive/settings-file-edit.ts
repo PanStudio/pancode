@@ -10,6 +10,7 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { writeUserSettings } from "../core/settings-file-write.js";
 import { assertProjectSettingsLimits } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
@@ -115,7 +116,8 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 			if (scope === "project")
 				assertProjectSettingsLimits(checked.raw, "project", { ...readSettings() } as Record<string, unknown>);
 			makeDirectorySync(dirname(file));
-			safeResourceWrite(file, next, { encoding: "utf8", mode: SETTINGS_FILE_MODE, backup: original !== null });
+			if (scope === "user") writeUserSettings(file, next, { backup: original !== null });
+			else safeResourceWrite(file, next, { encoding: "utf8", mode: SETTINGS_FILE_MODE, backup: original !== null });
 			if (trustBefore) {
 				const after = captureProjectSurface(deps.cwd, "settings");
 				if (!after.contentHash) throw new Error("project settings could not be read back after saving");

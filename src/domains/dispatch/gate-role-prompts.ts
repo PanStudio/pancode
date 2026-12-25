@@ -153,6 +153,18 @@ export const COUNCIL_VOTER_PROMPT = [
 ].join("\n");
 
 /**
+ * The persona of the same default seat when the council does not vote: its
+ * answer is read by a person, by the other members and by the judge, so the
+ * findings report the scout owes a dispatching agent does not belong there.
+ */
+export const COUNCIL_ADVISER_PROMPT = [
+	"You are one member of a council, read-only.",
+	"Answer the question in the task from your own judgment, independently of the other members. Read or search the workspace only when the question is about it.",
+	"You cannot modify anything.",
+	"Reply in plain prose, never JSON: your answer first, then the reasons for it, citing path:line for what you read.",
+].join("\n");
+
+/**
  * The answers a vote task lists, as `/poll --options` writes them, or undefined
  * when it lists none or one of them could not be cast as a verdict.
  */
@@ -290,6 +302,7 @@ export function isBoundedGateRolePrompt(input: {
 	}
 	if (input.role === "judge") return input.systemPrompt === JUDGE_GATE_PROMPT;
 	if (input.role === "synthesis") return input.systemPrompt === COUNCIL_JUDGE_PROMPT;
-	if (input.role === "member") return input.systemPrompt === COUNCIL_VOTER_PROMPT;
+	if (input.role === "member")
+		return input.systemPrompt === COUNCIL_VOTER_PROMPT || input.systemPrompt === COUNCIL_ADVISER_PROMPT;
 	return false;
 }

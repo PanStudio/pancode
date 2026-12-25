@@ -192,6 +192,7 @@ interface BuildUserHookRegistrationsOptions {
 	/** A test runner override; production runs every command hook through the async runner. */
 	runCommand?: UserHookCommandRunner;
 	now?: () => number;
+	sessionId?: () => string | undefined;
 	/** Operator notice when an already published project's trust changes. */
 	report?: (line: string) => void;
 }
@@ -239,6 +240,7 @@ export function buildUserHookRegistrations(
 				? { isTrusted: projectStillTrusted }
 				: {}),
 			...(options.now !== undefined ? { now: options.now } : {}),
+			...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
 		}),
 	);
 	return { ...loaded, fileIssues, registrations };

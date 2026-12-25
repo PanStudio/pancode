@@ -81,12 +81,18 @@ function isConfiguredComputer(configured: ReadonlyArray<{ host: string }>, compu
 	});
 }
 
-export async function discoverMachine() {
+export async function discoverMachine(signal?: AbortSignal) {
 	const home = interopUserHome();
 	const summary: string[] = [];
 	let settled: MyMachines | null = null;
 	const machines: Promise<MyMachines> = import("../domains/dispatch/fleet-host-discovery.js")
-		.then(({ findMyMachines }) => findMyMachines({ home, hosts: home === null ? [] : effectiveSettings().fleet.hosts }))
+		.then(({ findMyMachines }) =>
+			findMyMachines({
+				home,
+				hosts: home === null ? [] : effectiveSettings().fleet.hosts,
+				...(signal !== undefined ? { signal } : {}),
+			}),
+		)
 		.catch(
 			(): MyMachines => ({
 				self: null,

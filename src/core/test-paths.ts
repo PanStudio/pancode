@@ -4,7 +4,7 @@
 
 const TEST_DIR = /(?:^|\/)(?:[Tt]ests?|__tests__|specs?)\//u;
 const DOCS_DIR = /(?:^|\/)docs?\//u;
-const CODE_EXTENSION = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|cs|swift|scala|exs?|php|c|cc|cpp|sh|bats)$/u;
+export const CODE_EXTENSION = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|cs|swift|scala|exs?|php|c|cc|cpp|sh|bats)$/u;
 const DOC_EXTENSION = /\.(?:md|mdx|markdown|rst|adoc|txt)$/iu;
 const PROSE_EXTENSION = /\.(?:md|markdown|rst|adoc|mmd|txt)$/iu;
 // A build or deploy tool reads these .txt files, so writing one is a change to check, not prose.

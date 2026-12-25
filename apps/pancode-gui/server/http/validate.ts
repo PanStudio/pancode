@@ -66,6 +66,7 @@ export function register<R extends Route>(app: Hono, hub: EventHub, route: R, ha
 			query: parse(route.query, Value.Convert(route.query, query)),
 			body: parse(route.body, body),
 		} as Input<R>;
+		await context.get("pancodeAdmitWrite")?.();
 		const result = await handler(input, context);
 		return result instanceof Response ? result : context.json(result, route.status);
 	});

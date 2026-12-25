@@ -83,6 +83,8 @@ import { createComposerSurfacePainter } from "./theme/yolo-surface.js";
 
 /** Fewest rows the `@` viewer takes before the list gives up rows to it. */
 const FILE_VIEW_MIN_ROWS = 6;
+/** Cells a cut title keeps beside `waiting for you`; with fewer the cue goes instead. */
+const CUED_TITLE_MIN = 10;
 
 function sanitizeDictationText(text: string): string {
 	// Strip terminal escape sequences and ASCII control bytes before rail painting or composer insertion.
@@ -801,9 +803,15 @@ export class PancodeEditor extends Editor {
 	/** Two-column gutter on each side of a docked body, the autocomplete's own indent. */
 	private static readonly DOCK_GUTTER = 2;
 
+	private yoloUnit(): RuleUnit | null {
+		const mode = this.chrome.getYoloMode?.() ?? null;
+		if (mode === null) return null;
+		return { text: mode.text, paint: (text) => pancodeTheme().fg(mode.tone === "error" ? "error" : "yoloLabel", text) };
+	}
+
 	private railState(attention: boolean, motion?: EditorRailMotion): EditorRailState {
 		return {
-			yolo: this.chrome.getAutonomy?.() === "yolo",
+			yolo: this.yoloUnit(),
 			...(attention ? { tone: "attentionRail" as const } : {}),
 			...(motion !== undefined ? { motion } : {}),
 		};
@@ -873,7 +881,7 @@ export class PancodeEditor extends Editor {
 		const target = this.steerTarget(submitted, draftOp);
 		const willSteer = submitted.length > 0 && !draftOp && (target !== null || !parseEditorSteerMention(submitted));
 		const mode = composerMode(this.chrome, willSteer);
-		const yolo = this.chrome.getAutonomy?.() === "yolo";
+		const yolo = this.yoloUnit();
 		const steer = mode === "CONFIRM" ? null : target;
 		const note = this.draftNote(width);
 		const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
@@ -892,7 +900,7 @@ export class PancodeEditor extends Editor {
 		const sweep = this.resolveLoopSweepMotion(loops, loopNow, eligible);
 		const voiceSweep = this.resolveVoiceSweepMotion(!docked && !completing && mode !== "CONFIRM");
 		const loopKey = eligible ? loopRailCacheKey(loops, loopNow, width, tuiMotionAllowed()) : "";
-		const base = `${width}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo}|${!!text}|${steerKey}${this.railMotionKey(railMotion)}`;
+		const base = `${width}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo?.text}|${!!text}|${steerKey}${this.railMotionKey(railMotion)}`;
 		const normalFlag = normalMultiline ? 1 : 0;
 		return {
 			text,
@@ -953,11 +961,11 @@ export class PancodeEditor extends Editor {
 								: "";
 			left = [draftLabel, note ? theme.style("draftState", note, { bold: true }) : ""].filter(Boolean).join(separator);
 		}
-		const modeLabel = yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		const modeLabel = yolo ? yolo.paint(yolo.text) : "";
 		const leftWidth = left ? visibleWidth(left) : 0;
 		const protectedLabel = mode === "CONFIRM" || (steer && (!steer.live || steer.queued));
 		const reserved = protectedLabel ? leftWidth : 1;
-		const latest = this.showLatest ? (latestRail?.composerLatest(theme, width, reserved, yolo) ?? "") : "";
+		const latest = this.showLatest ? (latestRail?.composerLatest(theme, width, reserved, modeLabel) ?? "") : "";
 		const rightLabel = (compact: boolean) =>
 			[position, this.queuedSummary(width, theme, queuedCount, compact ? "" : queueKey), modeLabel, latest]
 				.filter(Boolean)
@@ -1264,31 +1272,21 @@ export class PancodeEditor extends Editor {
 		closeable = false,
 	): string {
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
-		const yolo = rail.yolo ? { text: "YOLO", paint: (text: string) => theme.fg("yoloLabel", text) } : null;
 		const closeGlyph = asciiOnly() ? "[x]" : "[×]";
 		const closeUnit: RuleUnit | null = closeable
 			? { text: closeGlyph, paint: (text: string) => theme.fg("keyboardHint", text) }
 			: null;
-		const required = [yolo, closeUnit].filter((unit): unit is RuleUnit => unit !== null);
-		const choices = pending ? [[pending, ...required], required] : [required];
-		const cells = (units: readonly RuleUnit[]): number =>
-			units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
-		const chrome = (units: readonly RuleUnit[]): number => (units.length > 0 ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE);
-		let fitted: { title: string; units: readonly RuleUnit[] } | null = null;
-		for (const units of choices) {
-			const room = width - cells(units) - chrome(units);
-			if (room <= 0) continue;
-			const label = title.plain(room);
-			if (visibleWidth(label) <= room) {
-				fitted = { title: label, units };
-				break;
-			}
-		}
-		const room = width - cells(required) - chrome(required);
-		const shown = fitted ?? {
-			title: room > 0 ? truncateToWidth(title.plain(room), room, GLYPH.ellipsis, false) : "",
-			units: required,
+		const required = [rail.yolo, closeUnit].filter((unit): unit is RuleUnit => unit !== null);
+		const fit = (units: readonly RuleUnit[]) => {
+			const cells = units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
+			const room = width - cells - (units.length > 0 ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE);
+			const whole = room > 0 ? title.plain(room) : "";
+			const readable = room > 0 && (room >= CUED_TITLE_MIN || visibleWidth(whole) <= room);
+			return { units, readable, title: truncateToWidth(whole, Math.max(0, room), GLYPH.ellipsis, false) };
 		};
+		// The title shortens before the cue goes: that a question waits outranks the rest of its name.
+		const cued = pending === null ? null : fit([pending, ...required]);
+		const shown = cued?.readable ? cued : fit(required);
 		const units = shown.units.map((unit) => unit.paint(unit.text)).join(separator);
 		const right = hasTopRail ? this.dockRight(width, shown.title, units, "top") : units;
 		const line = renderEditorRail(
@@ -1334,7 +1332,7 @@ export class PancodeEditor extends Editor {
 				? dockGrowthRows(this.dockHost, fill)
 				: dockBodyRows(this.dockHost);
 		// Islands have no top rail. Reserve the mode on their key rail before the body lays out any overflow hints.
-		const mode = entry.island && rail.yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		const mode = entry.island && rail.yolo ? rail.yolo.paint(rail.yolo.text) : "";
 		const room = mode ? Math.max(visibleWidth(mode), width - OVERLAY_RULE_BARE) : this.approvalLabelRoom(width);
 		const keyRoom = mode ? Math.max(0, room - visibleWidth(mode) - 3) : room;
 		entry.frame.setRailRoom?.(keyRoom);

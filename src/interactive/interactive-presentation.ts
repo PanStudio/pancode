@@ -133,7 +133,7 @@ export interface InteractivePresentationDeps {
 	recordTurnTiming?: (fields: TurnTimingRecord) => void;
 	jobs?: Pick<JobOperations, "list" | "subscribe">;
 	/** Running calls a press can send back, and the background commands the deck lists (#58). */
-	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe">;
+	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe" | "stop">;
 	getSessionId?: () => string | null;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
 	getLocalCapacity?: () => LocalCapacity | null;
@@ -286,7 +286,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		composerEditor: null,
 		localBashCancelledAt: null,
 		lastShell: null,
-		lastCompactionStop: null,
 		dropCheck: undefined,
 		transcriptView: undefined,
 		get footer() {
@@ -379,7 +378,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		root,
 		setLocalBashRunning(running, _command, settled) {
 			scope.lastShell = running ? null : (settled ?? null);
-			scope.lastCompactionStop = null;
 			scope.localBashStartedAt = running ? Date.now() : null;
 			scope.localBashCancelledAt = null;
 			syncMotion();
@@ -446,7 +444,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		setLastTurnSummary: (summary) => {
 			scope.lastTurnSummary = summary;
 			scope.lastShell = null;
-			scope.lastCompactionStop = null;
 			harnessFacts.bump();
 		},
 		resetForNewSession: () => {
@@ -460,7 +457,6 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			scope.cachedToolCounts = null;
 			scope.lastTurnSummary = null;
 			scope.lastShell = null;
-			scope.lastCompactionStop = null;
 			scope.liveGeneration = false;
 			statusController.reset();
 			harnessFacts.bump();

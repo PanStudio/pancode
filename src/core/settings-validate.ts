@@ -30,6 +30,7 @@ import {
 	expectString,
 	expectStringArray,
 	Issues,
+	refusedIssue,
 	type SettingsCoercion,
 	type SettingsIssue,
 } from "./settings-issues.js";
@@ -468,7 +469,7 @@ function rosterRoute(walk: Walk, path: string, rawRoute: unknown): string | stri
 			const peerId = target.connection.slice("acp:".length);
 			if (!peerId || !externalIds.has(peerId)) issues.add(path, `unknown external agent '${peerId}'`);
 		} else if (!settings.connections.some((entry) => entry.id === target.connection)) {
-			issues.add(path, `unknown connection '${target.connection}'`);
+			issues.unknownConnection(path, target.connection);
 		}
 	}
 	return typeof rawRoute === "string" ? rawRoute.trim() : rawRoute.map((item: string) => item.trim());
@@ -519,5 +520,5 @@ export function liveRouteProblem(settings: object, routes: Readonly<Record<strin
 	const issue = validateSettings({ ...JSON.parse(JSON.stringify(settings)), routes }).issues.find(
 		(candidate) => candidate.path === "routes" || candidate.path.startsWith("routes."),
 	);
-	return issue === undefined ? null : `${issue.path}: ${issue.message}`;
+	return issue === undefined ? null : refusedIssue(issue);
 }

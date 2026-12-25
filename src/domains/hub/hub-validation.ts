@@ -93,6 +93,7 @@ function validatePackServers(
 		scope: "user",
 		rootPath: root,
 		contentDigest: "",
+		installedAt: "",
 		workspaceRoot: root,
 	});
 	for (const diagnostic of loaded.diagnostics) {

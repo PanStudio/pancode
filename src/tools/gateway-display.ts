@@ -37,6 +37,16 @@ function detailsOf(result: unknown): Record<string, unknown> | undefined {
 }
 
 /**
+ * A tool result, or a `toolResult` message, without `details.textHunks`. Only a direct call's ACP frame and the ledger row
+ * it replays from use that text, so no other stream or record carries it.
+ */
+export function withoutTextHunks<T>(carrier: T): T {
+	if (!isRecord(carrier) || !isRecord(carrier.details) || !("textHunks" in carrier.details)) return carrier;
+	const { textHunks: _textHunks, ...details } = carrier.details;
+	return { ...carrier, details };
+}
+
+/**
  * Whether a gateway record is a chain, read from its arguments or from its
  * result details. A chain that loaded a skill stamps `capability: "context"`
  * on its aggregate details (gateway/chain.ts), which `effectiveToolCall` would

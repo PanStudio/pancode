@@ -244,7 +244,6 @@ export interface TurnContextBaseScope {
 	pendingUserImages: ReadonlyArray<unknown>;
 	/** The pending text of the reduction in flight, if it was given one. */
 	reductionPendingText: string | undefined;
-	lastCompactionCardSettled: boolean;
 }
 
 type TurnContextCacheParts = Readonly<

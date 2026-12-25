@@ -46,7 +46,7 @@ const DETACHED_BATCH_WAKE_POLL_MS = 2_000;
 /** How long the first refused wake leaves the session alone; each further refusal doubles it. */
 const REFUSED_WAKE_RETRY_MS = 30_000;
 const WAKES_PER_DECISION = 4;
-export const DETACHED_BATCH_WAKE_ORIGIN = "detached batch update";
+export const DETACHED_BATCH_WAKE_ORIGIN = "background work";
 
 /** A request from a worker in an open batch that waits on the main agent. */
 export interface DetachedBatchDecision {
@@ -92,7 +92,7 @@ export interface DetachedBatchWakeDeps {
 	openBatches(): ReadonlyArray<DetachedBatchNudgeView>;
 	/** Requests from workers in this session's open batches that the main agent must answer. */
 	pendingDecisions(): ReadonlyArray<DetachedBatchDecision>;
-	chat: Pick<ChatLoop, "submit" | "isStreaming" | "turnPreparation" | "queuedMessages" | "getSessionId"> &
+	chat: Pick<ChatLoop, "submit" | "turnPhase" | "queuedMessages" | "getSessionId"> &
 		Partial<Pick<ChatLoop, "personActivity">>;
 	/** True while the operator has nothing in progress: an empty composer and no dialog open. */
 	operatorIdle(): boolean;
@@ -187,7 +187,8 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 	let disposed = false;
 
 	const sessionIdle = (): boolean => {
-		if (waking || deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle") return false;
+		const { kind } = deps.chat.turnPhase();
+		if (waking || kind === "streaming" || kind === "preparing") return false;
 		const queued = deps.chat.queuedMessages();
 		return queued.steer.length + queued.followUp.length === 0;
 	};

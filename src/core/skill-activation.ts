@@ -66,8 +66,12 @@ export interface PendingSkillRequest {
 	args: string;
 	source: PendingSkillRequestSource;
 	installed: boolean;
+	/** Why a skill file of this name does not load: the file and its mistake. */
+	problem?: string;
 	filePath?: string;
 	marketplaceRef?: string;
+	/** The copy of a skill that is not installed here in another agent's folder, and the host `pancode interop adopt` takes. */
+	unadopted?: { filePath: string; host: string };
 }
 
 /** Tool surface a loaded SKILL.md declares for its own workflow. */

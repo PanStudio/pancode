@@ -120,9 +120,9 @@ export function createApp(options: {
 	const resolveOwned = (id: string) => options.sessions.supervisor.activeChild(id);
 	options.sessions.supervisor.onControlUpdate = (sessionId, child, holder) =>
 		controls.onHostControlUpdate(sessionId, child, holder);
+	options.sessions.supervisor.holderGrant = (sessionId, child) => controls.holderGrant(sessionId, child);
 	options.sessions.supervisor.onControlChildRetired = (sessionId, child) => controls.onChildRetired(sessionId, child);
-	options.sessions.supervisor.onControlChildWoken = (sessionId, workspaceId, child) =>
-		controls.onParkedChildWoken(sessionId, workspaceId, child);
+	options.sessions.supervisor.onControlChildWoken = (sessionId, child) => controls.onParkedChildWoken(sessionId, child);
 	app.use("*", auth(options.origin, clients, options.network, options.tailnet));
 	app.use("/api/sessions/*", controlGuard(controls, resolveOwned));
 	if (process.env.NODE_ENV === "test" && options.runtime) {

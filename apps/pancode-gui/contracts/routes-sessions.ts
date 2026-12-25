@@ -686,8 +686,7 @@ export const sessionRoutes = {
 		params: operationParams,
 		body: SessionControlAction,
 		response: SessionControl,
-		summary:
-			"Hand over input control to a named eligible watcher (holder only) or reclaim after confirmed loss (owner only)",
+		summary: "Hand over input control to a named eligible watcher (holder only) or claim a task whose holder has gone",
 		...runtimeRoutes.transferSessionControl,
 	}),
 	viewSession: defineRoute({

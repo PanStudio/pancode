@@ -190,6 +190,8 @@ interface McpServerPlugin {
 	scope: "user" | "project";
 	/** The plugin tree's recorded SHA-256; the declaration digest covers it. */
 	contentDigest: string;
+	/** When this copy was installed; trust recorded before it was given to a copy removed since. Outside the digest. */
+	installedAt: string;
 	/** The plugin's writable data directory, `${PLUGIN_DATA}`; created before each launch. */
 	dataDir: string;
 	/** Installed from PanCode's shipped index at tier core, its tree still the pinned one: trusted without a record. */
@@ -1253,6 +1255,7 @@ export function loadPluginMcpFile(plugin: {
 	scope: "user" | "project";
 	rootPath: string;
 	contentDigest: string;
+	installedAt: string;
 	workspaceRoot: string;
 	core?: boolean;
 }): McpConfigLoadResult {
@@ -1359,6 +1362,7 @@ export function loadPluginMcpFile(plugin: {
 				id: plugin.id,
 				scope: plugin.scope,
 				contentDigest: plugin.contentDigest,
+				installedAt: plugin.installedAt,
 				dataDir,
 				...(coreTrusted ? { core: true as const } : {}),
 			},
@@ -1462,7 +1466,7 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
 		"mcp.yaml",
 	);
 	for (const item of installed) {
-		if (!item.loadable || item.provenance === undefined) continue;
+		if (!item.loadable || item.provenance?.installedAt === undefined) continue;
 		if (item.trust === "foreign" && !trustImports) {
 			// Only a package that ships an mcp.json has a server to skip; a note for
 			// every other foreign package would fail `mcp list` on nothing.
@@ -1476,6 +1480,7 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
 			scope: item.scope,
 			rootPath: item.provenance.canonicalRoot,
 			contentDigest: item.provenance.contentDigest,
+			installedAt: item.provenance.installedAt,
 			workspaceRoot,
 			core:
 				item.kind === "plugin" &&

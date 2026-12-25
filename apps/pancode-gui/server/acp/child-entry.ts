@@ -43,6 +43,8 @@ export type Entry = {
 	resuming?: boolean;
 	/** Retired for idleness: the snapshot stays and reads `parked` once the child is gone. */
 	parking?: boolean;
+	/** Nobody holds input control. A message that waits keeps waiting until somebody does. */
+	unheld?: boolean;
 	/** Job changes held back because they only moved a counter or a clock, newest per job, and when each job last published. */
 	jobPending?: Map<string, AcpJob>;
 	jobPublished?: Map<string, number>;

@@ -1391,6 +1391,22 @@ export function parseSkillCommand(input: string): { name: string; args: string }
 	return { name, args };
 }
 
+/**
+ * Why the file of a skill nothing loaded by that name was left out: its path and its mistake. A file that loads under
+ * another name than its folder's, or that another copy of its skill overrides, has none.
+ */
+export function skillFileProblem(name: string, skills: SkillList): string | undefined {
+	if (skills.items.some((entry) => entry.name === name)) return undefined;
+	const working = new Set([
+		...skills.items.map((entry) => entry.filePath),
+		...skills.diagnostics.map((entry) => entry.collision?.loserPath),
+	]);
+	const found = skills.diagnostics.find(
+		({ path: file }) => file !== undefined && !working.has(file) && validationSubject(file) === name,
+	);
+	return found && `${found.path}: ${found.message}`;
+}
+
 export function parsePendingSkillRequests(
 	input: string,
 	skills: SkillList,
@@ -1421,31 +1437,24 @@ export function parsePendingSkillRequests(
 		if (installedSkillNames(skills.items, options.cwd ?? process.cwd()).has(name)) {
 			return { text: args, pendingSkillRequests: [{ name, args, source: "slash-command", installed: true }] };
 		}
+		const problem = skillFileProblem(name, skills);
+		if (problem !== undefined) {
+			return { text: args, pendingSkillRequests: [{ name, args, source: "slash-command", installed: false, problem }] };
+		}
 		// Check the local marketplace/discovery contract. Empty means unavailable/offline.
 		const marketplaceSkill = getMarketplaceSkills(options.cwd ? { cwd: options.cwd } : {}).find((s) => s.name === name);
-		if (marketplaceSkill) {
-			return {
-				text: args,
-				pendingSkillRequests: [
-					{
-						name,
-						args,
-						source: "marketplace",
-						installed: false,
-						marketplaceRef: marketplaceSkill.sourceUrl,
-					},
-				],
-			};
-		}
-		// Not installed and not in marketplace
+		const found = skills.items.find((entry) => entry.name === name);
+		const host = found && INTEROP_AGENT_KINDS.find((kind) => kind.skillSource === found.source)?.id;
 		return {
 			text: args,
 			pendingSkillRequests: [
 				{
 					name,
 					args,
-					source: "slash-command",
+					source: marketplaceSkill ? "marketplace" : "slash-command",
 					installed: false,
+					...(marketplaceSkill ? { marketplaceRef: marketplaceSkill.sourceUrl } : {}),
+					...(found && host ? { unadopted: { filePath: found.filePath, host } } : {}),
 				},
 			],
 		};

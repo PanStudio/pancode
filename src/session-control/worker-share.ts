@@ -135,10 +135,11 @@ export function formatCouncilMemberShareNote(facts: WorkerShareFacts, label: str
 /**
  * Whether operator text is a shared worker note. The header is the first line,
  * so the chat loop can tell the honesty rail a worker result entered the turn
- * by the operator's hand rather than by a dispatch call.
+ * by the operator's hand rather than by a dispatch call. The prefix alone can
+ * open typed text; the run after it cannot by accident.
  */
 export function isWorkerShareNote(text: string): boolean {
-	return text.trimStart().startsWith(`${WORKER_SHARE_NOTE_PREFIX} `);
+	return /^\s*\[worker result\] \S+ · run \S/u.test(text);
 }
 
 /** Terminal facts of a settled worker block, or null while it is still running. */

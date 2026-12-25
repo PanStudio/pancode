@@ -39,7 +39,7 @@ import type { HostInserts } from "./host-inserts.js";
 import type { NoticeSource } from "./notice-source.js";
 import { createReminderBuffer } from "./turn-middleware/buffer.js";
 import { createEffectAppliers, reminderNoticeLevel } from "./turn-middleware/effects.js";
-import { createHookRunners, firingsOf, NO_HOOK_RESULT } from "./turn-middleware/hooks.js";
+import { createHookRunners, NO_HOOK_RESULT } from "./turn-middleware/hooks.js";
 import type { TurnMiddlewareScope } from "./turn-middleware/scope.js";
 import { createTurnEnd } from "./turn-middleware/turn-end.js";
 import type { AgentRuntime, TurnMiddlewareState } from "./turn-state.js";
@@ -128,6 +128,12 @@ export interface TurnMiddleware {
 		terminalToolResult?: { toolCallId: string; toolName: string },
 		pinFinishRound?: () => boolean,
 	): Promise<boolean>;
+	/**
+	 * The started turn is over without a `fireTurnEnd` that ended it (it failed, was stopped, or never ran): run the
+	 * declared `turn_end` hooks it still owes, after any still running. With a `token` only the turn that submit started
+	 * ends.
+	 */
+	endTurn(token?: number): Promise<void>;
 	fireCompactionHook(
 		stage: "superseded" | "working_set_evict" | "working_set_recall" | "llm_summary" | "step_checkpoint",
 		trigger: CompactionTrigger | EvictionTrigger | RecallTrigger,
@@ -209,6 +215,7 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 		taken: null,
 		armed: new Set<string>(),
 		gated: new Set<string>(),
+		owedEnd: null,
 	};
 	const { pendingReminders, armed, gated } = scope;
 	/** The submit whose holds these are; a release from any other is not this one's to make. */
@@ -225,10 +232,10 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 		suppressUnentered,
 	} = buffer;
 	const hooks = createHookRunners(scope);
-	const { reportHookFailure, runMiddlewareTurnHook, runMiddlewareTurnHookAsync } = hooks;
+	const { runMiddlewareTurnHook, runMiddlewareTurnHookAsync } = hooks;
 	const appliers = createEffectAppliers(scope, buffer);
 	const { appendMiddlewareReminderEntry, notifyOperator } = appliers;
-	const { fireTurnEnd } = createTurnEnd(scope, buffer, hooks, appliers, activeCapabilityNames);
+	const { fireTurnEnd, endTurn } = createTurnEnd(scope, buffer, hooks, appliers, activeCapabilityNames);
 
 	const turnStartInput = (
 		agentRuntime: AgentRuntime,
@@ -353,30 +360,29 @@ export function createTurnMiddleware(deps: TurnMiddlewareDeps): TurnMiddleware {
 		},
 
 		async awaitTurnStart(agentRuntime, promptText, pendingSkillRequestCount = 0, userTurnId): Promise<TurnStartGate> {
-			if (!deps.middleware?.hasAwaitedHook?.("turn_start") || !deps.middleware.runAwaitedHook)
-				return { refusal: null, ...NO_HOOK_RESULT };
 			const input = turnStartInput(agentRuntime, promptText, pendingSkillRequestCount, false, userTurnId);
-			try {
-				const result = await deps.middleware.runAwaitedHook(input);
-				const { effects } = result;
-				const firings = firingsOf(result);
-				const refusal = effects.find((effect) => effect.kind === "block_tool");
-				// A refused turn sends no request, so nothing its gate fired can enter one.
-				if (refusal !== undefined) {
-					suppressUnentered(firings, new Set());
-					return { refusal: refusal.reason };
-				}
-				// An admitted turn's gate holds its firings until fireTurnStart applies them; a submit that returns first
-				// releases them unsent.
-				for (const firingId of firings.values()) gated.add(firingId);
-				return { refusal: null, effects, firings };
-			} catch (error) {
-				reportHookFailure(input.hook, error);
+			const { effects, firings } = deps.middleware?.hasAwaitedHook?.("turn_start")
+				? await runMiddlewareTurnHookAsync(input, [], true)
+				: NO_HOOK_RESULT;
+			const refusal = effects.find((effect) => effect.kind === "block_tool");
+			// A refused turn sends no request, so nothing its gate fired can enter one.
+			if (refusal !== undefined) {
+				suppressUnentered(firings, new Set());
+				return { refusal: refusal.reason };
 			}
-			return { refusal: null, ...NO_HOOK_RESULT };
+			// An admitted turn's gate holds its firings until fireTurnStart applies them; a submit that returns first
+			// releases them unsent.
+			for (const firingId of firings.values()) gated.add(firingId);
+			const { text: _prompt, hook: _start, ...turn } = input;
+			scope.owedEnd = {
+				token: holdToken,
+				input: { ...turn, hook: "turn_end", metadata: { ...input.metadata, stopReason: "aborted" } },
+			};
+			return { refusal: null, effects, firings };
 		},
 
 		fireTurnEnd,
+		endTurn,
 
 		/**
 		 * Observe-only lifecycle point fired before each compaction or working-set

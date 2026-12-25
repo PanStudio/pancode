@@ -45,6 +45,7 @@ import {
 	layeredConfineList,
 	projectSettingsPath,
 	readLayeredSettings,
+	readStrictLayeredSettings,
 	settingsSourceFor,
 } from "../core/settings-layers.js";
 import {
@@ -447,9 +448,9 @@ async function deepFindings(
 		// nothing, and on an untouched home there are no settings to read.
 		let connectionCount = 0;
 		try {
-			connectionCount = readLayeredSettings(process.cwd()).settings.connections.length;
+			connectionCount = readStrictLayeredSettings(process.cwd()).settings.connections.length;
 		} catch {
-			// The settings row already reports an unreadable document.
+			// The settings row already reports a document that does not load, and the config domain would refuse it.
 		}
 		if (connectionCount > 0) {
 			const [{ loadDomains }, { ConfigDomainModule }, { ProvidersDomainModule }] = await Promise.all([
@@ -511,9 +512,11 @@ export function chatReadinessFinding(
 	let layered: LayeredSettings;
 	try {
 		// The chat route a session here runs: a trusted project's route and connections count, an untrusted one's do not.
-		layered = readLayeredSettings(process.cwd());
+		layered = readStrictLayeredSettings(process.cwd());
 	} catch {
-		return warn("cannot run until settings.yaml loads; the settings.yaml row says why");
+		return warn(
+			"cannot run until settings.yaml loads; repair it as the settings.yaml row says, then run `pancode doctor` again",
+		);
 	}
 	const settings = layered.settings;
 	const verdict = classifyDefaultConnection(settings, inspectComponent);

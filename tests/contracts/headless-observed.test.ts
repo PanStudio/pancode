@@ -241,7 +241,7 @@ async function headlessRun(
 			handler({ type: "message_end", message: answer });
 			handler({ type: "agent_end", messages: [answer] });
 		},
-		whenSettled: async () => {},
+		whenIdle: async () => {},
 		lastRunSnapshot: () => snapshot,
 		isStreaming: () => false,
 	};

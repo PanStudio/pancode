@@ -74,9 +74,10 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 				"sync",
 			);
 		},
-		async runAsyncHook(input, priorEffects = []) {
+		async runAsyncHook(input, priorEffects = [], hostOnly = false) {
 			return recordFiredRules(
 				await runMiddlewareAsyncRegistrations(input, table.list(), priorEffects, {
+					include: (registration) => !hostOnly || registration.awaited !== true,
 					onDiagnostic: resolveDiagnosticSink(),
 				}),
 				"async",

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionListing, SessionMeta } from "./contract.js";
 import type { SessionEntry } from "./entries.js";
-import { listSessionMetasForCwd, operatorTextOfUserPayload, sessionListingFor } from "./history.js";
+import { listSessionMetasForCwd, sessionListingFor } from "./history.js";
+import { operatorTextOfUserPayload } from "./listing-scan.js";
 
 const AMBIGUOUS_IDS_SHOWN = 8;
 
@@ -18,7 +19,9 @@ export function resolveSessionTarget(
 	const matches = prefixes.length > 0 ? prefixes : sessions.filter((session) => session.name === target);
 	if (matches.length === 1 && matches[0]) return { id: matches[0].id };
 	if (matches.length === 0)
-		return { miss: `no session matches ${target}; run 'pancode session history' to list sessions` };
+		return {
+			miss: `no session matches ${target}; run 'pancode session history --all-projects' for saved sessions or 'pancode session list' for open ones`,
+		};
 	// The ids let the caller retype a longer prefix at once, as run --resume lists them.
 	const shown = matches.slice(0, AMBIGUOUS_IDS_SHOWN).map((session) => session.id);
 	const more = matches.length > shown.length ? `, and ${matches.length - shown.length} more` : "";

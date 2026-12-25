@@ -40,6 +40,7 @@ import type { AutonomyWindow } from "../../domains/safety/autonomy-window.js";
 import { createCitationGroundingRegistration } from "../../domains/safety/citation-grounding.js";
 import type { SafetyContract } from "../../domains/safety/contract.js";
 import { createFinishContractRegistration } from "../../domains/safety/finish-contract-registration.js";
+import { DEFAULT_RECENT_ENTRY_LIMIT } from "../../domains/safety/finish-entries.js";
 import { parseRigorOverride, resolveRigor, sessionChangesTree } from "../../domains/safety/index.js";
 import { createRunGitHelpersRelay } from "../../domains/safety/observed-checks.js";
 import type { SessionContract } from "../../domains/session/contract.js";
@@ -98,10 +99,6 @@ interface BootTurnHooksInput {
 	middlewareRegistrar: MiddlewareRegistrar;
 	options: BootOptions;
 	prompts: PromptsContract | undefined;
-	readRecentSessionEntriesForContract: {
-		(sessionId: string): SessionEntry[];
-		(sessionId: string | undefined): SessionEntry[] | null;
-	};
 	resolveEffectiveAutonomy: () => AutonomyLevel;
 	restoreResumedRoute: SessionSettingsView["restoreResumedRoute"];
 	runWatchdogReview: typeof runWatchdogReview;
@@ -142,7 +139,6 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		middlewareRegistrar,
 		options,
 		prompts,
-		readRecentSessionEntriesForContract,
 		resolveEffectiveAutonomy,
 		restoreResumedRoute,
 		runWatchdogReview,
@@ -187,6 +183,13 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 
 	const readCurrentSessionEntries = (): ReadonlyArray<SessionEntry> =>
 		session === undefined ? [] : protectedArtifactEntriesForCurrentSession(session);
+	/**
+	 * The session's newest entries, from the ledger it holds in memory. The finish contract inspects at most the last
+	 * 80 before the answer, so twice that leaves room for what follows it. No session reads as none, which disables its
+	 * assessment for the turn.
+	 */
+	const recentSessionEntries = (): SessionEntry[] | null =>
+		session?.current() ? session.readEntries().slice(-2 * DEFAULT_RECENT_ENTRY_LIMIT) : null;
 
 	const reseedUsage = (): void => {
 		const meta = session?.current();
@@ -203,11 +206,9 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		outcomeSessionId = meta?.id ?? null;
 		let streak = 0;
 		try {
-			const latest = meta
-				? [...readRecentSessionEntriesForContract(meta.id)]
-						.reverse()
-						.find((entry) => entry.kind === "custom" && entry.customType === "turnOutcome")
-				: undefined;
+			const latest = recentSessionEntries()
+				?.reverse()
+				.find((entry) => entry.kind === "custom" && entry.customType === "turnOutcome");
 			if (latest?.kind === "custom") {
 				const data = latest.data as { conversation?: { clarificationStreak?: unknown } } | null;
 				if (typeof data?.conversation?.clarificationStreak === "number") streak = data.conversation.clarificationStreak;
@@ -347,10 +348,7 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 				getTurnConstraints: () => cells.chat.currentTurnConstraints?.(),
 				...(runVerifyChecks.length > 0 ? { readSessionVerifiers: () => runVerifyChecks } : {}),
 				readRunGitHelpers: headlessGitHelpers.read,
-				// Tail-scoped: the contract only needs the last-user-message window, so
-				// it parses a bounded ledger tail per turn_end rather than the whole
-				// file (which grows unbounded with session length).
-				readSessionEntries: () => readRecentSessionEntriesForContract(session.current()?.id),
+				readSessionEntries: recentSessionEntries,
 				resolveRigor: () =>
 					resolveRigor({
 						cwd: process.cwd(),

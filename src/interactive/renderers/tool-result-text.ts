@@ -3,7 +3,7 @@
 
 import type { OutputStyle } from "../../core/defaults.js";
 import { isRecord } from "../../core/type-guards.js";
-import { type DiffDocument, fromPlainTextDiff } from "../../core/views/diff-model.js";
+import { type DiffDocument, fromPlainTextDiff, ownDiff } from "../../core/views/diff-model.js";
 import { projectDiff } from "../../core/views/diff-presentation.js";
 import { reviewDiffStat } from "../../core/views/diff-rows.js";
 import { formatSize } from "../../core/views/tool-words.js";
@@ -379,7 +379,7 @@ function resultDiff(result: unknown): string | null {
 export function resultDiffDoc(result: unknown): DiffDocument | null {
 	const details = detailsOf(result);
 	if (details === null) return null;
-	if (isDiffDocument(details.diffDoc)) return details.diffDoc;
+	if (isDiffDocument(details.diffDoc)) return ownDiff(details.diffDoc);
 	if (typeof details.diff === "string" && details.diff.length > 0) {
 		return fromPlainTextDiff(redactSecretString(details.diff));
 	}
@@ -395,7 +395,7 @@ export function resultDiffDoc(result: unknown): DiffDocument | null {
 export function changeStat(result: unknown): { added: number; removed: number } | null {
 	const details = detailsOf(result);
 	if (details !== null && isDiffDocument(details.diffDoc)) {
-		const { addedLines, removedLines, newFile } = details.diffDoc.summary;
+		const { addedLines, removedLines, newFile } = ownDiff(details.diffDoc).summary;
 		return addedLines + removedLines > 0 || newFile === true ? { added: addedLines, removed: removedLines } : null;
 	}
 	const diff = resultDiff(result);

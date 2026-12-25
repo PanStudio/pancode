@@ -29,8 +29,9 @@ export function runningTurns(host: TurnSlotsHost) {
 /** Send queued turns to their agents, oldest first, while slots are free. */
 export function admit(host: TurnSlotsHost) {
 	while (runningTurns(host) < host.turnCapacity) {
-		// One behind a job's turn keeps its place in the line, and a child on its way out takes nothing more.
-		const entry = host.waiting.find((row) => row.turn.kind === "queued" && !row.closing && !row.parking);
+		// One behind a job's turn, or in a task nobody controls, keeps its place in the line, and a child on its way out
+		// takes nothing more.
+		const entry = host.waiting.find((row) => row.turn.kind === "queued" && !row.unheld && !row.closing && !row.parking);
 		if (entry?.turn.kind !== "queued") return;
 		const { turn } = entry;
 		host.waiting.splice(host.waiting.indexOf(entry), 1);
@@ -88,12 +89,14 @@ export function begin(
 }
 
 /**
- * Puts a message the agent refused for a job's turn back in the line, first: it held a slot. False for any other turn
- * and for a message the person stopped.
+ * Puts a message the agent refused for a job's turn, or because control had moved on, back in the line, first: it held
+ * a slot. False for any other refusal and for a message the person stopped.
  */
-export function putBack(host: TurnSlotsHost, entry: Entry, turnId: string) {
+export function putBack(host: TurnSlotsHost, entry: Entry, turnId: string, { problem }: AppProblem) {
 	const row = host.snapshots.get(entry.id)?.turns.find((turn) => turn.id === turnId);
-	if (heldTurn(entry.turn, turnId)?.kind !== "crossed" || !row) return false;
+	const sent = heldTurn(entry.turn, turnId)?.kind;
+	if (problem.code !== "conflict" || !row || !(sent === "crossed" || (sent === "running" && problem.controlRefusal)))
+		return false;
 	const held = entry.turn;
 	entry.turn = nextTurn(held, { kind: "put-back" });
 	if (entry.turn === held) return false;
@@ -167,7 +170,8 @@ export function finishReplay(host: TurnSlotsHost, entry: Entry) {
 export function failTurn(host: TurnSlotsHost, entry: Entry, turnId: string | null, problem: AppProblem) {
 	const turn = heldTurn(entry.turn, turnId);
 	// The person had stopped it and the agent then refused it, so it ends as they asked: nothing failed.
-	const stopped = turn?.kind === "crossed" && turn.stop && problem.problem.code === "conflict";
+	const stopped =
+		(turn?.kind === "crossed" || turn?.kind === "running") && turn.stop && problem.problem.code === "conflict";
 	const [stopReason, shown] = stopped ? ["cancelled", null] : ["failed", problem.problem];
 	finish(host, entry, turnId, stopReason, null, shown, new Date().toISOString());
 }

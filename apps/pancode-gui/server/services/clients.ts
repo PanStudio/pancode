@@ -47,6 +47,8 @@ const MAX_TICKETS = 1024;
 export interface ClientRecord extends ClientIdentity {
 	lastSeen: number;
 	streams: number;
+	/** Requests still to be answered. They count as presence too, but only `streams` decides when its links close. */
+	requests: number;
 	/** Ends each event stream this client holds open, so a revoked credential stops hearing the server at once. */
 	enders: Set<() => void>;
 	/** How long a credential issued to this client lives. */
@@ -196,6 +198,7 @@ export class ClientRegistry {
 			label: this.distinct(label?.trim() || "Client"),
 			lastSeen: now,
 			streams: 0,
+			requests: 0,
 			enders: new Set(),
 			ttl,
 			persistent,
@@ -323,14 +326,28 @@ export class ClientRegistry {
 
 	/** Count an open event stream as presence; the returned function ends it. `end` closes it from this side. */
 	stream(record: ClientRecord, end: () => void = () => {}) {
-		record.streams += 1;
 		record.enders.add(end);
+		const release = this.hold(record, "streams");
+		return () => {
+			record.enders.delete(end);
+			release();
+		};
+	}
+
+	/** Count a request as presence until the returned function says it was answered, or its connection closes. */
+	request(record: ClientRecord, closed: AbortSignal) {
+		const release = this.hold(record, "requests");
+		closed.addEventListener("abort", release, { once: true });
+		return release;
+	}
+
+	private hold(record: ClientRecord, kind: "streams" | "requests") {
+		record[kind] += 1;
 		let open = true;
 		return () => {
 			if (!open) return;
 			open = false;
-			record.streams -= 1;
-			record.enders.delete(end);
+			record[kind] -= 1;
 			record.lastSeen = this.now();
 		};
 	}
@@ -381,10 +398,10 @@ export class ClientRegistry {
 		return record ? { clientId: record.clientId, label: record.label } : null;
 	}
 
-	/** Present: an event stream is open, or a request arrived within the presence window. */
+	/** Present: an event stream is open, a request waits for its answer, or one did within the presence window. */
 	present(id: string) {
 		const record = this.clients.get(id);
-		return !!record && (record.streams > 0 || this.now() - record.lastSeen < PRESENCE_MS);
+		return !!record && (record.streams + record.requests > 0 || this.now() - record.lastSeen < PRESENCE_MS);
 	}
 
 	/**
@@ -443,16 +460,16 @@ export class ClientRegistry {
 		this.clients.delete(record.clientId);
 	}
 
-	/** Forget expired clients without a stream, then the least recently seen idle ones past the bound. */
+	/** Forget expired clients without a stream or a request, then the least recently seen idle ones past the bound. */
 	private prune(now: number) {
 		let droppedPersistent = false;
 		for (const record of this.clients.values())
-			if (record.streams === 0 && this.expired(record, now)) {
+			if (record.streams + record.requests === 0 && this.expired(record, now)) {
 				if (record.persistent) droppedPersistent = true;
 				this.drop(record);
 			}
 		if (this.clients.size >= MAX_CLIENTS) {
-			const idle = [...this.clients.values()].filter((record) => record.streams === 0);
+			const idle = [...this.clients.values()].filter((record) => record.streams + record.requests === 0);
 			idle.sort((a, b) => a.lastSeen - b.lastSeen);
 			for (const record of idle.slice(0, this.clients.size - MAX_CLIENTS + 1)) {
 				if (record.persistent) droppedPersistent = true;
@@ -470,6 +487,7 @@ export class ClientRegistry {
 				label: entry.label,
 				lastSeen: Date.parse(entry.lastSeen),
 				streams: 0,
+				requests: 0,
 				enders: new Set(),
 				ttl: CREDENTIAL_TTL_MS,
 				persistent: true,

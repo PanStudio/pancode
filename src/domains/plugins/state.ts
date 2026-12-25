@@ -498,6 +498,7 @@ function scopeEntries(scope: PluginScope, cwd: string, onlyId?: string): Install
 							canonicalRoot: realpathSync(rootPath),
 							manifestDigest: candidate.manifestDigest,
 							contentDigest: saved.contentDigest,
+							installedAt: saved.installedAt,
 						},
 					}
 				: {}),
@@ -712,11 +713,13 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 					: isForeignPluginOrigin(origin)
 						? "foreign"
 						: (options.trust ?? state.installed[manifest.name]?.trust ?? "trusted");
-			const requiredBy = options.requiredBy ?? state.installed[manifest.name]?.requiredBy;
-			const egressPresetsAdded = state.installed[manifest.name]?.egressPresetsAdded;
+			const previous = state.installed[manifest.name];
+			const requiredBy = options.requiredBy ?? previous?.requiredBy;
+			const egressPresetsAdded = previous?.egressPresetsAdded;
 			state.installed[manifest.name] = {
 				kind,
-				installedAt: new Date().toISOString(),
+				// Unchanged content keeps its date, so an update that changes nothing keeps the trust of the plugin's servers.
+				installedAt: previous?.contentDigest === digest ? previous.installedAt : new Date().toISOString(),
 				source: origin.source,
 				origin,
 				contentDigest: digest,

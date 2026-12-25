@@ -35,6 +35,8 @@ export interface TreeSnapshotNode {
 	parentId: string | null;
 	at: string;
 	kind: TreeNodeKind;
+	/** Where a user turn came from when it was not this terminal's prompt (`background work`, agent mail, an attached terminal). */
+	origin?: string;
 	label?: string;
 	/**
 	 * Single-line, ANSI/sentinel-stripped synopsis of the underlying turn
@@ -141,6 +143,8 @@ export function buildTreeSnapshot(input: {
 	 * reader's turns; unit tests that only care about tree shape may omit it.
 	 */
 	previews?: ReadonlyMap<string, string>;
+	/** Optional turnId → origin map of the user turns PanCode or another session started. */
+	origins?: ReadonlyMap<string, string>;
 }): TreeSnapshot {
 	const nodesById: Record<string, TreeSnapshotNode> = {};
 	for (const node of input.nodes) {
@@ -157,6 +161,8 @@ export function buildTreeSnapshot(input: {
 		if (resolved && resolved.label !== "") entry.label = resolved.label;
 		const preview = input.previews?.get(node.id);
 		if (preview !== undefined && preview.length > 0) entry.preview = preview;
+		const origin = input.origins?.get(node.id);
+		if (origin !== undefined) entry.origin = origin;
 		nodesById[node.id] = entry;
 	}
 

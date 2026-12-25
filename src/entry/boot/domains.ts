@@ -191,6 +191,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			// the last of the three ever reaches that registry.
 			journalRunEvents: true,
 			bootRecovery: worktreeRecovery,
+			ledgerAfterFrame: interactive,
 		},
 		{ deferEngine: options.acp?.deferDispatchEngine === true },
 	);

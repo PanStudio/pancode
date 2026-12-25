@@ -17,9 +17,9 @@ import {
 	validateSettingsFile,
 	withSettingsLock,
 } from "./config.js";
-import { SETTINGS_FILE_MODE } from "./defaults.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, findYamlTarget, readSettingsDocument } from "./settings-document.js";
+import { writeUserSettings } from "./settings-file-write.js";
 import type { SettingsIssue, SettingsScalarRepair } from "./settings-issues.js";
 import { projectSettingsPath } from "./settings-layers.js";
 import { validateSettings } from "./settings-validate.js";
@@ -110,7 +110,7 @@ export function repairSettingsCoercions(additional: SettingsScalarRepair[] = [])
 		if (checked.issues.some((issue) => !known.has(issue.path))) {
 			return { rewritten: [], skipped: [...skipped, ...edits.map((edit) => edit.repair.path)] };
 		}
-		safeResourceWrite(path, next, { encoding: "utf8", mode: SETTINGS_FILE_MODE });
+		writeUserSettings(path, next);
 		return { rewritten: edits.map((edit) => edit.repair), skipped };
 	});
 }
@@ -417,7 +417,7 @@ function removeUnknownKeysFromText(
 	file: string,
 	text: string,
 	extraIssues: ReadonlyArray<SettingsIssue> = [],
-	mode?: number,
+	write: (file: string, text: string) => void = safeResourceWrite,
 	onlyPaths?: ReadonlySet<string>,
 	renameSuggested = false,
 	validate: (doc: unknown) => ReturnType<typeof validateSettings> = validateSettings,
@@ -462,7 +462,7 @@ function removeUnknownKeysFromText(
 	) {
 		return rejected;
 	}
-	safeResourceWrite(file, next, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
+	write(file, next);
 	return {
 		removed,
 		...(renamed.length > 0 ? { renamed } : {}),
@@ -487,7 +487,7 @@ export function removeUnknownSettingsKeys(onlyPaths?: ReadonlySet<string>): Unkn
 			written: _written,
 			settingsUnchanged: _unchanged,
 			...result
-		} = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE, onlyPaths, true, validateSettings);
+		} = removeUnknownKeysFromText(path, text, extra, writeUserSettings, onlyPaths, true, validateSettings);
 		return result;
 	});
 }

@@ -122,14 +122,6 @@ function taggedRow(
 	return `${tagCol}${lrLine(body, right, bodyRoom)}`;
 }
 
-function formatYoloBadge(theme: PancodeTheme, state: FooterDashboardRenderState): string {
-	if (state.session.autonomy !== "yolo") return "";
-	const confinement = state.session.yoloConfinement === "unconfined" ? "unconfined" : "contained";
-	const osSandbox = state.session.autonomyWindow?.osSandbox !== false;
-	const readout = autonomyModeReadout({ confinement, osSandbox, narrow: true, dot: GLYPH.sep });
-	return theme.style(readout.tone === "error" ? "error" : "yoloLabel", readout.text, { bold: true });
-}
-
 function formatBudgetRow(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
@@ -356,18 +348,21 @@ function formatShellRow(
 	shells: readonly BackgroundShell[],
 	now: number,
 	room: number,
+	stopPick: string | undefined,
 ): { body: string; right: string; tone: PancodeToken } {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const sepWidth = visibleWidth(sep);
 	const running = shells.filter((shell) => shell.state === "running");
 	const finished = shells.filter((shell) => shell.state === "finished");
-	const ordered = [...running, ...finished];
+	// The one a second `x` would stop leads, so it is never among the ones a narrow row leaves out.
+	const ordered = [...running, ...finished].sort((a, b) => Number(b.id === stopPick) - Number(a.id === stopPick));
 	const items = ordered.map((shell) => {
 		const failed = shellFailed(shell);
 		const idToken: PancodeToken = failed ? "warning" : "fieldValue";
 		const stateToken: PancodeToken = shell.state === "running" ? "annotation" : failed ? "warning" : "success";
 		const label = clean(backgroundShellLabel(shell.command));
 		const elapsed = formatElapsed(Math.max(0, now - shell.startedAt));
+		if (shell.id === stopPick) return theme.style("warning", `x again stops ${shell.id} ${label}`, { bold: true });
 		return `${theme.fg(idToken, shell.id)} ${theme.fg(stateToken, shell.state)} ${theme.fg("fieldValue", label)} ${theme.fg("counter", elapsed)}`;
 	});
 	const kept: string[] = [];
@@ -418,12 +413,13 @@ function formatYoloWindowRow(
 			? [`${theme.fg("fieldName", "peak")} ${theme.fg(peak >= 80 ? "warning" : "counter", `${peak}%`)}`]
 			: []),
 	];
-	const posture =
-		state.session.yoloConfinement === "unconfined"
-			? theme.fg("error", "unconfined")
-			: window.osSandbox
-				? theme.fg("annotation", "os sandbox")
-				: theme.fg("warning", "no sandbox");
+	const mode = autonomyModeReadout({
+		confinement: state.session.yoloConfinement,
+		osSandbox: window.osSandbox,
+		narrow: true,
+		dot: GLYPH.sep,
+	});
+	const posture = mode.word === "contained" ? theme.fg("annotation", "os sandbox") : theme.fg(mode.tone, mode.word);
 	return { body: parts.join(sep), right: posture };
 }
 
@@ -476,7 +472,7 @@ export function renderDeckDrawer(
 
 	const voice = state.session.voice ?? null;
 	const voiceKey = `${voice?.phase ?? ""}:${voice?.detail ?? ""}:${voice?.stopLabel ?? ""}:${actionKeyLabel("pancode.dictation.toggle") ?? ""}`;
-	const shellsKey = activeShells.map((shell) => `${shell.id}:${shell.state}`).join(",");
+	const shellsKey = `${state.stopPick ?? ""}:${activeShells.map((shell) => `${shell.id}:${shell.state}`).join(",")}`;
 	const memoKey =
 		options.themeOverride === undefined && state.factsRevision !== undefined
 			? [
@@ -571,21 +567,13 @@ export function renderDeckDrawer(
 		statusPills.push(theme.style("wordmark", `${GLYPH.running} streaming`, { bold: true }));
 	}
 
-	// Row 0: Header (`◥▼◤ PanCode · <title state / version> [· YOLO confinement]` | live status pills). The goal
-	// itself lives only in the thread header above the transcript (product spec §4).
+	// Row 0: Header (`◥▼◤ PanCode · <title state / version>` | live status pills). The goal itself lives only in the
+	// thread header above the transcript (product spec §4), and YOLO in its own row and on the rails.
 	const liveState = policy.evidence && busy && statusPills.length > 0 ? state.semanticTitle?.state?.trim() : undefined;
 	const sessionLabel = liveState
 		? theme.fg("wordmarkCode", clean(liveState))
 		: theme.fg("metadata", `v${PACKAGE_VERSION}`);
-	const showYoloRow = state.session.autonomy === "yolo" && state.session.autonomyWindow !== undefined;
-	// Show autonomy once in the HUD: the YOLO window row owns autonomy + confinement when present;
-	// only fall back to a header badge when no YOLO window row will render.
-	const yoloBadge = showYoloRow ? "" : formatYoloBadge(theme, state);
-	const headerLeft = [
-		`${brandMark(theme)} ${wordmarkName(theme)}`,
-		...(yoloBadge ? [yoloBadge] : [sessionLabel]),
-		...(yoloBadge && w >= 92 ? [sessionLabel] : []),
-	].join(sep);
+	const headerLeft = [`${brandMark(theme)} ${wordmarkName(theme)}`, sessionLabel].join(sep);
 
 	if (statusPills.length === 0) {
 		const cachePill =
@@ -696,10 +684,6 @@ export function renderDeckDrawer(
 		const tool = state.status.tool;
 		const elapsed = formatElapsed(Math.max(0, state.now - (state.status.toolStartedAt ?? state.status.since)));
 		const name = clean(tool?.toolName ?? "tool");
-		const sandboxPart =
-			!showYoloRow && state.session.autonomyWindow !== undefined
-				? `${sep}${theme.fg(state.session.autonomyWindow.osSandbox ? "annotation" : "warning", state.session.autonomyWindow.osSandbox ? "os sandbox" : "unsandboxed")}`
-				: "";
 		const admission = tool?.admission;
 		const judgePart =
 			tool?.judging === true
@@ -707,7 +691,7 @@ export function renderDeckDrawer(
 				: admission !== undefined
 					? `${sep}${theme.fg(admission.verdict === "allow" ? "success" : admission.verdict === "block" ? "error" : "warning", `judge: ${admission.verdict}${admission.latencyMs !== undefined ? ` (${admission.latencyMs}ms)` : ""}`)}`
 					: "";
-		const execBody = `${theme.fg("wordmark", GLYPH.running)} ${theme.style("fieldValue", name, { bold: true })}${sandboxPart}${judgePart}${sep}${theme.fg("counter", elapsed)}`;
+		const execBody = `${theme.fg("wordmark", GLYPH.running)} ${theme.style("fieldValue", name, { bold: true })}${judgePart}${sep}${theme.fg("counter", elapsed)}`;
 		const totalTools = Object.values(state.toolCounts.tools).reduce((sum, count) => sum + count, 0);
 		const tallyRight =
 			totalTools > 0 ? theme.fg("annotation", `${totalTools} ${totalTools === 1 ? "call" : "calls"} session`) : "";
@@ -768,9 +752,11 @@ export function renderDeckDrawer(
 		const loopRow = formatLoopRow(theme, activeLoops, state.now);
 		rows.push(taggedRow(theme, "LOOP", loopRow.tone, loopRow.body, loopRow.right, innerW));
 	}
+	// The command a second `x` stops is always named, on a short terminal in the last row's place.
+	if (state.stopPick !== undefined) rows.length = Math.min(rows.length, preTraceLimit - 1);
 	if (activeShells.length > 0 && rows.length < preTraceLimit) {
 		const tagW = innerW < 68 ? TAG_COL_NARROW : TAG_COL_WIDTH;
-		const shellRow = formatShellRow(theme, activeShells, state.now, Math.max(8, innerW - tagW));
+		const shellRow = formatShellRow(theme, activeShells, state.now, Math.max(8, innerW - tagW), state.stopPick);
 		rows.push(taggedRow(theme, "SHELL", shellRow.tone, shellRow.body, shellRow.right, innerW));
 	}
 	if (state.session.autonomy === "yolo" && state.session.autonomyWindow && rows.length < preTraceLimit) {

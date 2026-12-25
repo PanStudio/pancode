@@ -5,13 +5,18 @@
  * scope files, so the settled facts, the seal verdict and the result object come from one read.
  */
 
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { assertSafeId } from "../../core/safe-id.js";
 import { withinStateRoot, withinStateRootAsync } from "../../core/state-boundary.js";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
-import { telemetryJournalFiles, telemetryRunDirectory, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
+import {
+	telemetryBundlePath,
+	telemetryJournalFiles,
+	telemetryRunDirectory,
+	telemetrySessionDirectory,
+} from "../../core/telemetry/paths.js";
 import { type SegmentScan, scanTelemetrySegment, scanTelemetrySegmentParts } from "../../core/telemetry/segment.js";
 import { type Parts, runInTurns, runWhole } from "../../core/telemetry/turns.js";
 import type { CallJournalRead } from "./call-journal.js";
@@ -180,7 +185,8 @@ export function readSealedScopeRecords(
 ): TelemetryRecord[] | null {
 	const directory =
 		scope.kind === "run" ? telemetryRunDirectory(stateDir, scope.id) : telemetrySessionDirectory(stateDir, scope.id);
-	if (!withinStateRoot(stateDir, directory)) return null;
+	// Only a bundle can verify. The live session has none, and its whole journal would be read here for every worker.
+	if (!withinStateRoot(stateDir, directory) || !existsSync(telemetryBundlePath(directory))) return null;
 	let files: TelemetryScopeFiles;
 	try {
 		files = readTelemetryScopeFilesSync(directory);

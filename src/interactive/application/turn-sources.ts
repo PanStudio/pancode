@@ -10,7 +10,7 @@ import type { PancodeSettings } from "../../core/config.js";
 import { nextOutputStyle } from "../../core/defaults.js";
 import { openDetachedBatchViews, uncollectedFleetRootViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
-import { appendNotice, appendOperatorAside } from "../command-output.js";
+import { appendNotice } from "../command-output.js";
 import { createDetachedBatchWake, detachedBatchDecisions } from "../detached-batch-wake.js";
 import { createInteractiveSubscriptions } from "../interactive-subscriptions.js";
 import { renderContextOperationResult } from "../renderers/context-operation.js";
@@ -34,11 +34,7 @@ export function createAppTurnSources(scope: ApplicationScope) {
 	const { interactiveTickers } = scope.appEditor;
 	// A turn another source starts (a handed task, a detached batch) is painted with where it came from.
 	const showMachineTurn = (text: string, origin: string): void => {
-		chatRenderer.mutate(() => chatPanel.appendUser(text));
-		appendOperatorAside(origin, {
-			appendReplayBlock: (renderBlock) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(renderBlock)),
-			requestRender: () => tui.requestRender(),
-		});
+		chatRenderer.mutate(() => chatPanel.appendUser(text, undefined, origin));
 		tui.requestRender();
 	};
 	// An operator task another terminal hands to this session starts its turn here.

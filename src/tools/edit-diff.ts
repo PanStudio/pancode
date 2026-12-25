@@ -6,6 +6,8 @@ import * as Diff from "diff";
 import { isRecord } from "../core/type-guards.js";
 import type { DiffDocument } from "../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../core/views/diff-rows.js";
+import { hasBinaryNul, redactMultilinePemBlocks } from "./diff-engine/budget.js";
+import { holdsSecretName, isDataFile, maskKeyedLines } from "./diff-engine/keyed-secrets.js";
 import { generateDiffDocument } from "./diff-engine.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
@@ -34,8 +36,16 @@ export interface EditDiffResult {
 	removedLines: number;
 }
 
+/** One changed region with its context lines, as plain text for a client that draws its own diff (ACP `diff`). */
+export interface TextHunk {
+	oldText: string;
+	newText: string;
+}
+
 export interface EditDiffDocumentResult {
 	diffDoc: DiffDocument;
+	/** Every changed region; empty for a binary or huge change or one near a keyed secret, which keeps its text answer only. */
+	textHunks: TextHunk[];
 	firstChangedLine: number | undefined;
 	addedLines: number;
 	removedLines: number;
@@ -689,6 +699,35 @@ export function formatDiffFilePath(cwd: string, targetPath: string): string {
 	return sep === "\\" ? rel.replace(/\\/gu, "/") : rel;
 }
 
+/** The most UTF-8 bytes one change's hunks may take as JSON, and the most changed lines they are computed for. */
+const MAX_TEXT_HUNK_BYTES = 64 * 1024;
+const MAX_TEXT_HUNK_EDITS = 2_000;
+
+/**
+ * The changed regions, with secrets hidden as in the diff document. Data names its secrets in ways only a parser follows,
+ * so a data file that holds one secret name anywhere sends none and keeps its text answer.
+ */
+function textHunksOf(before: string, after: string, filePath = ""): TextHunk[] {
+	if (hasBinaryNul(before) || hasBinaryNul(after)) return [];
+	const [old = "", next = ""] = [before, after].map((text) => redactMultilinePemBlocks(normalizeToLF(text)));
+	if (isDataFile(filePath) && (holdsSecretName(old) || holdsSecretName(next))) return [];
+	const patch = Diff.structuredPatch("", "", old, next, "", "", { context: 3, maxEditLength: MAX_TEXT_HUNK_EDITS });
+	const cut = (text: string) => {
+		const masked = maskKeyedLines(text, filePath);
+		const total = lineCount(text);
+		return (start: number, count: number): string =>
+			Array.from({ length: count }, (_, i) => `${masked.line(start - 1 + i)}${start + i < total ? "\n" : ""}`).join("");
+	};
+	const [oldLines, newLines] = [cut(old), cut(next)];
+	const hunks = (patch?.hunks ?? []).flatMap((hunk) => {
+		const oldText = oldLines(hunk.oldStart, hunk.oldLines);
+		const newText = newLines(hunk.newStart, hunk.newLines);
+		// The mask hid the only change.
+		return oldText === newText ? [] : [{ oldText, newText }];
+	});
+	return Buffer.byteLength(JSON.stringify(hunks), "utf8") > MAX_TEXT_HUNK_BYTES ? [] : hunks;
+}
+
 export function generateEditDiffDocument(
 	before: string,
 	after: string,
@@ -703,6 +742,7 @@ export function generateEditDiffDocument(
 	});
 	return {
 		diffDoc,
+		textHunks: textHunksOf(before, after, opts?.filePath),
 		firstChangedLine: diffDoc.summary.firstChangedLine,
 		addedLines: diffDoc.summary.addedLines,
 		removedLines: diffDoc.summary.removedLines,

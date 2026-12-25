@@ -251,10 +251,10 @@ export interface HeadlessMainAgentRunStats {
 	/** Blocked action classes not followed by successful substantive work of that class. */
 	unresolvedBlocks: Set<string>;
 	/**
-	 * Why the last dispatch call failed, until a later dispatch succeeds or other substantive work succeeds. The
-	 * delegated task is as unmet as a blocked call whether it never started (c16-B) or its workers started and failed.
+	 * Why the last dispatch call failed, until a later dispatch succeeds or other substantive work succeeds. One that
+	 * never started leaves the task as unmet as a blocked call does (c16-B); one that did is a failed worker.
 	 */
-	failedDispatch: { reason: string; started: boolean; canceled: boolean } | null;
+	failedDispatch: { reason: string; started: boolean } | null;
 	/**
 	 * Whether the task asked for a change. An explicit `--turn-mode answer` or
 	 * `proposal`, or the `--read-only` ceiling, says it did not; the no-op verdict

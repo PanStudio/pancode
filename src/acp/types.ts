@@ -511,6 +511,7 @@ export const ACP_ADMISSION_REASONS = [
 	"streaming-unsupported",
 	"context-window-exceeded",
 	"handoff-skill-refused",
+	"skill-not-installed",
 	"admission-failed",
 ] as const;
 export type AcpAdmissionReason = (typeof ACP_ADMISSION_REASONS)[number];

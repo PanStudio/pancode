@@ -39,7 +39,7 @@ import {
 	extensionLineCommands,
 	screenExtensionLine,
 } from "../session-control/extension-line.js";
-import { type LoopNotice, parseLoopArgv, reportLoopChanges } from "../session-control/loop-command.js";
+import { type LoopNotice, parseLoopArgv, parseLoopLine, reportLoopChanges } from "../session-control/loop-command.js";
 import type { ReloadTarget } from "../session-control/reload-report.js";
 import type {
 	ContextWikiAction,
@@ -56,6 +56,7 @@ import {
 	type CommandPositionalSpec,
 	matchFromSpecArgv,
 	parseCommandArgsLine,
+	usageLine,
 } from "../session-control/slash-spec.js";
 import { bounded, commandResultLines } from "./command-result.js";
 import { AcpRequestError } from "./errors.js";
@@ -496,11 +497,12 @@ function joinArgv(command: string, argv: ReadonlyArray<string>): string {
 /**
  * `/loop` takes its words as typed argv instead of a rebuilt line: a task, a
  * predicate or a program argument keeps its spaces and quotes as one element,
- * which the joined line could neither carry nor distinguish from two words.
+ * which the joined line could neither carry nor distinguish from two words. A
+ * `session/prompt` line parses as the terminal parses it.
  */
-function parseLoopRequest(argv: ReadonlyArray<string>): SlashCommand {
+function parseLoopRequest(argv: ReadonlyArray<string>, rawArgs: string | undefined): SlashCommand {
 	checkArgv(argv, true);
-	const loop = parseLoopArgv(argv);
+	const loop = rawArgs === undefined ? parseLoopArgv(argv) : parseLoopLine(rawArgs);
 	return loop.ok
 		? { kind: "loop", command: loop.command }
 		: { kind: "usage-error", command: "loop", reason: loop.reason };
@@ -561,18 +563,21 @@ function invokeAcpCommandWithJobs(
 	jobsOverride?: AcpCommandHost["jobs"],
 ): Promise<AcpCommandResult> {
 	if (typeof request.command !== "string") throw invalid("invalid_params", "command must be a string");
-	const rule = RULE_BY_NAME.get(request.command);
-	if (rule === undefined) throw invalid("command_not_exposed", "command is not exposed over ACP");
-	const entry = BUILTIN_SLASH_COMMANDS.find((candidate) => candidate.name === rule.name);
-	if (entry === undefined) throw invalid("command_not_exposed", "command is not exposed over ACP");
+	const rule = availableRules(host).find((candidate) => candidate.name === request.command);
+	const entry = BUILTIN_SLASH_COMMANDS.find((candidate) => candidate.name === rule?.name);
+	if (rule === undefined || entry === undefined)
+		throw invalid("command_unavailable", "command is not available in this host");
 
 	const argv: string[] = [];
 	if (request.argv !== undefined) {
 		if (!Array.isArray(request.argv)) throw invalid("argv_invalid", "argv must be an array of strings");
 		for (const value of request.argv) argv.push(value as string);
 	}
+	// An advertised command typed without a form this host runs answers with how to type it.
+	const usage = rule.subcommands ? `usage: /${rule.name} <${rule.subcommands.join("|")}> …` : usageLine(entry).trim();
 	if (rule.subcommands !== undefined && !rule.subcommands.includes(argv[0] ?? "")) {
-		throw invalid("subcommand_not_exposed", "this command is exposed only through its subcommands");
+		const unknown = argv[0] === undefined ? "" : `/${rule.name} ${argv[0]} is not available in this client. `;
+		return Promise.resolve({ level: "error", lines: commandResultLines(`${unknown}${usage}`) });
 	}
 	// The registry submits `/skill <name>` as chat text and expects the caller to
 	// have expanded it first. Without the expander the model would receive the
@@ -584,21 +589,22 @@ function invokeAcpCommandWithJobs(
 		throw invalid("not_wired", "skill expansion is not wired in this session");
 	}
 
-	// Only `/tasks` parses its argv elements as tokens; every other command keeps
+	// Only `/tasks` and `/loop` parse their argv elements as tokens; every other command keeps
 	// the joined-line contract (docs/architecture/acp.md), `/run` included. A
-	// `session/prompt` line for `/tasks` carries its typed text in `rawArgs`,
+	// `session/prompt` line for either carries its typed text in `rawArgs`,
 	// which parses as the terminal parses it.
 	const typed = rule.name === "tasks" && entry.match === undefined && entry.fromArgs !== undefined;
 	const parsed =
 		rule.name === "loop"
-			? parseLoopRequest(argv)
+			? parseLoopRequest(argv, request.rawArgs)
 			: typed
 				? typeof request.rawArgs === "string"
 					? parseTypedLine(entry, argv, request.rawArgs)
 					: parseTypedRequest(entry, argv)
 				: parseSlashCommand(joinArgv(rule.name, argv));
+	// Bare `/skill` opens a terminal view, which no client has.
 	if (!parsedBelongsTo(parsed, rule.name, entry.kinds)) {
-		throw invalid("command_not_exposed", "command is not exposed over ACP");
+		return Promise.resolve({ level: "error", lines: commandResultLines(usage) });
 	}
 
 	const lines: string[] = [];
@@ -1085,10 +1091,6 @@ export function acpCommandControl(host: AcpCommandHost): AcpCommandControl {
 	return {
 		catalog: () => acpCommandCatalog(host),
 		invoke: (request) => {
-			const rule = availableRules(host).find((entry) => entry.name === request.command);
-			if (!rule) throw invalid("command_unavailable", "command is not available in this host");
-			if (rule.subcommands && (!Array.isArray(request.argv) || !rule.subcommands.includes(request.argv[0])))
-				throw invalid("subcommand_not_exposed", "subcommand is not available in this host");
 			const holder = request.holder;
 			if (request.command === "attach" && host.attach && holder) {
 				const attach = { ...host.attach, localLinkId: () => holder.linkId, localGrantId: () => holder.grantId };
