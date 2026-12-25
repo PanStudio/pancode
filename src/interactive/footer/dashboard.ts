@@ -7,10 +7,8 @@ import type { JobRecord } from "../../core/job-types.js";
 import { tierRevision } from "../../core/presentation-tier.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
-import type { ContextState } from "../../domains/context/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
-import type { LocalCapacity } from "../../domains/scheduling/local-capacity.js";
 import type { ContextUsageSnapshot } from "../../domains/session/context-accounting.js";
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
 import type { TaskBoardSnapshot } from "../../domains/session/task-board.js";
@@ -61,7 +59,6 @@ export interface FooterDashboardDeps {
 	/** Shared harness facts source; when supplied, all harness facts read from it. */
 	facts?: HarnessFactsSource;
 	getQuotaSnapshots?: () => QuotaProviders;
-	getConnections?: () => { mcp: string[]; plugins: string[] };
 	/** Live extension status facts for row 2 and the Alt+U deck. */
 	getExtensionFacts?: () => ReadonlyArray<ExtensionFact>;
 	/** The active extension workspace's footer line, with how to leave it. */
@@ -75,23 +72,16 @@ export interface FooterDashboardDeps {
 	onHeightChange?: (rows: number) => void;
 	/** The telemetry read model's live view; absent when there is no read model, which renders "not available". */
 	getTelemetry?: () => TelemetryView | null;
-	getTokenThroughput?: () => TokenThroughputSnapshot | null;
 	getContextUsage?: () => ContextUsageSnapshot &
 		Partial<Pick<LiveBudgetView, "revision" | "historical" | "inputSource">>;
 	getContextLedger?: () => ContextLedger;
 	getDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
-	/** Local host worker limit and its binding input; sampled only while workers are listed. */
-	getLocalCapacity?: () => LocalCapacity | null;
 	getContextActivity?: () => ContextActivitySnapshot | null;
-	getToolCounts?: () => ToolTallySnapshot;
 	getWorkspaceSnapshot?: () => WorkspaceSnapshot | null;
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
 	getLastTurnSummary?: () => TurnSummary | null;
-	getExtensionStats?: () => { active: number; installed: number; hooks?: number };
-	getContextState?: () => ContextState;
 	getNotifications?: () => ReadonlyArray<Notification>;
-	getEndedNotifications?: () => ReadonlyArray<Notification>;
 	/** Side-agent model calls in flight; the rail names them, and the footer stops repeating them. */
 	getBackgroundCalls?: () => ReadonlyArray<BackgroundCall>;
 	/** Unretired background shell commands for the Alt+U deck's SHELL row (#58). */
@@ -112,14 +102,11 @@ export interface FooterDashboardDeps {
 	getShutdownArmed?: () => boolean | string;
 	/** Active local voice state (phase, setup detail, stop control); null while idle. */
 	getVoiceState?: () => import("./widgets.js").VoiceChromeState | null;
-	/** Skills whose tool surface is armed across turns; the compact line names them. */
 	getActiveEggs?: () => readonly string[];
-	getActiveSkillSurface?: () => ReadonlyArray<string>;
 	/** The autonomous window at yolo; null below it. */
 	getAutonomyStatus?: () => AutonomyStatus | null;
 	/** True while `/fleet` owns the dock, which hides the deck. */
 	isFleetBoardOpen?: () => boolean;
-	dismissKeyLabel?: string;
 	now?: () => number;
 	resolveCurrentBranch?: (cwd: string) => Promise<string | null>;
 }
@@ -141,27 +128,19 @@ export interface FooterDashboardRenderState {
 	ask?: StoneAsk | null;
 	/** The operator scrolled the transcript away from its newest text. */
 	scrolledAway?: boolean;
-	background?: ReadonlyArray<BackgroundCall>;
-	connections?: { mcp: string[]; plugins: string[] };
-	costCeilingUsd?: number;
 
 	workspace: WorkspaceFacts;
 	session: SessionFacts;
 	context: ContextEngineFacts;
 	agent: AgentWorkFacts;
 	notices: ReadonlyArray<Notification>;
-	/** Warnings and errors that already left the footer, which the Activity page still lists. */
-	endedNotices?: ReadonlyArray<Notification>;
-	dismissKeyLabel?: string;
 	status: AgentStatus;
-	toolCounts: ToolTallySnapshot;
+	toolCounts?: ToolTallySnapshot;
 	dispatchRows: ReadonlyArray<DispatchBoardRow>;
-	throughput: TokenThroughputSnapshot | null;
+	throughput?: TokenThroughputSnapshot | null;
 	telemetry: FooterTelemetry;
 	tick: number;
 	now: number;
-	/** Revision from `HarnessFactsSnapshot` for width x tier x revision memoization. */
-	factsRevision?: number;
 	thinking?: ThinkingRailFacts;
 	/** Session-scoped scheduled loops for Row 2 / compact busy Row 1. */
 	loops?: ReadonlyArray<JobRecord>;
@@ -169,12 +148,8 @@ export interface FooterDashboardRenderState {
 	backgroundShells?: ReadonlyArray<BackgroundShell>;
 	/** Route readiness data for idle blocker/fault display on Row 1. */
 	readiness?: HarnessRouteReadinessData | null;
-	/** This session's settled worker runs for classifying unresolved vs. recovered failures. */
-	settledWorkerRows?: ReadonlyArray<DispatchBoardRow>;
 	/** Timestamp of the most recent parent turn that settled cleanly (`end_turn`). */
 	lastCleanTurnSettledAt?: number | null;
-	/** Live semantic session title produced asynchronously by the `memory` role route. */
-	semanticTitle?: { readonly title: string; readonly state?: string } | null;
 }
 
 export interface FooterDashboardPanel extends Omit<FooterPanel, "view"> {
@@ -202,31 +177,22 @@ function factsSourceFromDeps(deps: FooterDashboardDeps): HarnessFactsSource {
 		...(deps.getAgentStatus ? { getAgentStatus: deps.getAgentStatus } : {}),
 		...(deps.getContextUsage ? { getContextUsage: deps.getContextUsage } : {}),
 		...(deps.getContextLedger ? { getContextLedger: deps.getContextLedger } : {}),
-		...(deps.getContextState ? { getContextState: deps.getContextState } : {}),
 		...(deps.getContextActivity ? { getContextActivity: deps.getContextActivity } : {}),
 		...(deps.getDispatchRows ? { getDispatchRows: deps.getDispatchRows } : {}),
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
-		...(deps.getLocalCapacity ? { getLocalCapacity: deps.getLocalCapacity } : {}),
 		...(deps.getTelemetry ? { getTelemetry: deps.getTelemetry } : {}),
-		...(deps.getTokenThroughput ? { getTokenThroughput: deps.getTokenThroughput } : {}),
 		...(deps.getQuotaSnapshots ? { getQuotaSnapshots: deps.getQuotaSnapshots } : {}),
-		...(deps.getToolCounts ? { getToolCounts: deps.getToolCounts } : {}),
 		...(deps.getWorkspaceSnapshot ? { getWorkspaceSnapshot: deps.getWorkspaceSnapshot } : {}),
 		...(deps.getSessionInfo ? { getSessionInfo: deps.getSessionInfo } : {}),
 		...(deps.getLastTurnSummary ? { getLastTurnSummary: deps.getLastTurnSummary } : {}),
-		...(deps.getExtensionStats ? { getExtensionStats: deps.getExtensionStats } : {}),
 		...(deps.getLifecycleHint ? { getLifecycleHint: deps.getLifecycleHint } : {}),
-		...(deps.getConnections ? { getConnections: deps.getConnections } : {}),
 		...(deps.getNotifications ? { getNotifications: deps.getNotifications } : {}),
-		...(deps.getEndedNotifications ? { getEndedNotifications: deps.getEndedNotifications } : {}),
 		...(deps.getBackgroundCalls ? { getBackgroundCalls: deps.getBackgroundCalls } : {}),
 		...(deps.getLeaderArmed ? { getLeaderArmed: deps.getLeaderArmed } : {}),
 		...(deps.getShutdownArmed ? { getShutdownArmed: deps.getShutdownArmed } : {}),
 		...(deps.getVoiceState ? { getVoiceState: deps.getVoiceState } : {}),
 		...(deps.getActiveEggs ? { getActiveEggs: deps.getActiveEggs } : {}),
-		...(deps.getActiveSkillSurface ? { getActiveSkillSurface: deps.getActiveSkillSurface } : {}),
 		...(deps.getAutonomyStatus ? { getAutonomyStatus: deps.getAutonomyStatus } : {}),
-		getDismissKeyLabel: () => deps.dismissKeyLabel,
 	});
 }
 
@@ -376,7 +342,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			cachedSnapshotBranch !== branchSlot ||
 			cachedSnapshotTierRev !== tierRevision()
 		) {
-			snapshot = facts.snapshot(branchSlot, false);
+			snapshot = facts.snapshot(branchSlot);
 			cachedSnapshot = snapshot;
 			cachedSnapshotBranch = branchSlot;
 			cachedSnapshotTierRev = tierRevision();

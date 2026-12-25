@@ -21,15 +21,11 @@ import { type ModalMarkerSink, setSessionTitle } from "../modal-marker.js";
 import type { PresentationScope } from "./scope.js";
 
 export function createPresentationFacts(scope: PresentationScope) {
-	const { deps, factories, getCwd, requestRender } = scope;
+	const { deps, factories, requestRender } = scope;
 	const {
 		contextActivityStore,
-		currentLiveThroughput,
-		currentToolCounts,
 		dispatchBoardStore,
-		getExtensionStats,
 		getLiveWorkspaceSnapshot,
-		keybindings,
 		quotaSummary,
 		reasoningRoutes,
 		routeKey,
@@ -140,28 +136,22 @@ export function createPresentationFacts(scope: PresentationScope) {
 		getAgentStatus: currentAgentStatus,
 		getContextUsage: () => deps.chat.contextUsage(),
 		getContextLedger: () => deps.chat.contextLedger(),
-		...(deps.getContextState
-			? { getContextState: () => deps.getContextState?.(getCwd()) ?? { pancodeMd: "none", memoryCount: 0 } }
-			: {}),
 		getContextActivity: () => contextActivityStore.current(),
 		getLiveDispatchRows: () => dispatchBoardStore.liveRows?.() ?? dispatchBoardStore.activeRows(),
 		// A failure an earlier PanCode recorded is history for /fleet, never a live alarm in the band (fleet finding 14).
 		getSettledWorkerRows: () => dispatchBoardStore.sessionWorkerRows?.() ?? [],
 		getLoops: () => scope.loopSnapshot,
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
-		...(deps.getLocalCapacity ? { getLocalCapacity: deps.getLocalCapacity } : {}),
 		...(userTasksInbox
 			? {
 					getOperatorInboxWaiting: () => waitingOperatorTasks(userTasksInbox.current(), deps.chat.getSessionId()).length,
 				}
 			: {}),
 		...(deps.telemetry.read ? { getTelemetry: () => deps.telemetry.read?.live() ?? null } : {}),
-		getTokenThroughput: () => (scope.liveGeneration ? currentLiveThroughput() : null),
 		getQuotaSnapshots: () => {
 			quotaSummary.peekSnapshots();
 			return deps.telemetry.read?.quota().providers ?? [];
 		},
-		getToolCounts: currentToolCounts,
 		getWorkspaceSnapshot: getLiveWorkspaceSnapshot,
 		getSessionInfo: () => {
 			const meta = deps.session?.current();
@@ -174,32 +164,22 @@ export function createPresentationFacts(scope: PresentationScope) {
 		getSemanticTitle: currentSemanticTitle,
 		getLastTurnSummary: () => scope.lastTurnSummary,
 		getLastShell: () => scope.lastShell,
-		getExtensionStats: () => {
-			const base = getExtensionStats();
-			const hooks = deps.getActiveExtensionHookCount?.();
-			return hooks !== undefined ? { ...base, hooks } : base;
-		},
 		...(deps.getLifecycleHint ? { getLifecycleHint: deps.getLifecycleHint } : {}),
-		...(deps.getConnections ? { getConnections: deps.getConnections } : {}),
 		getNotifications: () => notifications.list(),
-		getEndedNotifications: () => notifications.ended(),
 		getBackgroundCalls: () => backgroundCalls.active(),
 		...(deps.getLeaderArmed ? { getLeaderArmed: deps.getLeaderArmed } : {}),
 		...(deps.getShutdownArmed ? { getShutdownArmed: deps.getShutdownArmed } : {}),
 		...(deps.getVoiceState ? { getVoiceState: deps.getVoiceState } : {}),
 		getActiveEggs: () => deps.chat?.activeEggs?.() ?? [],
-		getActiveSkillSurface: () => deps.chat?.activeSkillSurface?.() ?? [],
 		getAutonomyStatus: () => deps.chat?.autonomyStatus?.() ?? null,
 		hasReasoningRoute: (connectionId, modelId) => reasoningRoutes.has(routeKey(connectionId, modelId)),
 		hasDeliveredThinkingNote: (connectionId, modelId, level) =>
 			thinkingNotesDelivered.has(`${routeKey(connectionId, modelId)}#${level}`),
-		getDismissKeyLabel: () => keybindings.actionLabel("pancode.notifications.dismiss"),
 	});
 	scope.bumpFacts = () => harnessFacts.bump();
 	// Only bump scope.footer facts when scope.footer-visible status fields change; steady-state text_delta
 	// updates only advance `lastMeaningfulAt` (read directly by `silenceRow`), and `facts.snapshot()` reads every
-	// producer. What a stream does move, context use and an autonomy window, is read once a second; the open deck,
-	// which shows the token rate, follows each update.
+	// producer. What a stream does move, context use and an autonomy window, is read once a second.
 	let lastBumpedStatus = statusController.current();
 	let lastBumpedSecond = 0;
 	const unsubscribeStatus = statusController.subscribe?.((next) => {

@@ -6,12 +6,10 @@ import { setPresentationTier } from "../core/presentation-tier.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
-import type { ContextState } from "../domains/context/index.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import type { HubContract } from "../domains/hub/index.js";
 import type { McpSubmitReader } from "../domains/hub/submit-expansion.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
-import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { SessionContract, TaskBoardSnapshot } from "../domains/session/index.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
@@ -37,7 +35,7 @@ import type { FooterDashboardPanel } from "./footer/dashboard.js";
 import { buildFooterDashboard } from "./footer/dashboard.js";
 import type { NotificationCenter } from "./footer/notifications.js";
 import { createNotificationCenter } from "./footer/notifications.js";
-import type { ShellSettlement, ToolTallySnapshot } from "./footer/widgets.js";
+import type { ShellSettlement } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
 import { createKeybindingManager } from "./keybinding-manager.js";
@@ -89,10 +87,7 @@ export interface InteractivePresentationDeps {
 	adoptLiveWorker?: (runId: string) => import("../session-control/worker-stream.js").WorkerEntryState | undefined;
 	/** The header's reminder about project configuration that is not applied; cached by its owner. */
 	getProjectConfigReminder?: () => string | null;
-	getConnections?: () => { mcp: string[]; plugins: string[] };
 	extensionCommands?: import("./slash-autocomplete.js").SlashAutocompleteOptions["extensionCommands"];
-	/** Live count of hooks activated on ready, non-failed extension runtimes. */
-	getActiveExtensionHookCount?: () => number;
 	commandHidden?: (command: string) => boolean;
 	/** What an active extension workspace draws in place of the host's parts. */
 	workspaceSurfaces?: WorkspaceSurfaces;
@@ -133,14 +128,12 @@ export interface InteractivePresentationDeps {
 	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe" | "stop">;
 	getSessionId?: () => string | null;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
-	getLocalCapacity?: () => LocalCapacity | null;
 	/** PanCode state directory, used to read live run display feeds (`runs/<runId>/feed.jsonl`). */
 	stateDir?: string;
 	userTasks?: Pick<UserTasksStore, "snapshot">;
 	/** The live operator inbox cache, counted for the footer. */
 	userTasksInbox?: Pick<UserTasksInboxWatcher, "current">;
 	getTaskMemorySeedOffer?: () => { source: string; count: number } | null;
-	getContextState?: (cwd?: string) => ContextState;
 	/** Whether the Ctrl+G leader is armed and waiting for its next key. */
 	getLeaderArmed?: () => boolean;
 	/** Whether a Ctrl+C armed the double tap and its window is still open. */
@@ -177,9 +170,7 @@ export interface InteractivePresentationDeps {
 
 export interface PresentationToolEnd {
 	toolCallId: string;
-	isError: boolean;
-	truncated: boolean;
-	/** A chain that settled as steps the footer tallies on their own, so its start tally is withdrawn. */
+	/** A chain that settled as steps tallied on their own, so its start tally is withdrawn. */
 	settledAsSteps?: boolean;
 }
 
@@ -212,14 +203,12 @@ export interface InteractivePresentation {
 	/** The operator asked the running shell line to stop; it has not necessarily gone yet. */
 	setLocalBashCancelling(): void;
 	getQuotaSnapshots(): QuotaProviders;
-	/** Fold one raw chat event into the ephemeral throughput shown only while this turn is active. */
+	/** Note the levels and the reasoning one raw chat event shows this session's routes to have. */
 	recordChatEvent(event: ChatLoopEvent): void;
 	recordToolStart(toolCallId: string, toolName: string): void;
 	recordToolEnd(result: PresentationToolEnd): void;
-	/** Tools observed during this visit for the exit summary (excludes ledger-restored footer counts). */
+	/** Tools observed during this visit for the exit summary. */
 	toolCounts(): ReadonlyMap<string, number>;
-	/** Seed whole-session tool/error counts from an already-loaded resumed or switched branch ledger. */
-	seedToolCounts(snapshot: ToolTallySnapshot): void;
 	setLastTurnSummary(summary: TurnSummary | null): void;
 	/** Drop every piece of presentation state that belonged to the old session. */
 	resetForNewSession(): void;
@@ -270,11 +259,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		loopSnapshot: [],
 		failureReview: undefined,
 		tickersStopped: false,
-		footerToolErrors: 0,
-		footerToolTruncatedResults: 0,
-		cachedToolCounts: null,
 		lastTurnSummary: null,
-		liveGeneration: false,
 		localBashStartedAt: null,
 		composerEditor: null,
 		localBashCancelledAt: null,
@@ -326,8 +311,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		dispatchBoardStore,
 		fleetOwnsLiveProgress,
 		followUpQueuePanel,
-		footerActiveTools,
-		footerToolCounts,
+		activeTools,
 		visitToolCounts,
 		keybindings,
 		quotaSummary,
@@ -398,41 +382,22 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		},
 		recordChatEvent,
 		recordToolStart: (toolCallId, toolName) => {
-			footerActiveTools.set(toolCallId, toolName);
-			footerToolCounts.set(toolName, (footerToolCounts.get(toolName) ?? 0) + 1);
+			activeTools.set(toolCallId, toolName);
 			visitToolCounts.set(toolName, (visitToolCounts.get(toolName) ?? 0) + 1);
-			scope.cachedToolCounts = null;
 			harnessFacts.bump();
 		},
-		recordToolEnd: ({ toolCallId, isError, truncated, settledAsSteps }) => {
-			const started = footerActiveTools.get(toolCallId);
+		recordToolEnd: ({ toolCallId, settledAsSteps }) => {
+			const started = activeTools.get(toolCallId);
 			if (started === undefined) return;
-			footerActiveTools.delete(toolCallId);
+			activeTools.delete(toolCallId);
 			if (settledAsSteps === true) {
-				const footerLeft = (footerToolCounts.get(started) ?? 1) - 1;
-				if (footerLeft > 0) footerToolCounts.set(started, footerLeft);
-				else footerToolCounts.delete(started);
 				const visitLeft = (visitToolCounts.get(started) ?? 1) - 1;
 				if (visitLeft > 0) visitToolCounts.set(started, visitLeft);
 				else visitToolCounts.delete(started);
 			}
-			if (isError) scope.footerToolErrors += 1;
-			if (truncated) scope.footerToolTruncatedResults += 1;
-			scope.cachedToolCounts = null;
 			harnessFacts.bump();
 		},
 		toolCounts: () => visitToolCounts,
-		seedToolCounts: (snapshot) => {
-			footerToolCounts.clear();
-			footerActiveTools.clear();
-			for (const [name, count] of Object.entries(snapshot.tools)) {
-				if (count > 0) footerToolCounts.set(name, count);
-			}
-			scope.footerToolErrors = snapshot.errors;
-			scope.footerToolTruncatedResults = snapshot.truncatedResults ?? 0;
-			scope.cachedToolCounts = null;
-			harnessFacts.bump();
-		},
 		setLastTurnSummary: (summary) => {
 			scope.lastTurnSummary = summary;
 			scope.lastShell = null;
@@ -441,20 +406,14 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		resetForNewSession: () => {
 			resetLoopJobs();
 			banner.resetToLaunchpad();
-			footerToolCounts.clear();
 			visitToolCounts.clear();
-			footerActiveTools.clear();
-			scope.footerToolErrors = 0;
-			scope.footerToolTruncatedResults = 0;
-			scope.cachedToolCounts = null;
+			activeTools.clear();
 			scope.lastTurnSummary = null;
 			scope.lastShell = null;
-			scope.liveGeneration = false;
 			statusController.reset();
 			harnessFacts.bump();
 			// A timed notice spoke about a moment in the session that just ended; a pinned one states a condition still true.
 			for (const notice of notifications.list()) if (notice.expiresAt !== null) notifications.dismiss(notice.id);
-			notifications.clearEnded?.();
 		},
 		stopTickers,
 		disposeBeforeStatus,

@@ -9,15 +9,12 @@ import { selectProjectPreload } from "../../domains/context/preload.js";
 import { summarizeTrustStatus } from "../../domains/evidence/index.js";
 import { resolveModelRuntimeCapabilitiesForProviders } from "../../domains/providers/index.js";
 import { createQuotaSummaryFeed } from "../../domains/quota/summary-feed.js";
-import type { TokenThroughputSnapshot } from "../../domains/telemetry/index.js";
 import type { TUI } from "../../engine/tui.js";
-import { createAssistantGenerationTiming, liveThroughput } from "../../session-control/assistant-generation-timing.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
 import { dockTop } from "../dock.js";
 import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-history.js";
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
-import type { ToolTallySnapshot } from "../footer/widgets.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
 import { motionClockFor } from "../motion.js";
 import { humanWaitTotalMs } from "../status/index.js";
@@ -32,7 +29,7 @@ const STATIC_RUN_READERS = {
 };
 
 export function createPresentationPanels(scope: PresentationScope) {
-	const { deps, factories, getCwd, now, requestRender } = scope;
+	const { deps, factories, getCwd, requestRender } = scope;
 	const settings = deps.getSettings?.() ?? structuredClone(DEFAULT_SETTINGS);
 	// Read per render, so a limit changed in /settings is the one a silent worker's words name.
 	bindWorkerResponseLimit(() => {
@@ -40,7 +37,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		return Number.isFinite(ms) && ms > 0 ? ms : null;
 	});
 	const keybindings = deps.keybindings ?? factories.createKeybindings(settings, process.env, detectTerminalKeyHost());
-	const { getExtensionStats, getLiveWorkspaceSnapshot } = deps.workspaceFacts;
+	const { getLiveWorkspaceSnapshot } = deps.workspaceFacts;
 	const quotaSummary = createQuotaSummaryFeed({
 		onUpdate: () => {
 			scope.footer?.refresh();
@@ -192,21 +189,9 @@ export function createPresentationPanels(scope: PresentationScope) {
 		hasLocalPlan || primeDurableFleetPlans(getCwd(), deps.getSettings?.().fleet.worktrees.root, notifyHistory);
 	const contextActivityStore = factories.createContextActivityStore(deps.bus, () => deps.chat.getSessionId());
 
-	const footerToolCounts = new Map<string, number>();
 	const visitToolCounts = new Map<string, number>();
-	const footerActiveTools = new Map<string, string>();
-	const currentToolCounts = (): ToolTallySnapshot => {
-		if (scope.cachedToolCounts !== null) return scope.cachedToolCounts;
-		scope.cachedToolCounts = {
-			tools: Object.fromEntries(footerToolCounts),
-			errors: scope.footerToolErrors,
-			active: footerActiveTools.size,
-			truncatedResults: scope.footerToolTruncatedResults,
-		};
-		return scope.cachedToolCounts;
-	};
+	const activeTools = new Map<string, string>();
 	scope.telemetrySnapshot = deps.telemetry.snapshot();
-	const generationTiming = createAssistantGenerationTiming();
 	/** Routes that streamed reasoning this session, which the thinking rail then cannot deny. */
 	const reasoningRoutes = new Set<string>();
 	const routeKey = (connection: string | null | undefined, model: string | null | undefined): string =>
@@ -228,29 +213,18 @@ export function createPresentationPanels(scope: PresentationScope) {
 		deps.tui.requestRender();
 	};
 	const recordChatEvent = (event: ChatLoopEvent): void => {
-		generationTiming.record(event, now());
-		if (event.type === "agent_start") {
-			scope.liveGeneration = true;
-			thinkingNotesDelivered.add(thinkingNoteKey());
-		}
-		if (event.type === "agent_end") scope.liveGeneration = false;
+		if (event.type === "agent_start") thinkingNotesDelivered.add(thinkingNoteKey());
 		recordReasoningRoute(event);
 	};
-	const currentLiveThroughput = (): TokenThroughputSnapshot | null =>
-		scope.liveGeneration ? liveThroughput(generationTiming, now()) : null;
 	return {
 		banner,
 		chatPanel,
 		contextActivityStore,
-		currentLiveThroughput,
-		currentToolCounts,
 		dispatchBoardStore,
 		fleetOwnsLiveProgress,
 		followUpQueuePanel,
-		footerActiveTools,
-		footerToolCounts,
+		activeTools,
 		visitToolCounts,
-		getExtensionStats,
 		getLiveWorkspaceSnapshot,
 		hasPlanHistory,
 		keybindings,

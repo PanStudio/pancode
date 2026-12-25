@@ -235,7 +235,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getLifecycleHint: () => scope.updateMonitor?.text() ?? null,
 		getLeaderArmed: () => scope.leaderArmed,
 		extensionCommands: () => operatorExtensions?.commands(readLivePrompts()) ?? [],
-		getActiveExtensionHookCount: () => operatorExtensions?.activeHookCount() ?? 0,
 		...(workspaceSurfaces ? { workspaceSurfaces } : {}),
 		...(scope.contextBoard ? { transcriptSide: scope.contextBoard } : {}),
 		...(threadHeader ? { getThreadTitle: () => threadHeader.title() } : {}),
@@ -275,18 +274,15 @@ export function createAppPresentation(scope: ApplicationScope) {
 				}
 			: {}),
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		...(deps.getConnections ? { getConnections: deps.getConnections } : {}),
 		...(deps.resources ? { resources: deps.resources } : {}),
 		...(deps.mcpSubmit ? { mcpSubmit: deps.mcpSubmit } : {}),
 		...(deps.agents ? { agents: deps.agents } : {}),
 		...(deps.session ? { session: deps.session } : {}),
 		...(deps.getSessionId ? { getSessionId: deps.getSessionId } : {}),
 		...(deps.getTaskBoard ? { getTaskBoard: deps.getTaskBoard } : {}),
-		...(deps.scheduling?.localCapacity ? { getLocalCapacity: () => deps.scheduling?.localCapacity?.() ?? null } : {}),
 		...(deps.userTasks ? { userTasks: deps.userTasks } : {}),
 		...(deps.userTasksInbox ? { userTasksInbox: deps.userTasksInbox } : {}),
 		...(deps.getTaskMemorySeedOffer ? { getTaskMemorySeedOffer: deps.getTaskMemorySeedOffer } : {}),
-		...(deps.getContextState ? { getContextState: deps.getContextState } : {}),
 		...(deps.startsResumed === true ? { startsResumed: true } : {}),
 	});
 	const {
@@ -339,13 +335,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		notify,
 	});
 	if (deps.startsResumed && deps.session)
-		hydrateResumedSessionPresentation(
-			deps.session,
-			chatPanel,
-			readStructuredEntries,
-			presentation.setLastTurnSummary,
-			presentation.seedToolCounts,
-		);
+		hydrateResumedSessionPresentation(deps.session, chatPanel, readStructuredEntries, presentation.setLastTurnSummary);
 	// Every operator entry point reports the effective state after a successful
 	// change. One observer keeps shortcuts, slash commands, and forms consistent.
 	const withSettingFeedback =

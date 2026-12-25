@@ -48,16 +48,12 @@ export interface NotificationCenter {
 	add(input: NotificationInput): string;
 	dismiss(idOrKey: string): boolean;
 	dismissAll(): void;
-	/** Drop expired warnings/errors retained from a prior session on /new or /resume. */
-	clearEnded?(): void;
 	/**
 	 * Later work has started, so a notice about earlier work stops reading as
 	 * current. One younger than the reading floor stays until it reaches the floor.
 	 */
 	supersede(scope: NoticeSupersedeScope): void;
 	list(now?: number): ReadonlyArray<Notification>;
-	/** Warnings and errors that ended without the operator dismissing them, newest first. */
-	ended(): ReadonlyArray<Notification>;
 	count(now?: number): number;
 	hasBlocking(now?: number): boolean;
 }
@@ -87,9 +83,6 @@ export function routeAppliedNoticeKey(connection: string | null | undefined, mod
 export function progressNoticeKeys(subject: string): string[] {
 	return [`dispatch-board:cancel:${subject}`, `dispatch-board:steer:${subject}`, `steer:${subject}`];
 }
-
-/** The ended warnings and errors the dashboard can still show. */
-const ENDED_NOTICE_LIMIT = 4;
 
 /** `helper` is background harness work, which ends only other helpers' notices. */
 export type NoticeSupersedeScope = "helper" | "work";
@@ -393,7 +386,7 @@ export interface NotificationCenterOptions {
 	onChange?: () => void;
 	/**
 	 * Whether what a notice states still holds, read on every look at the center. A notice that stops holding is gone
-	 * from that look on and is not kept as an ended one, because its cause ended rather than its time on screen.
+	 * from that look on.
 	 */
 	stillTrue?: (notice: Notification) => boolean;
 }
@@ -403,7 +396,6 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 	const onChange = options.onChange ?? (() => {});
 	const stillTrue = options.stillTrue ?? (() => true);
 	const entries: Notification[] = [];
-	const endedEntries: Notification[] = [];
 	let counter = 0;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -434,12 +426,6 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 		timer.unref?.();
 	};
 
-	const retire = (entry: Notification): void => {
-		if (entry.level !== "warning" && entry.level !== "error") return;
-		endedEntries.unshift(entry);
-		endedEntries.length = Math.min(endedEntries.length, ENDED_NOTICE_LIMIT);
-	};
-
 	const dropResolved = (): void => {
 		for (let i = entries.length - 1; i >= 0; i -= 1) {
 			const entry = entries[i];
@@ -450,15 +436,10 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 	const prune = (): void => {
 		dropResolved();
 		const current = now();
-		const expired: Notification[] = [];
 		for (let i = entries.length - 1; i >= 0; i -= 1) {
 			const entry = entries[i];
-			if (entry && !isLive(entry, current)) {
-				entries.splice(i, 1);
-				expired.push(entry);
-			}
+			if (entry && !isLive(entry, current)) entries.splice(i, 1);
 		}
-		for (const entry of expired.sort((a, b) => a.addedAt - b.addedAt)) retire(entry);
 	};
 
 	return {
@@ -480,9 +461,6 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			if (entry.key !== null) {
 				const existing = entries.findIndex((candidate) => candidate.key === entry.key);
 				if (existing >= 0) entries.splice(existing, 1);
-				// The fresh notice is this subject's current word; an ended one would contradict it.
-				const ended = endedEntries.findIndex((candidate) => candidate.key === entry.key);
-				if (ended >= 0) endedEntries.splice(ended, 1);
 			}
 			entries.push(entry);
 			scheduleExpiry();
@@ -503,15 +481,9 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			return removed;
 		},
 		dismissAll() {
-			if (entries.length === 0 && endedEntries.length === 0) return;
+			if (entries.length === 0) return;
 			entries.length = 0;
-			endedEntries.length = 0;
 			clearTimer();
-			onChange();
-		},
-		clearEnded() {
-			if (endedEntries.length === 0) return;
-			endedEntries.length = 0;
 			onChange();
 		},
 		supersede(scope) {
@@ -524,10 +496,7 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 				if (entry.expiresAt !== null && entry.expiresAt <= floor) continue;
 				changed = true;
 				if (current < floor) entry.expiresAt = floor;
-				else {
-					entries.splice(entries.indexOf(entry), 1);
-					retire(entry);
-				}
+				else entries.splice(entries.indexOf(entry), 1);
 			}
 			if (changed) {
 				scheduleExpiry();
@@ -538,10 +507,6 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			dropResolved();
 			const current = at ?? now();
 			return entries.filter((entry) => isLive(entry, current)).sort(bySeverityThenRecency);
-		},
-		ended() {
-			prune();
-			return [...endedEntries];
 		},
 		count(at) {
 			dropResolved();

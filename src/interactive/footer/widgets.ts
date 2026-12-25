@@ -2,10 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { ContextActivityPhase } from "../../core/telemetry/live-events.js";
-import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
-import type { LocalCapacity } from "../../domains/scheduling/local-capacity.js";
-import type { ContextUsageBreakdown } from "../../domains/session/context-accounting.js";
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
 import type { TaskBoardSnapshot } from "../../domains/session/task-board.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
@@ -17,8 +14,6 @@ import { GLYPH, padAnsi } from "../theme/index.js";
 export interface ToolTallySnapshot {
 	tools: Readonly<Record<string, number>>;
 	errors: number;
-	active?: number;
-	truncatedResults?: number;
 }
 
 /** Live workspace facts. Owned by the footer; the welcome header does not repeat the branch. */
@@ -46,8 +41,7 @@ export interface VoiceChromeState {
 export interface SessionFacts {
 	name?: string | null;
 	connection: string | null;
-	/** Raw route fields for boundary-aware fitting in the compact footer. */
-	connectionId?: string | null;
+	/** Raw model id for boundary-aware fitting in the compact footer. */
 	modelId?: string | null;
 	/** Data-class word for the active main route (#50). */
 	dataClassWord?: string;
@@ -67,12 +61,7 @@ export interface SessionFacts {
 	shutdownArmed?: boolean | string;
 	/** Active local dictation state (phase, setup detail, effective stop control); null/absent while idle. */
 	voice?: VoiceChromeState | null;
-	/**
-	 * Skills whose tool surface stays armed across turns. Shown on the compact
-	 * line while it lasts, so a narrowed tool set is never implicit.
-	 */
 	duckBadge?: boolean;
-	activeSkills?: ReadonlyArray<string>;
 	/** Explicit mode remains readable after transient setting feedback expires. */
 	autonomy?: string;
 	/** The operator's yolo confinement; read only at yolo, absent reads contained. */
@@ -83,20 +72,16 @@ export interface SessionFacts {
 
 /** Context engine telemetry. */
 export interface ContextEngineFacts {
-	/** Identifies the published accounting used by the meter; ledger stays diagnostic. */
-	budget?: Pick<LiveBudgetView, "revision" | "historical" | "inputSource">;
 	label: string | null;
 	used: number | null;
 	contextWindow: number | null;
-	toolSchemaTokens: number | null;
-	compactionThreshold: number | null;
-	compactionAuto: boolean | null;
-	compactionActive?: boolean;
-	pancodeMd: string | null;
-	memory: string | null;
-	extensions: { active: number; installed: number; hooks?: number } | null;
-	breakdown?: ContextUsageBreakdown | null;
-	/** Full categorized ledger; when present the quadrant renders the richer meter. */
+	toolSchemaTokens?: number | null;
+	compactionThreshold?: number | null;
+	compactionAuto?: boolean | null;
+	pancodeMd?: string | null;
+	memory?: string | null;
+	extensions?: { active: number; installed: number; hooks?: number } | null;
+	/** The categorized ledger, whose total and window lead over the published numbers. */
 	ledger?: ContextLedger | null;
 }
 
@@ -106,11 +91,9 @@ export interface AgentWorkFacts {
 	dispatchRows: ReadonlyArray<DispatchBoardRow>;
 	contextActivity?: ContextActivitySnapshot | null;
 	/** Metrics for the most recent completed turn, surfaced when the agent is idle. */
-	lastTurn: TurnSummary | null;
+	lastTurn?: TurnSummary | null;
 	/** Session task board declared through the tasks tool; null before any plan. */
 	taskBoard?: TaskBoardSnapshot | null;
-	/** Local host worker limit and what bound it; null when unknown. */
-	localCapacity?: LocalCapacity | null;
 	/** Operator inbox tasks waiting for this session; absent or zero shows nothing. */
 	operatorInboxWaiting?: number;
 }

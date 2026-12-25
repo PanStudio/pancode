@@ -55,16 +55,14 @@ function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
 }
 
-function contextOccupancyFrom(state: FooterDashboardRenderState): ContextOccupancyFacts {
+function contextOccupancyFrom(
+	state: FooterDashboardRenderState,
+): Pick<ContextOccupancyFacts, "used" | "contextWindow"> {
 	const ledger = state.context.ledger;
 	const hasLedgerTotal = ledger != null && (ledger.usedTokens > 0 || state.context.used !== null);
 	return {
-		...(state.context.budget ? { budget: state.context.budget } : {}),
 		used: hasLedgerTotal ? ledger.usedTokens : state.context.used,
 		contextWindow: ledger && ledger.contextWindow > 0 ? ledger.contextWindow : state.context.contextWindow,
-		toolSchemaTokens: state.context.toolSchemaTokens,
-		breakdown: state.context.breakdown ?? null,
-		ledger: ledger ?? null,
 	};
 }
 
