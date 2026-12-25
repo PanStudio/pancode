@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { RuleUnit } from "./pancode-editor-model.js";
 import { GLYPH, type PancodeTheme, type PancodeToken, paintRailSweep, type RuleOptions, rule } from "./theme/index.js";
 
 export interface EditorRailMotion {
@@ -11,7 +12,8 @@ export interface EditorRailMotion {
 }
 
 export interface EditorRailState {
-	yolo: boolean;
+	/** The yolo mode, painted at the rail's right; null below yolo. */
+	yolo: RuleUnit | null;
 	/** Decisions can draw attention to the rail without recoloring the draft. */
 	tone?: PancodeToken;
 	/** One-shot transition on discrete rail tone / decision arrival; absent at rest. */

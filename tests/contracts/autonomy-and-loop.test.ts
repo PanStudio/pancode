@@ -524,7 +524,7 @@ describe("autonomy window", () => {
 		);
 		match(
 			renderExitSummary(c1.snapshot(), "on", 200, false, "standard").join("\n"),
-			/^ {2}autonomy +yolo .*1 open decision · contained · \S+ cap tokens$/mu,
+			/^ {2}autonomy +yolo .*1 open decision · \S+ cap tokens$/mu,
 		);
 		match(
 			renderExitSummary(c1.snapshot(), "on", 200, false, "detailed").join("\n"),

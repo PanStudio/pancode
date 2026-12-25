@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync } from "node:fs";
-import { get } from "node:http";
 import { userInfo } from "node:os";
 import { basename, dirname, isAbsolute } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -27,7 +26,12 @@ import type { Candidate } from "../domains/install/setup-status.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { copilotCliHint, detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
-import { offeredAsChatModel, planRoutes, readPassiveLocalModels } from "../domains/providers/index.js";
+import {
+	offeredAsChatModel,
+	planRoutes,
+	readModelListJson,
+	readPassiveLocalModels,
+} from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
 import { buildProviderSupportEntry } from "../domains/providers/support.js";
@@ -61,66 +65,11 @@ export type OnboardingOfferedRoute = DetectedChatRoute & {
 	owner?: string;
 };
 
-/** A model list is a few kilobytes; a larger answer is not a model server's. */
-const LOOPBACK_BODY_LIMIT = 1024 * 1024;
-
 /**
  * Control, format (bidi, zero-width) and separator characters. A probed listener may belong to another
  * user, and its id is shown in the question that warns about exactly that, so an id holding one is not offered.
  */
 const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-
-/**
- * One model-list GET, parsed as JSON; a redirect, any other non-2xx reply, or a body over 1 MiB rejects.
- * node:http destroys a socket that is still connecting when the signal aborts.
- * fetch keeps it until undici's 10 s connect timeout, so on a host where a
- * closed loopback port never answers (WSL2) a cancelled configure sat for
- * 10 s after its last line before the process could exit.
- */
-function readModelListJson(url: string, signal: AbortSignal): Promise<unknown> {
-	return new Promise((resolve, reject) => {
-		get(url, { signal }, (response) => {
-			const status = response.statusCode ?? 0;
-			if (status < 200 || status > 299) {
-				response.resume();
-				reject(new Error(`status ${status}`));
-				return;
-			}
-			const chunks: Buffer[] = [];
-			let bytes = 0;
-			response.on("data", (chunk: Buffer) => {
-				bytes += chunk.length;
-				if (bytes > LOOPBACK_BODY_LIMIT) {
-					response.destroy();
-					reject(new Error("answer too large"));
-					return;
-				}
-				chunks.push(chunk);
-			});
-			response.on("error", reject);
-			response.on("end", () => {
-				try {
-					resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-				} catch (err) {
-					reject(err);
-				}
-			});
-		}).on("error", reject);
-	});
-}
-
-/** Adapt a caller-supplied `readJson` hook to `fetch` for `readPassiveLocalModels`. */
-function fetchFromReadJson(readJson: typeof readModelListJson): typeof globalThis.fetch {
-	return async (input, init) => {
-		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-		const signal = init?.signal ?? new AbortController().signal;
-		const body = await readJson(url, signal);
-		return new Response(JSON.stringify(body), {
-			status: 200,
-			headers: { "content-type": "application/json" },
-		});
-	};
-}
 
 interface ServedModel {
 	model: string;
@@ -367,7 +316,7 @@ async function detectChatRoutes(
 		localScanMode === "setup"
 			? readPassiveLocalModels(
 					settings.connections.map((connection) => connection.url),
-					readJson !== undefined ? { fetch: fetchFromReadJson(readJson) } : {},
+					readJson,
 				)
 			: null;
 	const copilot = runtimes.find((entry) => entry.id === "copilot-sdk");

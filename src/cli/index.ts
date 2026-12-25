@@ -77,6 +77,7 @@ import { incompleteInstallationAdvice } from "../core/incomplete-installation.js
 import { installProxyFromEnv } from "../core/proxy-env.js";
 import { extractGlobalFlags, parseFlags, printError } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
+import { exitOnceWritten } from "./lib/exit.js";
 import type { CommandSpecLoader, CommandSpecLoaders } from "./lib/help.js";
 
 const HELP = `PanCode command line
@@ -487,7 +488,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"configure",
 		{
-			run: async (subArgs) => (await import("./configure.js")).runConfigureCommand(subArgs),
+			run: async (subArgs) => exitOnceWritten(await (await import("./configure.js")).runConfigureCommand(subArgs)),
 			spec: () => import("./specs/configure.js"),
 		},
 	],
@@ -508,7 +509,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"models",
 		{
-			run: async (subArgs) => (await import("./models.js")).runModelsCommand(subArgs),
+			run: async (subArgs) => exitOnceWritten(await (await import("./models.js")).runModelsCommand(subArgs)),
 			spec: () => import("./specs/models.js"),
 		},
 	],
