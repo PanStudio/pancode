@@ -1075,7 +1075,7 @@ function readHomeMap(settings: HomeMapSettings): PersistedHomeMap | null {
 	return filterMapByIgnore(persisted, matcher);
 }
 
-function refreshHomeMapSync(settings: HomeMapSettings): PersistedHomeMap | null {
+function refreshHomeMapSync(settings: HomeMapSettings, persist: boolean): PersistedHomeMap | null {
 	const canonicalHome = canonicalHomeDir();
 	const matcher = buildIgnoreMatcher(settings.ignore, canonicalHome);
 	const specs = resolveScanSpecs(settings, canonicalHome, matcher);
@@ -1189,6 +1189,7 @@ function refreshHomeMapSync(settings: HomeMapSettings): PersistedHomeMap | null 
 		updatedAt: now,
 	};
 
+	if (!persist) return updated;
 	safeResourceWrite(filePath, `${JSON.stringify(updated, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 	try {
 		const stat = statSync(filePath);
@@ -1202,15 +1203,16 @@ function refreshHomeMapSync(settings: HomeMapSettings): PersistedHomeMap | null 
 /**
  * Refresh the persisted home map incrementally when enabled.
  * Returns null with zero I/O when disabled, coalesces concurrent calls, and never throws.
+ * Without `persist` it returns the same map and leaves the file as it was.
  */
-export async function ensureHomeMapFresh(settings: HomeMapSettings): Promise<PersistedHomeMap | null> {
+export async function ensureHomeMapFresh(settings: HomeMapSettings, persist = true): Promise<PersistedHomeMap | null> {
 	if (!settings.enabled) return null;
-	const key = JSON.stringify([homedir(), homeMapFilePath(), settings.ignore, settings.extraRoots]);
+	const key = JSON.stringify([homedir(), homeMapFilePath(), settings.ignore, settings.extraRoots, persist]);
 	if (inFlightRefresh?.key === key) {
 		return inFlightRefresh.promise;
 	}
 	const promise = Promise.resolve()
-		.then(() => refreshHomeMapSync(settings))
+		.then(() => refreshHomeMapSync(settings, persist))
 		.catch(() => null)
 		.finally(() => {
 			if (inFlightRefresh?.promise === promise) inFlightRefresh = null;
