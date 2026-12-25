@@ -25,7 +25,7 @@ import { startSessionHeartbeat } from "../../lib/heartbeat/heartbeat.js";
 import { liveSessionRefusal, SessionLiveError, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import type { SessionEntryInput, SessionLookbackMeta, SessionMeta, TurnInput } from "./contract.js";
 import { isSessionEntry, latestLedgerSessionName, type SessionEntry } from "./entries.js";
-import { SessionEntriesIndex } from "./entries-index.js";
+import { SessionEntriesIndex, takeLedger } from "./entries-index.js";
 import { initialThinkingLevelEntry } from "./thinking-route.js";
 
 /**
@@ -185,8 +185,7 @@ export function resumeSessionState(sessionId: string): {
 		// clears endedAt or the domain caller parks its current writer, and is the
 		// only parse of the ledger (TURN-8). The engine reader retains its
 		// established tolerance for interrupted JSONL fragments.
-		const entriesIndex = new SessionEntriesIndex(join(dir, "current.jsonl"));
-		const fileEntries = entriesIndex.load();
+		const { index: entriesIndex, records: fileEntries } = takeLedger(join(dir, "current.jsonl"));
 		const { meta, writer, tree } = engineResumeSession(sessionId, { fileEntries });
 		const sessionState = owned(meta, writer, entriesIndex);
 		// Reconcile an interrupted rename whose sessionInfo row landed before meta.json updated.

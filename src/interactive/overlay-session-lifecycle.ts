@@ -14,7 +14,7 @@ import {
 	type HandoffServiceDeps,
 	prepareHandoff,
 } from "../domains/session/handoff-service.js";
-import { listSessionMetasForCwd, sessionListingFor, sessionWithMissingCwd } from "../domains/session/history.js";
+import { sessionWithMissingCwd } from "../domains/session/history.js";
 import {
 	formatUnreadableSessionMessage,
 	type SessionContract,
@@ -24,7 +24,7 @@ import {
 	type SessionMeta,
 	UnreadableSessionError,
 } from "../domains/session/index.js";
-import { resolveSessionTarget } from "../domains/session/names.js";
+import { openingListing, resolveSessionTarget } from "../domains/session/names.js";
 import type { ThreadRow } from "../domains/session/thread-contract.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
 import { readSessionMeta } from "../engine/session.js";
@@ -185,20 +185,6 @@ function sessionMetaById(id: string): SessionMeta | null {
 
 function readSessionListing(session: SessionContract): SessionListing {
 	return session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
-}
-
-/**
- * `/resume <target>` without the project's full listing: meta.json names every session, as `pancode run --resume`
- * resolves it, and only the target's ledger is read. Anything but one readable hit returns null so the caller takes
- * the full listing, and misses, ambiguity and unreadable sessions read exactly as they did.
- */
-function readTargetListing(session: SessionContract, target: string): { id: string; listing: SessionListing } | null {
-	const cwd = session.current()?.cwd ?? process.cwd();
-	const match = resolveSessionTarget(listSessionMetasForCwd(cwd), target);
-	if (!("id" in match)) return null;
-	const listing = sessionListingFor(cwd, match.id);
-	const hit = listing.sessions[0];
-	return hit && (hit.id.startsWith(target) || hit.name === target) ? { id: hit.id, listing } : null;
 }
 
 /** Hand the handoff document to `$EDITOR`, or say why it could not go. */
@@ -387,7 +373,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		}
 		const session = deps.session;
 		const preResumeSessionId = session.current()?.id ?? null;
-		const targeted = target !== undefined ? readTargetListing(session, target) : null;
+		const targeted = target !== undefined ? openingListing(session.current()?.cwd ?? process.cwd(), target) : null;
 		const listed = targeted?.listing ?? readSessionListing(session);
 		if (target !== undefined) {
 			const match = targeted ?? resolveSessionTarget(listed.sessions, target);

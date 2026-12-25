@@ -84,7 +84,7 @@ function sessionGoalPort(session: SessionContract): TasksThreadPort {
 			const thread = goals.threadForMember(current);
 			const members: SessionMeta[] = [
 				current,
-				...goals.listGoalMembers().filter((meta) => meta.id !== current.id && goals.effectiveThreadId(meta) === thread.id),
+				...goals.listGoalMembers(new Set([thread.id])).filter((meta) => meta.id !== current.id),
 			];
 			const evidence = thread.links
 				? await (await import("../domains/dispatch/thread-evidence.js"))

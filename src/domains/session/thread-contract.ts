@@ -110,7 +110,7 @@ export type ThreadRow = {
 // owns is written through its live session state, a member another process owns is refused.
 export type EffectiveThreadId = (member: SessionMeta) => string;
 export type ThreadForMember = (member: SessionMeta) => Thread;
-export type ListGoalMembers = () => readonly SessionMeta[];
+export type ListGoalMembers = (goals: ReadonlySet<string>) => readonly SessionMeta[];
 /** Materialize the member's goal header (revision 0 becomes 1) and return its id, for an explicit pointer. */
 export type AttachToMemberGoal = (member: SessionMeta) => string;
 export type EditMemberGoal = (expected: MemberRef, edit: ThreadEdit) => Thread;

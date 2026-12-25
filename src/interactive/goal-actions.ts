@@ -177,7 +177,9 @@ function threadRuns(rows: ReadonlyArray<DispatchBoardRow>): ThreadRun[] {
 }
 
 export function createGoalProjection(deps: GoalProjectionDeps): GoalProjection {
-	let members: readonly SessionMeta[] | null = null;
+	/** The current goal's members as last read, and the goal they were read for. */
+	let members: readonly SessionMeta[] = [];
+	let membersOf: string | null = null;
 	const evidence = new Map<string, { key: string; value: Evidence | null; abort: AbortController }>();
 	let disposed = false;
 
@@ -285,21 +287,22 @@ export function createGoalProjection(deps: GoalProjectionDeps): GoalProjection {
 
 	const readCurrent = (rescan: boolean): GoalEntry | null => {
 		const current = deps.current();
-		const fresh = members === null || rescan || (current !== null && !members.some((meta) => meta.id === current.id));
+		if (!current) return null;
+		const goal = effectiveThreadId(current);
+		const fresh = rescan || membersOf !== goal || !members.some((meta) => meta.id === current.id);
 		if (fresh) {
-			const listed = listGoalMembers();
-			members = current && !listed.some((meta) => meta.id === current.id) ? [current, ...listed] : listed;
+			const listed = listGoalMembers(new Set([goal]));
+			members = listed.some((meta) => meta.id === current.id) ? listed : [current, ...listed];
+			membersOf = goal;
 			headers.clear();
 		}
-		return project(group(members ?? []), fresh).find((entry) => entry.row.current) ?? null;
+		return project(group(members), fresh).find((entry) => entry.row.current) ?? null;
 	};
 
 	const rowsFor = (sessions: readonly SessionMeta[]): readonly ThreadRow[] => {
-		const all = listGoalMembers();
-		const wanted = new Set(sessions.map(effectiveThreadId));
-		const groups = group([...sessions, ...all.filter((meta) => !sessions.some((s) => s.id === meta.id))]);
-		for (const id of [...groups.keys()]) if (!wanted.has(id)) groups.delete(id);
-		return project(groups, true).map((entry) => entry.row);
+		const all = listGoalMembers(new Set(sessions.map(effectiveThreadId)));
+		const listed = new Set(sessions.map((meta) => meta.id));
+		return project(group([...sessions, ...all.filter((meta) => !listed.has(meta.id))]), true).map((entry) => entry.row);
 	};
 
 	return {

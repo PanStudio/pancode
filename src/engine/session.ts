@@ -346,7 +346,7 @@ function recoverJsonlTargetIfMissing(targetPath: string): string | null {
 	}
 }
 
-const SESSION_JSONL_READ_CHUNK_BYTES = 64 * 1024;
+const SESSION_JSONL_READ_CHUNK_BYTES = 256 * 1024;
 
 function parseSessionJsonlLine(
 	line: string,
@@ -385,45 +385,33 @@ export function readSessionFileEntriesRange(
 	const readPath = recoverJsonlTargetIfMissing(path);
 	if (readPath === null) return { entries: [], completeEntries: 0, nextOffset: 0, nextLineNumber: 0, stat: null };
 	const entries: unknown[] = [];
-	// Bytes past the last newline seen so far: committed only once a later newline arrives.
-	let unhashed: Buffer[] = [];
 	const warn = options.onWarning ?? defaultSessionJsonlWarning;
 	const fd = openSync(readPath, "r");
-	const buffer = Buffer.allocUnsafe(SESSION_JSONL_READ_CHUNK_BYTES);
-	const decoder = new StringDecoder("utf8");
-	let pending = "";
-	let position = offset;
-	let nextOffset = offset;
 	try {
 		const stat = fstatSync(fd, { bigint: true });
 		const size = Number(stat.size);
+		// The buffer opens with the bytes of a line whose newline is still unread; a longer line than it holds grows it.
+		let buffer = Buffer.allocUnsafe(Math.max(1, Math.min(SESSION_JSONL_READ_CHUNK_BYTES, size - offset)));
+		let held = 0;
+		let position = offset;
 		while (position < size) {
-			const bytesRead = readSync(fd, buffer, 0, Math.min(buffer.length, size - position), position);
+			if (held === buffer.length) buffer = Buffer.concat([buffer], held * 2);
+			const bytesRead = readSync(fd, buffer, held, Math.min(buffer.length - held, size - position), position);
 			if (bytesRead === 0) break;
-			const slice = buffer.subarray(0, bytesRead);
-			pending += decoder.write(slice);
-			for (;;) {
-				const newlineIndex = pending.indexOf("\n");
-				if (newlineIndex < 0) break;
-				const line = pending.slice(0, newlineIndex);
-				pending = pending.slice(newlineIndex + 1);
-				lineNumber += 1;
-				parseSessionJsonlLine(line, lineNumber, readPath, entries, warn);
-			}
-			const lastNewline = slice.lastIndexOf(0x0a);
-			if (lastNewline >= 0) {
-				nextOffset = position + lastNewline + 1;
-				for (const part of unhashed) options.hash?.update(part);
-				unhashed = [];
-				options.hash?.update(slice.subarray(0, lastNewline + 1));
-			}
-			if (options.hash && lastNewline + 1 < bytesRead) unhashed.push(Buffer.from(slice.subarray(lastNewline + 1)));
 			position += bytesRead;
+			const filled = buffer.subarray(0, held + bytesRead);
+			let start = 0;
+			for (let newline = filled.indexOf(0x0a, held); newline >= 0; newline = filled.indexOf(0x0a, start)) {
+				lineNumber += 1;
+				parseSessionJsonlLine(filled.toString("utf8", start, newline), lineNumber, readPath, entries, warn);
+				start = newline + 1;
+			}
+			options.hash?.update(filled.subarray(0, start));
+			held = filled.copy(buffer, 0, start);
 		}
-		pending += decoder.end();
 		const completeEntries = entries.length;
-		if (pending.length > 0) parseSessionJsonlLine(pending, lineNumber + 1, readPath, entries, warn);
-		return { entries, completeEntries, nextOffset, nextLineNumber: lineNumber, stat };
+		if (held > 0) parseSessionJsonlLine(buffer.toString("utf8", 0, held), lineNumber + 1, readPath, entries, warn);
+		return { entries, completeEntries, nextOffset: position - held, nextLineNumber: lineNumber, stat };
 	} finally {
 		closeSync(fd);
 	}

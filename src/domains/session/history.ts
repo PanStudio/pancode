@@ -29,8 +29,10 @@ import {
 	type SessionEntry,
 	type SessionInfoEntry,
 } from "./entries.js";
+import { readLedgerAhead } from "./entries-index.js";
 import { sessionActivityAt } from "./home-entries.js";
 import { type ListingCache, type ListingFacts, openListingCache } from "./listing-cache.js";
+import { ownedSessionState, readCurrentEntries } from "./manager.js";
 import { payloadText } from "./message-projection.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 
@@ -72,6 +74,7 @@ function readListingEntry(
 	sessionDir: string,
 	dirName: string,
 	cache: ListingCache,
+	opening = false,
 ): { kind: "skip" } | { kind: "session"; meta: SessionMeta } | { kind: "unreadable"; entry: UnreadableSession } {
 	const metaPath = join(sessionDir, "meta.json");
 	const currentPath = join(sessionDir, "current.jsonl");
@@ -96,7 +99,7 @@ function readListingEntry(
 	}
 	const meta = read.meta as SessionMeta;
 	try {
-		enrichMetaForListing(meta, currentPath, cache);
+		enrichMetaForListing(meta, currentPath, cache, opening);
 		return { kind: "session", meta };
 	} catch (error) {
 		return makeUnreadable(
@@ -140,6 +143,41 @@ export function listSessionListing(cwd: string): SessionListing {
 		a.lastActivityAt === b.lastActivityAt ? a.id.localeCompare(b.id) : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
 	);
 	return { sessions, unreadable };
+}
+
+/**
+ * Every readable session of any workspace that `accept` takes, enriched as a listing row. Only a `meta.json` whose text
+ * holds one of `ids` is parsed and only an accepted session costs its transcript, so the walk stays flat as sessions
+ * and their transcripts grow.
+ */
+export function listSessionsNaming(ids: readonly string[], accept: (meta: SessionMeta) => boolean): SessionMeta[] {
+	const root = join(pancodeStateDir(), "sessions");
+	const found: SessionMeta[] = [];
+	const folders = (dir: string): string[] =>
+		existsSync(dir)
+			? readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [entry.name] : []))
+			: [];
+	for (const bucket of folders(root)) {
+		let cache: ListingCache | undefined;
+		for (const name of folders(join(root, bucket))) {
+			const sessionDir = join(root, bucket, name);
+			const metaPath = join(sessionDir, "meta.json");
+			try {
+				const text = readFileSync(metaPath, "utf8");
+				if (!ids.some((id) => text.includes(id))) continue;
+			} catch {
+				// A directory without a readable meta.json is not a recorded session.
+				continue;
+			}
+			const read = readSessionMetaFile(metaPath, name);
+			if (!read.ok || !accept(read.meta as SessionMeta)) continue;
+			cache ??= openListingCache(bucket);
+			const item = readListingEntry(read.meta.cwd, sessionDir, name, cache);
+			if (item.kind === "session") found.push(item.meta);
+		}
+		cache?.save();
+	}
+	return found;
 }
 
 export interface WorkspaceSessionEntry {
@@ -399,12 +437,13 @@ export function sessionWithMissingCwd(id: string): SessionMeta | null {
 
 /**
  * One session's row of {@link listSessionListing}, read the same way but without parsing the other ledgers of `cwd`,
- * so `/resume <id>` costs one transcript instead of every transcript in the project.
+ * so `/resume <id>` costs one transcript instead of every transcript in the project. For a session about to be opened:
+ * the open takes over the transcript this read (`readLedgerAhead`).
  */
 export function sessionListingFor(cwd: string, id: string): SessionListing {
 	const hash = cwdHash(cwd);
 	const cache = openListingCache(hash);
-	const item = readListingEntry(cwd, join(pancodeStateDir(), "sessions", hash, id), id, cache);
+	const item = readListingEntry(cwd, join(pancodeStateDir(), "sessions", hash, id), id, cache, true);
 	cache.save();
 	return {
 		sessions: item.kind === "session" ? [item.meta] : [],
@@ -882,8 +921,6 @@ interface ScanResult {
 	memoryOff: boolean;
 	/** The newest recorded `modelChange` route; null fields when the session never switched. */
 	route: { connection: string | null; model: string | null };
-	/** False when a damaged line was skipped: the listing cache must not keep it, so the warning repeats. */
-	clean: boolean;
 }
 
 function hasAssistantContent(payload: unknown): boolean {
@@ -902,7 +939,25 @@ export function entriesHaveModelTurn(entries: readonly SessionEntry[]): boolean 
 	);
 }
 
-function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
+/** `clean` is false when a damaged line was skipped: the listing cache must not keep it, so the warning repeats. */
+function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult & { clean: boolean } {
+	if (!existsSync(currentPath)) return { ...scanEntries([]), clean: true };
+	let clean = true;
+	const fileEntries = readSessionFileEntries(currentPath, {
+		onWarning: (warning) => {
+			clean = false;
+			defaultSessionJsonlWarning(warning);
+		},
+	});
+	const headerIssue = sessionHeaderIssue(fileEntries, currentPath, sessionId);
+	if (headerIssue !== null) {
+		throw new UnreadableSessionError(currentPath, headerIssue.reason, headerIssue.message, sessionId);
+	}
+	const records = fileEntries.filter((entry) => !isSessionHeader(entry));
+	return { ...scanEntries(collectSessionEntries(records, currentPath, sessionId)), clean };
+}
+
+function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
 	const result: ScanResult = {
 		hasModelTurn: false,
 		firstUserMessage: null,
@@ -914,21 +969,7 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 		flowRestricted: false,
 		memoryOff: false,
 		route: { connection: null, model: null },
-		clean: true,
 	};
-	if (!existsSync(currentPath)) return result;
-	const fileEntries = readSessionFileEntries(currentPath, {
-		onWarning: (warning) => {
-			result.clean = false;
-			defaultSessionJsonlWarning(warning);
-		},
-	});
-	const headerIssue = sessionHeaderIssue(fileEntries, currentPath, sessionId);
-	if (headerIssue !== null) {
-		throw new UnreadableSessionError(currentPath, headerIssue.reason, headerIssue.message, sessionId);
-	}
-	const records = fileEntries.filter((entry) => !isSessionHeader(entry));
-	const entries = collectSessionEntries(records, currentPath, sessionId);
 	result.route = resumedSessionRoute({ connection: null, model: null }, entries);
 	result.hasModelTurn = entriesHaveModelTurn(entries);
 	for (const parsed of entries) {
@@ -972,10 +1013,9 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 }
 
 /** What a listing row takes from the ledger. Changing it? Bump CACHE_FORMAT in listing-cache.ts. */
-function scanListingFacts(currentPath: string, id: string): { facts: ListingFacts; clean: boolean } {
-	const scan = scanCurrentJsonl(currentPath, id);
+function listingFacts(scan: ScanResult): ListingFacts {
 	const preview = scan.firstUserMessage ?? scan.firstAssistantMessage;
-	const facts: ListingFacts = {
+	return {
 		hasModelTurn: scan.hasModelTurn,
 		connection: scan.route.connection,
 		model: scan.route.model,
@@ -985,10 +1025,9 @@ function scanListingFacts(currentPath: string, id: string): { facts: ListingFact
 		messageCount: scan.messageCount,
 		lastTimestamp: scan.lastTimestamp,
 	};
-	return { facts, clean: scan.clean };
 }
 
-function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: ListingCache): void {
+function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: ListingCache, opening: boolean): void {
 	// Statted before the parse, so an append racing it leaves an older key and the next listing parses again.
 	let ledger: Stats | undefined;
 	try {
@@ -996,11 +1035,17 @@ function enrichMetaForListing(meta: SessionMeta, currentPath: string, cache: Lis
 	} catch {
 		// No ledger: the scan reads it as empty and there is nothing to key a cache entry on.
 	}
-	let facts = ledger && cache.get(meta.id, ledger);
+	// A session this process holds is in memory already, and every append would outdate a cached row of it.
+	const own = ownedSessionState(meta.id);
+	let facts = own
+		? listingFacts(scanEntries(readCurrentEntries(own)))
+		: opening && ledger
+			? listingFacts(scanEntries(readLedgerAhead(currentPath, meta.id)))
+			: ledger && cache.get(meta.id, ledger);
 	if (!facts) {
-		const scanned = scanListingFacts(currentPath, meta.id);
-		facts = scanned.facts;
-		if (ledger && scanned.clean) cache.set(meta.id, ledger, facts);
+		const scan = scanCurrentJsonl(currentPath, meta.id);
+		facts = listingFacts(scan);
+		if (ledger && scan.clean) cache.set(meta.id, ledger, facts);
 	}
 	meta.hasModelTurn = facts.hasModelTurn;
 	if (facts.connection !== null && facts.model !== null) {
