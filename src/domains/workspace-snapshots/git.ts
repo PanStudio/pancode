@@ -35,8 +35,7 @@ export interface GitCall {
 	/** Private index for this call; absent leaves Git on the repository's own index. */
 	indexFile?: string;
 	env?: Readonly<Record<string, string>>;
-	/** Text for stdin; a promise starts Git now and leaves it waiting for the text. */
-	input?: string | Promise<string>;
+	input?: string;
 	/** Non-zero exit codes the caller interprets itself instead of failing. */
 	allowExit?: ReadonlyArray<number>;
 	/** `-c key=value` pairs placed before the subcommand. */
@@ -128,34 +127,9 @@ export function runGit(args: ReadonlyArray<string>, call: GitCall): Promise<GitR
 			child.stdin.on("error", () => {
 				// Git exited before reading all of stdin; its exit status reports why.
 			});
-			// A Git that waits for its input keeps no finished run from exiting; it finds its input closed and ends too.
-			const handles = [child, ...child.stdio, timer] as Array<{ ref?(): unknown; unref?(): unknown } | null>;
-			if (typeof call.input !== "string") for (const handle of handles) handle?.unref?.();
-			void Promise.resolve(call.input).then((text) => {
-				for (const handle of handles) handle?.ref?.();
-				child.stdin?.end(text);
-			});
+			child.stdin.end(call.input);
 		}
 	});
-}
-
-/** A Git started now that does nothing until it is fed its stdin, so its caller waits for no process to start. */
-export function runGitWhenFed(
-	args: ReadonlyArray<string>,
-	call: Omit<GitCall, "input">,
-): (input: string) => Promise<GitResult> {
-	let feed: (input: string) => void = () => undefined;
-	const result = runGit(args, {
-		...call,
-		input: new Promise<string>((resolve) => {
-			feed = resolve;
-		}),
-	});
-	result.catch(() => undefined); // One that fails before it is fed tells whoever feeds it.
-	return (input) => {
-		feed(input);
-		return result;
-	};
 }
 
 /** NUL-separated Git output (`-z`) as a list, without the empty trailing field. */

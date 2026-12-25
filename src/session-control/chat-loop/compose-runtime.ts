@@ -65,14 +65,7 @@ export function createChatLoopTurnRuntime(
 		onMemoryRequestSubmitted: deps.onMemoryRequestSubmitted,
 		turnIdentity: () => state.submitGeneration,
 		interactiveGuidance: deps.interactiveGuidance === true,
-		expectCall: (tool, turnId) => {
-			const sessionId = deps.session?.current()?.id;
-			deps.toolRegistry?.expectCall(tool, {
-				turnId,
-				...(sessionId !== undefined ? { sessionId } : {}),
-				...(state.currentTurnConstraints ? { turnConstraints: state.currentTurnConstraints } : {}),
-			});
-		},
+		expectWrite: (call) => deps.toolRegistry?.expectWrite(call, loop.currentToolInvokeOptions()),
 		warmWorker: deps.outcomeDispatch?.warmWorker,
 		state,
 		gatewayCapabilityNames: () => deps.toolRegistry?.listGateway().map((spec) => spec.name) ?? [],

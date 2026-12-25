@@ -253,7 +253,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 
 	const { outboundFlowViolation, fileTargetFlowViolation, sourceAdmissionRefusal } = createFlowGates(reg);
 
-	const { snapshotBeforeBody, expectCall } = createSnapshotGate(reg);
+	const { snapshotBeforeBody, prepareSnapshot } = createSnapshotGate(reg);
 
 	const { runSpec, invokeAdmitted } = createRegistryRun(reg);
 
@@ -300,6 +300,16 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 				return deniedVerdict(call, admission, options?.turnConstraints);
 			});
 		},
+		expectWrite(call, options) {
+			const spec = tools.get(call.tool as ToolName);
+			const { foresee } = deps.safety;
+			if (spec?.baseActionClass !== "write" || foresee === undefined) return;
+			withRegistryScope(options, () => {
+				const safety = { ...deps.safety, evaluate: foresee };
+				const { admission } = evaluateCallAdmission(call, spec, undefined, options, safety);
+				if (admission.kind === "allow") prepareSnapshot(call, admission.decision, options);
+			});
+		},
 		async invoke(call, options) {
 			// A multi-path read is N single-path reads: each takes the single-call entry, so admission, the safety
 			// policy, denial memory, hooks and the observation pool all see one path per call, as they always have.
@@ -337,7 +347,6 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		forgetRefusals() {
 			deniedCalls.clear();
 		},
-		expectCall,
 		admitJobCommands,
 		cancelParkedCall(requestId, reason, cancelOptions) {
 			return cancelParkedCallById(requestId, reason, cancelOptions);

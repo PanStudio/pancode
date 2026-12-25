@@ -98,6 +98,7 @@ export function createSafetyBundle(context: DomainContext): DomainBundle<SafetyC
 			}
 			return toSafetyDecision(policy);
 		},
+		foresee: (call, posture, scope) => toSafetyDecision(activePolicyEngine().evaluate(call, posture, scope)),
 		observeLoop(key, now) {
 			const [next, verdict] = observeLoop(loopState, key, now ?? Date.now());
 			loopState = next;

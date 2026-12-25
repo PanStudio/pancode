@@ -99,11 +99,6 @@ function deletes(command: string): boolean {
 	return extractCommandPathWalks(command).some((walk) => walk.some((event) => event.kind === "delete"));
 }
 
-/** Whether a call of `tool` may need a snapshot, asked before its arguments are known. */
-export function mayTakeSnapshot(tool: string, actionClass: ActionClass): boolean {
-	return MUTATING_CLASSES.has(actionClass) && !OUTSIDE_WORKSPACE_TOOLS.has(tool);
-}
-
 export function workspaceSnapshotTrigger(effect: ClassifierCall, decision: SafetyDecision): WorkspaceSnapshotTrigger {
 	if (
 		effect.tool === ToolNames.Dispatch &&
@@ -112,7 +107,7 @@ export function workspaceSnapshotTrigger(effect: ClassifierCall, decision: Safet
 		return { kind: "always", reason: "land", refs: { head: true, stash: false, branches: [] } };
 	}
 	const actionClass = decision.classification.actionClass;
-	if (!mayTakeSnapshot(effect.tool, actionClass)) return { kind: "none" };
+	if (!MUTATING_CLASSES.has(actionClass) || OUTSIDE_WORKSPACE_TOOLS.has(effect.tool)) return { kind: "none" };
 	const command =
 		effect.tool === ToolNames.Bash && typeof effect.args?.command === "string" ? effect.args.command : null;
 	const effects = command === null ? null : (classifyBashGit(command)?.effects ?? null);

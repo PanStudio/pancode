@@ -187,6 +187,8 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	const { cells } = stageInput;
 	// Sessions whose snapshot start-of-session prune has run in this process.
 	const snapshotPrunedSessions = new Set<string>();
+	/** The session that took its first snapshot in a call that still runs. */
+	let pruneAfterCall: string | null = null;
 	const sessionSnapshots = (requested: string | undefined): WorkspaceSnapshots | null => {
 		const sessionId = requested ?? session?.current()?.id;
 		return sessionId === undefined || cells.getCurrentSettings().safety.snapshots === "off"
@@ -245,22 +247,24 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 			const snapshots = sessionSnapshots(requested);
 			if (snapshots === null) return null;
 			const outcome = await snapshots.snapshot(request);
-			const { sessionId } = snapshots;
-			// A session's first snapshot is when it starts holding snapshot state, so it is also when idle sessions' refs
-			// and state are pruned, a second later: the call that took the snapshot waits for none of it.
-			if (!snapshotPrunedSessions.has(sessionId)) {
-				snapshotPrunedSessions.add(sessionId);
-				setTimeout(() => {
-					void pruneWorkspaceSnapshots({ stateDir: pancodeStateDir(), cwd: process.cwd(), keepSessionId: sessionId }).catch(
-						() => undefined,
-					);
-				}, 1000).unref();
+			// A session's first snapshot is when it starts holding snapshot state,
+			// so it is also when idle sessions' refs and state are pruned.
+			if (!snapshotPrunedSessions.has(snapshots.sessionId)) {
+				snapshotPrunedSessions.add(snapshots.sessionId);
+				pruneAfterCall = snapshots.sessionId;
 			}
 			return outcome;
 		},
-		prepareWorkspaceSnapshot: (reason, sessionId) => void sessionSnapshots(sessionId)?.prepare(reason),
+		prepareWorkspaceSnapshot: ({ sessionId, ...request }) => void sessionSnapshots(sessionId)?.prepare(request),
 		// `acp --read-only` arrives as the server's standing tool limits; otherwise only a client ceiling makes its turns read-only.
 		...(acpMode ? { hostReadOnlySource: acpHostReadOnlySource(options.toolLimits?.readOnly === true) } : {}),
+	});
+	// The call that took the first snapshot does not wait for the prune: its result is out before the prune starts.
+	bus.subscribe("tool.settled", () => {
+		if (pruneAfterCall === null) return;
+		const prune = { stateDir: pancodeStateDir(), cwd: process.cwd(), keepSessionId: pruneAfterCall };
+		pruneAfterCall = null;
+		setImmediate(() => void pruneWorkspaceSnapshots(prune).catch(() => undefined));
 	});
 	// Reloaded settings can change what refused a call, so the memory of it goes.
 	bus.subscribe("config.hot_reloaded", () => toolRegistry.forgetRefusals());

@@ -6,7 +6,7 @@ import { type TurnConstraints, toolSurfaceSources, turnAllowsTool } from "../../
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { type AdmissionDisposition, evaluateAdmission } from "../../domains/safety/admission.js";
 import { approvalAxisId } from "../../domains/safety/approval-axis.js";
-import type { SafetyDecision } from "../../domains/safety/contract.js";
+import type { SafetyContract, SafetyDecision } from "../../domains/safety/contract.js";
 import { asksToLeaveSandbox } from "../../domains/safety/sandbox-escape.js";
 import {
 	missingUnsandboxedReason,
@@ -83,6 +83,7 @@ export function createRegistryAdmission(reg: RegistryScope) {
 		spec: ToolSpec,
 		grant: OneShotGrant | undefined,
 		options: ToolInvokeOptions | undefined,
+		safety: SafetyContract = deps.safety,
 	): {
 		admission: AdmissionDisposition;
 		level: AutonomyLevel;
@@ -109,7 +110,7 @@ export function createRegistryAdmission(reg: RegistryScope) {
 			// Both the public capability and its underlying effects must pass. A
 			// trusted projection cannot bypass a rule targeting the capability's own name.
 			...(projectedCall !== undefined ? { capability: call, effects: [projectedCall] } : { effects: [call] }),
-			safety: deps.safety,
+			safety,
 			autonomy: level,
 			...reg.withOperatorScope(level, deps.readOnly === true || options?.turnConstraints?.readOnly === true),
 			...(deps.workerExecuteAutonomy !== undefined ? { workerExecuteAutonomy: deps.workerExecuteAutonomy } : {}),

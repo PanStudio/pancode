@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { ToolName } from "../../core/tool-names.js";
 import type { MiddlewareEffect } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { WorkspaceSnapshotOutcome } from "../../domains/workspace-snapshots/store.js";
-import {
-	mayTakeSnapshot,
-	type WorkspaceSnapshotTrigger,
-	workspaceSnapshotTrigger,
-} from "../../domains/workspace-snapshots/trigger.js";
+import { type WorkspaceSnapshotTrigger, workspaceSnapshotTrigger } from "../../domains/workspace-snapshots/trigger.js";
 import type { ToolSpec } from "../tool-spec.js";
 import type { ToolInvokeOptions } from "./contract.js";
 import type { RegistryScope } from "./scope.js";
-
-const TURN_REASON = "turn-start";
 
 /**
  * The workspace snapshot taken before an admitted call's body runs, which the turn's first mutating call takes.
@@ -26,17 +19,13 @@ export function createSnapshotGate(reg: RegistryScope) {
 	let snapshotTurn: { key: string; pending: Promise<WorkspaceSnapshotOutcome | null> } | null = null;
 	const turnKeyOf = (options: ToolInvokeOptions | undefined): string | null =>
 		options?.turnId === undefined ? null : `${options.sessionId ?? ""}\0${options.turnId}`;
-	// A read-only call changes no user file, and a snapshot would write refs into the user's repository.
-	const isReadOnly = (options: ToolInvokeOptions | undefined): boolean =>
-		deps.readOnly === true || options?.turnConstraints?.readOnly === true;
 
-	/** The turn's first mutating call finds its snapshot ready when the model writes it for long enough. */
-	const expectCall = (tool: string, options: ToolInvokeOptions): void => {
-		const spec = reg.tools.get(tool as ToolName);
+	/** Starts the snapshot `snapshotBeforeBody` will take for this call, while the model still writes the call. */
+	const prepareSnapshot = (call: ClassifierCall, decision: SafetyDecision, options: ToolInvokeOptions): void => {
 		const key = turnKeyOf(options);
-		if (spec === undefined || !mayTakeSnapshot(tool, spec.baseActionClass)) return;
-		if (key === null || snapshotTurn?.key === key || isReadOnly(options) || (deps.principal ?? "main") !== "main") return;
-		deps.prepareWorkspaceSnapshot?.(TURN_REASON, options.sessionId);
+		if (key === null || snapshotTurn?.key === key || workspaceSnapshotTrigger(call, decision).kind !== "turn") return;
+		const session = options.sessionId !== undefined ? { sessionId: options.sessionId } : {};
+		deps.prepareWorkspaceSnapshot?.({ reason: "turn-start", tool: call.tool, ...session });
 	};
 
 	/**
@@ -55,7 +44,8 @@ export function createSnapshotGate(reg: RegistryScope) {
 	): Promise<{ note: MiddlewareEffect | null; missing: string | null }> => {
 		const recoverable = decision.policy?.recoverable === true;
 		const take = deps.workspaceSnapshot;
-		const readOnly = isReadOnly(options);
+		// A read-only call changes no user file, and a snapshot would write refs into the user's repository.
+		const readOnly = deps.readOnly === true || options?.turnConstraints?.readOnly === true;
 		if (take === undefined || readOnly || (deps.principal ?? "main") !== "main") {
 			const why = readOnly ? "a read-only run takes no workspace snapshots" : "this session takes no workspace snapshots";
 			return { note: null, missing: recoverable ? why : null };
@@ -95,7 +85,7 @@ export function createSnapshotGate(reg: RegistryScope) {
 				await snapshotTurn.pending.catch(() => null);
 				return { note: null, missing: null };
 			}
-			pending = take({ ...request, reason: TURN_REASON });
+			pending = take({ ...request, reason: "turn-start" });
 			snapshotTurn = { key: turnKey, pending };
 		}
 		let outcome: WorkspaceSnapshotOutcome | null;
@@ -126,5 +116,5 @@ export function createSnapshotGate(reg: RegistryScope) {
 			missing: outcome.reason,
 		};
 	};
-	return { snapshotBeforeBody, expectCall };
+	return { snapshotBeforeBody, prepareSnapshot };
 }
