@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { reportTerminalColors, terminalThemeForced } from "../core/terminal-background.js";
+import { reportTerminalColors, terminalBackgroundColor, terminalThemeForced } from "../core/terminal-background.js";
 import { colorDisabled } from "../core/terminal-preferences.js";
 import type { ThemeBackground } from "../core/theme-token-hex.js";
 import type { TUI } from "../engine/tui.js";
@@ -54,6 +54,8 @@ export function followTerminalColors(tui: FollowedTui, env: NodeJS.ProcessEnv = 
 	};
 	const unsubscribe = tui.onTerminalColorSchemeChange((scheme) => query(scheme));
 	tui.setTerminalColorSchemeNotifications(true);
+	// The question before the first frame waits 200 ms, and the welcome paints its ground: a slower answer corrects it.
+	if (terminalBackgroundColor(env) === null) query();
 	return {
 		refresh: () => query(),
 		dispose() {
