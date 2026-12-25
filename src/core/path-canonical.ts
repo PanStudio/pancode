@@ -365,17 +365,23 @@ export function resolveOperand(base: string, operand: string): string {
 	return path.resolve(base, plain ?? operand);
 }
 
+/** Node's own, which no unread link answers for (unread-links.ts). */
+const ownRealpath = realpathSync;
+const ownNativeRealpath = realpathSync.native;
+
 /** realpath spelled as on disk: the long name for `SECRET~1`, the case the folder lists, the folder behind a mapped drive. */
 function windowsRealpath(target: string): string {
+	// A judgement asks which computer a drive is on. The answer of the unread links, "not there", would make it this one.
+	const own = judging !== undefined && path.dirname(target) === target;
 	try {
 		// Without the prefix Windows would read `both.\x` as `both\x`.
-		const real = realpathSync.native(path.toNamespacedPath(target));
+		const real = (own ? ownNativeRealpath : realpathSync.native)(path.toNamespacedPath(target));
 		// A link's text may name drive C as `\\localhost\C$`.
 		return /^\\\\[^\\]+\\[a-z]\$(?:\\|$)/iu.test(real) ? (plainWindowsPath(real, real) ?? real) : real;
 	} catch (error) {
 		// Some drives do not answer the native call. One that says the file is missing has answered.
 		if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-		return realpathSync(target);
+		return (own ? ownRealpath : realpathSync)(target);
 	}
 }
 
