@@ -112,20 +112,22 @@ function readListingEntry(
  * Readable sessions return in `sessions` and unreadable ones in `unreadable`,
  * both sorted newest activity first, so one broken session never hides or breaks the rest.
  */
-export function listSessionListing(cwd: string): SessionListing {
-	const hash = cwdHash(cwd);
-	const dir = join(pancodeStateDir(), "sessions", hash);
-	if (!existsSync(dir)) return { sessions: [], unreadable: [] };
+export function listSessionListing(...folders: string[]): SessionListing {
 	const sessions: SessionMeta[] = [];
 	const unreadable: UnreadableSession[] = [];
-	const cache = openListingCache(hash);
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
-		const item = readListingEntry(cwd, join(dir, entry.name), entry.name, cache);
-		if (item.kind === "session") sessions.push(item.meta);
-		else if (item.kind === "unreadable") unreadable.push(item.entry);
+	for (const cwd of folders) {
+		const hash = cwdHash(cwd);
+		const dir = join(pancodeStateDir(), "sessions", hash);
+		if (!existsSync(dir)) continue;
+		const cache = openListingCache(hash);
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue;
+			const item = readListingEntry(cwd, join(dir, entry.name), entry.name, cache);
+			if (item.kind === "session") sessions.push(item.meta);
+			else if (item.kind === "unreadable") unreadable.push(item.entry);
+		}
+		cache.save(new Set(sessions.map((meta) => meta.id)));
 	}
-	cache.save(new Set(sessions.map((meta) => meta.id)));
 	sessions.sort((a, b) => {
 		const aKey = a.lastActivityAt ?? a.createdAt ?? "";
 		const bKey = b.lastActivityAt ?? b.createdAt ?? "";
@@ -135,6 +137,14 @@ export function listSessionListing(cwd: string): SessionListing {
 		a.lastActivityAt === b.lastActivityAt ? a.id.localeCompare(b.id) : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
 	);
 	return { sessions, unreadable };
+}
+
+/** {@link listSessionListing} of a folder with the sessions started through a link to it. */
+export function listFolderSessions(cwd: string): SessionListing {
+	if (process.platform !== "win32") return listSessionListing(cwd);
+	const real = canonicalDirOrResolve(cwd);
+	const links = listSessionWorkspaces().filter((known) => known.realCwd === real);
+	return listSessionListing(real, ...links.map((known) => known.cwd));
 }
 
 /**
@@ -201,7 +211,7 @@ export function canonicalDirOrResolve(path: string, base?: string): string {
  */
 export function listWorkspaceSessions(cwd: string): WorkspaceSessionListing {
 	const canonicalCwd = canonicalDirOrResolve(cwd);
-	const listed = listSessionListing(canonicalCwd);
+	const listed = listFolderSessions(canonicalCwd);
 	const liveListed = listLiveSessions();
 	const cwdMatches = new Map<string, boolean>();
 	const belongsToWorkspace = (recordedCwd: string): boolean => {
@@ -499,6 +509,7 @@ export function liveSessionsElsewhere(cwd: string): Array<{ id: string; owner: P
 /** A workspace directory that has recorded sessions, whichever interface recorded them. */
 interface SessionWorkspace {
 	cwd: string;
+	realCwd?: string;
 	sessions: number;
 	/** `endedAt`, else `createdAt`, of the most recently written session record. */
 	lastActivityAt: string;
@@ -538,6 +549,7 @@ export function listSessionWorkspaces(): SessionWorkspace[] {
 				const at = meta.endedAt ?? meta.createdAt;
 				found.push({
 					cwd: meta.cwd,
+					...(meta.realCwd !== undefined ? { realCwd: meta.realCwd } : {}),
 					sessions: metaFiles.length,
 					lastActivityAt: typeof at === "string" ? at : new Date(newest.mtimeMs).toISOString(),
 				});
