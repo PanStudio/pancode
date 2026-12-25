@@ -19,6 +19,7 @@
  * Pure: the result reader is a parameter, so nothing here touches disk.
  */
 
+import { councilWord } from "../core/views/approval-words.js";
 import { parseCouncilReport } from "../domains/agents/index.js";
 import type { SessionEntryInput, WorkerRunEntry } from "../domains/session/index.js";
 import { boundSettledText, type WorkerAction } from "../domains/telemetry/worker-progress.js";
@@ -232,7 +233,8 @@ export function workerEntriesFromRunEntries(
 		const report = parseCouncilReport(sealed.text);
 		const synthesis = states.get(sealed.assignmentId);
 		if (report === null || synthesis === undefined) continue;
-		const group = synthesis.runId;
+		const seat = [...states.values()].find((state) => report.members.some((member) => member.runId === state.runId));
+		const group = `${councilWord(seat?.task ?? "")}-${synthesis.runId}`;
 		let lastRound = 1;
 		for (const member of report.members) {
 			lastRound = Math.max(lastRound, member.round);

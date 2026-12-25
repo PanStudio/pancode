@@ -13,7 +13,13 @@ import {
 	UnreadableSessionError,
 } from "../../engine/session.js";
 import { collectSessionEntries } from "./compaction/session-entries.js";
-import { isSessionHeader, type LabelEntry, type SessionEntry, type SessionInfoEntry } from "./entries.js";
+import {
+	isSessionHeader,
+	type LabelEntry,
+	OPERATOR_COMMAND_ENTRY,
+	type SessionEntry,
+	type SessionInfoEntry,
+} from "./entries.js";
 import type { ListingFacts } from "./listing-cache.js";
 import { payloadText } from "./message-projection.js";
 import { resumedSessionRoute } from "./resumed-route.js";
@@ -108,6 +114,12 @@ export function operatorTextOfUserPayload(payload: unknown): string | null {
 	return stripped.length > 0 ? stripped : null;
 }
 
+/** What the operator typed in one entry: a prompt, or a command that started workers (`/run`, `/oracle`, `/poll`). */
+export function operatorAsk(entry: SessionEntry): string | null {
+	if (entry.kind === "message" && entry.role === "user") return operatorTextOfUserPayload(entry.payload);
+	return entry.kind === "custom" && entry.customType === OPERATOR_COMMAND_ENTRY ? extractMessageText(entry.data) : null;
+}
+
 const LEADING_SYSTEM_REMINDER = /^\s*<system-reminder>[\s\S]*?<\/system-reminder>\s*/u;
 const LEADING_SKILL_REQUEST =
 	/^\s*\[Skill request\][\s\S]*?Only these pending skill names are allowed this turn\.[^\n]*\s*/u;
@@ -128,7 +140,7 @@ export function stripInjectedPreamble(text: string): string {
 
 export interface ScanResult {
 	hasModelTurn: boolean;
-	firstUserMessage: string | null;
+	firstOperatorText: string | null;
 	/** The first assistant text, the preview when no turn carries operator words. */
 	firstAssistantMessage: string | null;
 	messageCount: number;
@@ -146,14 +158,17 @@ function hasAssistantContent(payload: unknown): boolean {
 	if (rawMessageText(payload) !== null) return true;
 	if (!payload || typeof payload !== "object") return false;
 	const content = (payload as { content?: unknown }).content;
-	return Array.isArray(content) && content.some((block) => block?.type === "toolCall");
+	// Thinking alone is what a turn stopped before its answer leaves.
+	return Array.isArray(content) && content.some((block) => block?.type === "toolCall" || block?.type === "thinking");
 }
 
+/** A worker's run counts: a session that only asked `/oracle` or `/council` holds an answer to come back to. */
 export function entriesHaveModelTurn(entries: readonly SessionEntry[]): boolean {
 	return entries.some(
 		(entry) =>
-			entry.kind === "message" &&
-			(entry.role === "tool_call" || (entry.role === "assistant" && hasAssistantContent(entry.payload))),
+			entry.kind === "workerRun" ||
+			(entry.kind === "message" &&
+				(entry.role === "tool_call" || (entry.role === "assistant" && hasAssistantContent(entry.payload)))),
 	);
 }
 
@@ -178,7 +193,7 @@ export function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanR
 export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
 	const result: ScanResult = {
 		hasModelTurn: false,
-		firstUserMessage: null,
+		firstOperatorText: null,
 		firstAssistantMessage: null,
 		messageCount: 0,
 		lastTimestamp: null,
@@ -198,11 +213,8 @@ export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
 		}
 		if (parsed.kind === "message" && parsed.role === "user") {
 			result.messageCount += 1;
-			if (result.firstUserMessage === null) {
-				const text = operatorTextOfUserPayload(parsed.payload);
-				if (text !== null) result.firstUserMessage = text;
-			}
 		}
+		result.firstOperatorText ??= operatorAsk(parsed);
 		if (parsed.kind === "message" && parsed.role === "assistant" && result.firstAssistantMessage === null) {
 			const text = extractMessageText(parsed.payload);
 			if (text !== null) result.firstAssistantMessage = text;
@@ -232,7 +244,7 @@ export function scanEntries(entries: ReadonlyArray<SessionEntry>): ScanResult {
 
 /** What a listing row takes from the ledger. */
 export function listingFacts(scan: ScanResult): ListingFacts {
-	const preview = scan.firstUserMessage ?? scan.firstAssistantMessage;
+	const preview = scan.firstOperatorText ?? scan.firstAssistantMessage;
 	return {
 		hasModelTurn: scan.hasModelTurn,
 		connection: scan.route.connection,

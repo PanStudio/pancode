@@ -395,7 +395,11 @@ export function createGoalProjection(deps: GoalProjectionDeps): GoalProjection {
 		const current = deps.current();
 		if (!current) return null;
 		const goal = effectiveThreadId(current);
-		const fresh = rescan || membersOf !== goal || !members.some((meta) => meta.id === current.id);
+		// Read before its first ask was written, the session has no title to give: it is read again until it has.
+		const fresh =
+			rescan ||
+			membersOf !== goal ||
+			!members.some((meta) => meta.id === current.id && meta.firstMessagePreview !== undefined);
 		if (fresh) {
 			const listed = listGoalMembers(new Set([goal]));
 			members = listed.some((meta) => meta.id === current.id) ? listed : [current, ...listed];

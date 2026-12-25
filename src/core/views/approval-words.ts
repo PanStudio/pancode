@@ -110,6 +110,14 @@ export function dispatchPlanAct(plan: DispatchPlanHeadlineFacts | null): string 
 	return n > 1 ? `to start ${n} workers` : "to start a worker";
 }
 
+/** The line `/poll` opens every ballot's task with; a poll runs as a council, so this is what tells the two apart. */
+export const POLL_TASK_LEAD = "You are one participant in an opinion poll.";
+
+/** What a person calls a council run, from the task its members got or from the group id that starts with this word. */
+export function councilWord(taskOrGroup: string): "poll" | "council" {
+	return taskOrGroup.startsWith(POLL_TASK_LEAD) || taskOrGroup.startsWith("poll-") ? "poll" : "council";
+}
+
 /**
  * One sentence for what a dispatch plan does, where a card names the call: the terminal card's target, and the ACP
  * ask's title the GUI shows as its heading, target and announcement. A shared task is named in it, because the card
@@ -126,7 +134,7 @@ export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
 	const task = plan.sharedTask;
 	switch (plan.topology) {
 		case "council":
-			return `Council of ${count} (${labels}) answers${task !== null ? `: ${task}` : " the same task"}`;
+			return `${councilWord(task ?? "") === "poll" ? "Poll" : "Council"} of ${count} (${labels}) answers${task !== null ? `: ${task}` : " the same task"}`;
 		case "compete": {
 			const judges = plan.members.filter((m) => m.label !== null && JUDGE_LABEL.test(m.label));
 			const on = task !== null ? `: ${task}` : " the same task";
