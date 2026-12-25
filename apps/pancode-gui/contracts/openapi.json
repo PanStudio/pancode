@@ -8532,7 +8532,13 @@
 														"type": "string"
 													},
 													"pick": {
-														"enum": ["vote", "judge", "score"]
+														"enum": ["vote", "judge", "score", "none"]
+													},
+													"without": {
+														"type": "string"
+													},
+													"answer": {
+														"$ref": "#/components/schemas/Object_table_verdict_dcb5d9c2"
 													},
 													"score": {
 														"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
@@ -8899,7 +8905,13 @@
 											"type": "string"
 										},
 										"pick": {
-											"enum": ["vote", "judge", "score"]
+											"enum": ["vote", "judge", "score", "none"]
+										},
+										"without": {
+											"type": "string"
+										},
+										"answer": {
+											"$ref": "#/components/schemas/Object_table_verdict_dcb5d9c2"
 										},
 										"score": {
 											"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
@@ -8932,7 +8944,7 @@
 														"maximum": 100
 													},
 													"state": {
-														"enum": ["vote", "kept", "tie", "none", "running"]
+														"enum": ["vote", "kept", "tie", "none", "compared", "running"]
 													},
 													"coders": {
 														"type": "array",
@@ -8941,7 +8953,7 @@
 															"required": ["name", "state"],
 															"properties": {
 																"name": {
-																	"enum": ["A", "B", "C", "D"]
+																	"enum": ["A", "B", "C", "D", "with", "without"]
 																},
 																"route": {
 																	"type": "string"
@@ -8986,7 +8998,7 @@
 														"maxItems": 4
 													},
 													"winner": {
-														"enum": ["A", "B", "C", "D"]
+														"enum": ["A", "B", "C", "D", "with", "without"]
 													},
 													"branch": {
 														"type": "string"
@@ -9089,7 +9101,7 @@
 						"in": "path",
 						"required": true,
 						"schema": {
-							"enum": ["A", "B", "C", "D"]
+							"enum": ["A", "B", "C", "D", "with", "without"]
 						}
 					}
 				],
@@ -9363,7 +9375,13 @@
 											"type": "string"
 										},
 										"pick": {
-											"enum": ["vote", "judge", "score"]
+											"enum": ["vote", "judge", "score", "none"]
+										},
+										"without": {
+											"type": "string"
+										},
+										"answer": {
+											"$ref": "#/components/schemas/Object_table_verdict_dcb5d9c2"
 										},
 										"score": {
 											"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
@@ -9396,7 +9414,7 @@
 														"maximum": 100
 													},
 													"state": {
-														"enum": ["vote", "kept", "tie", "none", "running"]
+														"enum": ["vote", "kept", "tie", "none", "compared", "running"]
 													},
 													"coders": {
 														"type": "array",
@@ -9405,7 +9423,7 @@
 															"required": ["name", "state"],
 															"properties": {
 																"name": {
-																	"enum": ["A", "B", "C", "D"]
+																	"enum": ["A", "B", "C", "D", "with", "without"]
 																},
 																"route": {
 																	"type": "string"
@@ -9450,7 +9468,7 @@
 														"maxItems": 4
 													},
 													"winner": {
-														"enum": ["A", "B", "C", "D"]
+														"enum": ["A", "B", "C", "D", "with", "without"]
 													},
 													"branch": {
 														"type": "string"
@@ -33266,6 +33284,15 @@
 				},
 				"maxItems": 16
 			},
+			"Array_ecd86b2c": {
+				"type": "array",
+				"items": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				}
+			},
 			"Array_ed09336c": {
 				"type": "array",
 				"items": {
@@ -46692,6 +46719,19 @@
 					},
 					"sum": {
 						"$ref": "#/components/schemas/Object_absentCount_coverage_estimated_ae225c75"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_table_verdict_dcb5d9c2": {
+				"type": "object",
+				"required": ["table"],
+				"properties": {
+					"verdict": {
+						"type": "string"
+					},
+					"table": {
+						"$ref": "#/components/schemas/Array_ecd86b2c"
 					}
 				},
 				"additionalProperties": false
