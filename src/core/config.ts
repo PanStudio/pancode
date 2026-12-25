@@ -24,7 +24,7 @@ import {
 } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
-import { getAtPath, settingPathKeys } from "./session-routing.js";
+import { settingPathKeys } from "./session-routing.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import {
 	formatSettingsFailure,
@@ -407,17 +407,19 @@ interface SettingsUpdateOptions {
 	pin?: string;
 }
 
-/** The saved settings a change starts from: they must load, but a change to one named leaf needs only a settings map. */
-function settingsForChange(leaf: string | undefined): PancodeSettings {
+/**
+ * What a change starts from: the document as saved, and its settings. They must load, but a change to one named leaf
+ * needs only a settings map.
+ */
+function readForChange(leaf: string | undefined): { saved: unknown; settings: PancodeSettings } {
 	const { settings, issues } = validateSettingsFile();
-	if (leaf === undefined || issues.some((issue) => issue.path === "(root)")) return readSettings();
+	const saved = readSavedDocument();
+	if (leaf === undefined || issues.some((issue) => issue.path === "(root)")) return { saved, settings: readSettings() };
 	// The validator keeps a route it rejects. Out of these settings, it neither blocks the leaf nor leaves the file.
-	for (const issue of issues) {
-		const [, table, key] = /^(routes|routeSets\.[^.]+)\.(.+)$/u.exec(issue.path) ?? [];
-		const routes = table !== undefined ? getAtPath(settings, table) : undefined;
-		if (isRecord(routes) && key !== undefined) delete routes[key];
-	}
-	return settings;
+	const tables = Object.entries(settings.routeSets).map(([name, table]) => [`routeSets.${name}.`, table] as const);
+	for (const [prefix, table] of [["routes.", settings.routes] as const, ...tables])
+		for (const { path } of issues) if (path.startsWith(prefix)) delete table[path.slice(prefix.length)];
+	return { saved, settings };
 }
 
 /**
@@ -431,13 +433,8 @@ export function updateSavedSettingsDocument(
 	options: SettingsUpdateOptions = {},
 ): void {
 	withSettingsLock(() => {
-		// Keep the strict gate updateSettings has always used. readSavedDocument
-		// deliberately degrades parse/read failures to `{}` for recovery callers;
-		// writing through that degraded value would erase a malformed, null, or
-		// transiently unreadable operator document.
-		settingsForChange(options.pin);
-		const saved = readSavedDocument();
-		persistSettings(mutate(structuredClone(saved)));
+		// readForChange refuses a malformed or unreadable document, which a write over readSavedDocument's `{}` would erase.
+		persistSettings(mutate(readForChange(options.pin).saved));
 	}, options);
 }
 
@@ -476,8 +473,7 @@ export function withSettingsLock<T>(fn: () => T, options: SettingsUpdateOptions 
  */
 export function updateSettings(mutate: SettingsMutator, options: SettingsUpdateOptions = {}): PancodeSettings {
 	return withSettingsLock(() => {
-		const saved = readSavedDocument();
-		const current = settingsForChange(options.pin);
+		const { saved, settings: current } = readForChange(options.pin);
 		// Snapshot before the mutator runs: in-place mutators alias `current`.
 		const before = structuredClone(current);
 		const next = mutate(current) ?? current;
