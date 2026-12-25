@@ -17,6 +17,7 @@ import { ownerState } from "../../core/process-identity.js";
 import type { RunEvidenceV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
+import type { LandingReceipt } from "../../core/telemetry/run-schemas.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
 import { runRecordWord } from "../../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../../core/xdg.js";
@@ -28,7 +29,9 @@ import { TELEMETRY_FOLD_VERSION } from "../telemetry/folds.js";
 import { readRunRecord } from "../telemetry/run-record.js";
 import { reviewFindingsWords } from "./failure-headline.js";
 import { hostCheckNotRunNote } from "./host-verification-note.js";
+import { readRunLanding } from "./run-directory-records.js";
 import { readRunFeed } from "./run-feed.js";
+import { openRunRegistry } from "./state.js";
 import type { RunEnvelope } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
 import { landedMergeText } from "./workspace-mutation.js";
@@ -467,6 +470,14 @@ function lastRunIn(runs: ReadonlyArray<LineageRow>, runId: string): string {
 export function keptTaskRun(runs: ReadonlyArray<LineageRow>, runId: string) {
 	const runRecord = runResultReader()(lastRunIn(runs, runId)).record;
 	return { runRecord, runResult: runRecord?.result?.state === "resolved" ? runRecord.result.value : undefined };
+}
+
+/** How the task branch `runId` names landed: recorded since the run sealed, or by the run itself. Null when it did not. */
+export function taskLanding(runId: string): LandingReceipt | null {
+	const recorded = readRunLanding(pancodeStateDir(), runId);
+	if (recorded !== null) return recorded;
+	const sealed = keptTaskRun(openRunRegistry().list(), runId).runResult?.worktree?.landing;
+	return sealed?.changed === true ? sealed : null;
 }
 
 /**

@@ -15,6 +15,7 @@ import {
 	planDiscardTarget,
 	planTaskLand,
 	type TaskLandPlan,
+	withTaskLandLock,
 } from "../../tools/task-land.js";
 import { taskWorktreeRemote } from "../../tools/task-worktree.js";
 import { allowedWorktreeParents } from "../../tools/worktree-root.js";
@@ -277,7 +278,8 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			const refusal = hostLandRefusal(plan, protectedNow());
 			if (refusal !== null) return { ...refused(`cannot land: ${refusal}`), branch: plan.branch };
 		} catch (error) {
-			return refused(error instanceof Error ? error.message : String(error));
+			// It names its own way on: a task that already landed, still runs or never was is not the operator's to land.
+			return { outcome: "refused", detail: error instanceof Error ? error.message : String(error) };
 		}
 		const shown = landCardPin(plan);
 		const { runRecord, runResult } = keptTaskRun(rt.runs.ledger?.list() ?? [], plan.runId);
@@ -309,9 +311,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 				branch: plan.branch,
 				detail: `the operator kept ${plan.branch} (${mergeCardCauseNote(card.cause)}); nothing landed`,
 			};
-		try {
-			// The card waits as long as the operator takes, so the branch, its worktree, the destination and
-			// protection are all read again here, and Land holds only for what the card showed.
+		// The card waits as long as the operator takes, so the branch, its worktree, the destination and
+		// protection are all read again here, and Land holds only for what the card showed.
+		const landShown = async (): Promise<DispatchLandOutcome> => {
 			const landing = planNow();
 			const moved = landCardPinDrift(landing, shown);
 			if (moved !== null) return { ...refused(`the operator chose Land, but ${moved}`), branch: plan.branch };
@@ -328,6 +330,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 				branch: landing.branch,
 				detail: `${result.landed !== null ? `landed ${result.landed.slice(0, 9)} on ${landing.destination}` : `nothing new to land on ${landing.destination}`} on the operator's Land; ${result.detail}${stayed !== null ? `; ${stayed}` : ""}`,
 			};
+		};
+		try {
+			return await withTaskLandLock(input.cwd, landShown);
 		} catch (error) {
 			return {
 				...refused(`the operator chose Land, but ${error instanceof Error ? error.message : String(error)}`),
