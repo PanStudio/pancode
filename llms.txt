@@ -10,7 +10,7 @@ PanCode is a product of Panmorphic. It needs no account and no root, and sends n
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 24.7 or newer): `npm install -g @panmorphic/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.15. Source: https://github.com/panmorphic/pancode. License: PanCode License 1.0.
+- Current release: v0.9.16. Source: https://github.com/panmorphic/pancode. License: PanCode License 1.0.
 
 ## Start
 
@@ -113,6 +113,7 @@ PanCode is a product of Panmorphic. It needs no account and no root, and sends n
 - [Full text](https://pancode.dev/llms-full.txt): every guide, the PanHub catalog, and every tutorial and research page above as Markdown in one file
 - [Overview](https://pancode.dev/): capabilities, models, installation, and common questions
 - [Is PanCode right for your project? Compare coding workflows](https://pancode.dev/compare.html): Compare the commands you use for model choice, patch review and CI with PanCode 0.9.14. Try the same bug in both setups and check the final diff.
+- [About Panmorphic, the publisher of PanCode](https://pancode.dev/about.html): Panmorphic publishes PanCode, a source-available coding agent. Anthony Kougkas founded the company and writes PanCode. Find its other tools and where to write.
 - [PanCode acknowledgments: research on task memory](https://pancode.dev/thanks.html): Read the paper that shaped task memory in PanCode and check the requirements and past attempts available to Panos with /memory.
 - [Source repository](https://github.com/panmorphic/pancode): code, issues, and the full upstream guides
 - [npm package](https://www.npmjs.com/package/@panmorphic/pancode)

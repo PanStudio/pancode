@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // PanHub's shop: search and filters over the cards, the view of one package at its own address, and what the scene hears of both.
 import { drawing } from "./hub-mark.js?v=1d407beb26";
-import { stage } from "./hub-stage.js?v=3c93463af6";
+import { stage } from "./hub-stage.js?v=1964093426";
 
 const find = (selector, from = document) => from.querySelector(selector);
 const all = (selector, from = document) => [...from.querySelectorAll(selector)];
