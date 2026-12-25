@@ -11,14 +11,17 @@ const CODEX_CLI_DEFAULT_MODEL = "codex-cli-default";
 async function probeCodexCli(ctx: ProbeContext): Promise<ProbeResult> {
 	const cwd = process.cwd();
 	const env = process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {};
-	const version = await runCommandVector("codex", ["--version"], {
-		cwd,
-		workspaceRoot: cwd,
-		timeoutMs: Math.max(1, ctx.httpTimeoutMs),
-		maxOutputBytes: 4096,
-		env,
-		...(ctx.signal ? { signal: ctx.signal } : {}),
-	});
+	const codex = (...args: string[]) =>
+		runCommandVector("codex", args, {
+			cwd,
+			workspaceRoot: cwd,
+			timeoutMs: Math.max(1, ctx.httpTimeoutMs),
+			maxOutputBytes: 4096,
+			env,
+			projectCommand: true,
+			...(ctx.signal ? { signal: ctx.signal } : {}),
+		});
+	const version = await codex("--version");
 	if (version.exitCode !== 0) {
 		return {
 			ok: false,
@@ -27,14 +30,7 @@ async function probeCodexCli(ctx: ProbeContext): Promise<ProbeResult> {
 			error: boundedExternalDiagnostic(version.stderr || "Codex CLI is unavailable; install `codex` and retry"),
 		};
 	}
-	const login = await runCommandVector("codex", ["login", "status"], {
-		cwd,
-		workspaceRoot: cwd,
-		timeoutMs: Math.max(1, ctx.httpTimeoutMs),
-		maxOutputBytes: 4096,
-		env,
-		...(ctx.signal ? { signal: ctx.signal } : {}),
-	});
+	const login = await codex("login", "status");
 	if (login.exitCode !== 0) {
 		return {
 			ok: false,
