@@ -124,26 +124,12 @@ function roundFacts(view: ContestView, round: ContestView["rounds"][number], run
 			: round.detail
 					.replace(/^picks no winner(?:; )?/u, "")
 					.replace(/\bcandidate (\d)\b/gu, (_match, n: string) => routeOf(nameOf(`m${n}`)));
-	const best = settings.score?.direction === "min" ? "lowest" : "highest";
-	const by = {
-		vote: "your vote",
-		judge: "the judge's pick",
-		score: `on the ${best} ${settings.score?.metric}`,
-		none: "",
-	}[settings.pick];
+	const number = `on the ${settings.score?.direction === "min" ? "lowest" : "highest"} ${settings.score?.metric}`;
+	const by = { vote: "your vote", judge: "the judge's pick", score: number, none: "" }[settings.pick];
+	const unkept = vote?.tie === true ? "tie" : settings.pick === "none" ? "compared" : "none";
 	return {
 		round: round.round,
-		state: live
-			? "running"
-			: waiting
-				? "vote"
-				: winner !== undefined
-					? "kept"
-					: vote?.tie === true
-						? "tie"
-						: settings.pick === "none"
-							? "compared"
-							: "none",
+		state: live ? "running" : waiting ? "vote" : winner !== undefined ? "kept" : unkept,
 		candidates,
 		...(winner !== undefined ? { winner: nameOf(winner), by } : {}),
 		...(commit !== undefined
