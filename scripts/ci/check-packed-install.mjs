@@ -106,7 +106,7 @@ function checkoutTsc() {
 }
 
 /** Installs `tarball` into the empty `prefix`, runs every check above and returns the report lines. */
-export async function checkPackedInstall({ tarball, prefix }) {
+async function checkPackedInstall({ tarball, prefix }) {
 	const files = readTarball(readFileSync(tarball));
 	const problems = tarballProblems(files);
 	if (problems.length > 0) throw new Error(problems.join("\n"));

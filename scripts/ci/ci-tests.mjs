@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,94 +36,113 @@ function testFilesIn(dir) {
 		.map((name) => `${dir}/${name}`);
 }
 
-// Measured slowest files, scheduled first (LPT) so heavy files never land at the tail of a worker queue.
-const SLOW_FIRST = [
-	"tests/smoke/installed-package.test.ts",
-	"tests/contracts/read-only-user-files.test.ts",
-	"tests/contracts/yolo-sandbox.test.ts",
-	"tests/contracts/secret-containment.test.ts",
-	"tests/contracts/compaction-core.test.ts",
-	"tests/contracts/dispatch-lifecycle.test.ts",
-	"tests/contracts/copilot-sdk-route.test.ts",
-	"tests/contracts/safety-gates.test.ts",
-	"tests/contracts/acp-protocol.test.ts",
-	"tests/contracts/extensions-host.test.ts",
-	"tests/contracts/bash-and-tools.test.ts",
-	"tests/contracts/turn-and-session.test.ts",
-	"tests/contracts/mcp-core.test.ts",
-	"tests/contracts/receipt-verify-latest-outcome.test.ts",
-	"tests/session-controls.test.ts",
-	"tests/settings-and-system-http.test.ts",
-	"tests/artifact-window.test.ts",
-	"tests/ops-and-review-http.test.ts",
-	"tests/worker-rpc.test.ts",
-	"tests/idle-exit.test.ts",
-	"tests/sessions-http.test.ts",
-	"tests/kill-parent.test.ts",
-	"tests/extended/dogfood-doctor-readonly.test.ts",
-	"tests/smoke/native-call-timing.test.ts",
-	"tests/client-auth.test.ts",
-	"tests/telemetry-http.test.ts",
-];
-const SLOW_RANK = new Map(SLOW_FIRST.map((file, index) => [file, index]));
-
-/** Longest-first ordering using CI-measured weights, with deterministic alphabetical tie-breaking. */
-function orderTestFiles(files) {
-	return [...files].sort((left, right) => {
-		const a = SLOW_RANK.get(left) ?? Number.POSITIVE_INFINITY;
-		const b = SLOW_RANK.get(right) ?? Number.POSITIVE_INFINITY;
-		return a !== b ? a - b : left.localeCompare(right);
-	});
-}
-
 // The directory is the tier. tests/contracts is the development gate, small and
 // source-only; tests/extended (slower regressions) and tests/smoke (the built
 // CLI) run only in test:full. Package and platform checks keep their own commands.
-export const coreTests = orderTestFiles([
+export const coreTests = [
 	...testFilesIn("tests/contracts"),
 	// The issue labeler runs on untrusted report bodies in GitHub Actions.
 	".github/scripts/report-labels.test.mjs",
 	...packageTestFiles(),
-]);
+];
 
 // Every top-level GUI test file.
-export const guiTests = orderTestFiles(
-	readdirSync(join(root, "apps/pancode-gui/tests"))
-		.filter((name) => /\.test\.tsx?$/u.test(name))
-		.sort()
-		.map((name) => `tests/${name}`),
-);
+export const guiTests = readdirSync(join(root, "apps/pancode-gui/tests"))
+	.filter((name) => /\.test\.tsx?$/u.test(name))
+	.sort()
+	.map((name) => `tests/${name}`);
 
-export const packageTests = orderTestFiles([
+export const packageTests = [
 	"tests/smoke/installed-package.test.ts",
 	"tests/smoke/native-call-timing.test.ts",
 	"tests/extended/instant-shell-import-graph.test.ts",
 	"tests/extended/dogfood-doctor-readonly.test.ts",
-]);
+];
 
-export const fullTests = orderTestFiles(["tests/contracts", "tests/extended", "tests/smoke"].flatMap(testFilesIn));
+const fullTests = ["tests/contracts", "tests/extended", "tests/smoke"].flatMap(testFilesIn);
 
-const tierFiles = { core: coreTests, gui: guiTests, package: packageTests, full: fullTests };
+// Each tier's files, and how many run at once on 16 CPUs and more, on 8 and more, and on a small hosted runner.
+const TIERS = {
+	core: { files: coreTests, slots: [12, 6, 2] },
+	gui: { files: guiTests, slots: [8, 4, 2] },
+	package: { files: packageTests, slots: [2, 2, 2] },
+	full: { files: fullTests, slots: [12, 6, 2] },
+};
 
-function selectTestFiles(tier) {
-	const files = tierFiles[tier];
-	if (!files) throw new Error(`Unknown test tier: ${tier}`);
-	return files;
+function selectTier(name) {
+	const tier = TIERS[name];
+	if (!tier) throw new Error(`Unknown test tier: ${name}`);
+	return tier;
 }
 
-// Local workstations scale up cleanly with consolidated suites; small hosted CI runners (<=4 vCPU) stay at 2.
 const cpus = availableParallelism();
 const envConcurrency = Number(process.env.PANCODE_TEST_CONCURRENCY);
-const rootConcurrency =
-	Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 16 ? 12 : cpus >= 8 ? 6 : 2;
-const guiConcurrency =
-	Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 16 ? 8 : cpus >= 8 ? 4 : 2;
+const slotsFor = (tiers) =>
+	Number.isInteger(envConcurrency) && envConcurrency > 0
+		? envConcurrency
+		: tiers.reduce((sum, name) => sum + selectTier(name).slots[cpus >= 16 ? 0 : cpus >= 8 ? 1 : 2], 0);
 
-/** `skipped`, when given, receives the tier's skipped-test count: skips are how a missing tool or sandbox hides. */
-export async function runTests(tier, { skipped } = {}) {
+/** How long each file took when it last ran here. A long file that starts last holds up the whole run. */
+const timesFile = join(tmpdir(), "pancode-test-seconds.json");
+function lastTimes() {
+	try {
+		return JSON.parse(readFileSync(timesFile, "utf8"));
+	} catch {
+		// The first run in this temp directory knows no times and keeps the files' own order.
+		return {};
+	}
+}
+
+/**
+ * Runs the files of every named tier from one queue, longest first, so no tier's slots stand empty while another still
+ * has files waiting. Returns each tier's test count and skipped count: skips are how a missing tool or sandbox hides.
+ */
+export async function runTests(...tiers) {
+	const plans = tiers.map(planTier);
+	const known = lastTimes();
+	const queue = plans
+		.flatMap((plan) => plan.jobs)
+		.sort((a, b) => (known[b.label] ?? Infinity) - (known[a.label] ?? Infinity) || a.at - b.at);
+	const compileCache = process.env.NODE_COMPILE_CACHE
+		? null
+		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
+	const started = performance.now();
+	await runFiles(queue, slotsFor(tiers), compileCache ?? process.env.NODE_COMPILE_CACHE).finally(() => {
+		for (const plan of plans) if (plan.fixtureClient) rmSync(plan.fixtureClient, { recursive: true, force: true });
+		if (compileCache) rmSync(compileCache, { recursive: true, force: true });
+	});
+	writeFileSync(
+		timesFile,
+		JSON.stringify({ ...known, ...Object.fromEntries(queue.map((job) => [job.label, job.seconds])) }),
+	);
+	const counts = {};
+	const skipped = {};
+	const failures = [];
+	for (const { tier, jobs } of plans) {
+		const failed = jobs.filter((job) => job.code !== 0);
+		console.log(`\n══ ${tier} ══`);
+		if (failed.length) {
+			console.log(`✖ ${failed.length} failing ${failed.length === 1 ? "file" : "files"}:`);
+			for (const job of failed)
+				console.log(job.overrun ? `${job.file}: killed after the ${fileBoundMs} ms file bound` : job.file);
+			failures.push(`${tier} tests failed (${failed.length} of ${jobs.length} files)`);
+		}
+		const total = (name) => jobs.reduce((sum, job) => sum + (job.summary[name] ?? 0), 0);
+		for (const name of summaryFields) console.log(`ℹ ${name} ${total(name)}`);
+		counts[tier] = total("tests");
+		skipped[tier] = total("skipped");
+		if (counts[tier] < 1) failures.push(`Missing ${tier} test count`);
+	}
+	console.log(`ℹ duration_ms ${Math.round(performance.now() - started)}`);
+	if (failures.length) throw new Error(failures.join("; "));
+	return { counts, skipped };
+}
+
+/** Checks what a tier needs, and returns one job per file. */
+function planTier(tier) {
 	const gui = tier === "gui";
 	const cwd = gui ? join(root, "apps/pancode-gui") : root;
-	const files = selectTestFiles(tier);
+	const { files } = selectTier(tier);
 	// Headless-run contracts spawn the built CLI and dispatched workers start dist/worker/entry.js, so a checkout that
 	// was never built fails them; qualification extracts dist/ from the candidate before it gets here. The code-map
 	// contracts do not need it: tree-sitter.ts falls back to the grammar devDependencies.
@@ -146,35 +165,8 @@ export async function runTests(tier, { skipped } = {}) {
 		mkdirSync(fixtureClient, { recursive: true });
 		writeFileSync(join(fixtureClient, "index.html"), "<h1>Fixture client</h1>");
 	}
-	const compileCache = process.env.NODE_COMPILE_CACHE
-		? null
-		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
-	const started = performance.now();
-	const results = await runFiles(files, {
-		cwd,
-		preloads,
-		concurrency: tier === "core" || tier === "full" ? rootConcurrency : gui ? guiConcurrency : 2,
-		compileCache: compileCache ?? process.env.NODE_COMPILE_CACHE,
-	}).finally(() => {
-		if (fixtureClient) rmSync(fixtureClient, { recursive: true, force: true });
-		if (compileCache) rmSync(compileCache, { recursive: true, force: true });
-	});
-	const total = Object.fromEntries(summaryFields.map((name) => [name, 0]));
-	for (const result of results) for (const name of summaryFields) total[name] += result.summary[name] ?? 0;
-	const failed = results.filter((result) => result.code !== 0);
-	if (failed.length) {
-		console.log(`\n✖ ${failed.length} failing ${failed.length === 1 ? "file" : "files"}:`);
-		for (const result of failed)
-			console.log(result.overrun ? `${result.file}: killed after the ${fileBoundMs} ms file bound` : result.file);
-	}
-	for (const name of summaryFields) console.log(`ℹ ${name} ${total[name]}`);
-	console.log(`ℹ duration_ms ${Math.round(performance.now() - started)}`);
-	const count = total.tests;
-	if (count < 1) throw new Error(`Missing ${tier} test count`);
-	const skips = total.skipped;
-	if (skipped) skipped[tier] = skips;
-	if (failed.length) throw new Error(`${tier} tests failed (${failed.length} of ${files.length} files)`);
-	return count;
+	const jobs = files.map((file, at) => ({ file, at, cwd, preloads, label: gui ? `apps/pancode-gui/${file}` : file }));
+	return { tier, jobs, fixtureClient };
 }
 
 const summaryFields = ["tests", "suites", "pass", "fail", "cancelled", "skipped", "todo"];
@@ -194,24 +186,23 @@ const interrupted = (signal) => {
 	process.exit(128 + (signal === "SIGINT" ? 2 : 15));
 };
 
-/** Runs each file in its own process group, `concurrency` at a time, printing each file's report whole as it ends. */
-async function runFiles(files, { cwd, preloads, concurrency, compileCache }) {
-	const queue = [...files],
-		results = [];
+/** Runs each job's file in its own process group, `concurrency` at a time, printing each file's report whole as it ends. */
+async function runFiles(jobs, concurrency, compileCache) {
+	const queue = [...jobs];
 	const worker = async () => {
-		for (let file = queue.shift(); file !== undefined; file = queue.shift())
-			results.push(await runFile(file, { cwd, preloads, compileCache }));
+		for (let job = queue.shift(); job !== undefined; job = queue.shift())
+			Object.assign(job, await runFile(job, compileCache));
 	};
 	for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, interrupted);
 	try {
-		await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, worker));
+		await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
 	} finally {
 		for (const signal of ["SIGINT", "SIGTERM"]) process.off(signal, interrupted);
 	}
-	return results;
 }
 
-function runFile(file, { cwd, preloads, compileCache }) {
+/** Resolves with the file's exit code, whether it overran its bound, its seconds and its test counts. */
+function runFile({ file, cwd, preloads }, compileCache) {
 	return new Promise((resolve, reject) => {
 		const started = performance.now();
 		const child = spawn(
@@ -239,8 +230,8 @@ function runFile(file, { cwd, preloads, compileCache }) {
 			// Whatever the file left behind in its group goes with it.
 			killGroup(child.pid);
 			liveGroups.delete(child.pid);
-			const seconds = ((performance.now() - started) / 1000).toFixed(1);
-			process.stdout.write(`\n${file} (${seconds} s)\n${transcript}`);
+			const seconds = Math.round((performance.now() - started) / 100) / 10;
+			process.stdout.write(`\n${file} (${seconds.toFixed(1)} s)\n${transcript}`);
 			if (overrun) process.stdout.write(`✖ ${file} still running after the ${fileBoundMs} ms file bound; killed\n`);
 			const plain = stripVTControlCharacters(transcript);
 			// The file's own summary is its last one. A contract that starts a nested `node --test` prints a
@@ -252,7 +243,7 @@ function runFile(file, { cwd, preloads, compileCache }) {
 				]),
 			);
 			const code = overrun ? 1 : (status ?? 1);
-			resolve({ file, code, overrun, summary });
+			resolve({ code, overrun, seconds, summary });
 		});
 	});
 }
@@ -267,7 +258,7 @@ export async function runCoverage(tier = "core") {
 		throw new Error(
 			`${tier} coverage spawns dist/cli/index.js and dist/worker/entry.js; run \`pnpm run build\` once in this checkout first`,
 		);
-	const files = selectTestFiles(tier);
+	const { files } = selectTier(tier);
 	const started = performance.now();
 	const args = [
 		"--import",
@@ -280,7 +271,7 @@ export async function runCoverage(tier = "core") {
 		"--test-coverage-exclude=tests/**",
 		"--test-coverage-exclude=scripts/**",
 		"--test-coverage-exclude=apps/**",
-		`--test-concurrency=${rootConcurrency}`,
+		`--test-concurrency=${slotsFor([tier])}`,
 		"--test-reporter=spec",
 		...files,
 	];
@@ -298,29 +289,16 @@ export async function runCoverage(tier = "core") {
 	if (code !== 0) throw new Error(`coverage (${tier}) failed with exit code ${code}`);
 }
 
-/** Runs the full local developer suite (core + gui + package) with a single summary. */
-export async function runLocalSuite() {
-	const started = performance.now();
-	const skipped = {};
-	const counts = {};
-	for (const tier of ["core", "gui", "package"]) {
-		console.log(`\n══ local suite: ${tier} ══`);
-		counts[tier] = await runTests(tier, { skipped });
-	}
-	const seconds = ((performance.now() - started) / 1000).toFixed(1);
-	console.log(`\nLOCAL SUITE PASSED in ${seconds} s: ${JSON.stringify(counts)}, skipped ${JSON.stringify(skipped)}`);
-}
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	try {
 		const args = process.argv.slice(2);
 		if (args[0] === "coverage") {
 			await runCoverage(args[1] ?? "core");
 		} else if (args[0] === "local") {
-			await runLocalSuite();
+			await runTests("core", "gui", "package");
 		} else if (args[0] === "list") {
 			if (args[1]) {
-				for (const file of selectTestFiles(args[1])) console.log(file);
+				for (const file of selectTier(args[1]).files) console.log(file);
 			} else {
 				// guiTests is every top-level GUI test file, so the GUI tier has no full-only files to list.
 				for (const [tier, selected, candidates] of [

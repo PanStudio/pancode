@@ -18,7 +18,6 @@ import { parseArgs } from "node:util";
 import { buildRelease } from "../release/build.mjs";
 import { hostTarget } from "../release/bundle.mjs";
 import { publishedWindows } from "../release/panterm.mjs";
-import { checkPackedInstall } from "./check-packed-install.mjs";
 import { checkWindowGlyphs } from "./check-window-glyphs.mjs";
 import { runTests } from "./ci-tests.mjs";
 import { ensureSearchTools, withSearchTools } from "./ci-tools.mjs";
@@ -30,20 +29,25 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 // typecheck:compare runs authoritative tsc beside tsrs --fast in parallel.
 const CHECKS = ["typecheck:compare", "lint", "check:gui"];
 
-function pnpmScript(script) {
+/** Always a process of its own: the test runner's event loop starts the next test file, so nothing here may block it. */
+function run(label, command, args, cwd = root) {
 	return new Promise((done, fail) => {
-		const [command, args] = pnpmArgv(["run", script]);
-		const child = spawn(command, args, { cwd: root, stdio: "inherit" });
+		const child = spawn(command, args, { cwd, stdio: "inherit" });
 		child.once("error", fail);
-		child.once("close", (code) => (code === 0 ? done() : fail(new Error(`${script} failed (exit ${code})`))));
+		child.once("close", (code) => (code === 0 ? done() : fail(new Error(`${label} failed (exit ${code})`))));
 	});
 }
 
+const pnpmScript = (script) => run(script, ...pnpmArgv(["run", script]));
+
+/** tsx keeps one compiled copy per tsconfig, and it takes the tsconfig of the directory a process starts in. */
+const warmTsx = (directory) =>
+	run("warm-tsx", process.execPath, ["--import", "tsx", join(root, "scripts/ci/warm-tsx.mjs")], join(root, directory));
+
 /** The checks read src/, tests/, apps/ and hub/ and never dist/, so they run beside each other and beside a build. */
 async function check() {
-	const failed = (await Promise.allSettled([...CHECKS.map(pnpmScript), checkWindowGlyphs()])).filter(
-		(outcome) => outcome.status === "rejected",
-	);
+	const steps = [...CHECKS.map(pnpmScript), checkWindowGlyphs(), warmTsx(""), warmTsx("apps/pancode-gui")];
+	const failed = (await Promise.allSettled(steps)).filter((outcome) => outcome.status === "rejected");
 	if (failed.length) throw new Error(failed.map((outcome) => outcome.reason.message).join("\n"));
 }
 
@@ -57,51 +61,31 @@ async function test(directory, { withSmoke }) {
 	// The same rg and fd on every machine: a missing one skips the search contracts without failing.
 	const tools = await ensureSearchTools(join(tmpdir(), "pancode-search-tools"));
 	process.env.PATH = withSearchTools(process.env, tools).PATH;
-	const tiers = ["core", "gui", "package"];
-	const skipped = {};
 	const compileCache = process.env.NODE_COMPILE_CACHE
 		? null
 		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
 	if (compileCache) process.env.NODE_COMPILE_CACHE = compileCache;
-	const counts = {};
 	const failures = [];
-	const runTiers = async () => {
-		await Promise.all(
-			tiers.map(async (entry) => {
-				try {
-					counts[entry] = await runTests(entry, { skipped });
-				} catch (error) {
-					failures.push(error instanceof Error ? error.message : String(error));
-				}
-			}),
-		);
-	};
+	const runTiers = () =>
+		runTests("core", "gui", "package").catch((error) => {
+			failures.push(error.message);
+		});
+	const runScript = (label, ...args) =>
+		run(label, process.execPath, args).catch((error) => {
+			failures.push(error.message);
+		});
 	const runInstall = async () => {
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
-		try {
-			const report = await checkPackedInstall({ tarball, prefix: join(scratch, "prefix") });
-			for (const line of report.lines) console.log(`check-packed-install: ${line}`);
-		} catch (error) {
-			failures.push(error instanceof Error ? error.message : String(error));
-		} finally {
-			rmSync(scratch, { recursive: true, force: true });
-		}
+		const args = ["--tarball", tarball, "--prefix", join(scratch, "prefix")];
+		await runScript("check-packed-install", "scripts/ci/check-packed-install.mjs", ...args);
+		rmSync(scratch, { recursive: true, force: true });
 	};
 	const runSmoke = async () => {
-		if (!withSmoke) return;
-		await new Promise((done, fail) => {
-			const child = spawn(process.execPath, [join(root, "scripts", "release", "smoke.mjs"), join(directory, "assets")], {
-				cwd: root,
-				stdio: "inherit",
-			});
-			child.once("error", fail);
-			child.once("close", (code) => (code === 0 ? done() : fail(new Error(`release smoke failed (exit ${code})`))));
-		}).catch((error) => {
-			failures.push(error instanceof Error ? error.message : String(error));
-		});
+		if (withSmoke) await runScript("release smoke", "scripts/release/smoke.mjs", join(directory, "assets"));
 	};
+	let results;
 	try {
-		await Promise.all([runTiers(), runInstall(), runSmoke()]);
+		[results] = await Promise.all([runTiers(), runInstall(), runSmoke()]);
 	} finally {
 		if (compileCache) {
 			delete process.env.NODE_COMPILE_CACHE;
@@ -111,7 +95,7 @@ async function test(directory, { withSmoke }) {
 	if (failures.length > 0) throw new Error(failures.join("; "));
 	// Skips are how an environment difference hides: compare this line between a local run and its CI job.
 	console.log(
-		`Tests: ${JSON.stringify(counts)}, skipped ${JSON.stringify(skipped)}, Node ${process.version}, rg ${tools.versions.rg}, fd ${tools.versions.fd} (${tools.source}), TZ ${process.env.TZ}`,
+		`Tests: ${JSON.stringify(results.counts)}, skipped ${JSON.stringify(results.skipped)}, Node ${process.version}, rg ${tools.versions.rg}, fd ${tools.versions.fd} (${tools.source}), TZ ${process.env.TZ}`,
 	);
 }
 
