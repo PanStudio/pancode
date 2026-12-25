@@ -86,17 +86,11 @@ export function resolveRunLimits(input: {
 	};
 }
 
-/** Seconds under ten minutes, else whole minutes; the milliseconds admission took do not cost the run one. */
-function clockWords(ms: number): string {
-	const seconds = Math.ceil(Math.max(0, ms) / 1_000);
-	return seconds < 600 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`;
-}
-
 /**
  * The one line that tells a worker its limits, in its dynamic prompt, from the values that stop it: its wall clock, an
  * earlier hard deadline of the call, the peer's own turn timeout, the `--timeout` of the `pancode run` it belongs to
- * and the tool ceiling of a runtime whose calls PanCode counts. Only a native worker's loop has a handback round, so any other run, and a native one
- * whose `pancode run` ends before that round, is told that the host stops it without asking first.
+ * and the tool ceiling of a runtime whose calls PanCode counts. Only a native worker's loop has a handback round on the
+ * clock, so any other run, and a native one whose `pancode run` ends before that round, is told of a stop instead.
  *
  * With a handback round the line states the handback, never a cue to stop:
  * told it would "stop as timed out", luna and haiku coders quit 13 to 21 s into a 2 min run (fleet M8). It names no
@@ -114,18 +108,16 @@ export function workerLimitsLine(
 		run.turnTimeoutMs || Number.POSITIVE_INFINITY,
 	);
 	const processMs = (runDeadlineAt() ?? Number.POSITIVE_INFINITY) - performance.now();
+	// Whole seconds, rounded up: the milliseconds admission took do not cost the run one.
+	const clock = `${formatLimit(Math.ceil(Math.min(wallMs, processMs) / 1_000) * 1_000)} from dispatch`;
 	// `resolveRunLimits` sets the round this far before the deadline, by the run's full wall clock.
-	const clock =
-		run.native && processMs > wallMs - req.runWallMs * (1 - WALL_HANDBACK_SHARE)
-			? wallClockMessage(wallMs)
-			: runStopLine([`${clockWords(Math.min(wallMs, processMs))} from dispatch`]);
-	if (run.budget?.enforcement.classification !== "native-per-tool") return clock;
+	const handsBack = run.native && processMs > wallMs - req.runWallMs * (1 - WALL_HANDBACK_SHARE);
+	const line = handsBack
+		? `Wall clock: this run has ${clock}, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`
+		: runStopLine([clock]);
+	if (run.budget?.enforcement.classification !== "native-per-tool") return line;
 	const { ceiling, hardCap, synthesis } = workerBudgetFromEnvelope(run.budget);
-	return `${clock} The run may make ${ceiling ?? hardCap} tool calls; at that count the host ${synthesis ? "asks for your report" : "stops it without asking for a report"}.`;
-}
-
-function wallClockMessage(wallMs: number): string {
-	return `Wall clock: this run has ${clockWords(wallMs)} from dispatch, and the host keeps that time for you. Keep working on the task at your normal pace with your tools; do not stop early, skip steps or cut the work short because of the clock. When it is time to hand back, the host asks for your report in its own message; that is when you say what you finished and what is left.`;
+	return `${line} The run may make ${ceiling ?? hardCap} tool calls; at that count the host ${synthesis ? "asks for your report" : "stops it without asking for a report"}.`;
 }
 
 interface PlanCardLimitsInput {
