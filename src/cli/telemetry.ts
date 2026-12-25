@@ -12,7 +12,6 @@ import { applyTelemetryPrune, DEFAULT_PRUNE_POLICY, planTelemetryPrune } from ".
 import { printError } from "./argv.js";
 import { formatBytes } from "./install-presenter.js";
 import { leafUsage } from "./lib/help.js";
-import { writeCliFailure } from "./lib/json-out.js";
 import { leaves as telemetryLeaves } from "./specs/telemetry.js";
 
 const HELP = `pancode ${leafUsage(telemetryLeaves, "telemetry consent")}
@@ -230,18 +229,6 @@ export async function runTelemetryCommand(argv: ReadonlyArray<string>): Promise<
 			process.stdout.write(help);
 			return 0;
 		}
-	}
-	// The group's summary offers `--json`, so it may stand before the subcommand as well as after it.
-	if (argv[0] === "--json") {
-		const rest = argv.filter((arg) => arg !== "--json");
-		if (rest.length > 0) return runTelemetryCommand([...rest, "--json"]);
-		writeCliFailure({
-			path: ["telemetry"],
-			slug: "usage",
-			message: "--json needs a report, such as health, quota or inspect <session>",
-			json: true,
-		});
-		return 2;
 	}
 	if (argv[0] !== undefined && READ_COMMANDS.has(argv[0]))
 		return (await import("./telemetry-read.js")).runTelemetryReadCommand(argv);
