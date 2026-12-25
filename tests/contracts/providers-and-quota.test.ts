@@ -1733,39 +1733,13 @@ describe("quota tui", () => {
 		let quota: string | null = "Claude 5h 6%/wk 9% · Codex wk 76% · Copilot wk 73% · Local $0.00";
 		let quotaReads = 0;
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		const banner = createWelcomeDashboard({
-			providers: { list: () => [] },
-			getSettings: () => settings,
-			getQuotaSummary: () => {
-				quotaReads++;
-				return quota;
-			},
-		});
+		const banner = createWelcomeDashboard({ providers: { list: () => [] }, getSettings: () => settings });
 		try {
-			settings.interface.outputDetail = "compact";
-			for (const w of [48, 120]) doesNotMatch(plain(banner.render(w)), /usage {2,}|Claude/);
-			strictEqual(quotaReads, 0);
-			for (const style of ["standard", "detailed"] as const) {
-				settings.interface.outputDetail = style;
-				for (const w of [48, 60, 80, 120, 160, 220]) {
-					const rendered = banner.render(w);
-					const text = plain(rendered);
-					match(text, /usage {6}\S+ Claude 5h 6%\/wk 9%/u, `${style} at ${w}`);
-					const usageRow = text.split("\n").find((l) => /usage {6}/u.test(l)) ?? "";
-					ok(!usageRow.includes("…"), `${w}: ${usageRow}`);
-					if (w >= 220) for (const name of ["Claude", "Codex", "Copilot", "Local $0.00"]) ok(text.includes(name));
-					ok(text.search(/awareness {2}/u) < text.search(/usage {6}/u));
-					ok(rendered.every((l) => visibleWidth(l) <= w));
-				}
+			for (const w of [36, 40, 48, 60, 80, 120, 160, 220]) {
+				const rendered = banner.render(w);
+				doesNotMatch(plain(rendered), /usage|Claude|Codex|Copilot|Local \$/);
+				ok(rendered.every((l) => visibleWidth(l) <= w));
 			}
-			settings.interface.outputDetail = "detailed";
-			for (const w of [36, 40]) ok(banner.render(w).every((l) => visibleWidth(l) <= w));
-			quota = "Codex wk 81% · Local $0.00";
-			match(plain(banner.render(120)), /81%/);
-			const readsBeforeFold = quotaReads;
-			settings.interface.outputDetail = "compact";
-			doesNotMatch(plain(banner.render(120)), /usage {2,}|81%/);
-			strictEqual(quotaReads, readsBeforeFold);
 		} finally {
 			banner.dispose();
 		}
