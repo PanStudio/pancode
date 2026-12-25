@@ -1333,8 +1333,8 @@ async function runDetachableReconnectLoop(input: {
 		if (reattached.stderrTail) {
 			lastAttachErr = maskDeliveryDiagnostics(reattached.stderrTail, ctx.secretsToMask);
 		}
-		if (!reconnecting()) break;
 
+		// Read before the stop check: a result that arrived in full stands, whatever was asked since.
 		if (state.observedFinalMeta !== null && state.stageConflictReason === null) {
 			const check = verifyAndPersistFinalMeta(ctx, state, state.observedFinalMeta);
 			if (check.verified && state.verifiedSnapshot !== null) {
@@ -1354,6 +1354,7 @@ async function runDetachableReconnectLoop(input: {
 				break;
 			}
 		}
+		if (!reconnecting()) break;
 
 		failedAttach = reattached;
 		if (reattached.exitCode === ATTACH_EXIT_STALE) {
