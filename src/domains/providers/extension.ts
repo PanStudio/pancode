@@ -718,31 +718,14 @@ function sameStringArray(a: ReadonlyArray<string>, b: ReadonlyArray<string>): bo
 	return true;
 }
 
-function connectionStatusDiffers(previous: ConnectionStatus | undefined, next: ConnectionStatus): boolean {
-	if (previous === undefined) return true;
-	if (
-		previous.runtime !== next.runtime ||
-		previous.available !== next.available ||
-		previous.reason !== next.reason ||
-		previous.contextWindowProvenance !== next.contextWindowProvenance ||
-		previous.discoveredModelsSource !== next.discoveredModelsSource ||
-		previous.discoveredModelsObservedAt !== next.discoveredModelsObservedAt ||
-		previous.health.status !== next.health.status ||
-		previous.health.lastCheckAt !== next.health.lastCheckAt ||
-		previous.health.lastError !== next.health.lastError ||
-		previous.health.latencyMs !== next.health.latencyMs ||
-		previous.health.credentialRefused !== next.health.credentialRefused
-	) {
-		return true;
-	}
-	if (!sameStringArray(previous.discoveredModels, next.discoveredModels)) return true;
-	return (
-		JSON.stringify(previous.connection) !== JSON.stringify(next.connection) ||
-		JSON.stringify(previous.capabilities) !== JSON.stringify(next.capabilities) ||
-		JSON.stringify(previous.discoveredModelLabels ?? null) !== JSON.stringify(next.discoveredModelLabels ?? null) ||
-		JSON.stringify(previous.discoveredModelCreatedAt ?? null) !== JSON.stringify(next.discoveredModelCreatedAt ?? null) ||
-		JSON.stringify(previous.probeNotes ?? null) !== JSON.stringify(next.probeNotes ?? null)
-	);
+/** What a picker row can show of a status: all of it except when the last check ran and how long it took (#61). */
+function rowFacts(status: ConnectionStatus): string {
+	const { runtime: _runtime, health, discoveredModelsObservedAt: _listedAt, ...facts } = status;
+	return JSON.stringify([facts, { ...health, lastCheckAt: null, latencyMs: null }]);
+}
+
+function rowsDiffer(previous: ConnectionStatus | undefined, next: ConnectionStatus): boolean {
+	return previous === undefined || previous.runtime !== next.runtime || rowFacts(previous) !== rowFacts(next);
 }
 
 function createAuthContract(authStore: AuthStore, onAuthChanged?: () => void): ProvidersContract["auth"] {
@@ -810,8 +793,12 @@ export function createProvidersBundle(
 	const kb: KnowledgeBase = profileKb;
 	let lastProfileComparison: string | null = null;
 	const statuses = new Map<string, ConnectionStatus>();
-	// Incremented whenever `statuses` or cached per-model reasoning changes so picker row memos invalidate (#61).
+	// Moves when a picker row could come out different; a check that only confirms what is known leaves it (#61).
 	let catalogRevision = 0;
+	const publishStatus = (status: ConnectionStatus): void => {
+		if (rowsDiffer(statuses.get(status.connection.id), status)) catalogRevision++;
+		statuses.set(status.connection.id, status);
+	};
 	const reasoningCache = new Map<string, true>();
 	const probesInFlight = new Map<
 		string,
@@ -874,8 +861,7 @@ export function createProvidersBundle(
 		const desc = registry.get(connection.runtime);
 		if (!desc) {
 			const status = buildStatus(connection, null, null, previous);
-			statuses.set(connection.id, status);
-			catalogRevision++;
+			publishStatus(status);
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
@@ -884,8 +870,7 @@ export function createProvidersBundle(
 		const probeRuntime = desc.probe ?? desc.probeServingWindows;
 		if (!live || typeof probeRuntime !== "function") {
 			const status = buildStatus(connection, desc, null, previous);
-			statuses.set(connection.id, status);
-			if (connectionStatusDiffers(previous, status)) catalogRevision++;
+			publishStatus(status);
 			// A runtime with nothing to probe still answers whether the connection is reachable (its credential, say).
 			releaseResidentColdRoutes(status);
 			return status;
@@ -902,8 +887,7 @@ export function createProvidersBundle(
 				{ ok: false, error: err instanceof Error ? err.message : String(err) },
 				previous,
 			);
-			statuses.set(connection.id, status);
-			catalogRevision++;
+			publishStatus(status);
 			context.bus.emit("provider.health_changed", { id: connection.id, status });
 			return status;
 		}
@@ -1048,8 +1032,7 @@ export function createProvidersBundle(
 			const prior = latest && sameProbeIdentity(latest.connection, current) ? latest : undefined;
 			const status = buildStatus(current, desc, probeResult, prior, nowMs);
 			if (toolProbe) status.toolProbe = toolProbe;
-			statuses.set(connection.id, status);
-			catalogRevision++;
+			publishStatus(status);
 			if (hasConfirmedLiveListing(probeResult) && !recordProbedModelSnapshot(connection, desc, probeResult, { nowMs })) {
 				writeDiagnostic(
 					`[providers:cache] failed to persist model snapshot for connection '${connection.id}'; live view is updated, stale disk cache may remain (#66)`,
@@ -1145,7 +1128,7 @@ export function createProvidersBundle(
 				writeDiagnostic(`[providers:profiles:compare] failed: ${err instanceof Error ? err.message : String(err)}`);
 			}
 		}
-		const next = new Map<string, ConnectionStatus>();
+		const next: ConnectionStatus[] = [];
 		for (const previous of statuses.values()) {
 			const current = settings.connections.find((connection) => connection.id === previous.connection.id);
 			if (!current || !sameProbeIdentity(previous.connection, current)) {
@@ -1156,14 +1139,14 @@ export function createProvidersBundle(
 		}
 		for (const connection of settings.connections) {
 			const desc = registry.get(connection.runtime);
-			const status = buildStatus(connection, desc, null, statuses.get(connection.id));
-			next.set(connection.id, status);
+			next.push(buildStatus(connection, desc, null, statuses.get(connection.id)));
+		}
+		const before = Array.from(statuses.values());
+		if (before.length !== next.length || next.some((status, index) => rowsDiffer(before[index], status))) {
+			catalogRevision++;
 		}
 		statuses.clear();
-		for (const [id, status] of next) {
-			statuses.set(id, status);
-		}
-		catalogRevision++;
+		for (const status of next) statuses.set(status.connection.id, status);
 	}
 
 	async function probeAllLive(options?: LiveProbeOptions): Promise<void> {

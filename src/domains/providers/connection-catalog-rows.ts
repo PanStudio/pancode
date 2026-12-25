@@ -9,6 +9,7 @@
  * A worker process pins the one row its spec carries: pricing and the model it builds read what main dispatched,
  * and nothing the worker reads from disk replaces it.
  */
+import { isDeepStrictEqual } from "node:util";
 import type { CatalogRow } from "../../core/catalog-row.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
@@ -29,6 +30,19 @@ interface ConnectionCatalogAliases {
 
 const rowsByConnection = new Map<string, ConnectionCatalogRows>();
 const aliasesByConnection = new Map<string, ConnectionCatalogAliases>();
+let revision = 0;
+
+/** Moves when a stored row or alias changes, not when a re-read snapshot says the same again. */
+export function connectionCatalogRevision(): number {
+	return revision;
+}
+
+function store<T>(entries: Map<string, T>, id: string, next: T | undefined): void {
+	if (isDeepStrictEqual(entries.get(id), next)) return;
+	revision++;
+	if (next === undefined) entries.delete(id);
+	else entries.set(id, next);
+}
 
 /** Replace a connection's rows with what its snapshot now says; none clears them. A pinned worker row stands. */
 export function setConnectionCatalogRows(
@@ -36,16 +50,19 @@ export function setConnectionCatalogRows(
 	rows: Readonly<Record<string, CatalogRow>> | undefined,
 ): void {
 	if (rowsByConnection.get(connection.id)?.pinned) return;
-	if (rows === undefined || Object.keys(rows).length === 0) {
-		rowsByConnection.delete(connection.id);
-		return;
-	}
-	rowsByConnection.set(connection.id, {
-		runtime: connection.runtime,
-		url: connection.url ?? null,
-		rows: new Map(Object.entries(rows).map(([id, row]) => [id, structuredClone(row)])),
-		pinned: false,
-	});
+	const listed = Object.entries(rows ?? {});
+	store(
+		rowsByConnection,
+		connection.id,
+		listed.length === 0
+			? undefined
+			: {
+					runtime: connection.runtime,
+					url: connection.url ?? null,
+					rows: new Map(listed.map(([id, row]) => [id, structuredClone(row)])),
+					pinned: false,
+				},
+	);
 }
 
 /** Worker side: the dispatched model's row from the spec, or none, is the only row this connection has. */
@@ -74,15 +91,15 @@ export function setConnectionCatalogAliases(
 	connection: ConnectionIdentity,
 	aliases: Readonly<Record<string, string>> | undefined,
 ): void {
-	if (aliases === undefined) {
-		aliasesByConnection.delete(connection.id);
-		return;
-	}
-	aliasesByConnection.set(connection.id, {
-		runtime: connection.runtime,
-		url: connection.url ?? null,
-		aliases: new Map(Object.entries(aliases)),
-	});
+	store(
+		aliasesByConnection,
+		connection.id,
+		aliases && {
+			runtime: connection.runtime,
+			url: connection.url ?? null,
+			aliases: new Map(Object.entries(aliases)),
+		},
+	);
 }
 
 export function resolveConnectionCatalogModelId(

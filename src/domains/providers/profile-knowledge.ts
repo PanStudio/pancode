@@ -32,6 +32,8 @@ export class ProfileKnowledgeBase implements KnowledgeBase {
 	private current: ModelProfiles | null = null;
 	private packaged: readonly KnowledgeBaseEntry[] = [];
 	private fallback: readonly KnowledgeBaseEntry[] = [];
+	/** Resolving one route asks for its model several times, and the answer holds until the tiers load again. */
+	private readonly hits = new Map<string, KnowledgeBaseHit | null>();
 
 	constructor(
 		private readonly loadProfiles: () => { profiles: ModelProfiles | null; packaged: readonly ModelProfile[] },
@@ -54,6 +56,7 @@ export class ProfileKnowledgeBase implements KnowledgeBase {
 			this.overlays?.reload();
 		} finally {
 			this.fallback = [...this.packaged, ...(this.overlays?.entries() ?? [])];
+			this.hits.clear();
 		}
 	}
 
@@ -67,6 +70,16 @@ export class ProfileKnowledgeBase implements KnowledgeBase {
 	}
 
 	lookup(modelId: string, runtimeId?: string): KnowledgeBaseHit | null {
+		const key = `${runtimeId ?? ""}\0${modelId}`;
+		let hit = this.hits.get(key);
+		if (hit === undefined) {
+			hit = this.findHit(modelId, runtimeId);
+			this.hits.set(key, hit);
+		}
+		return hit;
+	}
+
+	private findHit(modelId: string, runtimeId: string | undefined): KnowledgeBaseHit | null {
 		const old = this.fallbackLookup(modelId);
 		const hit = this.current?.lookup(modelId, runtimeId) ?? null;
 		if (hit) {

@@ -9,7 +9,7 @@
  * without ever probing during turns.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
@@ -72,8 +72,21 @@ function cacheKey(connectionId: string, baseUrl: string, modelId: string): strin
 	return sha256Hex(`${connectionId}\0${baseUrl}\0${modelId}`).slice(0, 24);
 }
 
+const CACHE_SUBDIR = "provider-reasoning-probes";
+
 function cacheFilePath(connectionId: string, baseUrl: string, modelId: string, cacheDir = pancodeCachePath()): string {
-	return join(cacheDir, "provider-reasoning-probes", `${cacheKey(connectionId, baseUrl, modelId)}.json`);
+	return join(cacheDir, CACHE_SUBDIR, `${cacheKey(connectionId, baseUrl, modelId)}.json`);
+}
+
+/** Changes when a record is written, by this process or by `doctor --deep` in another, or runs out. */
+export function reasoningProbeCacheStamp(): string {
+	const dir = join(pancodeCachePath(), CACHE_SUBDIR);
+	if (!existsSync(dir)) return "";
+	const oldest = Date.now() - REASONING_PROBE_CACHE_TTL_MS;
+	return readdirSync(dir)
+		.map((name) => statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0)
+		.filter((writtenAt) => writtenAt > oldest)
+		.join();
 }
 
 /**
