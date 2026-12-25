@@ -119,6 +119,8 @@ export interface ActivePrompt {
 	messageAssistantChars: number;
 	/** An assistant message ended after text went out, so the next message's text opens on a blank line (bt-41). */
 	textBreakPending: boolean;
+	/** A reply broke off after text went out and its request goes out again: the next text opens under a line saying so. */
+	replyRestarts: boolean;
 	/**
 	 * Lines a slash command run inside this prompt already sent as reply notices. Its result repeats what its host
 	 * heard, so those lines are not sent a second time (bt-session-res J10). Null outside such a command.
@@ -546,6 +548,7 @@ export function createActivePromptState(toolProgress?: { enabled: boolean; now: 
 		sentAssistantChars: 0,
 		messageAssistantChars: 0,
 		textBreakPending: false,
+		replyRestarts: false,
 		sentThinkingChars: 0,
 		textCredentials: new UrlCredentialStreamFilter(),
 		thinkingCredentials: new UrlCredentialStreamFilter(),
@@ -1001,6 +1004,12 @@ function sendAssistantText(
 	active: ActivePrompt,
 	text: string,
 ): void {
+	if (active.replyRestarts) {
+		active.replyRestarts = false;
+		const content = textContent("\n\n[PanCode] The reply above broke off, so it starts again:");
+		const meta = { ...ORCHESTRATOR_UPDATE_META, [ACP_NOTICE_META_KEY]: { level: "info" } };
+		sendUpdate(transport, sessionId, active, { sessionUpdate: "agent_message_chunk", content }, meta);
+	}
 	const lead = active.textBreakPending ? "\n\n" : "";
 	active.textBreakPending = false;
 	sendSafeChunks(transport, sessionId, active, "agent_message_chunk", active.textCredentials.push(lead + text));
@@ -1389,6 +1398,9 @@ export function handleChatEvent(
 			active,
 			messageStopCompleted((message as { stopReason?: unknown })?.stopReason),
 		);
+		// A recovery answers a new prompt; only the same request sent again writes this reply anew.
+		const again = isRecord(event.retryPending) && event.retryPending.recovery !== true;
+		active.replyRestarts = again && (active.replyRestarts || active.messageAssistantChars + tail.length > 0);
 		if (isRecord(message) && message.role === "assistant") {
 			// A runtime that emits no message_start still opens the next message at offset zero.
 			active.messageAssistantChars = 0;

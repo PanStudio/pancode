@@ -17,6 +17,7 @@ import {
 	planDiscardTarget,
 	planTaskLand,
 	type TaskLandMode,
+	withTaskLandLock,
 } from "../tools/task-land.js";
 import { taskWorktreeRemote } from "../tools/task-worktree.js";
 import { allowedWorktreeParents } from "../tools/worktree-root.js";
@@ -77,105 +78,117 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		if (positional[0] === undefined) return usage("--discard needs a run id");
 		return discard(positional[0], flags.has("--yes"), values.get("--plan"));
 	}
-	const cwd = process.cwd();
+	const act = () => landOrList(positional[0], flags, values);
 	try {
-		const ref = positional[0];
-		if (ref === undefined) {
-			const tasks = listLandableTasks(cwd, parentsFor(cwd));
-			if (flags.has("--json")) process.stdout.write(`${JSON.stringify({ tasks }, null, 2)}\n`);
-			else if (tasks.length === 0) process.stdout.write("No task branches to land.\n");
-			else {
-				for (const task of tasks)
-					process.stdout.write(
-						`${sanitizeCallTargetText(task.runId)}  ${sanitizeCallTargetText(task.state)}  ${task.commits ?? "?"} commit(s)  worktree ${task.worktreePresent ? "present" : "gone"}  ${sanitizeBounded(task.reason, DETAIL_MAX_WIDTH)}\n`,
-					);
-				process.stdout.write("Preview one: pancode fleet land <run id>; drop one: pancode fleet land <run id> --discard\n");
-			}
-			return 0;
-		}
-		const mode: TaskLandMode = flags.has("--squash") ? "squash" : "merge";
-		const root = cwd;
-		const parents = parentsFor(root);
-		const plan = planTaskLand({ root, ref, mode, ...(parents ? { allowedParents: parents } : {}) });
-		if (flags.has("--json")) {
-			const { worktree, leftOut, ...rest } = plan;
-			process.stdout.write(
-				`${JSON.stringify({ ...rest, worktree: worktree?.path ?? null, leftOut: [...leftOut.keys()] }, null, 2)}\n`,
-			);
-		} else {
-			const how = plan.alreadyLanded
-				? "already landed"
-				: plan.mode === "squash"
-					? "squash into one commit"
-					: plan.fastForward
-						? "fast-forward"
-						: "merge commit";
-			process.stdout.write(
-				`${sanitizeCallTargetText(plan.branch)} onto ${sanitizeCallTargetText(plan.destination)} (${how}), plan ${plan.planId}\n`,
-			);
-			for (const line of plan.commits) process.stdout.write(`  ${sanitizeBounded(line, DETAIL_MAX_WIDTH)}\n`);
-			if (plan.uncommitted > 0)
-				process.stdout.write(
-					`  plus ${plan.uncommitted} uncommitted path(s) in ${plan.worktree !== null ? sanitizeCallTargetText(plan.worktree.path) : ""}\n`,
-				);
-			if (plan.leftOut.size > 0)
-				process.stdout.write(
-					`  ${plan.leftOut.size} file(s) the run's commit left out do not land and go with the worktree\n`,
-				);
-			process.stdout.write(`  changes: ${plan.changed}\n`);
-			if (plan.refusal !== null) process.stdout.write(`  cannot land: ${sanitizeCallTargetText(plan.refusal)}\n`);
-		}
-		if (plan.refusal !== null) return 1;
-		const expected = values.get("--plan");
-		if (expected !== undefined && expected !== plan.planId) {
-			process.stderr.write(
-				`pancode fleet land: the landing changed since plan ${sanitizeCallTargetText(expected)} (now ${plan.planId}); preview it again\n`,
-			);
-			return 1;
-		}
-		// With --json, stdout holds only the plan so a caller can parse it.
-		const notes = flags.has("--json") ? process.stderr : process.stdout;
-		const { runResult } = keptTaskRun(openRunRegistry().list(), plan.runId);
-		for (const clause of unavailableHostChecks(runResult?.hostVerification?.checks))
-			notes.write(`Not verified: ${sanitizeCallTargetText(clause)}.\n`);
-		if (!flags.has("--yes")) {
-			notes.write(
-				`Land it: pancode fleet land ${plan.runId} --yes --plan ${plan.planId}${mode === "squash" ? " --squash" : ""}\n`,
-			);
-			return 0;
-		}
-		const message = values.get("--message");
-		// No session installed `integrations.git` in this process, and the landing commit's author follows it.
-		configureGitCommitAttribution(readSettings().integrations.git);
-		const remote = taskWorktreeRemote(plan.root, plan.runId);
-		const result = await executeTaskLand(plan, {
-			...(message !== undefined ? { message } : {}),
-			keep: flags.has("--keep"),
-			deferWikiOffer: true,
-		});
-		recordRunLanding(plan.runId, result.landing);
-		const destination = sanitizeCallTargetText(plan.destination);
-		notes.write(
-			`${result.landed !== null ? `Landed ${result.landed.slice(0, 9)} on ${destination}` : `Nothing new to land on ${destination}`}; ${sanitizeCallTargetText(result.detail)}.\n`,
-		);
-		// --keep keeps the task's worktrees for more work, the one on its host included.
-		const stayed = flags.has("--keep") ? null : await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
-		if (stayed !== null) notes.write(`Note: ${sanitizeCallTargetText(stayed)}.\n`);
-		if (!flags.has("--json") && result.wikiLanding != null) {
-			try {
-				const offer = await evaluateWikiLandingOffer(result.wikiLanding);
-				if (offer !== null) notes.write(`${offer.message}\n`);
-			} catch {
-				// Post-landing offer is advisory; never fail a completed landing.
-			}
-		}
-		return 0;
+		return await (flags.has("--yes") ? withTaskLandLock(process.cwd(), act) : act());
 	} catch (error) {
 		process.stderr.write(
 			`pancode fleet land: ${sanitizeCallTargetText(error instanceof Error ? error.message : String(error))}\n`,
 		);
 		return 1;
 	}
+}
+
+async function landOrList(
+	ref: string | undefined,
+	flags: ReadonlySet<string>,
+	values: ReadonlyMap<string, string>,
+): Promise<number> {
+	const cwd = process.cwd();
+	if (ref === undefined) {
+		const tasks = listLandableTasks(cwd, parentsFor(cwd));
+		if (flags.has("--json")) process.stdout.write(`${JSON.stringify({ tasks }, null, 2)}\n`);
+		else if (tasks.length === 0) process.stdout.write("No task branches to land.\n");
+		else {
+			for (const task of tasks) {
+				const holds = [`${task.commits ?? "?"} commit(s)`];
+				if (task.uncommitted !== null && task.uncommitted > 0) holds.push(`${task.uncommitted} uncommitted path(s)`);
+				if (task.ignored.length > 0) holds.push(`${task.ignored.length} file(s) Git ignores`);
+				process.stdout.write(
+					`${sanitizeCallTargetText(task.runId)}  ${sanitizeCallTargetText(task.state)}  ${holds.join(", ")}  worktree ${task.worktreePresent ? "present" : "gone"}  ${sanitizeBounded(task.reason, DETAIL_MAX_WIDTH)}\n`,
+				);
+			}
+			process.stdout.write("Preview one: pancode fleet land <run id>; drop one: pancode fleet land <run id> --discard\n");
+		}
+		return 0;
+	}
+	const mode: TaskLandMode = flags.has("--squash") ? "squash" : "merge";
+	const root = cwd;
+	const parents = parentsFor(root);
+	const plan = planTaskLand({ root, ref, mode, ...(parents ? { allowedParents: parents } : {}) });
+	if (flags.has("--json")) {
+		const { worktree, leftOut, ...rest } = plan;
+		process.stdout.write(
+			`${JSON.stringify({ ...rest, worktree: worktree?.path ?? null, leftOut: [...leftOut.keys()] }, null, 2)}\n`,
+		);
+	} else {
+		const how = plan.alreadyLanded
+			? "already landed"
+			: plan.mode === "squash"
+				? "squash into one commit"
+				: plan.fastForward
+					? "fast-forward"
+					: "merge commit";
+		process.stdout.write(
+			`${sanitizeCallTargetText(plan.branch)} onto ${sanitizeCallTargetText(plan.destination)} (${how}), plan ${plan.planId}\n`,
+		);
+		for (const line of plan.commits) process.stdout.write(`  ${sanitizeBounded(line, DETAIL_MAX_WIDTH)}\n`);
+		if (plan.uncommitted > 0)
+			process.stdout.write(
+				`  plus ${plan.uncommitted} uncommitted path(s) in ${plan.worktree !== null ? sanitizeCallTargetText(plan.worktree.path) : ""}\n`,
+			);
+		if (plan.leftOut.size > 0)
+			process.stdout.write(
+				`  ${plan.leftOut.size} file(s) the run's commit left out do not land and go with the worktree\n`,
+			);
+		process.stdout.write(`  changes: ${plan.changed}\n`);
+		if (plan.refusal !== null) process.stdout.write(`  cannot land: ${sanitizeCallTargetText(plan.refusal)}\n`);
+	}
+	if (plan.refusal !== null) return 1;
+	const expected = values.get("--plan");
+	if (expected !== undefined && expected !== plan.planId) {
+		process.stderr.write(
+			`pancode fleet land: the landing changed since plan ${sanitizeCallTargetText(expected)} (now ${plan.planId}); preview it again\n`,
+		);
+		return 1;
+	}
+	// With --json, stdout holds only the plan so a caller can parse it.
+	const notes = flags.has("--json") ? process.stderr : process.stdout;
+	const { runResult } = keptTaskRun(openRunRegistry().list(), plan.runId);
+	for (const clause of unavailableHostChecks(runResult?.hostVerification?.checks))
+		notes.write(`Not verified: ${sanitizeCallTargetText(clause)}.\n`);
+	if (!flags.has("--yes")) {
+		notes.write(
+			`Land it: pancode fleet land ${plan.runId} --yes --plan ${plan.planId}${mode === "squash" ? " --squash" : ""}\n`,
+		);
+		return 0;
+	}
+	const message = values.get("--message");
+	// No session installed `integrations.git` in this process, and the landing commit's author follows it.
+	configureGitCommitAttribution(readSettings().integrations.git);
+	const remote = taskWorktreeRemote(plan.root, plan.runId);
+	const result = await executeTaskLand(plan, {
+		...(message !== undefined ? { message } : {}),
+		keep: flags.has("--keep"),
+		deferWikiOffer: true,
+	});
+	recordRunLanding(plan.runId, result.landing);
+	const destination = sanitizeCallTargetText(plan.destination);
+	notes.write(
+		`${result.landed !== null ? `Landed ${result.landed.slice(0, 9)} on ${destination}` : `Nothing new to land on ${destination}`}; ${sanitizeCallTargetText(result.detail)}.\n`,
+	);
+	// --keep keeps the task's worktrees for more work, the one on its host included.
+	const stayed = flags.has("--keep") ? null : await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
+	if (stayed !== null) notes.write(`Note: ${sanitizeCallTargetText(stayed)}.\n`);
+	if (!flags.has("--json") && result.wikiLanding != null) {
+		try {
+			const offer = await evaluateWikiLandingOffer(result.wikiLanding);
+			if (offer !== null) notes.write(`${offer.message}\n`);
+		} catch {
+			// Post-landing offer is advisory; never fail a completed landing.
+		}
+	}
+	return 0;
 }
 
 async function discard(ref: string, confirmed: boolean, expected: string | undefined): Promise<number> {
