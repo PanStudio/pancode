@@ -735,7 +735,7 @@ export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
 	// A delegation whose worker was cancelled did not fail; its card under the row already says who stopped it.
 	if (finished.isError) {
 		const details = detailsOf(finished.result);
-		if (details?.outcome === "canceled" || finished.cardsCancelled === true) return "cancelled";
+		if (details?.outcome === "canceled" || finished.cardsSettled === "canceled") return "cancelled";
 		if (resolveRow(finished).spec.class === "delegate" && isPartialOnlyDispatch(details)) return "partial";
 		// A command the run ended under, by a stop or the host, did not fail on its own: it wears ⊘ like the turn's
 		// receipt beside it rather than ✗. Its own timeout is still a failure.
