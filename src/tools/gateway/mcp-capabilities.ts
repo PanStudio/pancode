@@ -430,11 +430,6 @@ export function createMcpCapabilitySource(options: McpCapabilitySourceOptions): 
 			return held !== undefined && "listing" in held ? held.listing : null;
 		},
 		skillLoading: { contextSkillLoadInput, createMcpSkillActivation, mcpSkillConfirmation },
-		connectedIds() {
-			return [...(states?.values() ?? [])]
-				.filter((state) => state.connection.client() !== null)
-				.map((state) => state.declaration.id);
-		},
 		teardownReports() {
 			return [...teardowns];
 		},

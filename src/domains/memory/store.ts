@@ -6,7 +6,6 @@ import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
-import { pancodeDataDir } from "../../core/xdg.js";
 import { isEvidenceRef } from "./command-evidence.js";
 import {
 	appendMemoryDecisionUnlocked,
@@ -205,11 +204,6 @@ export function loadMemoryRecordsSync(dataDir: string): MemoryRecord[] {
 	const parsed = readParsedStoreRawSync(dataDir);
 	const fold = readJournalFold(dataDir);
 	return parsed.records.filter((record) => !isRecordForgottenInJournal(fold, record));
-}
-
-/** How many records the operator's store holds, as context reports it. */
-export function memoryRecordCount(): number {
-	return loadMemoryRecordsSync(pancodeDataDir()).length;
 }
 
 function readParsedStoreRawSync(dataDir: string): ParsedMemoryStore {

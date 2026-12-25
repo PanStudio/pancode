@@ -53,13 +53,7 @@ export interface InteractiveEventProjectionDeps {
 	resetAskUserCancellation: () => void;
 	recordToolStart: (toolName: string, toolCallId: string) => void;
 	/** `settledAsSteps`: a chain whose steps are tallied next, so its own start tally comes back out. */
-	recordToolEnd: (
-		toolName: string,
-		toolCallId: string,
-		isError: boolean,
-		truncated: boolean,
-		settledAsSteps: boolean,
-	) => void;
+	recordToolEnd: (toolName: string, toolCallId: string, isError: boolean, settledAsSteps: boolean) => void;
 	/**
 	 * Publish the live turn's reasoning projection to the transcript. Optional so
 	 * a host without a chat panel still gets every other projection.
@@ -209,7 +203,6 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 					deps.closeAskUserSession();
 					deps.resetAskUserCancellation();
 				}
-				const summary = (event as { resultSummary?: { truncated?: unknown } }).resultSummary;
 				const details = recordObject(recordObject(event.result)?.details);
 				// A chain counts as its settled steps, each as the capability it ran,
 				// with its own error and cut, as a headless run counts it; the
@@ -222,21 +215,12 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 					displayToolCall(event.toolName, undefined, details).toolName,
 					event.toolCallId,
 					event.isError && steps.length === 0 && !notRun,
-					summary?.truncated === true,
 					steps.length > 0 || notRun,
 				);
 				for (const step of steps) {
 					const stepId = chainStepToolCallId(event.toolCallId, step.id);
-					const stepDetails = recordObject(step.result.details);
 					deps.recordToolStart(step.capability, stepId);
-					deps.recordToolEnd(
-						step.capability,
-						stepId,
-						step.isError,
-						recordObject(stepDetails?.resultSize)?.truncated === true ||
-							recordObject(stepDetails?.observation)?.truncated === true,
-						false,
-					);
+					deps.recordToolEnd(step.capability, stepId, step.isError, false);
 				}
 				deps.refreshFooter();
 			}

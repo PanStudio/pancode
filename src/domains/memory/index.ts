@@ -96,7 +96,6 @@ export {
 	loadMemoryRecordsSync,
 	loadMemoryStore,
 	type MemoryStoreRepair,
-	memoryRecordCount,
 	memoryStatus,
 	memoryStorePath,
 	repairMemoryStore,

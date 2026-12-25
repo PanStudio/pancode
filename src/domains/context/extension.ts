@@ -34,7 +34,7 @@ import {
 	renderEffectivePromptContext,
 	stopCompiledHandbookRefreshes,
 } from "./compiled-handbook.js";
-import type { ContextContract, ContextState, StartupHint } from "./contract.js";
+import type { ContextContract, StartupHint } from "./contract.js";
 import { readHandbookFreshness } from "./handbook-ledger.js";
 import { ensureHomeMapFresh } from "./home-map.js";
 import {
@@ -95,44 +95,6 @@ async function ensureCodewikiFresh(cwd: string): Promise<boolean> {
 	return true;
 }
 
-const CONTEXT_STATE_CACHE_TTL_MS = 1500;
-
-function readMemoryCount(memoryCount: () => number): number {
-	try {
-		return memoryCount();
-	} catch {
-		return 0;
-	}
-}
-
-function resolvePancodeMdState(cwd: string): ContextState["pancodeMd"] {
-	const pancode = loadProjectPancodeMd(cwd);
-	if (pancode.files.length === 0 && pancode.errors.length === 0) return "none";
-	if (pancode.errors.length > 0) return "malformed";
-	// Stale means the last `context init --verify` flagged rules that no longer match the code.
-	return readHandbookFreshness(cwd).attention > 0 ? "stale" : "ok";
-}
-
-function createContextStateReader(memoryCount: () => number): {
-	read(cwd?: string): ContextState;
-	invalidate(cwd?: string): void;
-} {
-	let cached: { cwd: string; at: number; state: ContextState } | null = null;
-	return {
-		read(cwd = process.cwd()): ContextState {
-			if (cached && cached.cwd === cwd && performance.now() - cached.at < CONTEXT_STATE_CACHE_TTL_MS) return cached.state;
-			const state: ContextState = { pancodeMd: resolvePancodeMdState(cwd), memoryCount: readMemoryCount(memoryCount) };
-			// Stamp after the work: a computation slower than the TTL must still cache.
-			cached = { cwd, at: performance.now(), state };
-			return state;
-		},
-		invalidate(cwd) {
-			if (!cached) return;
-			if (!cwd || cached.cwd === cwd) cached = null;
-		},
-	};
-}
-
 /** How one host words and shows startup hints; the hint text itself lives only here. */
 export interface StartupHintHost {
 	/** The context init command as an operator of this host would send it. */
@@ -144,8 +106,6 @@ export interface StartupHintHost {
 }
 
 export interface ContextBundleOptions {
-	/** How many records the operator's memory store holds; a read that throws counts as none. */
-	memoryCount: () => number;
 	noContextFiles?: boolean;
 	startupHintHost?: StartupHintHost;
 }
@@ -236,7 +196,6 @@ export function createContextBundle(
 	let lastCwd = process.cwd();
 	let stopping = false;
 	let startupHints: StartupHint[] = [];
-	const contextState = createContextStateReader(options.memoryCount);
 	const semanticBackground = createSemanticBackgroundRefresh(() => _context.getContract("config")?.get());
 	const onStart = (): void => {
 		lastCwd = process.cwd();
@@ -269,7 +228,7 @@ export function createContextBundle(
 	// the main thread stays free. stop() drains every queued write before exit.
 	const pendingPaths = new Map<string, Set<string>>();
 	const flushQueued = new Set<string>();
-	let incrementalQueue: Promise<void> = Promise.resolve();
+	let incrementalQueue: Promise<unknown> = Promise.resolve();
 	const noteFileChanges = (paths: ReadonlyArray<string>, cwd: string = lastCwd): void => {
 		if (stopping || paths.length === 0) return;
 		const workspace = resolve(cwd);
@@ -319,9 +278,6 @@ export function createContextBundle(
 				},
 			},
 		)
-			.then(() => {
-				contextState.invalidate(workspace);
-			})
 			.catch(() => {
 				// Best-effort: never let incremental indexing surface as a tool error.
 			})
@@ -394,7 +350,6 @@ export function createContextBundle(
 			return result;
 		} finally {
 			if (refreshSources || before === null || promptSourceState(workspace) !== before) {
-				contextState.invalidate(workspace);
 				_context.bus.emit("context.sources_changed", { cwd: workspace });
 			}
 		}
@@ -495,7 +450,6 @@ export function createContextBundle(
 				spec.committed,
 			);
 			const cwd = input?.cwd ?? process.cwd();
-			contextState.invalidate(cwd);
 			if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
 			spec.onSuccess(result, { operation, warnings, emitProgress });
 			return result;
@@ -568,7 +522,6 @@ export function createContextBundle(
 				const result = acceptHandbookProposal(cwd, input?.ref);
 				const shown = (path: string): string => relative(cwd, path) || path;
 				if (result.ok) {
-					contextState.invalidate(cwd);
 					_context.bus.emit("context.sources_changed", { cwd: resolve(cwd) });
 					if (cwd === lastCwd) startupHints = collectStartupHints(cwd, options);
 					operation.finish("completed", "Proposal accepted", {
@@ -643,7 +596,6 @@ export function createContextBundle(
 			});
 		},
 		renderPromptContext: renderEffectivePromptContext,
-		contextState: contextState.read,
 		startupHints: () => [...startupHints],
 		noteFileChanges,
 	};

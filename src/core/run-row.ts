@@ -17,7 +17,7 @@
  */
 
 import type { SemanticRole } from "./theme-roles.js";
-import { PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "./views/run-lifecycle.js";
+import { PARTIAL_WORK_LABEL } from "./views/run-lifecycle.js";
 import type { SurfaceState } from "./views/surface-state.js";
 
 /** Glyph names from the shared glyph table; each is one cell wide in Unicode and ASCII mode. */
@@ -237,18 +237,6 @@ function runState(facts: RunFacts): RunState {
 			return adverse === null ? state("ok", "done") : state("unverified", adverse);
 		}
 	}
-}
-
-/** Lower sorts first: waiting on the operator, failed, warning, running, queued, cancelled, done. */
-function runSortRank(facts: RunFacts): number {
-	return RUN_MARK[runState(facts).bucket].rank;
-}
-
-/** {@link runSortRank}, then oldest first inside a group; a run with no start time sorts last in its group. */
-export function compareRuns(a: RunFacts, b: RunFacts): number {
-	const rank = runSortRank(a) - runSortRank(b);
-	if (rank !== 0) return rank;
-	return (a.startedAt ?? Number.POSITIVE_INFINITY) - (b.startedAt ?? Number.POSITIVE_INFINITY);
 }
 
 /** Cells the identity's marks take before the agent name: the origin glyph and a space, and `↳ ` for a helper. */
@@ -533,50 +521,4 @@ export function runCountBuckets(runs: readonly RunFacts[]): RunCountBuckets {
 	};
 	for (const run of runs) buckets[runState(run).bucket] += 1;
 	return buckets;
-}
-
-const BUCKET_ORDER: ReadonlyArray<{
-	key: keyof RunCountBuckets;
-	label?: string;
-	glyph: RunGlyph;
-	role: SemanticRole;
-	/** Running, queued and done may shrink to glyph and count; failed, waiting and adverse keep their word. */
-	shrinks: boolean;
-}> = [
-	{ key: "failed", glyph: "error", role: "error", shrinks: false },
-	{ key: "waiting", glyph: "warn", role: "attention", shrinks: false },
-	{ key: "partial", label: PARTIAL_WORK_SHORT_LABEL, glyph: "warn", role: "warning", shrinks: false },
-	{ key: "unverified", glyph: "warn", role: "warning", shrinks: false },
-	{ key: "running", glyph: "running", role: "activity", shrinks: true },
-	{ key: "queued", glyph: "queued", role: "annotation", shrinks: true },
-	{ key: "cancelled", glyph: "cancelled", role: "annotation", shrinks: false },
-	{ key: "ok", glyph: "ok", role: "success", shrinks: true },
-];
-
-/**
- * The count row, worst first, cut from the right so the reassuring count goes first: a row keeps as many buckets as
- * fit, shortening running, queued and ok to glyph and count from the right before it drops a bucket. Empty when not
- * even the worst bucket fits.
- */
-export function runCountRow(buckets: RunCountBuckets, width: number): RunCell[] {
-	const units = BUCKET_ORDER.filter((unit) => buckets[unit.key] > 0).map((unit) => ({
-		...unit,
-		full: ` ${buckets[unit.key]} ${unit.label ?? unit.key}`,
-		short: ` ${buckets[unit.key]}`,
-	}));
-	const build = (kept: typeof units, shortFrom: number): RunCell[] =>
-		kept.flatMap((unit, index) => {
-			const text = unit.shrinks && index >= shortFrom ? unit.short : unit.full;
-			const cell: RunCell = { slot: "state", lead: index > 0 ? " " : "", glyph: unit.glyph, text, role: unit.role };
-			return index > 0 ? [sepCell(), cell] : [cell];
-		});
-	const plainWidth = (cells: readonly RunCell[]): number => cellsWidth(cells, (text) => text.length);
-	for (let count = units.length; count > 0; count--) {
-		const kept = units.slice(0, count);
-		for (let shortFrom = count; shortFrom >= 0; shortFrom--) {
-			const cells = build(kept, shortFrom);
-			if (plainWidth(cells) <= width) return cells;
-		}
-	}
-	return [];
 }

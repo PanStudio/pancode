@@ -34,7 +34,7 @@ export function createPresentationLayout(
 	const dispatchBoard = factories.createDispatchBoardView(
 		() => dispatchBoardStore.rows(),
 		() => scope.telemetrySnapshot,
-		{ failureReview: scope.factsStage.fleetBand, ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) },
+		{ failureReview: scope.factsStage.failureReview, ...(deps.stateDir ? { stateDir: deps.stateDir } : {}) },
 	);
 	const autoEligible = processAutoPacingAllowed();
 	const chatRenderer = factories.createChatRenderer({

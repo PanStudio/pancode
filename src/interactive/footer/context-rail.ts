@@ -6,7 +6,6 @@ import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ContextUsageBreakdown } from "../../domains/session/context-accounting.js";
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
 import { finiteNonNegative } from "../context-bar.js";
-import { GLYPH } from "../theme/index.js";
 
 /** The published numbers an occupancy reading needs. */
 export interface ContextOccupancyFacts {
@@ -59,15 +58,6 @@ export function contextBreakdownForBar(context: ContextOccupancyFacts): ContextU
 		messageTokens: conversation * scale,
 		pendingUserTokens: 0,
 	};
-}
-
-/**
- * Where the occupancy reading came from: a restored session's saved figure, a live
- * estimate, or a measured reading, which needs no word.
- */
-export function contextReadingQualifier(context: Pick<ContextOccupancyFacts, "budget" | "used">): string {
-	if (context.budget?.inputSource === "historical") return "saved";
-	return context.budget?.inputSource === "estimated" && context.used !== null ? GLYPH.estimate : "";
 }
 
 export interface ThinkingRailFacts {
