@@ -12,7 +12,8 @@ import {
 	readSync,
 	statSync,
 } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { AI_AGENT_NAME } from "./agent-environment.js";
 import {
 	attributeCommitMessage,
@@ -27,7 +28,7 @@ import {
 import type { GitCommitAuthorSetting } from "./defaults.js";
 import { writeDiagnostic } from "./diagnostics.js";
 import { GIT_GLOBAL_VALUE_OPTIONS } from "./internal-git.js";
-import { gitExecFileAsync, gitExecFileSync } from "./internal-git-run.js";
+import { gitExecFileSync } from "./internal-git-run.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { installWindowsLauncher, windowsLaunchFile } from "./windows-launcher.js";
@@ -51,23 +52,26 @@ const DIAGNOSTIC_MAX_CHARS = 300;
 const COUNT = /^(?:0|[1-9][0-9]*)$/u;
 const reportedDiagnostics = new Set<string>();
 /**
- * How long one repository probe (inside a work tree, effective core.hooksPath)
- * is reused for the same cwd and Git environment. Each probe costs two `git`
- * subprocesses, about 9 ms on a warm machine, and seams such as the verify
- * tool's per-file `node --check` spawn in bursts. The window is short so a
- * `git init` or a `core.hooksPath` change made during a session is seen on the
- * next spawn after it rather than for the rest of the session.
+ * How long one answer of git is reused for the same cwd and Git environment without a look at what decides it.
+ * Seams such as the verify tool's per-file `node --check` spawn in bursts.
  */
 const PROBE_CACHE_TTL_MS = 10_000;
+/**
+ * How long the repository probe stands while its sources do. It costs two `git` processes, and each fork of a large
+ * session blocks it for 3 ms. A `git init` or a `core.hooksPath` written during a session moves a source; a value in a
+ * file another one includes is seen when this runs out, and the managed hook reads the declared path itself until then.
+ */
+const PROBE_UNCHANGED_TTL_MS = 300_000;
 const PROBE_CACHE_MAX_ENTRIES = 32;
 
-type RepositoryProbe =
+type RepositoryProbe = { commonDirectory: string | null } & (
 	| { kind: "outside" }
 	| { kind: "custom"; hooksPath: string }
-	| { kind: "default"; declaredDefaultHooksPath: string | null };
+	| { kind: "default"; declaredDefaultHooksPath: string | null }
+);
 
-const probeCache = new Map<string, { at: number; value: RepositoryProbe }>();
-const committerCache = new Map<string, { at: number; value: string | null }>();
+const probeCache: GitLookupCache<RepositoryProbe> = new Map();
+const committerCache: GitLookupCache<string | null> = new Map();
 
 const PER_SPAWN_ENV_NAMES = [
 	ASSISTED_ENV,
@@ -987,89 +991,91 @@ function gitEnvironmentFingerprint(env: NodeJS.ProcessEnv): string {
 	return parts.sort().join("\0");
 }
 
-/** What the probe asks git: whether `cwd` is in a work tree and its common directory, and the declared hooks path. */
-const PROBE_QUESTIONS = [
-	["rev-parse", "--is-inside-work-tree", "--git-common-dir"],
-	["config", "--path", "--get", "core.hooksPath"],
-];
+type GitLookupCache<T> = Map<string, { at: number; value: T; sources: string | null }>;
 
-function repositoryProbeOf(
-	cwd: string,
-	[repository, hooksPath]: ReadonlyArray<string | null | undefined>,
-): RepositoryProbe {
-	const [inside, commonDirectory] = repository?.split(/\r?\n/u) ?? [];
-	if (inside !== "true" || commonDirectory === undefined) return { kind: "outside" };
-	if (hooksPath === null || hooksPath === undefined) return { kind: "default", declaredDefaultHooksPath: null };
-	const defaultHooksPath = resolve(cwd, commonDirectory, "hooks");
-	return hooksPath.length > 0 && resolve(cwd, hooksPath) === defaultHooksPath
-		? { kind: "default", declaredDefaultHooksPath: defaultHooksPath }
-		: { kind: "custom", hooksPath };
-}
-
-function cachedGitLookup<T>(
-	cache: Map<string, { at: number; value: T }>,
+/**
+ * The identity of what decides the probe's answer: the nearest `.git` at or above `cwd`, and the configuration files git
+ * reads there. Null when a file changed since shortly before `since`, as git may have read it before that change.
+ */
+function probeSources(
 	cwd: string,
 	env: NodeJS.ProcessEnv,
-	compute: () => T,
-): T {
-	const now = Date.now();
-	const key = gitLookupKey(cwd, env);
-	const cached = cache.get(key);
-	if (cached !== undefined && now - cached.at < PROBE_CACHE_TTL_MS && now >= cached.at) return cached.value;
-	return keepGitLookup(cache, key, now, compute());
+	commonDirectory: string | null,
+	since: number,
+): string | null {
+	const stat = (path: string) => statSync(path, { bigint: true, throwIfNoEntry: false });
+	const home = env.HOME ?? homedir();
+	const global = env.GIT_CONFIG_GLOBAL;
+	const files = [
+		env.GIT_CONFIG_SYSTEM ?? "/etc/gitconfig",
+		...(global !== undefined
+			? [global]
+			: [join(home, ".gitconfig"), join(env.XDG_CONFIG_HOME || join(home, ".config"), "git", "config")]),
+		...(commonDirectory !== null ? [join(commonDirectory, "config")] : []),
+	];
+	try {
+		let directory = cwd;
+		let repository = stat(join(directory, ".git"));
+		while (repository === undefined && dirname(directory) !== directory) {
+			directory = dirname(directory);
+			repository = stat(join(directory, ".git"));
+		}
+		const found = files.map(stat);
+		if (found.some((file) => file !== undefined && Number(file.ctimeMs) > since - SCRIPT_SETTLED_MS)) return null;
+		const identities = found.map((file) => file && [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(":"));
+		return [directory, repository?.dev, repository?.ino, ...identities].join("\0");
+	} catch {
+		// A source that cannot be looked at cannot vouch for the answer.
+		return null;
+	}
 }
 
 const gitLookupKey = (cwd: string, env: NodeJS.ProcessEnv): string => `${cwd}\0${gitEnvironmentFingerprint(env)}`;
 
-function keepGitLookup<T>(cache: Map<string, { at: number; value: T }>, key: string, at: number, value: T): T {
+function keepGitLookup<T>(cache: GitLookupCache<T>, key: string, at: number, value: T, sources: string | null): T {
 	if (!cache.has(key) && cache.size >= PROBE_CACHE_MAX_ENTRIES) {
 		const oldest = cache.keys().next().value;
 		if (oldest !== undefined) cache.delete(oldest);
 	}
 	cache.delete(key);
-	cache.set(key, { at, value });
+	cache.set(key, { at, value, sources });
 	return value;
 }
 
-let lastProbed: { cwd: string; env: NodeJS.ProcessEnv } | null = null;
-let probeRenewal: Promise<void> | null = null;
-
+/** Whether `cwd` is in a work tree, and where its declared hooks path points. */
 function probeRepository(cwd: string, env: NodeJS.ProcessEnv): RepositoryProbe {
-	// A copy: the caller goes on to add the managed hooks to this environment, and those would answer another question.
-	lastProbed = { cwd, env: { ...env } };
-	const ask = (question: string[]): string | null => gitOutput(cwd, env, question);
-	return cachedGitLookup(probeCache, cwd, env, () => repositoryProbeOf(cwd, PROBE_QUESTIONS.map(ask)));
-}
-
-/**
- * Ask the last command's probe again while the model still writes its next command, and the first command's before it
- * runs. The answer is dated when the asking began, so a command never takes one older than it would have; a command
- * that arrives first, or with another environment, asks for itself.
- */
-export function renewRepositoryProbe(): void {
-	if (probeRenewal !== null || !gitCommitAttributionEnabled(process.env)) return;
-	const { cwd, env } = lastProbed ?? { cwd: process.cwd(), env: withoutManagedGitConfig(process.env) };
 	const key = gitLookupKey(cwd, env);
 	const at = Date.now();
-	if (at - (probeCache.get(key)?.at ?? 0) < PROBE_CACHE_TTL_MS / 2) return;
-	const ask = (question: string[]): Promise<string | null> =>
-		gitExecFileAsync(question, { cwd, env, encoding: "utf8", timeout: 5_000 }).then(
-			({ stdout }) => stdout.trim(),
-			() => null,
-		);
-	probeRenewal = Promise.all(PROBE_QUESTIONS.map(ask)).then((answered) => {
-		probeRenewal = null;
-		if ((probeCache.get(key)?.at ?? 0) <= at) keepGitLookup(probeCache, key, at, repositoryProbeOf(cwd, answered));
-	});
+	const kept = probeCache.get(key);
+	const age = at - (kept?.at ?? 0);
+	if (kept !== undefined && age >= 0) {
+		const still = () => kept.sources === probeSources(cwd, env, kept.value.commonDirectory, kept.at);
+		if (age < PROBE_CACHE_TTL_MS || (age < PROBE_UNCHANGED_TTL_MS && kept.sources !== null && still())) return kept.value;
+	}
+	const [inside, common] =
+		gitOutput(cwd, env, ["rev-parse", "--is-inside-work-tree", "--git-common-dir"])?.split(/\r?\n/u) ?? [];
+	const commonDirectory = common === undefined ? null : resolve(cwd, common);
+	const probe = ((): RepositoryProbe => {
+		if (inside !== "true" || commonDirectory === null) return { kind: "outside", commonDirectory };
+		const hooksPath = gitOutput(cwd, env, ["config", "--path", "--get", "core.hooksPath"]);
+		if (hooksPath === null) return { kind: "default", commonDirectory, declaredDefaultHooksPath: null };
+		const defaultHooksPath = join(commonDirectory, "hooks");
+		return hooksPath.length > 0 && resolve(cwd, hooksPath) === defaultHooksPath
+			? { kind: "default", commonDirectory, declaredDefaultHooksPath: defaultHooksPath }
+			: { kind: "custom", commonDirectory, hooksPath };
+	})();
+	return keepGitLookup(probeCache, key, at, probe, probeSources(cwd, env, commonDirectory, at));
 }
 
 function committerIdent(cwd: string, env: NodeJS.ProcessEnv): string | null {
-	return cachedGitLookup(committerCache, cwd, env, () => {
-		// Only an identity the operator configured counts; a guessed user@host is not a person to credit.
-		const raw = gitOutput(cwd, env, ["-c", "user.useConfigOnly=true", "var", "GIT_COMMITTER_IDENT"]);
-		const human = raw?.replace(/\s+\d+\s+[-+]\d{4}$/u, "") ?? "";
-		return humanCoAuthorTrailer(human) === null ? null : human;
-	});
+	const key = gitLookupKey(cwd, env);
+	const at = Date.now();
+	const kept = committerCache.get(key);
+	if (kept !== undefined && at - kept.at < PROBE_CACHE_TTL_MS && at >= kept.at) return kept.value;
+	// Only an identity the operator configured counts; a guessed user@host is not a person to credit.
+	const raw = gitOutput(cwd, env, ["-c", "user.useConfigOnly=true", "var", "GIT_COMMITTER_IDENT"]);
+	const human = raw?.replace(/\s+\d+\s+[-+]\d{4}$/u, "") ?? "";
+	return keepGitLookup(committerCache, key, at, humanCoAuthorTrailer(human) === null ? null : human, null);
 }
 
 /**
