@@ -19,6 +19,7 @@ import { sha256Hex } from "../core/hash.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { withStateFileLock } from "../core/state-file-lock.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
@@ -30,6 +31,7 @@ import {
 	type WikiLandingCapture,
 	type WikiLandingExpected,
 } from "../domains/context/index.js";
+import { taskLanding } from "../domains/dispatch/run-result-facts.js";
 import {
 	type CompeteDiscardPlan,
 	cleanupCompeteGroup,
@@ -56,6 +58,7 @@ import {
 import { protectedPathsChangedBetween, protectedPathsChangedByWorktreeBranch } from "./worktree-branch-diff.js";
 import { COMMIT_IDENTITY, commitWorktreePath, hostCommitIdentity, ignoredAuthoredPaths } from "./worktree-commit.js";
 import { gitOperationInProgress, landingReceipt, undoHalfMerge } from "./worktree-merge.js";
+import { diskWorktreeParent } from "./worktree-root.js";
 
 export type TaskLandMode = "merge" | "squash";
 
@@ -204,6 +207,18 @@ export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray
 	}
 }
 
+/**
+ * Plan, land and record a task with no other landing in `root` at work, so of two started at once the second plans what
+ * the first left: its branch is gone and its record says as which commit it landed.
+ */
+export function withTaskLandLock<T>(root: string, land: () => Promise<T>): Promise<T> {
+	const top = run(root, ["rev-parse", "--show-toplevel"]).stdout.trim();
+	// Outside a checkout there is nothing to hold, and the plan says so itself.
+	return top.length === 0
+		? land()
+		: withStateFileLock(join(diskWorktreeParent(top), "land"), land, { timeoutMs: 60_000 });
+}
+
 export function planTaskLand(input: {
 	root: string;
 	ref: string;
@@ -220,8 +235,14 @@ export function planTaskLand(input: {
 	const worktree = loaded?.worktree ?? null;
 	const branch = worktree?.branch ?? `pancode/task/${runId}`;
 	const tipLookup = run(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/heads/${branch}^{commit}`]);
-	if (tipLookup.status !== 0)
-		throw new Error(`no branch ${branch} for task ${runId}; run 'pancode fleet status' to list runs`);
+	if (tipLookup.status !== 0) {
+		const landed = taskLanding(runId);
+		throw new Error(
+			landed === null
+				? `no branch ${branch} for task ${runId}; run 'pancode fleet status' to list runs`
+				: `task ${runId} already landed ${landed.changed ? "as" : "at or before"} commit ${landed.after.slice(0, 9)}; its branch is gone and nothing is left to land or drop`,
+		);
+	}
 	const tip = tipLookup.stdout.trim();
 	const destinationHead = git(root, ["rev-parse", "HEAD"]);
 	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? git(root, ["merge-base", "HEAD", tip]);
