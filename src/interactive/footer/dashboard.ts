@@ -51,6 +51,8 @@ import type { FleetBand } from "./fleet-band.js";
 import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
 import {
+	type FooterChoice,
+	footerChoices,
 	footerFacts,
 	footerMoves,
 	openFooterFacts,
@@ -81,7 +83,8 @@ export type FooterClickAction =
 	| { readonly kind: "help" }
 	| { readonly kind: "deck-tab"; readonly tab: "details" | "fleet" | "context" | "decisions" }
 	| { readonly kind: "deck-promote" }
-	| { readonly kind: "deck-close" };
+	| { readonly kind: "deck-close" }
+	| { readonly kind: "open" | "stop"; readonly choice: FooterChoice };
 interface FooterHitSpan {
 	readonly row: number;
 	readonly start: number;
@@ -137,6 +140,8 @@ export interface FooterDashboardDeps {
 	stopBackgroundShell?: (id: string) => void;
 	/** Alt+U found the screen too small for the opened footer. */
 	onNoRoom?: () => void;
+	/** Text in the input box, which then has every key. */
+	hasDraft?: () => boolean;
 	/** A card or a menu needs the rows the opened footer would take. */
 	isSurfaceOpen?: () => boolean;
 	/** The decision a docked card waits for; it opens the footer's point. */
@@ -234,6 +239,8 @@ export interface FooterDashboardPanel extends Omit<FooterPanel, "view"> {
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
 	toggleExpanded(): FooterDashboardMode;
+	/** Up, Down, Enter and `x` in the opened footer; false leaves the key to the input box. */
+	handleKey(data: string): boolean;
 	/** Late-bind the footer click action handler after input/overlay wiring completes (#56). */
 	setActionHandler(handler: (action: FooterClickAction) => void): void;
 	/** Late-bind the focus-change callback so Row 2 focus hints repaint immediately (#56). */
@@ -830,6 +837,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				skinEpoch(),
 				tierRevision(),
 				deckOverrideRev,
+				chosenNow()?.id ?? "",
 				surfaceOpen(),
 				timeBucket(),
 				askKey(deps.getAsk?.()),
@@ -860,6 +868,28 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	let opened = false;
 	const openRoom = (width: number): number | null =>
 		opened && !surfaceOpen() ? openFooterRoom(width, terminalRows()) : null;
+	let choices: readonly FooterChoice[] = [];
+	let chosenId: string | null = null;
+	/** The running thing the operator chose; while a draft has the keys nothing is. */
+	const chosenNow = (): FooterChoice | undefined =>
+		chosenId === null || deps.hasDraft?.() === true ? undefined : choices.find(({ id }) => id === chosenId);
+	const handleKey = (data: string): boolean => {
+		if (deps.hasDraft?.() === true || !isExpanded()) return false;
+		const chosen = chosenNow();
+		const at = chosen === undefined ? -1 : choices.indexOf(chosen);
+		const step = matchesKey(data, "down") ? 1 : matchesKey(data, "up") ? -1 : 0;
+		if (step !== 0) {
+			// Up with nothing chosen is still the input box's, which goes back through the prompts.
+			if (choices.length === 0 || (step < 0 && at < 0)) return false;
+			chosenId = choices[Math.min(at + step, choices.length - 1)]?.id ?? null;
+			return true;
+		}
+		if (chosen === undefined) return false;
+		const opens = matchesKey(data, "enter") && (chosen.kind === "worker" || chosen.kind === "tasks");
+		if (!opens && (!matchesKey(data, "x") || chosen.kind === "tasks")) return false;
+		actionHandler?.({ kind: opens ? "open" : "stop", choice: chosen });
+		return true;
+	};
 	let activeBoard: ExpandedFooterBoard = "details";
 	let deckFocused = false;
 	let pressLandedInDeck = false;
@@ -952,9 +982,12 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		}
 		const said = footerFacts(current);
 		const room = openRoom(width);
+		choices = room === null ? [] : footerChoices(current);
 		lastTimeKind = room === null && footerMoves(said) ? "step" : hasTimed ? "second" : "none";
 		const bodyRows =
-			room === null ? renderFooterRows(said, now, width) : renderOpenFooterRows(openFooterFacts(current), width, room);
+			room === null
+				? renderFooterRows(said, now, width)
+				: renderOpenFooterRows(openFooterFacts(current, chosenNow()), width, room);
 		let nextExpiry: number | null = null;
 		const nextHits: FooterHitSpan[] = [];
 		const panelRowStart = 0;
@@ -1005,6 +1038,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	};
 	const setExpanded = (expanded: boolean): void => {
 		opened = expanded;
+		chosenId = null;
 		if (!expanded) explicitDeckOpen = false;
 		if (!expanded && deckFocused) {
 			deckFocused = false;
@@ -1125,6 +1159,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		openBoard,
 		isExpanded,
 		setExpanded,
+		handleKey,
 		toggleExpanded() {
 			const fits = openFooterRoom(columns(), terminalRows()) !== null;
 			if (!fits) deps.onNoRoom?.();

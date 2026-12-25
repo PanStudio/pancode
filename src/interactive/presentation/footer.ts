@@ -41,6 +41,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 			const open = docked !== null || scope.composerEditor?.isShowingAutocomplete() === true;
 			return open && (deps.terminal.rows ?? 0) < ROWS_FOR_BOTH;
 		},
+		hasDraft: () => (scope.composerEditor?.getText() ?? "").length > 0,
 		onNoRoom: () => notify("info", "The footer opens in a window of 60 columns and 23 rows or more.", "keyboard:footer"),
 		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),

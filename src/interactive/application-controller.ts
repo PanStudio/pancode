@@ -130,6 +130,8 @@ export interface ApplicationControllerDeps {
 	dismissSuggestion?: () => boolean;
 	/** Esc closes the opened footer. */
 	closeFooter?: () => boolean;
+	/** A key for the opened footer, which has them only while the draft is empty. */
+	footerKey?: (data: string) => boolean;
 	/**
 	 * Close a glance card (the `?` quick help) if one is up. Its rail says any key
 	 * closes it, so the key does only that: an Esc used to reach the run under it
@@ -536,6 +538,10 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		}
 		if (isEscapeKey(data) && (deps.dismissSuggestion?.() || deps.closeFooter?.())) {
 			lastOwnerEscapeAt = deps.clock.now();
+			return { consume: true };
+		}
+		if (deps.getOverlayState() === "closed" && !deps.isAutocompleteVisible() && deps.footerKey?.(data)) {
+			deps.requestRender();
 			return { consume: true };
 		}
 		if (

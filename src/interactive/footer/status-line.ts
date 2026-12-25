@@ -272,11 +272,18 @@ export function footerFacts(state: FooterDashboardRenderState, opened = false): 
 	};
 }
 
+/** What Up and Down go through in the opened footer. */
+export interface FooterChoice {
+	readonly kind: "tasks" | "worker" | "shell" | "loop";
+	readonly id: string;
+}
+
 /** Workers and shells: the one that waits for the operator first, then the newest. */
-function runningThings(state: FooterDashboardRenderState): OpenStoneFacts["things"] {
+function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts["things"][number] & FooterChoice> {
 	const { now } = state;
 	const things = [
 		...activeWorkers(state).map((row) => ({
+			id: row.runId,
 			name: clean(row.council?.label ?? row.agentId),
 			does: clean(row.taskSummary ?? ""),
 			kind: "worker" as const,
@@ -285,6 +292,7 @@ function runningThings(state: FooterDashboardRenderState): OpenStoneFacts["thing
 			queued: row.status === "enqueued",
 		})),
 		...runningShells(state).map((shell) => ({
+			id: shell.id,
 			name: clean(shell.command),
 			does: "",
 			kind: "shell" as const,
@@ -301,6 +309,22 @@ function runningThings(state: FooterDashboardRenderState): OpenStoneFacts["thing
 	}));
 }
 
+/** The running things in the order they stand in, the tasks before them and the loops after them. */
+export function footerChoices(state: FooterDashboardRenderState): FooterChoice[] {
+	const tasks: FooterChoice[] = footerFacts(state, true).tasks === null ? [] : [{ kind: "tasks", id: "tasks" }];
+	return [...tasks, ...runningThings(state), ...(state.loops ?? []).map(({ id }) => ({ kind: "loop" as const, id }))];
+}
+
+/** `loop 1 of 2, every 5 min: check the build`. */
+function chosenLoop(loops: NonNullable<FooterDashboardRenderState["loops"]>, at: number): string {
+	const spec = loops[at]?.spec;
+	if (spec === undefined) return "";
+	const { runner } = spec;
+	const does = runner.kind === "main" ? runner.prompt : runner.kind === "command" ? runner.argv.join(" ") : runner.event;
+	const which = loops.length === 1 ? "loop" : `loop ${at + 1} of ${loops.length}`;
+	return `${which}, every ${turnClock(spec.intervalMs).replace(/ 00 \w+$/u, "")}: ${clean(does)}`;
+}
+
 /** The loops and how often they run, `every 5, 30 min`, or, without one, the branch and whether it has changes. */
 function lastWords({ loops = [], workspace }: FooterDashboardRenderState): OpenStoneFacts["foot"] {
 	const every = [...new Set(loops.map(({ spec }) => spec.intervalMs))]
@@ -314,16 +338,23 @@ function lastWords({ loops = [], workspace }: FooterDashboardRenderState): OpenS
 	return at ? [clean(at), changes] : null;
 }
 
-export function openFooterFacts(state: FooterDashboardRenderState): OpenStoneFacts {
+export function openFooterFacts(state: FooterDashboardRenderState, chosen?: FooterChoice): OpenStoneFacts {
 	const facts = footerFacts(state, true);
 	const { level } = facts;
 	const { contextWindow } = contextOccupancyFrom(state);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
 	const cost = state.telemetry.kind === "ready" ? state.telemetry.cost : null;
+	const opens = `${GLYPH.enterKey} opens`;
+	const loops = state.loops ?? [];
+	const loop = chosen?.kind === "loop" ? loops.findIndex(({ id }) => id === chosen.id) : -1;
+	const keys =
+		chosen?.kind === "shell" ? ["x stops"] : [`${opens}, x stops`, `${GLYPH.enterKey} open, x stop`, "x stops"];
 	return {
 		...facts,
-		things: runningThings(state),
-		foot: lastWords(state),
+		...(loop >= 0 ? { notice: null, footChosen: true } : {}),
+		...(chosen?.kind === "tasks" ? { tasksKey: opens } : {}),
+		things: runningThings(state).map((thing) => (thing.id === chosen?.id ? { ...thing, keys } : thing)),
+		foot: loop >= 0 ? [chosenLoop(loops, loop), "x stops"] : lastWords(state),
 		thinking: level === "" || Object.values(LEVEL_WORDS).includes(level) ? level : `thinking ${level}`,
 		window: contextWindow ? formatCount(contextWindow).replace(".0", "") : "",
 		week: weekly?.used ?? null,
