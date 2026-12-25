@@ -8,11 +8,13 @@
   <div class="stage">
     <canvas id="view" aria-hidden="true"></canvas>
     <section class="stop hero" id="content" data-stop="hero">
-      <h1 data-paint>Tell Panos what you need <span>and keep the team when the</span> <span>models&nbsp;change</span></h1>
+      <h1 data-paint>PanCode runs a team of <span>coding agents on the</span> <span>models you choose</span></h1>
       <div class="say">
-        <p>PanCode is a harness for coding agents, in your terminal or in its own window. Panos, its lead agent, plans the work and gives each part to a coder, a tester or a reviewer, on the models you choose. You can change the model in the middle of a task and keep the session, the checks and the memory.</p>
+        <p>PanCode is a source-available coding agent for your terminal, with a window of its own. Tell Panos, its lead agent, what you need. Panos plans the work and gives parts of it to a coder, a tester or a reviewer. Your tests are the check: if files changed and none ran, PanCode says so.</p>
         <!-- command: curl -fsSL https://pancode.dev/install.sh | sh -->
+        <p class="small">A pre-1.0 public beta, written by one person.</p>
       </div>
+      <div class="pic" role="img" aria-label="A PanCode session: the test run has 1 failure, Panos changes kelvin &lt;= 0 to kelvin &lt; 0 in temperature.mjs, and the test check ends with 7 passed and 0 failed."></div>
     </section>
     <section class="stop" data-stop="ask">
       <h2 data-paint>Ask for it the way you would ask a colleague</h2>
@@ -36,9 +38,37 @@
     </section>
     <section class="stop dusk" data-stop="checks">
       <h2 data-paint>Done counts when the check has run</h2>
-      <div class="txt"><p>Your test command is the check. The check passes only when that command exits 0, and it has to run again if the code changes afterwards.</p><p>The reviewer reads the change and cannot edit it. By default, Panos can’t push unless you say so.</p></div>
+      <div class="txt"><p>Your test command is the check. The check passes only when that command exits 0, and it has to run again if the code changes afterwards.</p><p>The reviewer reads the change and cannot edit it. By default, Panos can’t push unless you say so.</p><p class="fork"><a href="#engineering">See how PanCode enforces this</a></p></div>
       <div class="pic" role="img" aria-label="A PanCode session after a fix to src/paginate.ts: the test check ended with exit 0, all 7 tests passed, and the turn is marked Done."></div>
     </section>
+    <details class="turn">
+      <summary>See how PanCode enforces this</summary>
+      <section class="stop dusk" id="engineering" data-stop="verify">
+        <h2 data-paint>A change cancels the checks before it</h2>
+        <div class="txt"><p>If none ran after the last edit, the footer says so.</p><p class="limit"><strong>Limit</strong> A warning by default. A quality policy makes it strict.</p><p class="source"><a href="https://github.com/panmorphic/pancode/blob/v0.9.15/src/domains/safety/finish-contract.ts">Source</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/tests/contracts/finish-contract-limitation.test.ts">Tests</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/docs/guide/quality-policy.md">Guide</a></p></div>
+      </section>
+      <section class="stop dusk" data-stop="context">
+        <h2 data-paint>Old output leaves the prompt and can come back</h2>
+        <div class="txt"><p>Panos recalls the exact text, not a summary of it.</p><p class="limit"><strong>Limit</strong> Experimental, and on by default. A summary follows when it frees too little.</p><p class="source"><a href="https://github.com/panmorphic/pancode/blob/v0.9.15/src/domains/context/working-set/engine.ts">Source</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/tests/contracts/context-working-set.test.ts">Tests</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/docs/guide/context-continuity.md">Guide</a></p></div>
+      </section>
+      <section class="stop dusk" data-stop="admit">
+        <h2 data-paint>A worker starts only when there is room for it</h2>
+        <div class="txt"><p>The limits of the fleet, the machine and the model server are checked under one lock.</p><p class="limit"><strong>Limit</strong> vLLM, SGLang and most hosted APIs report no slots, so you set that one yourself.</p><p class="source"><a href="https://github.com/panmorphic/pancode/blob/v0.9.15/src/domains/dispatch/capacity-lease.ts">Source</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/tests/extended/dispatch-admission.test.ts">Tests</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/docs/guide/fleet-dispatch.md">Guide</a></p></div>
+      </section>
+      <section class="stop dusk plan" data-stop="built">
+        <h2>Agents land work on a branch. Only a release moves main.</h2>
+        <svg class="still-mark" viewBox="4 4 56 56" aria-hidden="true"><image href="/assets/brand/pancode-mark.svg" width="64" height="64"/></svg>
+        <div class="txt"><p>That is how PanCode itself is built. A risky change needs a reviewer who wrote none of it, and the maintainer signs off on safety, credentials and releases.</p><p class="source"><a href="https://github.com/panmorphic/pancode/blob/v0.9.15/PANCODE-DEV.md#review-and-landing">Review and landing</a></p></div>
+      </section>
+      <section class="stop dusk" data-stop="contain">
+        <h2 data-paint>Shell commands run in a sandbox</h2>
+        <div class="txt"><p>Under it, a floor of refusals holds at every autonomy level.</p><p class="limit"><strong>Limit</strong> No local sandbox on native Windows. The macOS profile was never verified on a real Mac.</p><p class="source"><a href="https://github.com/panmorphic/pancode/blob/v0.9.15/src/core/sandbox/bwrap.ts">Source</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/tests/contracts/yolo-sandbox.test.ts">Tests</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/docs/guide/sandbox-and-safety.md">Guide</a></p></div>
+      </section>
+      <section class="stop dusk" data-stop="measure">
+        <h2 data-paint>A faster number has to win twice</h2>
+        <div class="txt"><p><code>/climb</code> runs the base and the change in turn, then the winner once more.</p><p class="limit"><strong>Limit</strong> Code that prints its own number can cheat. Add a gate you trust.</p><p class="source"><a href="https://github.com/panmorphic/pancode/blob/v0.9.15/src/tools/verify/paired-grade.ts">Source</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/tests/contracts/contest-grade.test.ts">Tests</a> <a href="https://github.com/panmorphic/pancode/blob/v0.9.15/docs/guide/arena-and-climb.md">Guide</a></p></div>
+      </section>
+    </details>
     <section class="stop dusk" data-stop="arena">
       <h2 data-paint>Find out which model is best on your own code</h2>
       <div class="txt"><p><code>/arena</code> gives two to four models the same task, each in its own copy of your repo. You read the changes and vote before you see the names. The one you pick is on a branch, ready to merge.</p></div>

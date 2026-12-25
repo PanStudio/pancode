@@ -73,6 +73,10 @@ python3 site/sync-docs.py --check
 
 Repository snapshots use a full commit as their source reference and validate against its original document bytes. They remain valid after later working-tree changes. Production accepts an immutable repository or release snapshot and rejects a tree snapshot. `deployment-check.mjs` also refuses a site with no recorded release, so the first stable release is the first deployment.
 
+## The city's pictures
+
+`node site/render-city.mjs --url http://127.0.0.1:4330` draws the pictures in `assets/city/still/` from a running preview, wide and tall, light and dark. Pass `--only hero,ask` for some stops. The opening's picture is the first frame of the scene, so the page shows it until the scene is drawn and the change cannot be seen; run the command after any change to the opening's camera or screens. The same run writes a flat drawing of that frame into `css/city.css`, which is what a slow connection shows first.
+
 ## Docs and tutorials page
 
 `/docs.html` is the entry to every guide and tutorial. `docs-home.mjs` fills `docs-home.html` from `content/steps.json` (the eight steps, their text, guides and tutorials) and from the two catalogs. `js/docs-scene.js` draws the glass, takes its colours from the `--scene-*` variables in `css/docs-home.css` and follows the theme switch; `js/docs-home.js` places it. Without WebGL, with `?plain`, or without JavaScript, the build's flat drawing of the same pieces stands in. The install guide is `/docs/install.html`; a link to one of its sections on `/docs.html` still reaches it.

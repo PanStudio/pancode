@@ -344,7 +344,7 @@ html[data-theme="light"] {
 	/* The invitation */
 	.join ul {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--space-6);
 		margin-block: var(--space-5) var(--space-5);
 	}
