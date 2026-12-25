@@ -21,6 +21,9 @@
 	.live .city {
 		height: 1360vh;
 	}
+	.live .city.off {
+		height: 870vh;
+	}
 	.stage {
 		position: sticky;
 		top: var(--header);
@@ -34,6 +37,35 @@
 		width: 100%;
 		height: 100%;
 		display: block;
+		opacity: 0;
+		transition: opacity var(--motion-entry) var(--motion-ease);
+	}
+	.lit #view {
+		opacity: 1;
+	}
+	/* Until the scene is drawn, a picture of its first frame, and until that is here the flat drawing in this file. Both come from render-city.mjs. */
+	.live .stage {
+		background: var(--paper) 50% 50% / cover no-repeat;
+		background-image:
+			url(/assets/city/still/hero-wide.webp),
+			url(data:image/svg+xml,%3csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20240.0%20100%22%3e%3cdefs%3e%3clinearGradient%20id=%22s%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%220%22%20x2=%220%22%20y1=%220%22%20y2=%22100%22%3e%3cstop%20offset=%220%22%20stop-color=%22%23f0ece4%22/%3e%3cstop%20offset=%220.2%22%20stop-color=%22%23f1ece4%22/%3e%3cstop%20offset=%220.4%22%20stop-color=%22%23f1ece3%22/%3e%3cstop%20offset=%220.5%22%20stop-color=%22%23ebeae1%22/%3e%3cstop%20offset=%220.6%22%20stop-color=%22%23e5e8dc%22/%3e%3cstop%20offset=%220.8%22%20stop-color=%22%23d7e4d6%22/%3e%3cstop%20offset=%220.99%22%20stop-color=%22%23cbe4d2%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b1%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%22225.7%22%20x2=%22145.0%22%3e%3cstop%20offset=%220%22%20stop-color=%22%2357a5a9%22/%3e%3cstop%20offset=%220.24%22%20stop-color=%22%234e9ca5%22/%3e%3cstop%20offset=%220.24%22%20stop-color=%22%234b807b%22/%3e%3cstop%20offset=%220.98%22%20stop-color=%22%232a2a28%22/%3e%3cstop%20offset=%220.98%22%20stop-color=%22%235eeec8%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%2364f3c6%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b3%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%22199.5%22%20x2=%22147.9%22%3e%3cstop%20offset=%220%22%20stop-color=%22%23be8a53%22/%3e%3cstop%20offset=%220.88%22%20stop-color=%22%23bb8f3e%22/%3e%3cstop%20offset=%220.88%22%20stop-color=%22%23facc4c%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%23fcc367%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b0%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%22140.0%22%20x2=%2294.8%22%3e%3cstop%20offset=%220%22%20stop-color=%22%234ae7b2%22/%3e%3cstop%20offset=%220.69%22%20stop-color=%22%234ce5b0%22/%3e%3cstop%20offset=%220.69%22%20stop-color=%22%234ee9b6%22/%3e%3cstop%20offset=%220.85%22%20stop-color=%22%2351eebb%22/%3e%3cstop%20offset=%220.85%22%20stop-color=%22%2351eebc%22/%3e%3cstop%20offset=%220.99%22%20stop-color=%22%2354f0c0%22/%3e%3cstop%20offset=%220.99%22%20stop-color=%22%2355f1c2%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%2353edbe%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b2%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%22246.8%22%20x2=%22149.0%22%3e%3cstop%20offset=%220.1%22%20stop-color=%22%234f94c3%22/%3e%3cstop%20offset=%220.1%22%20stop-color=%22%234f95c5%22/%3e%3cstop%20offset=%220.28%22%20stop-color=%22%2357a3db%22/%3e%3cstop%20offset=%220.28%22%20stop-color=%22%235ba9e3%22/%3e%3cstop%20offset=%220.5%22%20stop-color=%22%2363b5ee%22/%3e%3cstop%20offset=%220.5%22%20stop-color=%22%2368bcf3%22/%3e%3cstop%20offset=%220.57%22%20stop-color=%22%236abff5%22/%3e%3cstop%20offset=%220.57%22%20stop-color=%22%236abef4%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%2368b9f1%22/%3e%3c/linearGradient%3e%3c/defs%3e%3cpath%20fill=%22url%28%23s%29%22%20d=%22M0%200h240.0v100H0z%22/%3e%3cg%20opacity=%22.35%22%3e%3cpath%20fill=%22url%28%23b1%29%22%20d=%22M224,69.9L204.5,74L146.5,67.9L144.6,62.9L144.3,88.2L146.1,97.7L203,109L222.3,101.4z%22/%3e%3cpath%20fill=%22url%28%23b3%29%22%20d=%22M197.3,75.5L152.7,84.7L147.3,69.9L146.6,116L151.6,149L195.2,128.4z%22/%3e%3cpath%20fill=%22url%28%23b0%29%22%20d=%22M139.6,90L108.8,84.5L101.7,82.9L95.7,79.8L95.1,76.6L95.5,105.3L96,110.5L102,115.6L109,118.4L139.2,127.4z%22/%3e%3cpath%20fill=%22url%28%23b2%29%22%20d=%22M244.2,93.3L243.4,96.5L234.4,100.2L217.3,101.5L196.1,99.9L189.1,98.8L148.4,91.6L147.8,130L187.6,141.8L194.4,143.6L215,146.2L231.9,144L240.7,138L241.7,132.7z%22/%3e%3c/g%3e%3cpath%20fill=%22url%28%23b1%29%22%20d=%22M224,69.9L204.5,74L146.5,67.9L144.6,62.9L145,36.8L146.9,37.2L206,37.7L225.7,37.4z%22/%3e%3cpath%20fill=%22%232e3131%22%20d=%22M208.1,37.2L212.6,37.2L217.1,37.3L221.5,37.3L225.7,37.4L206,37.7L146.9,37.2L145,36.8L146.7,36.8L150.1,36.8L153.7,36.8L157.2,36.9L158.9,36.9z%22/%3e%3cpath%20fill=%22url%28%23b3%29%22%20d=%22M197.3,75.5L152.7,84.7L147.3,69.9L147.9,21.7L153.9,16L199.5,19.5z%22/%3e%3cpath%20fill=%22%231e2023%22%20d=%22M155.6,47.9L197,45.6L197.9,21.8L156.1,19z%22/%3e%3cpath%20fill=%22%23867238%22%20d=%22M150.3,41L153,42.1L153.2,24.8L150.6,26.2z%22/%3e%3cpath%20fill=%22%23805723%22%20d=%22M148,35.5L149.8,35.6L150,21.3L148.1,22.9z%22/%3e%3cpath%20fill=%22%236bbdf4%22%20d=%22M148.6,68.7L151.3,75.2L151.6,55.4L148.8,52.1z%22/%3e%3cpath%20fill=%22url%28%23b0%29%22%20d=%22M139.6,90L108.8,84.5L101.7,82.9L95.7,79.8L95.1,76.6L94.8,47.1L95.3,48.1L101.4,49L108.6,49.5L140,51.2z%22/%3e%3cpath%20fill=%22%232a2a2b%22%20d=%22M110.4,76.6L137.8,80.6L138,61.2L110.4,58.8z%22/%3e%3cpath%20fill=%22%2355ecbf%22%20d=%22M137.2,43.1L140,51.2L108.6,49.5L101.4,49L95.3,48.1L94.8,47.1L98.9,46.3L101.1,46.1L129,43.5L129.8,43.5L131.6,43.3L133.6,43.2L136,43.2z%22/%3e%3cpath%20fill=%22url%28%23b2%29%22%20d=%22M244.2,93.3L243.4,96.5L234.4,100.2L217.3,101.5L196.1,99.9L189.1,98.8L148.4,91.6L149,51.6L190.7,53.8L197.9,54.2L219.6,54.6L237.1,54.2L246.1,53.1L246.8,52.1z%22/%3e%3cpath%20fill=%22%2328282a%22%20d=%22M150.9,82.6L187.1,87.9L187.9,65.4L151.2,62.3z%22/%3e%3cpath%20fill=%22%236dc5f8%22%20d=%22M149,51.6L234,45.8L236,46L237.9,46.2L239.3,46.5L240.1,46.7L240.1,46.8L246.8,52.1L246.1,53.1L237.1,54.2L219.6,54.6L197.9,54.2L190.7,53.8z%22/%3e%3c/svg%3e);
+	}
+	.live[data-theme="dark"] .stage {
+		background-image:
+			url(/assets/city/still/hero-wide-dark.webp),
+			url(data:image/svg+xml,%3csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20240.0%20100%22%3e%3cdefs%3e%3clinearGradient%20id=%22s%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%220%22%20x2=%220%22%20y1=%220%22%20y2=%22100%22%3e%3cstop%20offset=%220%22%20stop-color=%22%23192731%22/%3e%3cstop%20offset=%220.2%22%20stop-color=%22%231b2b35%22/%3e%3cstop%20offset=%220.4%22%20stop-color=%22%231f313c%22/%3e%3cstop%20offset=%220.5%22%20stop-color=%22%231f303a%22/%3e%3cstop%20offset=%220.6%22%20stop-color=%22%231d2e36%22/%3e%3cstop%20offset=%220.8%22%20stop-color=%22%231b2930%22/%3e%3cstop%20offset=%220.99%22%20stop-color=%22%2318262b%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b1%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%22225.7%22%20x2=%22145.0%22%3e%3cstop%20offset=%220%22%20stop-color=%22%230c3e45%22/%3e%3cstop%20offset=%220.24%22%20stop-color=%22%230b3c43%22/%3e%3cstop%20offset=%220.24%22%20stop-color=%22%230a373a%22/%3e%3cstop%20offset=%220.98%22%20stop-color=%22%23141719%22/%3e%3cstop%20offset=%220.98%22%20stop-color=%22%230f5f57%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%230f6255%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b3%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%22199.5%22%20x2=%22147.9%22%3e%3cstop%20offset=%220%22%20stop-color=%22%234d3218%22/%3e%3cstop%20offset=%220.88%22%20stop-color=%22%234c350f%22/%3e%3cstop%20offset=%220.88%22%20stop-color=%22%23614c18%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%23624625%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b0%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%22140.0%22%20x2=%2294.8%22%3e%3cstop%20offset=%220%22%20stop-color=%22%230c5649%22/%3e%3cstop%20offset=%220.69%22%20stop-color=%22%230c5548%22/%3e%3cstop%20offset=%220.69%22%20stop-color=%22%230c584a%22/%3e%3cstop%20offset=%220.85%22%20stop-color=%22%230e5c4e%22/%3e%3cstop%20offset=%220.85%22%20stop-color=%22%230e5c4f%22/%3e%3cstop%20offset=%220.99%22%20stop-color=%22%230e5f52%22/%3e%3cstop%20offset=%220.99%22%20stop-color=%22%230f6053%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%230d6f5c%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b2%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%22246.8%22%20x2=%22149.0%22%3e%3cstop%20offset=%220.1%22%20stop-color=%22%23153854%22/%3e%3cstop%20offset=%220.1%22%20stop-color=%22%23143854%22/%3e%3cstop%20offset=%220.28%22%20stop-color=%22%23163959%22/%3e%3cstop%20offset=%220.28%22%20stop-color=%22%23173c5e%22/%3e%3cstop%20offset=%220.5%22%20stop-color=%22%231a4169%22/%3e%3cstop%20offset=%220.5%22%20stop-color=%22%231b436e%22/%3e%3cstop%20offset=%220.57%22%20stop-color=%22%231c4470%22/%3e%3cstop%20offset=%220.57%22%20stop-color=%22%231c4571%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%231b426d%22/%3e%3c/linearGradient%3e%3c/defs%3e%3cpath%20fill=%22url%28%23s%29%22%20d=%22M0%200h240.0v100H0z%22/%3e%3cg%20opacity=%22.35%22%3e%3cpath%20fill=%22url%28%23b1%29%22%20d=%22M224,69.9L204.5,74L146.5,67.9L144.6,62.9L144.3,88.2L146.1,97.7L203,109L222.3,101.4z%22/%3e%3cpath%20fill=%22url%28%23b3%29%22%20d=%22M197.3,75.5L152.7,84.7L147.3,69.9L146.6,116L151.6,149L195.2,128.4z%22/%3e%3cpath%20fill=%22url%28%23b0%29%22%20d=%22M139.6,90L108.8,84.5L101.7,82.9L95.7,79.8L95.1,76.6L95.5,105.3L96,110.5L102,115.6L109,118.4L139.2,127.4z%22/%3e%3cpath%20fill=%22url%28%23b2%29%22%20d=%22M244.2,93.3L243.4,96.5L234.4,100.2L217.3,101.5L196.1,99.9L189.1,98.8L148.4,91.6L147.8,130L187.6,141.8L194.4,143.6L215,146.2L231.9,144L240.7,138L241.7,132.7z%22/%3e%3c/g%3e%3cpath%20fill=%22url%28%23b1%29%22%20d=%22M224,69.9L204.5,74L146.5,67.9L144.6,62.9L145,36.8L146.9,37.2L206,37.7L225.7,37.4z%22/%3e%3cpath%20fill=%22%2329241d%22%20d=%22M208.1,37.2L212.6,37.2L217.1,37.3L221.5,37.3L225.7,37.4L206,37.7L146.9,37.2L145,36.8L146.7,36.8L150.1,36.8L153.7,36.8L157.2,36.9L158.9,36.9z%22/%3e%3cpath%20fill=%22url%28%23b3%29%22%20d=%22M197.3,75.5L152.7,84.7L147.3,69.9L147.9,21.7L153.9,16L199.5,19.5z%22/%3e%3cpath%20fill=%22%2312161d%22%20d=%22M155.6,47.9L197,45.6L197.9,21.8L156.1,19z%22/%3e%3cpath%20fill=%22%234c3311%22%20d=%22M150.3,41L153,42.1L153.2,24.8L150.6,26.2z%22/%3e%3cpath%20fill=%22%234d3311%22%20d=%22M148,35.5L149.8,35.6L150,21.3L148.1,22.9z%22/%3e%3cpath%20fill=%22%231c4471%22%20d=%22M148.6,68.7L151.3,75.2L151.6,55.4L148.8,52.1z%22/%3e%3cpath%20fill=%22url%28%23b0%29%22%20d=%22M139.6,90L108.8,84.5L101.7,82.9L95.7,79.8L95.1,76.6L94.8,47.1L95.3,48.1L101.4,49L108.6,49.5L140,51.2z%22/%3e%3cpath%20fill=%22%23151a21%22%20d=%22M110.4,76.6L137.8,80.6L138,61.2L110.4,58.8z%22/%3e%3cpath%20fill=%22%230d7962%22%20d=%22M137.2,43.1L140,51.2L108.6,49.5L101.4,49L95.3,48.1L94.8,47.1L98.9,46.3L101.1,46.1L129,43.5L129.8,43.5L131.6,43.3L133.6,43.2L136,43.2z%22/%3e%3cpath%20fill=%22url%28%23b2%29%22%20d=%22M244.2,93.3L243.4,96.5L234.4,100.2L217.3,101.5L196.1,99.9L189.1,98.8L148.4,91.6L149,51.6L190.7,53.8L197.9,54.2L219.6,54.6L237.1,54.2L246.1,53.1L246.8,52.1z%22/%3e%3cpath%20fill=%22%2313171e%22%20d=%22M150.9,82.6L187.1,87.9L187.9,65.4L151.2,62.3z%22/%3e%3cpath%20fill=%22%2323628e%22%20d=%22M149,51.6L234,45.8L236,46L237.9,46.2L239.3,46.5L240.1,46.7L240.1,46.8L246.8,52.1L246.1,53.1L237.1,54.2L219.6,54.6L197.9,54.2L190.7,53.8z%22/%3e%3c/svg%3e);
+	}
+	@media (max-width: 820px) and (max-aspect-ratio: 1) {
+		.live .stage {
+			background-image:
+				url(/assets/city/still/hero-tall.webp),
+				url(data:image/svg+xml,%3csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2080.0%20100%22%3e%3cdefs%3e%3clinearGradient%20id=%22s%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%220%22%20x2=%220%22%20y1=%220%22%20y2=%22100%22%3e%3cstop%20offset=%220%22%20stop-color=%22%23f0ece4%22/%3e%3cstop%20offset=%220.2%22%20stop-color=%22%23f1ece4%22/%3e%3cstop%20offset=%220.4%22%20stop-color=%22%23f1ece3%22/%3e%3cstop%20offset=%220.5%22%20stop-color=%22%2362edbe%22/%3e%3cstop%20offset=%220.6%22%20stop-color=%22%2363f0c0%22/%3e%3cstop%20offset=%220.8%22%20stop-color=%22%23a3e3c8%22/%3e%3cstop%20offset=%220.99%22%20stop-color=%22%23c3e1ce%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b1%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%2278.8%22%20x2=%2229.9%22%3e%3cstop%20offset=%220%22%20stop-color=%22%2366aaac%22/%3e%3cstop%20offset=%220.26%22%20stop-color=%22%235fa1a7%22/%3e%3cstop%20offset=%220.26%22%20stop-color=%22%235d8883%22/%3e%3cstop%20offset=%220.98%22%20stop-color=%22%23b3914e%22/%3e%3cstop%20offset=%220.98%22%20stop-color=%22%236aebc5%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%23c1efda%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b3%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%2261.4%22%20x2=%2231.3%22%3e%3cstop%20offset=%220%22%20stop-color=%22%23c39260%22/%3e%3cstop%20offset=%220.92%22%20stop-color=%22%23bf9650%22/%3e%3cstop%20offset=%220.92%22%20stop-color=%22%23fbce5b%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%23fbce89%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b0%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%2226.2%22%20x2=%22-2.5%22%3e%3cstop%20offset=%220%22%20stop-color=%22%235ce6b3%22/%3e%3cstop%20offset=%220.65%22%20stop-color=%22%235ee6b4%22/%3e%3cstop%20offset=%220.65%22%20stop-color=%22%235fe9b7%22/%3e%3cstop%20offset=%220.81%22%20stop-color=%22%2362edbe%22/%3e%3cstop%20offset=%220.81%22%20stop-color=%22%2362eebf%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b2%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%2284.5%22%20x2=%2231.1%22%3e%3cstop%20offset=%220.1%22%20stop-color=%22%235e9abd%22/%3e%3cstop%20offset=%220.1%22%20stop-color=%22%235f9abe%22/%3e%3cstop%20offset=%220.21%22%20stop-color=%22%235e99c3%22/%3e%3cstop%20offset=%220.21%22%20stop-color=%22%235f9bc6%22/%3e%3cstop%20offset=%220.37%22%20stop-color=%22%2366a7dc%22/%3e%3cstop%20offset=%220.37%22%20stop-color=%22%2369ade3%22/%3e%3cstop%20offset=%220.55%22%20stop-color=%22%2371baef%22/%3e%3cstop%20offset=%220.55%22%20stop-color=%22%2373bef2%22/%3e%3cstop%20offset=%220.61%22%20stop-color=%22%2376c2f4%22/%3e%3cstop%20offset=%220.61%22%20stop-color=%22%2375c1f4%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%2375bdf1%22/%3e%3c/linearGradient%3e%3c/defs%3e%3cpath%20fill=%22url%28%23s%29%22%20d=%22M0%200h80.0v100H0z%22/%3e%3cg%20opacity=%22.35%22%3e%3cpath%20fill=%22url%28%23b1%29%22%20d=%22M78.4,57.7L65.6,59.8L31,58.1L30,55.6L30.1,73.3L31.1,78.1L65.4,81.3L78,77.4z%22/%3e%3cpath%20fill=%22url%28%23b3%29%22%20d=%22M61.1,60.6L33.9,65.1L31.4,59L31.6,89.5L34.1,103.1L60.7,93z%22/%3e%3cpath%20fill=%22url%28%23b0%29%22%20d=%22M26.3,67.2L8,65.9L3.4,65.4L-1.1,64.3L-2.1,63L-1.7,81.6L-0.6,83.8L3.8,85.6L8.4,86.4L26.5,88.6z%22/%3e%3cpath%20fill=%22url%28%23b2%29%22%20d=%22M84.1,59.9L84.1,59.9L80,66.3L78.5,67.3L73.1,68.6L64.7,69.3L54.8,69.2L51.6,69L31.2,67.6L31.3,89.2L51.5,91.6L54.7,91.9L64.4,92L72.7,90.8L78,88.7L79.5,87L83.7,76.5L83.7,76.4z%22/%3e%3c/g%3e%3cpath%20fill=%22url%28%23b1%29%22%20d=%22M78.4,57.7L65.6,59.8L31,58.1L30,55.6L29.9,37.4L30.9,37.7L66,37.8L78.8,37.6z%22/%3e%3cpath%20fill=%22url%28%23b3%29%22%20d=%22M61.1,60.6L33.9,65.1L31.4,59L31.3,27.6L33.8,25.4L61.4,27z%22/%3e%3cpath%20fill=%22%231f2023%22%20d=%22M35.2,43.7L60.3,42.6L60.5,28.3L35.1,27.1z%22/%3e%3cpath%20fill=%22url%28%23b0%29%22%20d=%22M26.3,67.2L8,65.9L3.4,65.4L-1.1,64.3L-2.1,63L-2.5,44L-1.5,44.4L3,44.8L7.7,44.9L26.2,45.3z%22/%3e%3cpath%20fill=%22%23303132%22%20d=%22M12.9,62.5L21.6,63.1L21.5,52L12.7,51.7z%22/%3e%3cpath%20fill=%22%2364edc1%22%20d=%22M24.6,41.8L26.2,45.3L7.7,44.9L3,44.8L-1.5,44.4L-2.5,44L-0.4,43.6L1,43.5L18.9,42.1L19.4,42.1L20.7,42L22.1,41.9L23.7,41.9z%22/%3e%3cpath%20fill=%22url%28%23b2%29%22%20d=%22M84.1,59.9L84.1,59.9L80,66.3L78.5,67.3L73.1,68.6L64.7,69.3L54.8,69.2L51.6,69L31.2,67.6L31.1,45.4L51.8,45.9L55,45.9L65,46L73.5,45.7L78.9,45.3L80.4,45L84.5,43.1L84.5,43.1z%22/%3e%3cpath%20fill=%22%231f2c34%22%20d=%22M36.2,64L45.9,64.6L46,52.9L36.2,52.6z%22/%3e%3cpath%20fill=%22%2378c6f8%22%20d=%22M31.1,45.4L82.7,42.7L83.5,42.7L84.1,42.8L84.5,42.9L84.5,43.1L84.5,43.1L80.4,45L78.9,45.3L73.5,45.7L65,46L55,45.9L51.8,45.9z%22/%3e%3c/svg%3e);
+		}
+		.live[data-theme="dark"] .stage {
+			background-image:
+				url(/assets/city/still/hero-tall-dark.webp),
+				url(data:image/svg+xml,%3csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2080.0%20100%22%3e%3cdefs%3e%3clinearGradient%20id=%22s%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%220%22%20x2=%220%22%20y1=%220%22%20y2=%22100%22%3e%3cstop%20offset=%220%22%20stop-color=%22%23182630%22/%3e%3cstop%20offset=%220.2%22%20stop-color=%22%231a2a34%22/%3e%3cstop%20offset=%220.4%22%20stop-color=%22%231f313c%22/%3e%3cstop%20offset=%220.5%22%20stop-color=%22%230f5b4f%22/%3e%3cstop%20offset=%220.6%22%20stop-color=%22%236b866a%22/%3e%3cstop%20offset=%220.8%22%20stop-color=%22%23183d3a%22/%3e%3cstop%20offset=%220.99%22%20stop-color=%22%23172429%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b1%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%2278.8%22%20x2=%2229.9%22%3e%3cstop%20offset=%220%22%20stop-color=%22%230e3d44%22/%3e%3cstop%20offset=%220.26%22%20stop-color=%22%230c3b42%22/%3e%3cstop%20offset=%220.26%22%20stop-color=%22%230b373b%22/%3e%3cstop%20offset=%220.98%22%20stop-color=%22%23493512%22/%3e%3cstop%20offset=%220.98%22%20stop-color=%22%230e5a54%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%23194345%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b3%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%2261.4%22%20x2=%2231.3%22%3e%3cstop%20offset=%220%22%20stop-color=%22%234c321b%22/%3e%3cstop%20offset=%220.92%22%20stop-color=%22%234b3613%22/%3e%3cstop%20offset=%220.92%22%20stop-color=%22%23604b1b%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%2354412a%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b0%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%2226.2%22%20x2=%22-2.5%22%3e%3cstop%20offset=%220%22%20stop-color=%22%230d5548%22/%3e%3cstop%20offset=%220.65%22%20stop-color=%22%230d5549%22/%3e%3cstop%20offset=%220.65%22%20stop-color=%22%230e564a%22/%3e%3cstop%20offset=%220.81%22%20stop-color=%22%230e5a4d%22/%3e%3cstop%20offset=%220.81%22%20stop-color=%22%230f5b4e%22/%3e%3c/linearGradient%3e%3clinearGradient%20id=%22b2%22%20gradientUnits=%22userSpaceOnUse%22%20x1=%2284.5%22%20x2=%2231.1%22%3e%3cstop%20offset=%220.1%22%20stop-color=%22%2313384f%22/%3e%3cstop%20offset=%220.1%22%20stop-color=%22%23143850%22/%3e%3cstop%20offset=%220.21%22%20stop-color=%22%23143752%22/%3e%3cstop%20offset=%220.21%22%20stop-color=%22%23153854%22/%3e%3cstop%20offset=%220.37%22%20stop-color=%22%23173a59%22/%3e%3cstop%20offset=%220.37%22%20stop-color=%22%23173b5d%22/%3e%3cstop%20offset=%220.55%22%20stop-color=%22%231b4169%22/%3e%3cstop%20offset=%220.55%22%20stop-color=%22%231b426c%22/%3e%3cstop%20offset=%220.61%22%20stop-color=%22%231c4470%22/%3e%3cstop%20offset=%220.61%22%20stop-color=%22%231c446f%22/%3e%3cstop%20offset=%221%22%20stop-color=%22%231c436d%22/%3e%3c/linearGradient%3e%3c/defs%3e%3cpath%20fill=%22url%28%23s%29%22%20d=%22M0%200h80.0v100H0z%22/%3e%3cg%20opacity=%22.35%22%3e%3cpath%20fill=%22url%28%23b1%29%22%20d=%22M78.4,57.7L65.6,59.8L31,58.1L30,55.6L30.1,73.3L31.1,78.1L65.4,81.3L78,77.4z%22/%3e%3cpath%20fill=%22url%28%23b3%29%22%20d=%22M61.1,60.6L33.9,65.1L31.4,59L31.6,89.5L34.1,103.1L60.7,93z%22/%3e%3cpath%20fill=%22url%28%23b0%29%22%20d=%22M26.3,67.2L8,65.9L3.4,65.4L-1.1,64.3L-2.1,63L-1.7,81.6L-0.6,83.8L3.8,85.6L8.4,86.4L26.5,88.6z%22/%3e%3cpath%20fill=%22url%28%23b2%29%22%20d=%22M84.1,59.9L84.1,59.9L80,66.3L78.5,67.3L73.1,68.6L64.7,69.3L54.8,69.2L51.6,69L31.2,67.6L31.3,89.2L51.5,91.6L54.7,91.9L64.4,92L72.7,90.8L78,88.7L79.5,87L83.7,76.5L83.7,76.4z%22/%3e%3c/g%3e%3cpath%20fill=%22url%28%23b1%29%22%20d=%22M78.4,57.7L65.6,59.8L31,58.1L30,55.6L29.9,37.4L30.9,37.7L66,37.8L78.8,37.6z%22/%3e%3cpath%20fill=%22url%28%23b3%29%22%20d=%22M61.1,60.6L33.9,65.1L31.4,59L31.3,27.6L33.8,25.4L61.4,27z%22/%3e%3cpath%20fill=%22%2312161d%22%20d=%22M35.2,43.7L60.3,42.6L60.5,28.3L35.1,27.1z%22/%3e%3cpath%20fill=%22url%28%23b0%29%22%20d=%22M26.3,67.2L8,65.9L3.4,65.4L-1.1,64.3L-2.1,63L-2.5,44L-1.5,44.4L3,44.8L7.7,44.9L26.2,45.3z%22/%3e%3cpath%20fill=%22%2321242a%22%20d=%22M12.9,62.5L21.6,63.1L21.5,52L12.7,51.7z%22/%3e%3cpath%20fill=%22%230e7761%22%20d=%22M24.6,41.8L26.2,45.3L7.7,44.9L3,44.8L-1.5,44.4L-2.5,44L-0.4,43.6L1,43.5L18.9,42.1L19.4,42.1L20.7,42L22.1,41.9L23.7,41.9z%22/%3e%3cpath%20fill=%22url%28%23b2%29%22%20d=%22M84.1,59.9L84.1,59.9L80,66.3L78.5,67.3L73.1,68.6L64.7,69.3L54.8,69.2L51.6,69L31.2,67.6L31.1,45.4L51.8,45.9L55,45.9L65,46L73.5,45.7L78.9,45.3L80.4,45L84.5,43.1L84.5,43.1z%22/%3e%3cpath%20fill=%22%23171b21%22%20d=%22M36.2,64L45.9,64.6L46,52.9L36.2,52.6z%22/%3e%3cpath%20fill=%22%2322628b%22%20d=%22M31.1,45.4L82.7,42.7L83.5,42.7L84.1,42.8L84.5,42.9L84.5,43.1L84.5,43.1L80.4,45L78.9,45.3L73.5,45.7L65,46L55,45.9L51.8,45.9z%22/%3e%3c/svg%3e);
+		}
 	}
 
 	/* A stop is laid out in the units of the wall it stands before: --s units high and at least --w wide, from the middle out.
@@ -86,11 +118,50 @@
 	.txt .small {
 		font-size: 0.9em;
 	}
+	.fork,
+	.turn .source {
+		font-weight: 600;
+	}
+	.source a {
+		margin-right: 1em;
+	}
+	.limit strong {
+		margin-right: 0.3em;
+		color: var(--pancode-amber300);
+	}
+	/* The turn off the walk opens from its link at the wall. Without the scene it opens in place. */
+	.live .turn > summary,
+	html:not(.live) .fork {
+		display: none;
+	}
+	.turn > summary {
+		padding: 1.25rem var(--edge);
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.live .turn .plan > .txt {
+		bottom: 96px;
+	}
+	.turn .stop {
+		--s: 19;
+		--w: 30.4;
+		--hx: -13.6;
+		--hy: 8.3;
+		--hw: 12.4;
+		--hf: 1.5;
+		--px: -13.6;
+		--py: 3.1;
+		--pw: 11.2;
+	}
 	.small code {
 		white-space: nowrap;
 	}
 	.lit .stop [data-paint] {
 		color: transparent;
+	}
+	/* The page's own heading stays until the one in the scene has come up under it. */
+	.lit .hero [data-paint] {
+		transition: color var(--motion-fast) var(--motion-ease) var(--motion-entry);
 	}
 	.lit [data-paint]::selection,
 	.lit [data-paint] *::selection {
@@ -212,12 +283,13 @@
 		--s: 47;
 		--w: 1;
 	}
+	/* Sized by the window and not the stage, so it holds still when the analytics choice opens. */
 	h1 {
 		position: absolute;
 		left: var(--edge);
 		top: max(18px, 3cqh);
 		font:
-			800 min(8.7cqw, 17.4cqh) / 0.87 "Big Shoulders",
+			800 min(7.6cqw, (100svh - var(--header)) * 0.131) / 0.87 "Big Shoulders",
 			Impact,
 			sans-serif;
 		letter-spacing: -0.012em;
@@ -230,15 +302,19 @@
 	.say {
 		position: absolute;
 		left: var(--edge);
-		bottom: 30px;
-		width: clamp(330px, 30cqw, 520px);
+		bottom: 22px;
+		width: clamp(300px, 29cqw, 520px);
 	}
 	.say p {
 		font-size: clamp(15px, 1.2cqw, 20px);
 		line-height: 1.42;
 		font-weight: 500;
 		text-wrap: pretty;
-		margin-bottom: 20px;
+		margin-bottom: 18px;
+	}
+	.say .small {
+		margin: 10px 0 0;
+		font-size: clamp(13px, 1cqw, 17px);
 	}
 	.say .command-line {
 		max-width: none;
@@ -452,7 +528,7 @@
 			line-height: 0.92;
 		}
 		h1 {
-			font-size: min(12.7cqw, 8.6cqh);
+			font-size: min(10.4cqw, 7.6cqh);
 			top: 20px;
 			white-space: normal;
 			width: calc(100% - var(--edge) * 2);
@@ -485,6 +561,22 @@
 		[data-stop="checks"] {
 			--hy: 7.35;
 			--py: -1.95;
+		}
+		.turn .plan h2 {
+			font-size: min(8.4vw, 34px);
+		}
+		.live .turn .plan > .txt {
+			bottom: 84px;
+		}
+		.turn .stop {
+			--s: 21.5;
+			--w: 9.9;
+			--hx: -4.6;
+			--hy: 8.7;
+			--hw: 9;
+			--hf: 1.16;
+			--px: -4.6;
+			--py: 4.95;
 		}
 		.plan h2 {
 			top: 22px;
@@ -639,12 +731,15 @@
 			overflow: hidden;
 			background: var(--pancode-graphite1) 50% 50% / cover no-repeat;
 		}
+		& .hero {
+			aspect-ratio: 1.74;
+		}
 		& h1 {
-			font-size: 8.7cqw;
-			top: 5.6cqw;
+			font-size: 7.6cqw;
+			top: 1.7cqw;
 		}
 		& .say {
-			bottom: 2.4cqw;
+			bottom: 1.5cqw;
 		}
 		& .plan {
 			--m: 50cqw;
@@ -671,8 +766,11 @@
 			& .end {
 				aspect-ratio: 390 / 844;
 			}
+			& .hero {
+				aspect-ratio: 390 / 772;
+			}
 			& h1 {
-				font-size: 12.7cqw;
+				font-size: 10.4cqw;
 				top: 20px;
 			}
 			& .plan {
@@ -723,6 +821,21 @@
 		}
 		& [data-stop="resume"] {
 			background-image: url(/assets/city/still/resume-wide.webp);
+		}
+		& [data-stop="verify"] {
+			background-image: url(/assets/city/still/verify-wide.webp);
+		}
+		& [data-stop="context"] {
+			background-image: url(/assets/city/still/context-wide.webp);
+		}
+		& [data-stop="admit"] {
+			background-image: url(/assets/city/still/admit-wide.webp);
+		}
+		& [data-stop="contain"] {
+			background-image: url(/assets/city/still/contain-wide.webp);
+		}
+		& [data-stop="measure"] {
+			background-image: url(/assets/city/still/measure-wide.webp);
 		}
 		& .end {
 			background-image: url(/assets/city/still/install-wide.webp);
@@ -800,6 +913,21 @@
 			}
 			& [data-stop="resume"] {
 				background-image: url(/assets/city/still/resume-tall.webp);
+			}
+			& [data-stop="verify"] {
+				background-image: url(/assets/city/still/verify-tall.webp);
+			}
+			& [data-stop="context"] {
+				background-image: url(/assets/city/still/context-tall.webp);
+			}
+			& [data-stop="admit"] {
+				background-image: url(/assets/city/still/admit-tall.webp);
+			}
+			& [data-stop="contain"] {
+				background-image: url(/assets/city/still/contain-tall.webp);
+			}
+			& [data-stop="measure"] {
+				background-image: url(/assets/city/still/measure-tall.webp);
 			}
 			& .end {
 				background-image: url(/assets/city/still/install-tall.webp);

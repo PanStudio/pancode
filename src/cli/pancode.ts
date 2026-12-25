@@ -369,6 +369,10 @@ async function startPersistentTerminal(args: readonly string[]): Promise<number>
 	return runPersistentTerminal({ args });
 }
 
+/** Besides a restart, the ways a start opens on a session, as src/entry/boot/resume.ts takes them. */
+const opensOnSession = ({ resume, pantermWorkspace }: BootOptions): boolean =>
+	pantermWorkspace?.savedSessionId !== undefined || (resume !== undefined && resume.kind !== "picker");
+
 export async function runPancodeCommand(
 	requested: BootOptions & { persistentArgs?: readonly string[] } = {},
 	dependencies: Partial<PancodeCommandDependencies> = {},
@@ -812,6 +816,7 @@ export async function runPancodeCommand(
 						options.autonomy === undefined
 							? shellSettings
 							: { ...shellSettings, safety: { ...shellSettings.safety, autonomy: options.autonomy } },
+					resumes: restartHandoff || opensOnSession(options),
 					onStage0Commit: (frameId) => {
 						stage0FrameId = frameId;
 					},

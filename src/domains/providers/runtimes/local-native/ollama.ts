@@ -48,11 +48,9 @@ function probeHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Reco
  * Resident models reported by `/api/ps`, keyed by wire id. Best-effort: the
  * probe still succeeds on `/api/tags` alone, so an `/api/ps` failure (older
  * server, transient error) simply omits load state rather than failing
- * discovery. Captures the VRAM/total footprint Ollama reports for each, and the
- * window the model is actually loaded at: Ollama serves a resident model at
- * `context_length`, which is routinely far below the model's own maximum
- * (`OLLAMA_CONTEXT_LENGTH`, or the server default), and that smaller number is
- * the one a run has to be planned against.
+ * discovery. Captures the VRAM/total footprint Ollama reports for each. The row's
+ * `context_length` is the window this copy was opened with, often a fraction of
+ * what the weights allow, and no prompt gets more until Ollama reloads the model.
  */
 async function probeResidentModelStates(
 	base: string,
@@ -71,12 +69,14 @@ async function probeResidentModelStates(
 			const id = typeof row.model === "string" ? row.model : typeof row.name === "string" ? row.name : null;
 			if (!id) continue;
 			const status: ProbeModelStatus = { state: "loaded" };
-			const sizeVram = positiveNumber(row.size_vram);
-			if (sizeVram !== undefined) status.sizeVramBytes = sizeVram;
-			const size = positiveNumber(row.size);
-			if (size !== undefined) status.sizeBytes = size;
-			const contextLength = positiveNumber(row.context_length);
-			if (contextLength !== undefined) status.contextLength = contextLength;
+			for (const [key, reported] of [
+				["sizeVramBytes", row.size_vram],
+				["sizeBytes", row.size],
+				["contextLength", row.context_length],
+			] as const) {
+				const amount = positiveNumber(reported);
+				if (amount !== undefined) status[key] = amount;
+			}
 			for (const alias of ollamaModelIds(id, ...(typeof row.name === "string" ? [row.name] : []))) {
 				states[alias] = status;
 			}

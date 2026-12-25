@@ -234,7 +234,7 @@ export class Supervisor {
 		}, 200);
 		this.monitor.unref();
 	}
-	/** Nothing runs in the child, its commands included, nothing waits on it, and its ledger can be loaded again. */
+	/** Nothing runs in the child, nothing waits on it or to be collected, and its ledger can be loaded again. */
 	private resting(entry: Entry) {
 		const snapshot = this.snapshots.get(entry.id);
 		return (
@@ -246,7 +246,7 @@ export class Supervisor {
 			entry.client.pending === 0 &&
 			!liveJobs(this, entry.id) &&
 			!entry.workers?.hasWork &&
-			!snapshot?.telemetry?.readouts?.commandsRunning &&
+			!snapshot?.telemetry?.readouts?.backgroundWork &&
 			entry.client.capabilities.loadSession &&
 			snapshot?.state === "open"
 		);

@@ -28,15 +28,7 @@ import type { FleetRunPreview, FleetRunPreviewStep } from "../../domains/dispatc
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import type { IslandButton, IslandWindow } from "../decision-island.js";
-import {
-	ISLAND_FRAME,
-	ISLAND_MAX_WIDTH,
-	islandButtons,
-	islandFace,
-	islandFrame,
-	islandVerdict,
-	wordCut,
-} from "../decision-island.js";
+import { islandButtons, islandFace, islandVerdict, wordCut } from "../decision-island.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
 	type Fact,
@@ -48,6 +40,7 @@ import {
 	type Tone,
 	toneRole,
 } from "../theme/index.js";
+import { decisionKeys } from "../theme/stone.js";
 import { scrollJump } from "./confirm-once.js";
 
 const FLEET_RUN_APPROVAL_OVERLAY_TITLE = "Fleet run approval";
@@ -215,7 +208,7 @@ function layoutFleetRunApproval(
 				{ label: ["Cancel", "Cancel"], key: "Esc" },
 			]
 		: [{ label: ["Close", "Close"], key: "Esc" }];
-	// What each answer does, on one row under the buttons: the longest form that fits, never a block of prose.
+	// What each answer does, on one row over the buttons: the longest form that fits, never a block of prose.
 	const said = subject.ok
 		? [
 				`Dispatch starts this plan${sep()}Cancel dispatches nothing, writes nothing`,
@@ -225,8 +218,8 @@ function layoutFleetRunApproval(
 		: ["Close: nothing was dispatched or written"];
 	const consequence = said.find((words) => visibleWidth(words) <= width) ?? wordCut(said.at(-1) ?? "", width);
 	const buttonRows = [
-		...islandButtons(theme, entries, "warning", [], width).rows,
 		theme.fg("decisionConsequence", consequence),
+		...islandButtons(theme, entries, "warning", [], width),
 	];
 	if (!subject.ok) {
 		const verdict = islandVerdict(
@@ -306,24 +299,22 @@ function layoutFleetRunApproval(
 		"warning",
 		[],
 		width,
-	).rows;
+	);
 	const lines = islandFace(theme, { verdict, body, buttons: [...budget, ...dimmed] }, width, rows, window);
 	window.buttonsShown = false;
 	return { lines, cramped: true };
 }
 
 export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunApprovalOverlayOptions): OverlayHandle {
-	const acceptable = options.subject.ok;
+	const { subject } = options;
+	const acceptable = subject.ok;
 	const window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: false };
 	let cramped = false;
 	let settled = false;
 	const body = createCachedBody((width, rows) => {
-		const island = Math.min(width, ISLAND_MAX_WIDTH);
-		const inner = Math.max(1, island - ISLAND_FRAME);
-		const budget = rows > 0 ? Math.max(1, rows - 2) : FLEET_RUN_APPROVAL_VISIBLE_ROWS;
-		const layout = layoutFleetRunApproval(options.subject, inner, budget, window);
+		const layout = layoutFleetRunApproval(subject, width, rows > 0 ? rows : FLEET_RUN_APPROVAL_VISIBLE_ROWS, window);
 		cramped = layout.cramped;
-		return islandFrame(pancodeTheme(), layout.lines, island, null);
+		return layout.lines;
 	});
 	// The body memoizes on its own revision, so a tier change touches it and the held card redraws on the next frame.
 	const unsubscribe = onPresentationTierChange(() => {
@@ -384,12 +375,22 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 	const closeHint = buildResponsiveHint([], esc);
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		markerId: "fleet-run-approval",
-		size: "half",
-		island: true,
+		card: true,
 		title: FLEET_RUN_APPROVAL_OVERLAY_TITLE,
 		// A plan that can dispatch is a decision, so the rails carry the approval
 		// tone. A refused plan has nothing to approve and stays informational.
-		...(acceptable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
+		...(subject.ok
+			? {
+					awaitingInput: true,
+					tone: "decisionCue" as const,
+					asks: () => ({
+						who: `Run ${subject.preview.name}`,
+						wants: "",
+						brief: "",
+						keys: decisionKeys(window.buttonsShown ? "dispatch" : null, "cancel"),
+					}),
+				}
+			: {}),
 		// Dispatch waiting is said in words, never left silently inert: scrolling reaches it, or only a taller frame can.
 		footerHint: (innerWidth) => {
 			if (window.buttonsShown) return "";

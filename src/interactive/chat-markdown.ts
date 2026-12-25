@@ -25,7 +25,7 @@ import {
 	redactStreamingUrlCredentials,
 	redactUrlCredentials,
 } from "../lib/secrets/redaction.js";
-import { dimText } from "./chat-ink.js";
+import { dimText, PROSE_GUTTER_WIDTH, readingWidth } from "./chat-ink.js";
 import type {
 	OpenFence,
 	RowChunkAccumulator,
@@ -498,6 +498,11 @@ export function continuationMark(above: string | null, row: string, width: numbe
 	return aboveWidth + 1 + visibleWidth(word) > width ? COPY_JOIN_MARK : "";
 }
 
+/** The part of a text's `width` its words keep to. */
+function proseCells(width: number, fullscreen: boolean): number {
+	return Math.max(1, readingWidth(width + PROSE_GUTTER_WIDTH, fullscreen) - PROSE_GUTTER_WIDTH);
+}
+
 /**
  * The transcript rows of a Markdown component. `exit`, when given, learns whether the rows end with a fence still
  * open, which a caller that renders a text in pieces needs: the fence state runs on into the next piece. `source`,
@@ -512,6 +517,8 @@ function markdownRows(
 	marks = false,
 	source?: string,
 ): string[] {
+	const prose = proseCells(width, marks);
+	md.proseWidth = prose;
 	const padded = md.render(width);
 	const wrapSource = source === undefined ? undefined : { text: source, at: 0 };
 	const rows: string[] = [];
@@ -576,7 +583,7 @@ function markdownRows(
 		}
 		for (const part of parts) {
 			const plain = parts.length === 1 ? plainRow(row).replace(/ +$/u, "") : stripTerminalSequences(part);
-			rows.push(continuationMark(above, plain, width, wrapSource) + part);
+			rows.push(continuationMark(above, plain, prose, wrapSource) + part);
 			above = plain;
 		}
 	}
@@ -672,7 +679,10 @@ export function renderTextSegmentParts(
 	marks = false,
 ): TextSegmentParts {
 	if (!seg.finalized && seg.diffusion) {
-		return { chunks: EMPTY_CHUNKS, tail: renderDiffusionFrameLines(seg, seg.diffusion.settled, width) };
+		return {
+			chunks: EMPTY_CHUNKS,
+			tail: renderDiffusionFrameLines(seg, seg.diffusion.settled, proseCells(width, marks)),
+		};
 	}
 	const epoch = skinEpoch();
 	const rendered = currentRendered(seg, epoch);
@@ -740,7 +750,7 @@ export function renderTextSegmentParts(
  */
 export function renderTextSegmentLines(seg: TextSegment, width: number, bareFences: boolean, marks = false): string[] {
 	if (!seg.finalized && seg.diffusion) {
-		return renderDiffusionFrameLines(seg, seg.diffusion.settled, width);
+		return renderDiffusionFrameLines(seg, seg.diffusion.settled, proseCells(width, marks));
 	}
 	const rendered = currentRendered(seg, skinEpoch());
 	const key = `${width}|${bareFences}|${marks}`;

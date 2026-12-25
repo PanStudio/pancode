@@ -159,14 +159,16 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			// whichever ask_user handler the TUI or the ACP client has by then.
 			...(operatorAsk ? { operatorAsk } : {}),
 			getSettings: () => cells.effectiveSettingsForDispatch?.(),
-			beforeLandSnapshot: async (cwd) => {
+			checkoutSnapshot: async (landOn) => {
 				if (cells.getCurrentSettings().safety.snapshots === "off") return;
 				const sessionId = cells.sessionOriginForDispatch?.()?.id;
 				if (!sessionId) return;
+				const cwd = landOn ?? process.cwd();
 				await createWorkspaceSnapshots({ stateDir: pancodeStateDir(), sessionId, cwd }).snapshot({
-					reason: "land",
 					tool: "dispatch",
-					refs: { head: true, stash: false, branches: [] },
+					...(landOn === undefined
+						? { reason: "turn-start" }
+						: { reason: "land", refs: { head: true, stash: false, branches: [] } }),
 				});
 			},
 			// A native worker's tool calls reach this session's extension hooks.

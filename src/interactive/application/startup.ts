@@ -10,14 +10,13 @@
 import { hydrateHarnessProfile } from "../../core/harness-profile.js";
 import { INTEROP_REVIEW } from "../../core/interop-agents.js";
 import { readPancodeVersion } from "../../core/package-root.js";
-import { isRestartHandoff } from "../../core/restart-status.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import { keepVerifiedPackages } from "../../core/verified-tree.js";
-import { welcomeSeen } from "../../core/welcome-seen.js";
 import { updateChecksDisabled } from "../../domains/install/index.js";
+import { loadApiClient } from "../../engine/agent.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
@@ -25,6 +24,9 @@ import { projectShadowNotice } from "../project-shadow-notice.js";
 import { registerReportDraftReview } from "../report-draft-review.js";
 import { REPORT_OFFER_AWAY_MS, REPORT_OFFER_NOTICE_KEY, REPORT_OFFER_TTL_MS } from "./overlays.js";
 import { type ApplicationScope, operatorIdle } from "./scope.js";
+
+/** How long no key came before the API client loads. */
+const CLIENT_LOAD_PAUSE_MS = 500;
 
 export function createAppStartup(scope: ApplicationScope) {
 	const { deps, tui, terminal, shell, lease } = scope;
@@ -152,7 +154,7 @@ export function createAppStartup(scope: ApplicationScope) {
 			deps.chat.turnPhase().kind !== "idle" ||
 			deps.dispatch.snapshot().running.length > 0;
 		if (isBusy()) return;
-		const inventory = welcomeSeen() && !deps.startsResumed && !deps.startupAttach;
+		const inventory = !deps.startsResumed && !deps.startupAttach;
 		void deps.interop
 			?.detect({ cwd: startupWorkspace, inventory })
 			.then(async (report) => {
@@ -191,6 +193,23 @@ export function createAppStartup(scope: ApplicationScope) {
 				.catch(() => {
 					// Background worker prewarm is optional; foreground admission prepares connections on demand.
 				});
+	};
+	// The first request's client links some 250 modules in one piece, so a pause in the typing takes them, not the first Enter.
+	const loadClientInPause = (): void => {
+		const settings = deps.getSettings?.();
+		const main = settings ? mainRoute(settings) : null;
+		if (startupAbort.signal.aborted || !main?.model || deps.chat.turnPhase().kind !== "idle") return;
+		const wait = scope.lastOperatorInputAt + CLIENT_LOAD_PAUSE_MS - Date.now();
+		if (wait > 0) {
+			scope.startupTimer = setTimeout(loadClientInPause, wait);
+			scope.startupTimer.unref();
+			return;
+		}
+		const connection = deps.providers.getConnection(main.connection);
+		const runtime = connection ? deps.providers.getRuntime(connection.runtime) : null;
+		if (!connection || !runtime) return;
+		const known = deps.providers.knowledgeBase?.lookup(main.model, runtime.id) ?? null;
+		loadApiClient(runtime.synthesizeModel(connection, main.model, known).api);
 	};
 	void shell.nextCommittedFrame().then((frame) => {
 		if (startupAbort.signal.aborted) return;
@@ -254,21 +273,6 @@ export function createAppStartup(scope: ApplicationScope) {
 		if (deps.yoloHeldAtBoot === true && yoloActivation !== undefined) {
 			afterPaint(() => {
 				if (!startupAbort.signal.aborted) void yoloActivation.requestHeldAtBoot();
-			});
-		}
-		if (
-			process.stdout.isTTY === true &&
-			!deps.startsResumed &&
-			!deps.opensResumePicker &&
-			!deps.startupAttach &&
-			!deps.yoloHeldAtBoot &&
-			!isRestartHandoff() &&
-			!welcomeSeen()
-		) {
-			afterPaint(() => {
-				if (!startupAbort.signal.aborted && scope.arcade?.isOpen() !== true) {
-					scope.overlayLifecycle.openTourOverlayState({ firstRun: true });
-				}
 			});
 		}
 		// First interactive start after an upgrade: thank fixed reports and show What's new, claiming once shown (#54).
@@ -378,7 +382,10 @@ export function createAppStartup(scope: ApplicationScope) {
 		afterPaint(() => {
 			if (!startupAbort.signal.aborted && !deps.chat.isStreaming()) warmTranscriptRender(terminal.columns);
 		});
-		scope.startupTimer = setTimeout(prepareStartup, 1000);
+		scope.startupTimer = setTimeout(() => {
+			prepareStartup();
+			loadClientInPause();
+		}, 1000);
 		scope.startupTimer.unref();
 	});
 

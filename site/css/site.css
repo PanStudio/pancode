@@ -466,6 +466,13 @@ html[data-theme="light"] {
 		margin-top: 0.75rem;
 		color: var(--muted);
 	}
+	.foot .publisher {
+		margin-top: 0;
+		font-size: 0.8125rem;
+	}
+	.publisher a + a {
+		margin-left: 1rem;
+	}
 
 	.consent {
 		position: fixed;

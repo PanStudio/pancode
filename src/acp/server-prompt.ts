@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's session/prompt method: admits a client turn, runs it through the chat loop, and settles its end. */
 
+import { setImmediate } from "node:timers/promises";
 import { missingRuntimeComponent } from "../domains/install/components.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import { RATE_MIN_WINDOW_MS } from "../session-control/assistant-generation-timing.js";
 import type { AttachScreenPorts } from "../session-control/attach-host.js";
 import { tokenizeLoopLine } from "../session-control/loop-command.js";
+import type { AcpCommandTurnRunner } from "./commands.js";
 import { AcpRequestError, acpErrorMessage, acpTurnFailedMessage, sessionNotActive } from "./errors.js";
 import { compactUsage, sessionUsageTotals, turnUsageMeta } from "./live-telemetry.js";
 import { safeStoredString } from "./server-bounds.js";
@@ -30,17 +32,13 @@ import {
 	createActivePromptState,
 	ORCHESTRATOR_UPDATE_META,
 	reportConsentAsk,
+	selfSentMeta,
 	sendTextChunks,
 	settleOpenToolCalls,
 } from "./server-tool-updates.js";
-import type { AcpErrorDetail, AcpPromptResponse } from "./types.js";
-import {
-	ACP_CONTROL_META_KEY,
-	ACP_MAX_CHUNK_BYTES,
-	ACP_NOTICE_META_KEY,
-	ACP_TURN_META_KEY,
-	ACP_USAGE_META_KEY,
-} from "./types.js";
+import { handlerErrorFrame } from "./transport.js";
+import type { AcpErrorDetail, AcpPromptResponse, AcpSelfTurn } from "./types.js";
+import { ACP_MAX_CHUNK_BYTES, ACP_NOTICE_META_KEY, ACP_TURN_META_KEY, ACP_USAGE_META_KEY } from "./types.js";
 
 /** PromptResponse is `{ stopReason, _meta? }`; usage is not an ACP v1 field. */
 function promptResponse(
@@ -95,15 +93,23 @@ function preModelFailureData(active: ActivePrompt): Pick<AcpErrorDetail, "reason
 	};
 }
 
-export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<AttachScreenPorts["runPairTurn"]> {
+/** A turn a person started without a `session/prompt`. */
+interface UnaskedTurn {
+	submit: () => Promise<void>;
+	/** Shows the turn to the client; absent for one that shows no such turns. */
+	bracket?: NonNullable<ActivePrompt["scheduled"]>;
+}
+
+function promptRunner(scope: AcpServerScope) {
 	const { options } = scope;
-	const runPrompt = async (params: unknown, pairSubmit?: () => Promise<void>): Promise<AcpPromptResponse> => {
+	return async (params: unknown, unasked?: UnaskedTurn): Promise<AcpPromptResponse> => {
 		scope.guards.requireInitialized();
 		const session = scope.guards.getSession(params);
 		if (scope.closingSessions.has(session.id)) throw sessionNotActive(session.id, "session is closing");
 		if (scope.openingSession !== null)
 			throw new AcpRequestError(-32602, "session is still opening", { code: "session_open" });
-		const capturedGrant = scope.guards.requireInputGrant(params, "message");
+		// Whoever started an unasked turn was allowed to: the attach host checks its own grant, a command had one.
+		const capturedGrant = unasked ? null : scope.guards.requireInputGrant(params, "message");
 		const promptCeiling = requestCeiling(params, "ACP prompt ceiling");
 		assertCeilingEnforceable(options, promptCeiling);
 		if (scope.contextCommandInFlight !== null || session.activePrompt || options.chat.isStreaming()) {
@@ -144,7 +150,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 			);
 		}
 		const screened =
-			pairSubmit || text.length === 0 || command !== undefined ? undefined : options.commands?.screenPrompt?.(text);
+			unasked || text.length === 0 || command !== undefined ? undefined : options.commands?.screenPrompt?.(text);
 		if (screened?.kind === "refuse") throw new AcpRequestError(-32602, screened.message, { code: screened.code });
 		const sentText = screened?.kind === "send" ? screened.text : text;
 		if (images.length > 0 && options.expandPrompt === undefined)
@@ -170,6 +176,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 		scope.pendingHandoff = null;
 		scope.promptSerial++;
 		const active = createActivePromptState({ enabled: scope.handshake.toolProgressEnabled, now: scope.now });
+		if (unasked?.bracket) active.scheduled = unasked.bracket;
 		session.activePrompt = active;
 		scope.activePromptState = active;
 		scope.activeSessionId = session.id;
@@ -212,9 +219,9 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 				}
 			}
 			scope.events.runtimeNotices.flush(session.id);
-			if (pairSubmit) {
-				// Keep the pair's literal text, attribution and admission callback inside ACP's prompt lifetime (#72).
-				await pairSubmit();
+			if (unasked) {
+				// Keep the sender's literal text, attribution and admission callback inside ACP's prompt lifetime (#72).
+				await unasked.submit();
 			} else if (screened?.kind === "reference") {
 				// A display-only template is for the operator: no turn, no session entry, no tokens.
 				sendTextChunks(options.transport, session.id, active, "agent_message_chunk", screened.lines.join("\n"));
@@ -260,6 +267,9 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 						...(command === "attach" && capturedGrant ? { holder: capturedGrant } : {}),
 						...(rawArgs !== undefined ? { rawArgs } : {}),
 						askConsent: reportConsentAsk(options.transport, session.id),
+						// What the command submits is this prompt's own turn; a result shared after it ended is a turn of its own.
+						runTurn: (text, submit) =>
+							active.acceptsContinuation ? submit({}) : runCommandTurn(scope, session.id, text, submit),
 					});
 					if (options.commands?.injectsUserTurn(command, argv)) await options.chat.whenSettled?.();
 				} finally {
@@ -446,15 +456,93 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 			return respond("max_turn_requests");
 		return respond(active.stopReason);
 	};
-	options.transport.onRequest("session/prompt", (params) => runPrompt(params));
-	return async (text, grant, submit) => {
-		await runPrompt(
-			{
-				sessionId: scope.boundSessionId,
-				prompt: [{ type: "text", text }],
-				_meta: { [ACP_CONTROL_META_KEY]: grant },
-			},
-			submit,
+}
+
+/** Only a client that asked for `job.changed` shows a turn it did not send. */
+const showsUnaskedTurns = (scope: AcpServerScope): boolean => scope.handshake.enabledEventKinds.has("job.changed");
+
+/** Runs an attached terminal's message or a shared result as a prompt, in a bracket that says how it ended. */
+async function runUnaskedTurn(scope: AcpServerScope, text: string, submit: () => Promise<void>): Promise<void> {
+	const bracket: NonNullable<UnaskedTurn["bracket"]> = {
+		opened: false,
+		open: () => {
+			if (bracket.opened) return;
+			bracket.opened = true;
+			scope.events.forwardSelfTurn({ open: true });
+		},
+	};
+	const close = (end: Omit<AcpSelfTurn, "open">): void => {
+		if (bracket.opened) scope.events.forwardSelfTurn({ open: false, ...end });
+	};
+	try {
+		const { stopReason } = await promptRunner(scope)(
+			{ sessionId: scope.boundSessionId, prompt: [{ type: "text", text }] },
+			{ submit, ...(showsUnaskedTurns(scope) ? { bracket } : {}) },
+		);
+		close(stopReason === "cancelled" ? { cancelled: true } : {});
+	} catch (error) {
+		close({ error: handlerErrorFrame("", error, scope.options.diagnostics).error });
+		throw error;
+	}
+}
+
+/** Sends the words that started an unasked turn, which no client holds yet, once the turn is admitted. */
+export function showUnaskedTurn(scope: AcpServerScope, text: string, origin?: string): void {
+	const active = scope.activePromptState;
+	if (!active?.scheduled || scope.activeSessionId === null) return;
+	const meta = { ...ORCHESTRATOR_UPDATE_META, ...selfSentMeta(origin) };
+	sendTextChunks(scope.options.transport, scope.activeSessionId, active, "user_message_chunk", text, meta);
+}
+
+/** Gives the agent what a command hands over after its reply: in the run that streams, or as the next turn. */
+export async function runCommandTurn(
+	scope: AcpServerScope,
+	/** Where the command was typed: what it hands over never goes to a session opened since. */
+	sessionId: string,
+	...[text, submit]: Parameters<AcpCommandTurnRunner>
+): Promise<void> {
+	if (!showsUnaskedTurns(scope)) return await submit({});
+	const { chat, transport } = scope.options;
+	let admitted = false;
+	const notSent = (reason: string): void => {
+		if (admitted) return;
+		const [lead] = text.split("\n", 1);
+		scope.events.runtimeNotices.session(
+			{ level: "error", text: `Not sent to the agent: ${lead} (${reason})`, key: "command-turn", surface: "transcript" },
+			scope.boundSessionId,
 		);
 	};
+	const heldBy = (): Promise<unknown> | null =>
+		scope.openingSession ??
+		scope.contextCommandInFlight ??
+		scope.activeShell?.settled ??
+		scope.promptSettled ??
+		(chat.isStreaming() ? (chat.whenIdle?.() ?? null) : null);
+	try {
+		for (let held = heldBy(); held !== null; held = heldBy()) {
+			const active = scope.activePromptState;
+			if (active?.acceptsContinuation && !active.cancelled && chat.isStreaming()) return await submit({});
+			await held.catch(() => {});
+			// What held the session answers its own request before this turn's first frame.
+			await setImmediate();
+		}
+		if (transport.closed || scope.boundSessionId !== sessionId) return notSent("the session changed");
+		await runUnaskedTurn(scope, text, () =>
+			submit({
+				onAdmitted: () => {
+					admitted = true;
+					showUnaskedTurn(scope, text);
+				},
+			}),
+		);
+		notSent("it was stopped");
+	} catch (error) {
+		notSent(handlerErrorFrame("", error).error.message);
+	}
+}
+
+export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<AttachScreenPorts["runPairTurn"]> {
+	const runPrompt = promptRunner(scope);
+	scope.options.transport.onRequest("session/prompt", (params) => runPrompt(params));
+	return (text, _grant, submit) => runUnaskedTurn(scope, text, submit);
 }

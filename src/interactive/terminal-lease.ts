@@ -16,7 +16,6 @@ import { incompleteInstallationAdvice } from "../core/incomplete-installation.js
 import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { getTerminationCoordinator, setShutdownTextWrapper } from "../core/termination.js";
 import { writeCrashRecord } from "../domains/report/crash.js";
-import { yoloModeReadout } from "../domains/safety/autonomy-readout.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import type { ApplicationInputTui } from "../engine/tui.js";
 import {
@@ -25,20 +24,18 @@ import {
 	isKeyRelease,
 	isKeyRepeat,
 	matchesKey,
-	ScrollView,
 	truncateToWidth,
 	VStack,
 } from "../engine/tui.js";
-import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
-import { createEditorMouseClipboardHooks, createProcessInteractiveShell } from "./interactive-shell.js";
+import { createProcessInteractiveShell } from "./interactive-shell.js";
 import { EXIT_IDLE, type ExitArm, nextExitArm } from "./interrupt-window.js";
-import { createKeybindingManager, formatKeyLabel, type PancodeKeybindingManager } from "./keybinding-manager.js";
+import { createKeybindingManager, type PancodeKeybindingManager } from "./keybinding-manager.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
-import { terminalFocusState, terminalReportKind } from "./terminal-reports.js";
+import { terminalReportKind } from "./terminal-reports.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
-import { createBootWelcome } from "./welcome-dashboard.js";
+import { createWelcomeDashboard } from "./welcome-dashboard.js";
 
 const INSTANT_SHELL_ENV = "PANCODE_INSTANT_SHELL";
 const DIAGNOSTIC_LIMIT_BYTES = 64 * 1024;
@@ -110,6 +107,8 @@ export interface TerminalLease {
 
 interface CreateProcessTerminalLeaseOptions {
 	settings: Readonly<PancodeSettings>;
+	/** The start opens on an earlier session, so the header stands at rest from the first frame. */
+	resumes?: boolean;
 	onStage0Commit?: (frameId: number) => void;
 	shutdown?: (code: number) => void | Promise<void>;
 	/** Narrow construction seams used by deterministic ownership contracts. */
@@ -229,46 +228,33 @@ class BootSubmissionPanel implements Component {
 	invalidate(): void {}
 }
 
+/** The finished screen's rows, so that nothing moves when it takes over: the top, the input box and three for the footer. */
 function stageZeroRoot(
-	settings: Readonly<PancodeSettings>,
-	submitKeyLabel: string | null,
+	{ settings, resumes = false }: CreateProcessTerminalLeaseOptions,
 	editor: PancodeEditor,
 	pending: Component,
 	shutdownArmed: () => boolean,
 ): Component {
-	const theme = pancodeTheme();
-	const heading = createBootWelcome(settings, submitKeyLabel);
+	const fullscreen = settings.interface.mode === "fullscreen";
+	const heading = createWelcomeDashboard({ scrollsAway: !fullscreen });
+	if (resumes) heading.collapseToSessionHeader();
 	const footer: Component = {
-		render: (width) =>
-			shutdownArmed()
-				? [
-						truncateToWidth(
-							theme.fg("warning", `Ctrl+C again to exit ${GLYPH.sep} typed input will be recovered`),
-							width,
-							GLYPH.ellipsis,
-						),
-					]
-				: [""],
+		render(width) {
+			const leaving = pancodeTheme().fg("warning", ` Ctrl+C again to exit ${GLYPH.sep} typed input will be recovered`);
+			return ["", shutdownArmed() ? truncateToWidth(leaving, width, GLYPH.ellipsis) : "", ""];
+		},
 		invalidate: () => {},
 	};
-	if (settings.interface.mode === "fullscreen") {
-		const document = new Container();
-		document.addChild(heading);
-		const transcript = new ScrollView(document, { follow: "end", primary: true, overscroll: "chain" });
-		const dock = new VStack();
-		dock.addChild(pending, { shrink: 1, minSize: 0 });
-		dock.addChild(editor, { shrink: 1, minSize: 3 });
-		dock.addChild(footer, { shrink: 1, minSize: 1 });
+	if (fullscreen) {
 		const root = new VStack();
-		root.addChild(transcript, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
-		root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
+		root.addChild(heading, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+		root.addChild(pending, { minSize: 0 });
+		root.addChild(editor, { minSize: 3 });
+		root.addChild(footer, { minSize: 1 });
 		return root;
 	}
 	const root = new Container();
-	root.addChild(heading);
-	root.addChild(pending);
-	root.addChild(editor);
-	root.addChild(footer);
+	for (const part of [heading, pending, editor, footer]) root.addChild(part);
 	return root;
 }
 
@@ -303,42 +289,16 @@ function recoveryText(
 export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOptions): TerminalLease {
 	const settings = options.settings;
 	const keybindings = createKeybindingManager(settings, process.env, detectTerminalKeyHost());
-	let editorChrome: EditorChrome = {
-		getYoloMode: () =>
-			yoloModeReadout(
-				{
-					autonomy: settings.safety.autonomy,
-					yoloConfinement: effectiveYoloConfinement(settings.safety),
-					// No probe has run yet, so the setting is the only fact about the sandbox boot holds.
-					...(settings.safety.sandbox === "off" ? { osSandbox: false } : {}),
-				},
-				GLYPH.sep,
-			),
-		getSubmitKeyLabel: () => keybindings.getKeys("tui.input.submit")[0] ?? "Enter",
-		getNewlineKeyLabel: () => keybindings.getKeys("tui.input.newLine")[0] ?? "Ctrl+J",
-	};
+	let editorChrome: EditorChrome = {};
 	// Presentation drives the lease's editor through this proxy. Required makes
 	// the next new input-owned chrome field a type error here.
-	const editorChromeProxy: Required<Omit<EditorChrome, "getBesideCard">> = {
-		getApprovalActor: () => editorChrome.getApprovalActor?.() ?? "",
-		getYoloMode: () => editorChrome.getYoloMode?.() ?? null,
+	const editorChromeProxy: Required<EditorChrome> = {
 		isAwaitingApproval: () => editorChrome.isAwaitingApproval?.() ?? false,
 		isApprovalSteerFocused: () => editorChrome.isApprovalSteerFocused?.() ?? false,
 		getApprovalSteerTarget: () => editorChrome.getApprovalSteerTarget?.() ?? null,
-		getPermissionInspection: () => editorChrome.getPermissionInspection?.() ?? "none",
-		getPermissionTerms: () => editorChrome.getPermissionTerms?.() ?? "closed",
 		getTurnPhase: () => editorChrome.getTurnPhase?.() ?? null,
 		getDraftOperator: (text) => editorChrome.getDraftOperator?.(text) ?? null,
 		getSteerRecipient: (token) => editorChrome.getSteerRecipient?.(token) ?? null,
-		getQueuedFollowUpCount: () => editorChrome.getQueuedFollowUpCount?.() ?? 0,
-		getQueueReviewKeyLabel: () => editorChrome.getQueueReviewKeyLabel?.() ?? null,
-		isShellDraftLearned: () => editorChrome.isShellDraftLearned?.() ?? false,
-		showCompactKeysDoor: () => editorChrome.showCompactKeysDoor?.() ?? false,
-		onCompactKeysDoorShown: () => editorChrome.onCompactKeysDoorShown?.(),
-		getSubmitKeyLabel: () => editorChrome.getSubmitKeyLabel?.() ?? "Enter",
-		getNewlineKeyLabel: () => editorChrome.getNewlineKeyLabel?.() ?? "Ctrl+J",
-		getLoops: () => editorChrome.getLoops?.() ?? [],
-		now: () => editorChrome.now?.() ?? Date.now(),
 	};
 	let undeliveredMessages: TerminalLeaseAdoption["undeliveredMessages"];
 	const shell =
@@ -350,18 +310,10 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const tui = shell.tui;
 	tui.frameClock.setRate(settings.interface.frameRate);
 	const editor = new PancodeEditor(tui, editorChromeProxy);
-	editor.setMouseClipboardHooks(createEditorMouseClipboardHooks(tui));
 	editor.focused = true;
 	const pendingPanel = new BootSubmissionPanel();
 	let exitArm: ExitArm = EXIT_IDLE;
-	const submitKey = keybindings.isDisabled("tui.input.submit") ? undefined : keybindings.getKeys("tui.input.submit")[0];
-	const stage0 = stageZeroRoot(
-		settings,
-		submitKey ? formatKeyLabel(submitKey, "") : null,
-		editor,
-		pendingPanel,
-		() => exitArm.kind === "armed",
-	);
+	const stage0 = stageZeroRoot(options, editor, pendingPanel, () => exitArm.kind === "armed");
 	const host: RootHost =
 		settings.interface.mode === "fullscreen" ? new FlexRootHost(stage0) : new DirectRootHost(stage0);
 
@@ -480,7 +432,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		}
 		// A pointer or focus report is not the operator going on working.
 		if (terminalReportKind(data) !== undefined) {
-			if (terminalFocusState(data) === false) editor.cancelMouseInteractions?.();
 			return undefined;
 		}
 		moveExitArm({ kind: "clear" });
@@ -653,7 +604,6 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 					attempt(() => finishInputBlock());
 					attempt(() => bootAbort.abort());
 					attempt(() => disposeStableOwners());
-					attempt(() => editor.dispose?.());
 					attempt(() => shell.releaseAnchor());
 					attempt(() => shell.stop());
 					try {

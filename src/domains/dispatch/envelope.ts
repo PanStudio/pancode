@@ -144,8 +144,9 @@ export function envelopeToolNames(envelope: Pick<WorkerEnvelope, "tools">): Tool
 
 /**
  * Where a run writes (ruling 3). A builder with roots on a placement that cannot confine its commands to them gets
- * its own worktree, keeps its check tools, and merges back only its roots. Without a git checkout, or on a runtime
- * that cannot enforce roots per call, no worktree is possible and the roots stay unconfined.
+ * its own worktree, keeps its check tools, and merges back only its roots. Without a git checkout, on a runtime
+ * that cannot enforce roots per call, or with roots only this checkout holds, no worktree is possible and the roots
+ * stay unconfined.
  */
 export function resolveWriteMode(input: {
 	writeNone: boolean;
@@ -155,12 +156,14 @@ export function resolveWriteMode(input: {
 	confinesWrites: boolean;
 	gitCheckout: boolean;
 	scopeEnforcement: boolean;
+	/** The roots are staging files of this checkout (`DispatchRequest.rootsInPlace`). */
+	rootsInPlace: boolean;
 }): EnvelopeWriteMode {
 	if (input.writeNone) return "none";
 	if (input.worktree) return "worktree";
 	if (input.roots.length === 0) return "workspace";
 	if (input.confinesWrites) return "roots";
-	return input.gitCheckout && input.scopeEnforcement ? "worktree" : "roots";
+	return input.gitCheckout && input.scopeEnforcement && !input.rootsInPlace ? "worktree" : "roots";
 }
 
 /** True when a request with these facts is placed in a worktree it did not ask for (Q3). */

@@ -41,18 +41,14 @@ export class FileReferenceError extends Error {}
 const DEFAULT_IMAGE_MAX_BASE64_BYTES = 4.5 * 1024 * 1024;
 const MAX_SOURCE_IMAGE_BYTES = 20_000_000;
 const BOUNDED_READ_CHUNK_BYTES = 64 * 1024;
-/** Rendered PDF or archive text an attachment carries; read continues past it. */
-const DOCUMENT_ATTACHMENT_MAX_BYTES = 32 * 1024;
+/** A PDF or an archive goes in as extracted text, up to this much of it; `read` has the rest. */
+const EXTRACTED_TEXT_BYTES = 32 * 1024;
 
-/** Enough of a file to recognise an image or document signature (tar's sits at offset 257). */
-const SIGNATURE_BYTES = 4096;
+/** Every signature PanCode knows sits in a file's first page; the tar one comes last, at byte 257. */
+const HEAD_BYTES = 4096;
 
-/**
- * Largest text file an `@path` reference inlines whole, the same ceiling the ACP
- * server puts on an embedded resource. A bigger file is named instead, so one
- * reference cannot fill the context window before the turn starts (#438).
- */
-const INLINE_TEXT_MAX_BYTES = 256 * 1024;
+/** `@path` pastes a text file up to the ACP embedded-resource limit and points at anything longer (#438). */
+const WHOLE_TEXT_BYTES = 256 * 1024;
 
 interface InlineFileReference {
 	start: number;
@@ -100,18 +96,18 @@ function renderTextFile(filePath: string, content: string): string {
 	return `<file name="${filePath}">\n${content}\n</file>\n`;
 }
 
-function renderImageFile(filePath: string, content = ""): string {
+function renderFileNote(filePath: string, content = ""): string {
 	return `<file name="${filePath}">${content}</file>\n`;
 }
 
-/** A referenced file whose bytes are not inlined: the block says what it is and how to read it. */
-function notInlined(filePath: string, note: string, warning: string): FileReferenceResult {
-	return result(
-		`<file name="${filePath}">[${note}]</file>\n`,
-		[{ type: "warning", message: warning, path: filePath }],
-		[],
-		[filePath],
-	);
+/** Name a file the prompt cannot carry: `hint` tells the model how to open it, `warning` tells the operator why. */
+function pointTo(filePath: string, hint: string, warning: string): FileReferenceResult {
+	return {
+		text: renderFileNote(filePath, `[${hint}]`),
+		images: [],
+		diagnostics: [{ type: "warning", path: filePath, message: warning }],
+		referencedPaths: [filePath],
+	};
 }
 
 function nonBlockingReadFlags(noFollow: boolean): number {
@@ -173,15 +169,16 @@ export async function readBoundedRegularFile(
 	}
 }
 
-async function readSignatureFromHandle(handle: FileHandle, size: number): Promise<Buffer> {
-	const bytes = Buffer.alloc(Math.min(size, SIGNATURE_BYTES));
-	let filled = 0;
-	while (filled < bytes.length) {
-		const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, null);
-		if (bytesRead === 0) break;
-		filled += bytesRead;
-	}
-	return bytes.subarray(0, filled);
+/** Leaves the handle positioned after the head, so a bounded read can take the head as its prefix and go on. */
+async function readHead(handle: FileHandle): Promise<Buffer> {
+	const head = Buffer.alloc(HEAD_BYTES);
+	let end = 0;
+	let got: number;
+	do {
+		({ bytesRead: got } = await handle.read(head, end, HEAD_BYTES - end, null));
+		end += got;
+	} while (got > 0 && end < HEAD_BYTES);
+	return head.subarray(0, end);
 }
 
 function result(
@@ -213,7 +210,7 @@ export function detectSupportedImageMimeType(bytes: Buffer): string | null {
 }
 
 /** Documents read renders to text before windowing: by extension for notebooks, by magic bytes otherwise. */
-export function detectDocumentKind(filePath: string, first: Buffer): DocumentKind | null {
+export function documentKind(filePath: string, first: Buffer): DocumentKind | null {
 	if (path.extname(filePath).toLowerCase() === ".ipynb") return "notebook";
 	if (first.toString("latin1", 0, 5) === "%PDF-") return "pdf";
 	if (
@@ -229,40 +226,28 @@ export function detectDocumentKind(filePath: string, first: Buffer): DocumentKin
 	return null;
 }
 
-/**
- * An archive reference becomes the listing `read` would show on its first call,
- * bounded like a PDF attachment, with the read call that continues it. A
- * damaged archive names the file and the reason instead.
- */
-async function renderArchiveReference(
+/** The opening window of an archive's member listing, as `read` renders it, or a pointer when the archive is damaged. */
+async function archiveReference(
+	kind: DocumentKind,
 	filePath: string,
-	kind: "zip" | "tar" | "gzip",
 	size: number,
 	signal: AbortSignal | undefined,
 ): Promise<FileReferenceResult> {
-	const { renderDocument, windowDocument } = await import("./read-documents/index.js");
-	const request = { numbered: false, offset: 1, limit: null, tail: null, signal };
-	const handle = await open(filePath, "r");
-	let rendered: Awaited<ReturnType<typeof renderDocument>>;
-	try {
-		rendered = await renderDocument(kind, filePath, handle, size, request);
-	} finally {
-		await handle.close();
-	}
+	const documents = await import("./read-documents/index.js");
+	const opening = { signal, numbered: false, offset: 1, limit: null, tail: null };
+	const archive = await open(filePath, "r");
+	const listing = await documents.renderDocument(kind, filePath, archive, size, opening).finally(() => archive.close());
 	signal?.throwIfAborted();
-	const view = "error" in rendered ? rendered : windowDocument(rendered.text, request, DOCUMENT_ATTACHMENT_MAX_BYTES);
-	if ("error" in view) {
-		return notInlined(
-			filePath,
-			`${kind} archive (${formatSize(size)}), not inlined: ${view.error}`,
-			`${kind} archive could not be rendered: ${view.error}`,
-		);
+	const shown = "error" in listing ? listing : documents.windowDocument(listing.text, opening, EXTRACTED_TEXT_BYTES);
+	if ("error" in shown) {
+		const label = `${kind} archive of ${formatSize(size)}`;
+		return pointTo(filePath, `${label}, left out: ${shown.error}`, `${label} did not open: ${shown.error}`);
 	}
-	const more =
-		view.next === undefined
-			? ""
-			: `\n[showing ${view.shownCount} of ${view.totalCount} rendered lines; continue with read on this path, ${view.next}]`;
-	return result(renderTextFile(filePath, `${view.output}${more}`), [], [], [filePath]);
+	const text =
+		shown.next === undefined
+			? shown.output
+			: `${shown.output}\n[${shown.shownCount} of ${shown.totalCount} lines; read this path with ${shown.next} for more]`;
+	return result(renderTextFile(filePath, text), [], [], [filePath]);
 }
 
 /** Shared tool image encoding; the cap counts base64 bytes actually sent. */
@@ -308,8 +293,6 @@ async function readReferencedFile(
 	}
 	let isPdf = path.extname(filePath).toLowerCase() === ".pdf";
 	let statSize = 0;
-	let signature: Buffer;
-	let kind: DocumentKind | null;
 	let closed = false;
 	const closeHandle = async (): Promise<void> => {
 		if (closed) return;
@@ -330,9 +313,9 @@ async function readReferencedFile(
 		statSize = stat.size;
 		if (statSize === 0)
 			return result(options.missing === "leave" ? renderTextFile(filePath, "") : "", [], [], [filePath]);
-		// Classify from the first bytes, so a large file is not read into memory just to be named (#438).
-		signature = await readSignatureFromHandle(handle, statSize);
-		kind = detectDocumentKind(filePath, signature);
+		// The head alone settles what a file is, so one that is only pointed at is never read whole (#438).
+		const head = await readHead(handle);
+		const kind = documentKind(filePath, head);
 		isPdf ||= kind === "pdf";
 		if (isPdf) {
 			await closeHandle();
@@ -352,10 +335,10 @@ async function readReferencedFile(
 			options.signal?.throwIfAborted();
 			if ("error" in rendered) throw new Error(rendered.error);
 			let content = rendered.text;
-			if (Buffer.byteLength(content) > DOCUMENT_ATTACHMENT_MAX_BYTES) {
+			if (Buffer.byteLength(content) > EXTRACTED_TEXT_BYTES) {
 				const marker = (lastPage: string) =>
 					`\n[PDF attachment truncated at 32 KiB; included pages 1-${lastPage}, final page may be partial; use read with pages to inspect more.]`;
-				content = truncateUtf8(content, DOCUMENT_ATTACHMENT_MAX_BYTES - Buffer.byteLength(marker("50")), "");
+				content = truncateUtf8(content, EXTRACTED_TEXT_BYTES - Buffer.byteLength(marker("50")), "");
 				const lastPage = rendered.pageStarts?.filter((page) => page.offset <= content.length).at(-1)?.page ?? 0;
 				// The header must agree with the marker; the rebuilt one is never longer, so the cap holds (#438).
 				const firstPage = rendered.pageStarts?.[0]?.page;
@@ -375,13 +358,13 @@ async function readReferencedFile(
 			}
 			return result(renderTextFile(filePath, content), [], [], [filePath]);
 		}
-		const imageMimeType = detectSupportedImageMimeType(signature);
+		const imageMimeType = detectSupportedImageMimeType(head);
 		if (imageMimeType) {
 			if (options.includeImages !== true) return result(`@${fileArg}`);
 			const imageTooLarge = (actualBytes: number): FileReferenceResult => {
 				const actualSize = formatSize(actualBytes);
 				return result(
-					renderImageFile(
+					renderFileNote(
 						filePath,
 						`[Image omitted: source image (${actualSize}) exceeds the ${formatSize(MAX_SOURCE_IMAGE_BYTES)} limit.]`,
 					),
@@ -392,7 +375,7 @@ async function readReferencedFile(
 			};
 			if (statSize > MAX_SOURCE_IMAGE_BYTES) return imageTooLarge(statSize);
 
-			const imageRead = await readHandleBounded(handle, MAX_SOURCE_IMAGE_BYTES, options.signal, signature);
+			const imageRead = await readHandleBounded(handle, MAX_SOURCE_IMAGE_BYTES, options.signal, head);
 			if (!imageRead.ok) {
 				if (imageRead.reason === "aborted") options.signal?.throwIfAborted();
 				return imageTooLarge(imageRead.size ?? statSize);
@@ -406,10 +389,10 @@ async function readReferencedFile(
 			const resized = await resizeImage(originalImage);
 			if (!resized) {
 				if (Buffer.byteLength(originalImage.data, "utf-8") < DEFAULT_IMAGE_MAX_BASE64_BYTES) {
-					return result(renderImageFile(filePath), [], [originalImage], [filePath]);
+					return result(renderFileNote(filePath), [], [originalImage], [filePath]);
 				}
 				return result(
-					renderImageFile(filePath, "[Image omitted: could not be resized below the inline image size limit.]"),
+					renderFileNote(filePath, "[Image omitted: could not be resized below the inline image size limit.]"),
 					[],
 					[],
 					[filePath],
@@ -417,45 +400,39 @@ async function readReferencedFile(
 			}
 
 			return result(
-				renderImageFile(filePath, formatDimensionNote(resized)),
+				renderFileNote(filePath, formatDimensionNote(resized)),
 				[],
 				[{ type: "image", mimeType: resized.mimeType, data: resized.data }],
 				[filePath],
 			);
 		}
-		if (kind === "zip" || kind === "tar" || kind === "gzip") {
+		if (kind !== null && kind !== "notebook") {
 			await closeHandle();
-			return await renderArchiveReference(filePath, kind, statSize, options.signal);
+			return await archiveReference(kind, filePath, statSize, options.signal);
 		}
-		// A binary or oversized file is named, not refused, so the model can still inspect it with its tools (#438).
-		const size = formatSize(statSize);
-		const binary = () =>
-			notInlined(
+		// What cannot go in as text is still named, because the model has tools that open it (#438).
+		const pointToBinary = () =>
+			pointTo(
 				filePath,
-				`binary file (${size}), not inlined; inspect it with run_script and a library for its format`,
-				`a binary file, not text (${size})`,
+				`binary file of ${formatSize(statSize)}; open it from run_script with a library that reads its format`,
+				`a binary file, not text (${formatSize(statSize)})`,
 			);
-		if (signature.includes(0)) return binary();
-		if (statSize > INLINE_TEXT_MAX_BYTES) {
-			return notInlined(
+		const pointToLongText = (size: number) =>
+			pointTo(
 				filePath,
-				`text file (${size}) is larger than the ${formatSize(INLINE_TEXT_MAX_BYTES)} inline limit, not inlined; read it in windows with read and offset/limit`,
-				`too large to include (${size})`,
+				`text file of ${formatSize(size)}, over the ${formatSize(WHOLE_TEXT_BYTES)} that goes in whole; page through it with read, using offset and limit`,
+				`too large to include (${formatSize(size)})`,
 			);
+		if (head.includes(0)) return pointToBinary();
+		if (statSize > WHOLE_TEXT_BYTES) return pointToLongText(statSize);
+		const whole = await readHandleBounded(handle, WHOLE_TEXT_BYTES, options.signal, head);
+		if (!whole.ok) {
+			if (whole.reason === "aborted") options.signal?.throwIfAborted();
+			return pointToLongText(whole.size ?? statSize);
 		}
-		const textRead = await readHandleBounded(handle, INLINE_TEXT_MAX_BYTES, options.signal, signature);
-		if (!textRead.ok) {
-			if (textRead.reason === "aborted") options.signal?.throwIfAborted();
-			const actualSize = formatSize(textRead.size ?? statSize);
-			return notInlined(
-				filePath,
-				`text file (${actualSize}) is larger than the ${formatSize(INLINE_TEXT_MAX_BYTES)} inline limit, not inlined; read it in windows with read and offset/limit`,
-				`too large to include (${actualSize})`,
-			);
-		}
-		// Match read's NUL-based binary check; encoding mismatches and ANSI logs remain text (#438).
-		if (textRead.bytes.includes(0)) return binary();
-		return result(renderTextFile(filePath, textRead.bytes.toString("utf8")), [], [], [filePath]);
+		// One NUL anywhere is binary to `read` too; every other encoding, and a log full of ANSI codes, is text (#438).
+		if (whole.bytes.includes(0)) return pointToBinary();
+		return result(renderTextFile(filePath, whole.bytes.toString("utf8")), [], [], [filePath]);
 	} catch (err) {
 		options.signal?.throwIfAborted();
 		const reason = err instanceof Error ? err.message : String(err);

@@ -176,12 +176,12 @@ function collectStartupHints(
 	if (compiled) {
 		hints.push({
 			level: "info",
-			text: `No project handbook; using ${compiled.rules} rule${compiled.rules === 1 ? "" : "s"} compiled from ${compiled.sources.join(", ")}. Run ${initCommand} to write one.`,
+			text: `${initCommand} writes a project handbook; until then ${compiled.rules} rule${compiled.rules === 1 ? "" : "s"} compiled from ${compiled.sources.join(", ")} stand in`,
 		});
 	} else if (absent && projectType !== "unknown") {
 		hints.push({
 			level: "info",
-			text: `No PANCODE.md detected. Run ${initCommand} to explore the repo and bootstrap context.`,
+			text: `${initCommand} explores this repo; it has no PANCODE.md yet`,
 		});
 	}
 	if (options.noContextFiles !== true) {
@@ -225,7 +225,7 @@ function collectStartupHints(
 		if (changed) {
 			hints.push({
 				level: "warning",
-				text: `Imported agent context changed. Run ${initCommand} --adopt to refresh.`,
+				text: `stale agent context; ${initCommand} --adopt refreshes it from its changed sources`,
 			});
 		}
 	}

@@ -7,7 +7,6 @@ import { performance } from "node:perf_hooks";
 import { mainRoute } from "../../core/route-layers.js";
 import { dockTop } from "../dock.js";
 import { continuousMotionAllowed, continuousStepMs, motionClockFor } from "../motion.js";
-import { loopRailTickerKey } from "../renderers/loop-rail.js";
 import { createSilenceTranscriptRow } from "../silence-row.js";
 import { ACTIVITY_STEP_MS } from "../theme/glyphs.js";
 import { hasTruecolorMotionPalette, pancodeTheme } from "../theme/index.js";
@@ -102,8 +101,6 @@ export function createPresentationTickers(
 		},
 	});
 	let lastActivitySecond = -1;
-	// The loop chip repaints when its painted form would change: a coarse wait moves in 20% steps, not every second.
-	let lastLoopTickKey = loopRailTickerKey(scope.loopSnapshot, deps.now?.() ?? Date.now());
 	const tickPresentation = (): void => {
 		if (scope.tickersStopped) return;
 		syncShimmer();
@@ -131,11 +128,7 @@ export function createPresentationTickers(
 				scope.localBashStartedAt !== null ||
 				backgroundCalls.active().length > 0 ||
 				isDispatchRunning();
-			const nextLoopTickKey = loopRailTickerKey(scope.loopSnapshot, deps.now?.() ?? Date.now());
-			const loopChanged = nextLoopTickKey !== lastLoopTickKey;
-			lastLoopTickKey = nextLoopTickKey;
-			const loopNeedsRender = loopChanged || (scope.loopSnapshot.length > 0 && scope.footer?.isExpanded() === true);
-			if (deps.chat.turnPhase().kind !== "idle" || statusActive || loopNeedsRender) {
+			if (deps.chat.turnPhase().kind !== "idle" || statusActive) {
 				// FooterView's timeBucket advances on each second and recomposes with cachedSnapshot without re-reading history budget.
 				needsRender = true;
 			}

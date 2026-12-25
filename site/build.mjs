@@ -501,12 +501,14 @@ const founder = {
 	name: "Anthony Kougkas",
 	url: "https://akougkas.io/",
 	jobTitle: "Founder, Panmorphic",
+	sameAs: ["https://github.com/akougkas", "https://www.linkedin.com/in/anthonykougkas/"],
 };
 const publisher = {
 	"@type": "Organization",
 	"@id": `${product.origin}/#publisher`,
 	name: "Panmorphic",
 	url: `${product.origin}/`,
+	sameAs: ["https://panmorphic.io/", "https://github.com/panmorphic"],
 	founder: { "@id": founder["@id"] },
 };
 const plainText = (html) =>
@@ -1005,6 +1007,7 @@ for (const name of [
 	"gl.js",
 	"city.js",
 	"city-path.js",
+	"city-turn.js",
 	"city-page.js",
 	"research-art.js",
 	"research-covers.js",

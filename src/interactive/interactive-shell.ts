@@ -22,10 +22,8 @@ import {
 	InstrumentedTuiMainScreen,
 	ProcessTerminal,
 	setCapabilities,
-	TuiAltScreen,
 } from "../engine/tui.js";
 import { createTerminalClipboardCopy } from "./command-clipboard.js";
-import type { EditorMouseClipboardHooks } from "./pancode-editor-mouse.js";
 import { applyProgramStatusPolicy } from "./program-status-policy.js";
 import {
 	createRenderTrace,
@@ -254,38 +252,6 @@ function applyTerminalHostPolicy(
 		setCapabilities({ ...current, images, hyperlinks });
 }
 
-const COPY_ERROR_FLASH_DURATION_MS = 5_000;
-const COPY_SUPERSEDED = "Copy superseded by a newer selection";
-
-/**
- * Clipboard hooks for `PancodeEditor` mouse parity: auto-copy on drag release
- * with fullscreen flash feedback, and right-click paste via `readFromSystemClipboard`.
- * Dynamically imports `src/engine/clipboard.ts` so it stays off the Stage 0 startup graph.
- */
-export function createEditorMouseClipboardHooks(tui: ApplicationInputTui): EditorMouseClipboardHooks {
-	const copyText = createTerminalClipboardCopy((sequence) => {
-		tui.terminal?.write?.(sequence);
-	});
-	return {
-		copy: (text) => {
-			void copyText(text)
-				.then((result) => {
-					if (!(tui instanceof TuiAltScreen) || result === COPY_SUPERSEDED) return;
-					const ok = result === true;
-					tui.flash(
-						ok ? "Copied!" : typeof result === "string" ? result : "Copy failed",
-						ok ? undefined : COPY_ERROR_FLASH_DURATION_MS,
-					);
-				})
-				.catch(() => {
-					if (tui instanceof TuiAltScreen) tui.flash("Copy failed", COPY_ERROR_FLASH_DURATION_MS);
-				});
-		},
-		paste: () =>
-			import("../engine/clipboard.js").then(({ readFromSystemClipboard }) => readFromSystemClipboard()).catch(() => null),
-	};
-}
-
 /** Fullscreen engine options for the process terminal. */
 function fullscreenTuiOptions(terminal: Terminal): TuiAltScreenOptions {
 	const theme = pancodeTheme();
@@ -294,8 +260,7 @@ function fullscreenTuiOptions(terminal: Terminal): TuiAltScreenOptions {
 		wheelScrollLines: "auto",
 		...transcriptSearchTheme(theme),
 		// #437: confirm copies through a system clipboard tool instead of a bare OSC 52.
-		// Right-click paste is single-owned by PancodeEditor's EditorMouseController (not
-		// onRightClickPaste here) so right-clicking in the composer can never double-paste.
+		// `application/input.ts` owns the right-click paste, so it is not set here as well.
 		copySelection: createTerminalClipboardCopy((sequence) => terminal.write(sequence)),
 	};
 }

@@ -26,7 +26,7 @@ import type {
 import { WIRE_TRUNCATION_SUFFIX as ACP_TRUNCATION_SUFFIX } from "../core/views/diff-rows.js";
 import { redactAllSecrets, redactCommandOutputSecrets } from "../lib/secrets/redact.js";
 import { redactToolArgs, redactUrlCredentials } from "../lib/secrets/redaction.js";
-import { hideFileSecrets } from "../tools/diff-engine/keyed-secrets.js";
+import { hideEchoedSecrets, hideFileSecrets } from "../tools/diff-engine/keyed-secrets.js";
 import { AcpRequestError } from "./errors.js";
 import { ACP_MAX_RAW_DIFF_BYTES, ACP_MAX_RAW_RECORD_BYTES, ACP_MAX_STRING_BYTES } from "./types.js";
 import { hasControlCharacters, utf8Bytes } from "./wire-text.js";
@@ -219,7 +219,7 @@ function boundRawRecord(
 
 /** Output scrub for tool results and diffs: URL credentials first, then command-output secret patterns. */
 function redactDiffOutput(value: string): string {
-	return redactCommandOutputSecrets(redactUrlCredentials(value));
+	return redactCommandOutputSecrets(redactUrlCredentials(hideEchoedSecrets(value)));
 }
 
 function finiteNumber(value: unknown): number | undefined {

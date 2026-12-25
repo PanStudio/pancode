@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, type Stats } from "node:fs";
 import { type FileHandle, lstat, open, readlink, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { makeDirectory } from "../core/make-directory.js";
 import { canonicalizeRawPath } from "../core/path-canonical.js";
+import { retryRefused, writeFailure } from "../core/safe-resource-write.js";
 import { type AuthoredFileIdentity, recordAuthoredPublish } from "../core/session-authored-files.js";
 
 const fileMutationQueues = new Map<string, Promise<void>>();
@@ -206,6 +207,26 @@ async function assertDirectoryUnchanged(
 		throw directoryChanged(filePath);
 }
 
+/** libuv's UV_FS_O_EXLOCK, which Node does not name: on Windows the open is refused while anyone has the file open. */
+const OPEN_ALONE = 0x10000000;
+
+/**
+ * Windows only: whether the target differs from what `previous` saw. It throws while someone has the file open, since a
+ * file that is unchanged but held may be saved a moment later. Opened alone, it shows what its last holder left.
+ */
+async function changedSince(previous: Stats | null, target: string): Promise<boolean> {
+	const handle = await open(target, OPEN_ALONE).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") return null;
+		throw error;
+	});
+	try {
+		const now = await handle?.stat();
+		return now?.size !== previous?.size || now?.mtimeMs !== previous?.mtimeMs;
+	} finally {
+		await handle?.close();
+	}
+}
+
 /**
  * Atomically replaces the resolved target, preserving symlinks and existing mode bits.
  * Call inside withFileMutationQueue when a read/modify/write transaction is needed.
@@ -230,8 +251,9 @@ export async function publishFileAtomically(
 		});
 		if (previous && !previous.isFile()) throw new Error(`Refusing directory or non-file target: ${filePath}`);
 		const tempName = `.pancode-publish-${randomUUID()}.tmp`;
-		tempPath = join(directory.via, tempName);
-		const handle = await open(tempPath, "wx", previous ? previous.mode & 0o7777 : 0o666);
+		const temp = join(directory.via, tempName);
+		const handle = await open(temp, "wx", previous ? previous.mode & 0o7777 : 0o666);
+		tempPath = temp;
 		let after: FileIdentity;
 		let published: AuthoredFileIdentity;
 		try {
@@ -245,9 +267,22 @@ export async function publishFileAtomically(
 			await handle.close();
 		}
 		await options.beforeRename?.();
-		if (!directory.handle) await assertDirectoryUnchanged(directory, tempPath, published, filePath);
-		if (options.rename) await options.rename(join(directory.path, tempName), target);
-		else await rename(tempPath, targetVia);
+		const checked = directory;
+		const source = tempPath;
+		let refusal: unknown;
+		const changed = await retryRefused(async () => {
+			// The holder may have been an editor saving the file. Its text stays, and the edit fails.
+			if (refusal && (await changedSince(previous, targetVia))) return true;
+			// Before every try: a refused one leaves up to two seconds to put a link in the directory's place.
+			if (!checked.handle) await assertDirectoryUnchanged(checked, source, published, filePath);
+			const publish = options.rename?.(join(checked.path, tempName), target) ?? rename(source, targetVia);
+			await publish.catch((error: unknown) => {
+				refusal ??= error;
+				throw error;
+			});
+			return false;
+		});
+		if (changed) throw refusal;
 		tempPath = undefined;
 		recordAuthoredPublish(target, previous, published);
 		const result: AtomicPublishResult = {
@@ -266,7 +301,8 @@ export async function publishFileAtomically(
 				result.durabilityWarning = `Published, but directory fsync was unavailable or failed: ${String(error)}`;
 			}
 		return result;
-	} catch (error) {
+	} catch (cause) {
+		const error = writeFailure(cause, filePath);
 		let cleanup = "";
 		if (tempPath) {
 			try {

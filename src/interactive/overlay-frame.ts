@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
 import { UNICODE_GLYPH } from "../core/glyphs.js";
 import type { RuntimeResolutionDiagnostic } from "../domains/providers/index.js";
 import {
@@ -20,6 +21,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
+import type { IslandClock } from "./decision-island.js";
 import {
 	type DockSizeTier,
 	type DockTitleContext,
@@ -44,6 +46,7 @@ import {
 	withThemeContext,
 } from "./theme/index.js";
 import { keyName } from "./theme/labels.js";
+import type { StoneAsk } from "./theme/stone.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 export const DEFAULT_SELECT_THEME: SelectListTheme = selectListTheme(pancodeTheme());
@@ -1102,6 +1105,9 @@ export class PancodeOverlayFrame implements Component {
 		return visibleWidth(fitted) <= maxWidth ? fitted : truncateToWidth(fitted, maxWidth, GLYPH.ellipsis, false);
 	}
 
+	dockAsk?: () => StoneAsk | null;
+	dockClock?: () => IslandClock | null;
+
 	dockTone(): PancodeToken | undefined {
 		return resolveTone(this.tone);
 	}
@@ -1176,8 +1182,6 @@ export type PancodeOverlayFrameOptions = Pick<OverlayOptions, "visible" | "nonCa
 	markerId: string;
 	/** Keep the composer's draft editable beneath the body (the permission card). */
 	keepComposer?: boolean;
-	/** An approval: the editor's rails take the attention tone while it is open. */
-	approval?: boolean;
 	/** Size the dock to the body between the compact floor and half the terminal (option-heavy lists). */
 	adaptiveHeight?: boolean;
 	/** A full-height editor page, distinct from a content-sized menu. */
@@ -1186,10 +1190,12 @@ export type PancodeOverlayFrameOptions = Pick<OverlayOptions, "visible" | "nonCa
 	size?: DockSizeTier;
 	/** Only unanswered decisions receive the small attention cue. */
 	awaitingInput?: boolean | (() => boolean);
-	/** The body states the run's lifecycle itself, so no live-work line joins it. */
-	ownsStatus?: boolean;
-	/** The body is a decision island (`decision-island.ts`): its own frame and wait, no rule above it. */
-	island?: boolean;
+	/** The decision this surface waits for, which the footer says while it is on top. */
+	asks?: () => StoneAsk | null;
+	/** The body is a decision's words (`decision-island.ts`); the composer rules it off over the input box. */
+	card?: boolean;
+	/** Time left for that decision. */
+	clock?: () => IslandClock | null;
 };
 
 export function showPancodeOverlayFrame(
@@ -1208,24 +1214,24 @@ export function showPancodeOverlayFrame(
 		canvas,
 		size,
 		awaitingInput,
-		approval,
-		ownsStatus,
-		island,
+		asks,
+		card,
+		clock,
 		nonCapturing,
 	} = options;
 	const resolvedCanvas = size === "full" || (size === undefined && canvas === true);
 	const resolvedAdaptive =
 		size === "half" || size === "small" ? true : size === "full" ? false : adaptiveHeight === true;
 	const frame = new PancodeOverlayFrame(child, title, footerHint, 0, "left", tone, awaitingInput);
+	if (asks) frame.dockAsk = asks;
+	if (clock) frame.dockClock = clock;
 	const entry = dockMount(
 		tui,
 		frame,
 		keepComposer === true,
 		resolvedAdaptive,
-		approval === true,
-		ownsStatus === true,
 		markerId,
-		island === true,
+		card === true,
 		resolvedCanvas,
 		size,
 	);

@@ -95,6 +95,7 @@ export function routeValidationProjection(
 		resultContractOverride,
 		expect,
 		resultSummary,
+		rootsInPlace,
 		taskWorktree,
 		taskWorktreeBase,
 		taskWorktreeLandBase,
@@ -172,6 +173,7 @@ export function routeValidationProjection(
 			...(resultContractOverride !== undefined ? { resultContractOverride } : {}),
 			...(expect !== undefined ? { expect } : {}),
 			...(resultSummary !== undefined ? { resultSummary: { ...resultSummary } } : {}),
+			...(rootsInPlace !== undefined ? { rootsInPlace } : {}),
 			...(taskWorktree !== undefined ? { taskWorktree } : {}),
 			...(taskWorktreeBase !== undefined ? { taskWorktreeBase } : {}),
 			...(taskWorktreeLandBase !== undefined ? { taskWorktreeLandBase } : {}),
@@ -291,6 +293,14 @@ export function collectiveMemberTokenBudget(
 	return { tokenLimit, tokenShare, priorSpent };
 }
 
+/**
+ * A worker in the operator's own checkout writes over their files as the main agent does, and takes no snapshot itself,
+ * so /rewind needs one from before it starts. A task worktree gets its own when it lands.
+ */
+async function snapshotSharedCheckout(rt: DispatchRuntime, req: DispatchRequest): Promise<void> {
+	if (req.taskWorktree === undefined) await rt.options?.checkoutSnapshot?.().catch(() => undefined);
+}
+
 export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAttempt) {
 	const { hostRun, observer, preparation, probeClaims, protectedArtifactState, req, settings, settlement, timing } =
 		attempt;
@@ -313,6 +323,7 @@ export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAtte
 		};
 		attempt.routeResolution = routeResolution;
 		rt.route.recordRouteResolution(req, routeResolution);
+		if (req.readOnly !== true) await snapshotSharedCheckout(rt, req);
 		const delegated = await rt.acp.dispatchAcpDelegation(
 			req,
 			settings,
@@ -655,6 +666,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		},
 	);
 	const runRegistryRef = launch.ledger;
+	if (!lifecycle.readOnly && placed.kind === "local") await snapshotSharedCheckout(rt, req);
 	// The permit was resolved before capacity admission and launch
 	// preparation, both of which may wait. A dispatcher that left yolo
 	// meanwhile launches its worker without the yolo grant, and every record

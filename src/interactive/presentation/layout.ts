@@ -11,6 +11,9 @@ import { formatChatLinkFlash, openChatLink } from "../chat-link.js";
 import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import type { PresentationScope } from "./scope.js";
 
+const NO_ROWS: string[] = [];
+const NOTHING: Component = { render: () => NO_ROWS, invalidate: () => {} };
+
 export function createPresentationLayout(
 	scope: Pick<
 		PresentationScope,
@@ -66,9 +69,13 @@ export function createPresentationLayout(
 				},
 			}
 		: followUpQueuePanel;
+	// On the regular screen the top belongs to the terminal's scrollback: the welcome scrolls away with the chat, and the
+	// row that says where you are heads the footer.
+	const mode = settings.interface?.mode ?? "regular";
+	const above = mode === "fullscreen" ? NOTHING : banner;
 	const root = factories.buildLayout(
 		{
-			banner: deps.workspaceSurfaces ? deps.workspaceSurfaces.banner(banner) : banner,
+			banner: deps.workspaceSurfaces?.banner(above) ?? above,
 			chat: chatPanel,
 			...(deps.workspaceSurfaces ? { workspace: deps.workspaceSurfaces.board } : {}),
 			pending,
@@ -76,10 +83,10 @@ export function createPresentationLayout(
 			editor,
 			footer: scope.footer.view,
 			...(deps.transcriptSide ? { transcriptSide: deps.transcriptSide } : {}),
-			...(deps.threadHeader ? { threadHeader: deps.threadHeader } : {}),
+			threadHeader: mode === "fullscreen" ? banner : banner.line,
 		},
 		{
-			mode: settings.interface?.mode ?? "regular",
+			mode,
 			fullscreenScrollbar: settings.interface?.fullscreenScrollbar ?? "auto",
 			getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
 			requestContentRender: requestRender,

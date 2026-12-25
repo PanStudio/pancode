@@ -66,6 +66,7 @@ import { runsCost, runsTotal } from "../domains/telemetry/read-model-cost.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import { bootDispatchHost } from "../entry/boot/dispatch-host.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
+import { toPosixPath } from "../tools/path-utils.js";
 import { armInternalDispatchDeadline, eventPayloadString } from "./internal-dispatch.js";
 
 /**
@@ -525,7 +526,7 @@ async function runWikiDispatch(input: {
 		if (input.signal?.aborted) throw new Error("wiki generation stopped");
 		if (input.deadline && input.deadline.remainingMs() <= 0)
 			throw new Error("explicit wiki deadline reached before admission");
-		const stagingRoot = relative(input.cwd, input.outputDir);
+		const stagingRoot = toPosixPath(relative(input.cwd, input.outputDir));
 		if (!stagingRoot) throw new Error("wiki staging directory must be below the repository root");
 		// The repository is readable; each page writer gets only its own artifact
 		// path so parallel writers hold disjoint write roots, while an unbound
@@ -544,6 +545,7 @@ async function runWikiDispatch(input: {
 			intent: scope.intent,
 			agentId: repair ? "wiki-repair" : WIKI_AGENT_ID,
 			executionRole: "builder",
+			rootsInPlace: true,
 			task: input.task,
 			...(input.artifactPath !== undefined
 				? { resultContractOverride: { kind: "artifact-report" as const, path: input.artifactPath } }
@@ -827,7 +829,7 @@ async function runPagePhase(
 		dispatch,
 		cwd: input.cwd,
 		outputDir: input.outputDir,
-		artifactPath: relative(input.cwd, join(input.outputDir, page.path)),
+		artifactPath: toPosixPath(relative(input.cwd, join(input.outputDir, page.path))),
 		...(repair ? { repairSources: sources } : {}),
 		task: repair
 			? buildWikiRepairPrompt({

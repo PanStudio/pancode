@@ -11,7 +11,7 @@ import { GLYPH } from "../core/glyphs.js";
 import { MCP_TRUST_ACTION_CLASSES } from "../domains/mcp/index.js";
 import { collapseHomePath } from "./theme/labels.js";
 
-const PROJECT_CONFIG_INACTIVE = `Project configuration not active ${GLYPH.sep} /trust`;
+const PROJECT_CONFIG_INACTIVE = `Project configuration not active ${GLYPH.sep} /trust reviews it`;
 const PROJECT_CONFIG_PENDING_RESTART = `Project configuration trusted ${GLYPH.sep} restart PanCode to apply it`;
 
 function collapseNoticeText(text: string): string {

@@ -168,7 +168,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 	"pancode.header.focus": {
 		defaultKeys: [],
 		label: "Thread header",
-		description: "Focus the thread header: Left and Right move, Enter does what a click does, Esc returns",
+		description: "Open the thread's actions: its goal, its folder and its links",
 		scope: "composer",
 		kind: "toggle",
 		repeat: false,

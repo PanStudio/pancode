@@ -127,15 +127,11 @@ link ([thread-header.ts](../../src/interactive/thread-header.ts),
 autonomy layer above `.pancode/settings.local.yaml`, and attached folders join
 the sandbox writable roots for that thread's sessions and local workers.
 
-### First-run tour
+### The tour
 
-On your first interactive terminal launch, PanCode shows a once-only skippable
-onboarding tour after the first painted frame
-([onboarding-tour.ts](../../src/interactive/onboarding-tour.ts),
-[startup.ts](../../src/interactive/application/startup.ts)) and records
-`<stateDir>/welcome/tour-seen` ([welcome-seen.ts](../../src/core/welcome-seen.ts))
-so it never repeats automatically. It never opens on `--resume`, the resume
-picker, a YOLO-at-boot hold card or a `/restart` handoff.
+`/tour` opens a skippable onboarding tour
+([onboarding-tour.ts](../../src/interactive/onboarding-tour.ts)). It never
+opens by itself: the welcome names it in a folder without an earlier session.
 
 The tour has four anchored steps (**Meet Panos**, **Models and routes**,
 **Approvals**, and **Where to go next**). Navigate
@@ -143,9 +139,7 @@ with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (bac
 and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
 send Panos `"Show me around PanCode"`. In screen-reader
 (`PANCODE_SCREEN_READER=1`) or ASCII mode (`PANCODE_ASCII=1`, `TERM=dumb`,
-`TERM=unknown`, or a bare `C` or `POSIX` locale), first launch prints a one-line notice instead of an overlay,
-and `/tour` prints a numbered text overview. Replay the tour any time in an
-interactive terminal with `/tour`.
+`TERM=unknown`, or a bare `C` or `POSIX` locale), `/tour` prints a numbered text overview.
 
 ## Agent tabs and panes
 

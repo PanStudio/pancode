@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { PancodeSettings } from "../../core/config.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { mainRoute } from "../../core/route-layers.js";
-import { probedSandboxAvailability } from "../../core/sandbox/availability.js";
-import { mainShellContained, yoloShellState } from "../../core/sandbox/main-session.js";
-import { sandboxOutcome } from "../../core/sandbox/status.js";
 import { detectTerminalKeyHost } from "../../core/terminal-keys.js";
-import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { renderEffectivePromptContext } from "../../domains/context/index.js";
 import { selectProjectPreload } from "../../domains/context/preload.js";
 import { summarizeTrustStatus } from "../../domains/evidence/index.js";
@@ -15,7 +10,6 @@ import { resolveModelRuntimeCapabilitiesForProviders } from "../../domains/provi
 import { createQuotaSummaryFeed } from "../../domains/quota/summary-feed.js";
 import type { TokenThroughputSnapshot } from "../../domains/telemetry/index.js";
 import type { TUI } from "../../engine/tui.js";
-import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { createAssistantGenerationTiming, liveThroughput } from "../../session-control/assistant-generation-timing.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { readWorkerRunResultFacts } from "../../session-control/worker-run-results.js";
@@ -23,24 +17,11 @@ import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-his
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
 import type { ToolTallySnapshot } from "../footer/widgets.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
-import { formatKeyLabel } from "../keybinding-manager.js";
 import { motionClockFor } from "../motion.js";
 import { humanWaitTotalMs } from "../status/index.js";
 import { GLYPH } from "../theme/index.js";
-import type { WelcomeShellSandbox } from "../welcome-dashboard.js";
 import { bindWorkerResponseLimit } from "../worker-activity.js";
 import type { PresentationScope } from "./scope.js";
-
-/** The welcome's shell sandbox once the probe has landed; null before it, so the render path never probes. */
-function welcomeShellSandbox(safety: Readonly<PancodeSettings>["safety"]): WelcomeShellSandbox | null {
-	const known = probedSandboxAvailability();
-	if (known === null) return null;
-	return {
-		outcome: sandboxOutcome(safety.sandbox, known),
-		main: safety.sandbox === "off" ? "off" : mainShellContained(safety.sandbox, known) ? "contained" : "rails",
-		yolo: yoloShellState(effectiveYoloConfinement(safety), safety.sandbox, known),
-	};
-}
 
 /** Run readers that need no presentation state: durable result facts and the evidence domain's trust summary. */
 const STATIC_RUN_READERS = {
@@ -58,18 +39,6 @@ export function createPresentationPanels(scope: PresentationScope) {
 	});
 	const keybindings = deps.keybindings ?? factories.createKeybindings(settings, process.env, detectTerminalKeyHost());
 	const { getExtensionStats, getLiveWorkspaceSnapshot } = deps.workspaceFacts;
-	/**
-	 * The submit binding as the operator has it, or null when it is unbound or
-	 * disabled. The header prints a key only when pressing it would actually
-	 * submit, so a rebound or removed binding silently drops the hint instead of
-	 * advertising a default that does nothing.
-	 */
-	const effectiveSubmitKeyLabel = (): string | null => {
-		if (keybindings.isDisabled("tui.input.submit")) return null;
-		const key = keybindings.getKeys("tui.input.submit")[0];
-		return key === undefined || key.length === 0 ? null : formatKeyLabel(key, "");
-	};
-
 	const quotaSummary = createQuotaSummaryFeed({
 		onUpdate: () => {
 			scope.footer?.refresh();
@@ -78,55 +47,47 @@ export function createPresentationPanels(scope: PresentationScope) {
 	});
 	const announcedPreloadCwds = new Set<string>();
 	const motionClock = motionClockFor(deps.tui);
+	/**
+	 * Coverage is a session fact, not something to put in the operator's face: one short notice per folder that expires,
+	 * with /context holding the detail.
+	 */
+	const announcePartialPreload = (cwd: string): void => {
+		if (announcedPreloadCwds.has(cwd)) return;
+		const current = deps.getSettings?.();
+		const main = current ? mainRoute(current) : null;
+		const tools = resolveModelRuntimeCapabilitiesForProviders(deps.providers, main?.connection, main?.model)?.capabilities
+			.tools;
+		const preload = selectProjectPreload(renderEffectivePromptContext(cwd), tools ?? null, { cwd }).classification;
+		if (preload.mode !== "partial") return;
+		announcedPreloadCwds.add(cwd);
+		const file = /^([^:]+):/u.exec(preload.label)?.[1] ?? "project instructions";
+		scope.notifications.add({
+			level: "info",
+			text: `${file} is only partly loaded ${GLYPH.sep} /context for details`,
+			key: "project-preload",
+			ttlMs: 8_000,
+		});
+	};
 	const banner = factories.createBanner({
 		providers: deps.providers,
-		motionClock,
 		getTerminalRows: () => (deps.tui as Partial<Pick<TUI, "terminal">>).terminal?.rows,
-		...(deps.agents ? { getAgentCount: () => deps.agents?.listSpecs().filter(isUserVisibleAgent).length ?? 0 } : {}),
-		// The launchpad's Git row reads the same live probe as the scope.footer, so the two never disagree about the repository.
 		getWorkspaceSnapshot: getLiveWorkspaceSnapshot,
-		// The authoritative project-context reader. It is synchronous on a cache
-		// miss, so the banner refreshes it off the frame rather than calling it
-		// during render; the frame that shows the result is asked for below.
-		...(deps.getContextState ? { getContextState: deps.getContextState } : {}),
-		getProjectPreload: (cwd) => {
-			const current = deps.getSettings?.();
-			const main = current ? mainRoute(current) : null;
-			const capabilities = resolveModelRuntimeCapabilitiesForProviders(
-				deps.providers,
-				main?.connection,
-				main?.model,
-			)?.capabilities;
-			const preload = selectProjectPreload(renderEffectivePromptContext(cwd), capabilities?.tools ?? null, {
-				cwd,
-			}).classification;
-			// Coverage is a session fact, not something to put in the operator's face: one short scope.footer
-			// notice per workspace that expires, with /context holding the detail. The welcome shows nothing.
-			if (preload.mode === "partial" && !announcedPreloadCwds.has(cwd)) {
-				announcedPreloadCwds.add(cwd);
-				const file = /^([^:]+):/u.exec(preload.label)?.[1] ?? "project instructions";
-				queueMicrotask(() =>
-					scope.notifications.add({
-						level: "info",
-						text: `${file} is only partly loaded ${GLYPH.sep} /context for details`,
-						key: "project-preload",
-						ttlMs: 8_000,
-					}),
-				);
-			}
-			return null;
-		},
-		getSubmitKeyLabel: () => effectiveSubmitKeyLabel(),
+		getTitle: () => deps.getThreadTitle?.() ?? null,
+		hasTranscript: () => chatPanel.renderRegions(deps.terminal.columns).rows > 0,
+		isPlaceTaken: () => deps.transcriptSide?.shown() === true || (deps.workspaceSurfaces?.active() ?? null) !== null,
+		scrollsAway: settings.interface.mode !== "fullscreen",
+		motionClock,
 		onFactsRefreshed: requestRender,
-		// Subscription usage is read lazily off the render path and cached, so the
-		// banner reads a string and never awaits a provider.
-		getQuotaSummary: () => quotaSummary.peek(),
-		getShellSandbox: () => welcomeShellSandbox((deps.getSettings?.() ?? settings).safety),
 		...(deps.getProjectConfigReminder ? { getProjectConfigReminder: deps.getProjectConfigReminder } : {}),
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-		// The launchpad's `last here` fact; session history loads lazily, off the Stage 0 closure.
+		// Session history loads lazily, off the Stage 0 closure. Both reads run once per folder, off the frame.
 		readLastSession: async (cwd, now) => {
 			const prior = (await import("../../domains/session/history.js")).latestPriorSession(cwd, "", now, 1);
+			try {
+				announcePartialPreload(cwd);
+			} catch {
+				// Instructions that cannot be read are /context's to report.
+			}
 			return prior && { lastActiveAt: prior.lastActiveAt, preview: prior.firstMessagePreview, name: prior.name };
 		},
 	});

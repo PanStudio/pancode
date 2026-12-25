@@ -271,50 +271,36 @@ export function packageScripts(cwd: string): Record<string, string> {
 /** A script whose command rewrites the tree cannot serve as a verification gate. */
 const MUTATING_SCRIPT_RE = /(?:^|\s)--(?:fix|write)(?:\s|$)/;
 
+/** What each kind of CMake preset is for and the command that takes it, in the order a build uses them. */
+const CMAKE_PRESET_KINDS = [
+	["configurePresets", "configure", "cmake --preset"],
+	["buildPresets", "build", "cmake --build --preset"],
+	["testPresets", "test", "ctest --preset"],
+] as const;
+
 /**
- * First preset a human could actually invoke: named and not hidden. Hidden
- * presets exist only to be inherited from, so naming one in the handbook would
- * hand the agent a command CMake refuses to run.
+ * The first preset of each kind that CMake accepts on the command line, which
+ * leaves out the hidden ones other presets inherit. The kinds do not depend on
+ * each other, because a build preset often rests on a hidden configure preset.
+ * Without a preset file there is no line: only the project knows its toolchain.
  */
-function cmakePresetName(presets: unknown, key: string): string | null {
-	if (typeof presets !== "object" || presets === null || Array.isArray(presets)) return null;
-	const list = (presets as Record<string, unknown>)[key];
-	if (!Array.isArray(list)) return null;
-	for (const entry of list) {
-		if ((entry as Record<string, unknown> | null)?.hidden === true) continue;
-		const name = stringField(entry, "name");
-		if (name !== null) return name;
-	}
-	return null;
+function cmakePresetLines(cwd: string): string[] {
+	const file = readJsonFile(join(cwd, "CMakePresets.json")) as Record<string, unknown> | null;
+	const steps = CMAKE_PRESET_KINDS.flatMap(([kind, step, command]) => {
+		const declared = file?.[kind];
+		if (!Array.isArray(declared)) return [];
+		const name = declared
+			.filter((preset) => preset?.hidden !== true)
+			.map((preset) => stringField(preset, "name"))
+			.find((candidate) => candidate !== null);
+		return name ? [`${step} with \`${command} ${name}\``] : [];
+	});
+	return steps.length > 0 ? [`CMake presets: ${steps.join(", ")}.`] : [];
 }
 
 /**
- * CMake presets are the project's own declared configure/build/test recipes,
- * the same authority package.json scripts carry for Node. A CMake tree without
- * presets stays silent: nothing there declares a runnable command, and a
- * guessed `cmake -B build` fails on exactly the toolchain-file and MPI-wrapper
- * projects this tool targets. Configure, build, and test are each named
- * independently: a project can declare a visible build preset without a
- * visible configure preset (e.g. the configure preset is the hidden base
- * every build preset inherits from), and that build command is still one the
- * agent can run.
- */
-function cmakeVerificationLines(cwd: string): string[] {
-	const presets = readJsonFile(join(cwd, "CMakePresets.json"));
-	if (presets === null) return [];
-	const configure = cmakePresetName(presets, "configurePresets");
-	const build = cmakePresetName(presets, "buildPresets");
-	const test = cmakePresetName(presets, "testPresets");
-	const lines: string[] = [];
-	if (configure !== null) lines.push(`Configure with \`cmake --preset ${configure}\`.`);
-	if (build !== null) lines.push(`Build with \`cmake --build --preset ${build}\`.`);
-	if (test !== null) lines.push(`Run tests with \`ctest --preset ${test}\`.`);
-	return lines;
-}
-
-/**
- * Python has no single scripts manifest, so this names a runner only where the
- * project declares one: a tox configuration declares `tox`, a pytest
+ * A Python project can declare its test runner in several places, and no runner
+ * is named unless one of them does: a tox configuration declares `tox`, a pytest
  * configuration or dependency declares `pytest`, and test modules under
  * `tests/` with neither declare the standard-library unittest runner. A uv
  * project runs each through `uv run`, because a bare interpreter does not see
@@ -413,20 +399,13 @@ export function verificationSection(cwd: string, tomlFiles: TomlFileReader): Pan
 	if (hasScript("ci")) {
 		lines.push(`Full CI command, when requested: ${command("ci")}.`);
 	}
-	lines.push(...cmakeVerificationLines(cwd));
-	// Cargo's commands are defined by the toolchain, not by each project, so
-	// naming them for any Cargo workspace carries the same confidence as a
-	// declared package script.
+	lines.push(...cmakePresetLines(cwd));
+	// Cargo and Go fix their own commands, so the manifest is enough to name them; no script has to declare one.
 	const cargo = tomlFiles.read("Cargo.toml");
 	if (cargo !== null && (tomlTableAt(cargo, ["package"]) || tomlTableAt(cargo, ["workspace"]))) {
 		lines.push("Cargo validation commands: `cargo build` and `cargo test`.");
 	}
-	// Go's commands are defined by the toolchain, not by each project, so
-	// naming them for any module carries the same confidence as a declared
-	// package script.
-	if (existsSync(join(cwd, "go.mod"))) {
-		lines.push("Go validation commands: `go build ./...` and `go test ./...`.");
-	}
+	if (existsSync(resolve(cwd, "go.mod"))) lines.push("Go validation commands: `go build ./...` and `go test ./...`.");
 	lines.push(...pythonVerificationLines(cwd, tomlFiles));
 	lines.unshift(...ciGateLines(cwd));
 	if (lines.length === 0) return null;

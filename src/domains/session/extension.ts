@@ -62,6 +62,7 @@ import { type ForkResult, forkFromState, forkSessionAtRest } from "./tree/fork.j
 import { readTreeBundle, removeSessionDirectory } from "./tree/manager.js";
 import {
 	activePinnedLeafTurnId,
+	branchTurnId,
 	buildTreeSnapshot,
 	computeLeafId,
 	type TreeInputNode,
@@ -125,19 +126,21 @@ function resolveReopenedLeafId(target: SessionManagerState, nodes: ReadonlyArray
 	return pinned ?? computeLeafId(nodes);
 }
 
-/** Validates `turnId` in the current ledger and persists the `/tree` branch pin with the current ledger tail (#94). */
-function pinBranchTurn(target: SessionManagerState, turnId: string): void {
-	let known = false;
-	let lastMessageTurnId: string | null = null;
-	for (const entry of readCurrentEntries(target)) {
-		if (entry.kind !== "message") continue;
-		if (entry.turnId === turnId) known = true;
-		lastMessageTurnId = entry.turnId;
-	}
-	if (!known) throw new Error(`session.switchTurn: turn not found: ${turnId}`);
-	target.meta.pinnedLeafTurnId = turnId;
-	target.meta.pinnedLeafAfterTurnId = lastMessageTurnId;
+/**
+ * Validates `turnId` in the current ledger, persists the `/tree` branch pin with the current ledger tail (#94) and
+ * answers the turn it pinned.
+ */
+function pinBranchTurn(target: SessionManagerState, turnId: string): string {
+	const messages = readCurrentEntries(target).flatMap((entry) =>
+		entry.kind === "message" ? [{ id: entry.turnId, parentId: entry.parentTurnId, kind: entry.role }] : [],
+	);
+	if (!messages.some((message) => message.id === turnId))
+		throw new Error(`session.switchTurn: turn not found: ${turnId}`);
+	const leaf = branchTurnId(messages, turnId);
+	target.meta.pinnedLeafTurnId = leaf;
+	target.meta.pinnedLeafAfterTurnId = messages.at(-1)?.id ?? null;
 	persistSessionMeta(target);
+	return leaf;
 }
 
 /**
@@ -844,9 +847,9 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			// Persist the pin immediately with the ledger tail so a switch without a
 			// follow-up survives quit + resume (#94), while a newer complete append
 			// supersedes it if a crash lands before metadata clears the pin.
-			pinBranchTurn(state, turnId);
-			currentTurnId = turnId;
-			context.bus.emit("session.turn_switched", { sessionId: state.meta.id, turnId, at: Date.now() });
+			const leaf = pinBranchTurn(state, turnId);
+			currentTurnId = leaf;
+			context.bus.emit("session.turn_switched", { sessionId: state.meta.id, turnId: leaf, at: Date.now() });
 			return presented(state.meta);
 		},
 		editLabel(turnId, label) {

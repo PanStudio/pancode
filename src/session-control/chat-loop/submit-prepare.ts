@@ -8,6 +8,7 @@ import { mainRoute } from "../../core/route-layers.js";
 import type { PendingSkillToolPolicy, SkillActivation } from "../../core/skill-activation.js";
 import { skillActivationFromToolDetails, withModelSkillActivation } from "../../core/skill-activation.js";
 import { mainAgent } from "../../core/telemetry/context.js";
+import { yieldToInput } from "../../core/timers.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
 	narrowTurnConstraints,
@@ -254,6 +255,7 @@ export async function prepareSubmittedTurn(
 	let agentRuntime: AgentRuntime | null;
 	try {
 		await turnRuntime.ensureLiveCapabilitiesForSelectedModel();
+		await yieldToInput();
 		if (!admissionCurrent()) return null;
 		agentRuntime = turnRuntime.ensureRuntime();
 	} catch (err) {
@@ -518,6 +520,7 @@ export async function prepareSubmittedTurn(
 		turnId: reservedUserTurnId,
 		signal: owner.signal,
 	});
+	await yieldToInput();
 	if (!admissionCurrent()) return null;
 	// turn_start: the prompt is accepted; registrations may inject
 	// context for this request. Accumulated reminders (turn_end

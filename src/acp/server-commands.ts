@@ -13,6 +13,7 @@ import {
 } from "./extensions.js";
 import { boundString } from "./server-bounds.js";
 import { assertParamKeys, extractControlMeta } from "./server-guards.js";
+import { runCommandTurn } from "./server-prompt.js";
 import type { AcpServerScope } from "./server-scope.js";
 import { reportConsentAsk } from "./server-tool-updates.js";
 import { ACP_COMMANDS_INVOKE_METHOD, ACP_COMMANDS_LIST_METHOD } from "./types.js";
@@ -186,6 +187,7 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 				argv: request.argv,
 				...(request.command === "attach" && holder ? { holder } : {}),
 				askConsent: reportConsentAsk(options.transport, session.id),
+				runTurn: (text, submit) => runCommandTurn(scope, session.id, text, submit),
 			});
 		if (session.id !== scope.boundSessionId) throw sessionNotActive(session.id, "session is not the bound session");
 		if (scope.activeShell !== null)

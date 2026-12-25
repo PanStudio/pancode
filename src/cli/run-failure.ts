@@ -489,6 +489,7 @@ interface SeenFrames {
 	verdict?: string;
 	/** A failed `run --agent` run's reason its assignment ran no further attempt, from the result frame (row 371). */
 	notRetried?: string;
+	worktree?: RunJsonResultFrame["worktree"];
 	/** Milliseconds from the run's start to the loop's first `agent_start` and first streamed delta, as written. */
 	firstRequestMs?: number;
 	firstTokenMs?: number;
@@ -601,6 +602,7 @@ function projectV1Frame(frame: RunJsonFrame, seen: SeenFrames, format: RunResult
 			if (result.verdict !== undefined) seen.verdict = result.verdict;
 			if (result.failedChecks !== undefined) seen.failedChecks = result.failedChecks;
 			if (result.notRetried !== undefined) seen.notRetried = result.notRetried;
+			if (result.worktree !== undefined) seen.worktree = result.worktree;
 			return null;
 		}
 	}
@@ -812,6 +814,7 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			...(resolution.causes[0] !== undefined ? { outcomeDetail: resolution.causes[0].code } : {}),
 			causes: resolution.causes,
 			...(seen.notRetried !== undefined ? { notRetried: seen.notRetried } : {}),
+			...(seen.worktree !== undefined ? { worktree: seen.worktree } : {}),
 			...(runCompletion !== undefined
 				? { completion: runCompletion }
 				: agentCompletion !== undefined

@@ -24,7 +24,12 @@ import { failsTheSameOnBase } from "../../domains/dispatch/host-verification-not
 import type { RunCallUsage, RunUsageFacts } from "../../domains/dispatch/run-call-usage.js";
 import type { RunResult } from "../../domains/dispatch/types.js";
 import type { RecordedScriptedAnswer } from "../run-answers.js";
-import type { RunJsonDispatchedRunOutcome, RunJsonDispatchedRunRoute, RunJsonVerifyResult } from "./run-json-schema.js";
+import type {
+	RunJsonDispatchedRunOutcome,
+	RunJsonDispatchedRunRoute,
+	RunJsonResultFrame,
+	RunJsonVerifyResult,
+} from "./run-json-schema.js";
 
 export const RUN_RESULT_SCHEMA_VERSION = 3;
 
@@ -492,6 +497,8 @@ export interface RunResultEnvelopeV2 {
 	 * run succeeded.
 	 */
 	notRetried?: string;
+	/** `--agent` only: the kept worktree the run's change is in, as `fleet run` names its own; absent when none is kept. */
+	worktree?: RunJsonResultFrame["worktree"];
 	/**
 	 * Fleet design 4.3: how the main agent declared the run ended through its `finish` tool, never read from the
 	 * answer text. `declared: false` with state `unknown` when it declared nothing. `run --exit-code` maps an assessed

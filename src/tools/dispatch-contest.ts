@@ -31,7 +31,6 @@ import {
 	cleanupCompeteGroup,
 	isGitRepository,
 	loadCompeteGroup,
-	markCompeteGroupCleanupReady,
 	settleRecoveredCompeteDecision,
 } from "./compete-worktrees.js";
 import { type ContestUnit, resolveContestUnit } from "./contest-unit.js";
@@ -271,7 +270,7 @@ async function settleInterrupted(contest: ContestView, warn: ContestRun["warn"])
 		const group = competeGroupOf(last);
 		const ownership = loadCompeteGroup(settings.root, group);
 		// Boot recovery may already have settled the judge's answer; the round runs again either way.
-		if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
+		if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(ownership);
 		else await settleRecoveredCompeteDecision(settings.root, group, null);
 	}
 	const results = rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);

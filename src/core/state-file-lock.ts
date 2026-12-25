@@ -23,6 +23,7 @@ import {
 	ownerIsThisProcess,
 	ownerState,
 } from "./process-identity.js";
+import { retryRefusedSync } from "./safe-resource-write.js";
 
 /**
  * The one cross-process advisory file lock. Every durable lock in the tree runs
@@ -149,7 +150,8 @@ function lockfileMtimeMs(lockPath: string): number | null {
 function createLock(lockPath: string, note?: string): string | null {
 	const token = `${LOCK_INSTANCE_PREFIX}${++nextAcquireToken}`;
 	try {
-		const fd = openSync(lockPath, "wx", 0o600);
+		// Windows also refuses to create the file while the holder's removal of the last one is not over.
+		const fd = retryRefusedSync(() => openSync(lockPath, "wx", 0o600));
 		try {
 			writeSync(
 				fd,

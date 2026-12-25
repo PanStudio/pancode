@@ -240,8 +240,11 @@ export interface DispatchBundleOptions {
 	 * those keep withholding.
 	 */
 	operatorAsk?: { available(): boolean; ask: AskUserHandler };
-	/** Take a workspace snapshot + HEAD pin before landing a task branch onto the operator's checkout. */
-	beforeLandSnapshot?: (cwd: string) => Promise<void>;
+	/**
+	 * Take a workspace snapshot before the operator's checkout changes: with a HEAD pin before a task branch lands on
+	 * `landOn`, and otherwise of the session's folder, before a worker that may write there starts.
+	 */
+	checkoutSnapshot?: (landOn?: string) => Promise<void>;
 	/** Live hard-block state cloned into each mediated worker spec. */
 	getProtectedArtifactState?: () => ProtectedArtifactState;
 	/**
