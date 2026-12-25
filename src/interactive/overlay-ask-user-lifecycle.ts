@@ -213,7 +213,10 @@ export interface OverlayAskUserLifecycle {
 export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps): OverlayAskUserLifecycle {
 	let pendingCancel: (() => void) | null = null;
 	let session: AskUserOverlaySession | null = null;
+	/** Esc on the model's interview refuses the rest of it: every further round of the turn is cancelled unseen. */
 	let cancelledForTurn = false;
+	/** The round on screen is the operator's own action asking to be confirmed, so its Esc answers nothing of the model's. */
+	let ownRound = false;
 	let unregisterHandler: (() => void) | null = null;
 	/**
 	 * Set while a harness round (a dispatch merge card) holds the overlay. The
@@ -367,7 +370,7 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 				return;
 			}
 		}
-		cancelledForTurn = true;
+		if (!ownRound) cancelledForTurn = true;
 		closeActiveQuestion("cancelled", "operator");
 		session?.cancel();
 		closeSession();
@@ -510,7 +513,9 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		const activeSession = ensureSession();
 		if (!activeSession) return unavailableAskUserResult();
 		const previousCancel = pendingCancel;
+		const previousOwn = ownRound;
 		pendingCancel = cancel;
+		ownRound = !toolBacked;
 		// Only the ask_user tool's own rounds may answer themselves; a settings
 		// confirmation or any other caller keeps waiting for the operator.
 		const windowMs = invokeOptions?.unattendedFallback === true ? (deps.getUnattendedWindowMs?.(questions) ?? 0) : 0;
@@ -563,12 +568,14 @@ export function createOverlayAskUserLifecycle(deps: OverlayAskUserLifecycleDeps)
 		if (result.unavailable === true) {
 			// A round already on screen kept its own cancel; this caller was not shown.
 			pendingCancel = previousCancel;
+			ownRound = previousOwn;
 			return result;
 		}
 		if (recordAnswer && !toolBacked && result.cancelled !== true && result.answers.length > 0)
 			deps.onRoundAnswered?.(questions, result.answers);
 		if (result.cancelled === true || !toolBacked) {
-			if (result.cancelled === true) cancelledForTurn = true;
+			if (result.cancelled === true && toolBacked) cancelledForTurn = true;
+			ownRound = false;
 			close();
 		} else if (result.timedOut === undefined && result.answers.length > 0 && activeSession === session) {
 			// Resolve the tool now. Only the visual handoff is coalesced; another round may reuse the frame.
