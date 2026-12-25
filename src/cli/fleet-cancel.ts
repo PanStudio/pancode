@@ -21,6 +21,7 @@ import { hostname } from "node:os";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { type OwnerState, ownerState, processAlive, processStartedAtMs } from "../core/process-identity.js";
 import { runRecordEnded, runRecordWord } from "../core/views/run-lifecycle.js";
+import { killWin32ProcessTree, win32ProcessStartedAtMs } from "../core/win32-taskkill.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
 	cancelDetail,
@@ -167,6 +168,18 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
 	}
 }
 
+/** End an orphaned worker and what it runs. */
+async function endWorker(pid: number): Promise<void> {
+	if (process.platform === "win32") {
+		// Windows has no process group and no SIGTERM, and the closed stdin that asks a worker to stop has gone unanswered.
+		const worker = { pid, exitCode: null, signalCode: null, kill: () => process.kill(pid) };
+		await killWin32ProcessTree(worker, "SIGKILL");
+	} else signalGroup(pid, "SIGTERM");
+	if (await waitForExit(pid, ORPHAN_TERM_GRACE_MS)) return;
+	signalGroup(pid, "SIGKILL");
+	await waitForExit(pid, 1_000);
+}
+
 async function waitForExit(pid: number, graceMs: number): Promise<boolean> {
 	const deadline = performance.now() + graceMs;
 	while (performance.now() < deadline) {
@@ -182,8 +195,8 @@ async function waitForExit(pid: number, graceMs: number): Promise<boolean> {
  * started after the worker's last heartbeat, while the worker itself started
  * before it.
  */
-function workerIdentity(pid: number, row: RunEnvelope): "same" | "recycled" | "unverifiable" {
-	const startedAt = processStartedAtMs(pid);
+async function workerIdentity(pid: number, row: RunEnvelope): Promise<"same" | "recycled" | "unverifiable"> {
+	const startedAt = process.platform === "win32" ? await win32ProcessStartedAtMs(pid) : processStartedAtMs(pid);
 	const lastSeen = row.heartbeatAt === null ? Number.NaN : Date.parse(row.heartbeatAt);
 	if (startedAt === null || !Number.isFinite(lastSeen)) return "unverifiable";
 	return startedAt <= lastSeen + START_TIME_TOLERANCE_MS ? "same" : "recycled";
@@ -208,16 +221,12 @@ async function cancelOrphan(
 ): Promise<CancelReport | string> {
 	let action: CancelReport["action"] = "sealed_orphan";
 	if (row.pid !== null && processAlive(row.pid)) {
-		const identity = workerIdentity(row.pid, row);
+		const identity = await workerIdentity(row.pid, row);
 		if (identity === "unverifiable") {
 			return `worker pid ${row.pid} is alive but cannot be confirmed as this run's worker on this platform; stop it manually after checking it`;
 		}
 		if (identity === "same") {
-			signalGroup(row.pid, "SIGTERM");
-			if (!(await waitForExit(row.pid, ORPHAN_TERM_GRACE_MS))) {
-				signalGroup(row.pid, "SIGKILL");
-				await waitForExit(row.pid, 1_000);
-			}
+			await endWorker(row.pid);
 			action = "terminated_orphan";
 		}
 	}

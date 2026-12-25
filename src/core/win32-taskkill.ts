@@ -47,6 +47,17 @@ function toolOutput(file: string, args: ReadonlyArray<string>): Promise<string |
 	});
 }
 
+/**
+ * When a Windows process started, in epoch milliseconds, or null when none has this pid or Windows does not say. Node
+ * cannot tell and PowerShell takes about half a second, so ask only where the answer decides whether to end a process.
+ */
+export async function win32ProcessStartedAtMs(pid: number): Promise<number | null> {
+	const script = `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`;
+	const said = await toolOutput("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+	const startedAt = Date.parse(said?.trim() ?? "");
+	return Number.isFinite(startedAt) ? startedAt : null;
+}
+
 /** The Windows pids in Git Bash's `ps` table that descend from, or share a process group with, one in `known`. */
 function gitBashFamily(table: string, known: ReadonlySet<number>): number[] {
 	const rows = [...table.matchAll(/^\D*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s/gmu)].map((row) => row.slice(1).map(Number));
@@ -66,7 +77,10 @@ async function win32CommandPids(bash: string, commandId: string): Promise<number
 	return (said ?? "").split(/\s+/u).filter(Boolean).map(Number);
 }
 
-const killing = new WeakMap<ChildProcess, Promise<void>>();
+/** What a kill needs of the process at the top: a child of this process, or one known by its pid alone. */
+type TreeRoot = Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill">;
+
+const killing = new WeakMap<TreeRoot, Promise<void>>();
 
 /**
  * Whether the child still runs, or a kill of its tree does. The child is the first to go and Git Bash programs the
@@ -82,7 +96,7 @@ export function win32TreeAlive(child: ChildProcess): boolean {
  * pipes. Git Bash's own `ps` still knows the family. Always forced, because a console program has no window to take the
  * polite request; `signal` goes to the child alone, when taskkill.exe cannot be started.
  */
-export function killWin32ProcessTree(child: ChildProcess, signal: NodeJS.Signals, commandId?: string): Promise<void> {
+export function killWin32ProcessTree(child: TreeRoot, signal: NodeJS.Signals, commandId?: string): Promise<void> {
 	const kill = killTree(child, signal, commandId).finally(() => {
 		if (killing.get(child) === kill) killing.delete(child);
 	});
@@ -90,7 +104,7 @@ export function killWin32ProcessTree(child: ChildProcess, signal: NodeJS.Signals
 	return kill;
 }
 
-async function killTree(child: ChildProcess, signal: NodeJS.Signals, commandId: string | undefined): Promise<void> {
+async function killTree(child: TreeRoot, signal: NodeJS.Signals, commandId: string | undefined): Promise<void> {
 	const bash = bashShellPath();
 	const table = (bash !== null && (await toolOutput(path.join(path.dirname(bash), "ps.exe"), []))) || "";
 	// Asked after the wait: Windows gives the pid of a child that has exited to the next program, which can be the user's.

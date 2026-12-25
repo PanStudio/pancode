@@ -180,6 +180,12 @@ export interface StdioTransportOptions {
 	/** Maximum post-SIGKILL wait for process/handle closure. Defaults to 2s. */
 	terminationWaitMs?: number;
 	/**
+	 * Let the child outlive this process on Windows, as it does elsewhere. Windows ends an attached child with its
+	 * parent, before it sees the closed stdin, so what it ran stays and its session is never ended. It starts without a
+	 * console, so set this only for a program that opens no console window of its own.
+	 */
+	outlivesParent?: boolean;
+	/**
 	 * Sees each nonblank stdout line before JSON-RPC parsing. A peer that prints
 	 * plain text on stdout, such as an OAuth URL, routes it away here: the parser
 	 * fails every pending request on a `{`-prefixed line that is not JSON. Unset
@@ -574,7 +580,7 @@ class StdioJsonRpcTransport implements AcpJsonRpcTransport {
 			// POSIX detached children lead a new session/process group whose id is
 			// the child pid. That makes negative-pid signaling safe for this owned
 			// group. Windows has no such group; taskkill walks the tree there.
-			detached: process.platform !== "win32",
+			detached: process.platform !== "win32" || options.outlivesParent === true,
 			windowsHide: true,
 		});
 		this.child.stdout.setEncoding("utf8");

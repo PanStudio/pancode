@@ -63,6 +63,7 @@ export async function startAcpChild(cwd: string, env: NodeJS.ProcessEnv = proces
 	const command = await resolvePancodeCommand(env);
 	return createStdioTransport(command.file, [...command.prefix, "acp", "--cwd", cwd, "--permission-timeout", "605s"], {
 		cwd,
+		outlivesParent: true,
 		env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
 	});
 }
@@ -127,6 +128,7 @@ export async function runPancodeCommand(command: CliCommand, cwd: string, env: N
 		shell: false,
 		detached: process.platform !== "win32",
 		stdio: ["ignore", "pipe", "pipe"],
+		windowsHide: true,
 	});
 	const birthToken = child.pid ? processBirthToken(child.pid) : "";
 	return { child, birthToken };
@@ -145,7 +147,13 @@ export async function gitDiff(
 ): Promise<{ text: string; truncated: boolean } | null> {
 	const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
 	const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", `--${form}`, base, commit, "--"];
-	const child = spawn("git", args, { cwd, env, stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
+	const child = spawn("git", args, {
+		cwd,
+		env,
+		stdio: ["ignore", "pipe", "ignore"],
+		timeout: 30_000,
+		windowsHide: true,
+	});
 	const chunks: Buffer[] = [];
 	let bytes = 0;
 	child.stdout.on("data", (chunk: Buffer) => {
@@ -164,6 +172,7 @@ export async function startConfigureChild(env: NodeJS.ProcessEnv = process.env) 
 		shell: false,
 		detached: process.platform !== "win32",
 		stdio: ["pipe", "pipe", "pipe"],
+		windowsHide: true,
 	});
 	return { child, birthToken: child.pid ? processBirthToken(child.pid) : "" };
 }
@@ -179,6 +188,7 @@ export function startSshCommand(endpoint: SshEndpoint, remoteCommand: string, en
 		shell: false,
 		detached: process.platform !== "win32",
 		stdio: ["pipe", "pipe", "pipe"],
+		windowsHide: true,
 	});
 	return { child, birthToken: child.pid ? processBirthToken(child.pid) : "" };
 }
@@ -195,6 +205,7 @@ export function startSshForward(
 		shell: false,
 		detached: process.platform !== "win32",
 		stdio: ["ignore", "pipe", "pipe"],
+		windowsHide: true,
 	});
 	return { child, birthToken: child.pid ? processBirthToken(child.pid) : "" };
 }

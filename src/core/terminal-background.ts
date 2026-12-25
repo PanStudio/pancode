@@ -119,6 +119,11 @@ function colorFromOsc11(reply: string): Rgb | null {
 const DA1_REPLY = /\u001b\[\?([\d;]*)c/gu;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal replies are escape sequences.
 const XTVERSION_REPLY = /\u001bP>\|([^\u001b]*)\u001b\\/gu;
+/**
+ * The conhost of Windows answers DA1 itself but passes XTVERSION on to the terminal, so that reply arrives after the
+ * probe has left raw mode and is printed above the logo. PanTerm on Windows names itself in `TERM_PROGRAM`.
+ */
+const XTVERSION_QUERY = process.platform === "win32" ? "" : "\u001b[>0q";
 const REFRESH_REPORT_REPLY = new RegExp(`\\u001b\\[\\?${PANTERM_REFRESH_MODE};(\\d+)n`, "gu");
 
 /**
@@ -258,7 +263,7 @@ export async function probeTerminalHost(
 	const initial = terminalHost(env);
 	if (initial.herdr !== null) return;
 	if (initial.panterm === null) {
-		const reply = await probeUntilDa1(stdin, stdout, "\u001b[>0q\u001b[c", options.timeoutMs ?? 200);
+		const reply = await probeUntilDa1(stdin, stdout, `${XTVERSION_QUERY}\u001b[c`, options.timeoutMs ?? 200);
 		for (const [, version = ""] of reply.matchAll(XTVERSION_REPLY)) reportTerminalVersion(version);
 		const rest = reply.replace(XTVERSION_REPLY, "").replace(DA1_REPLY, "");
 		if (rest.length > 0) stdin.unshift(Buffer.from(rest, "latin1"));
@@ -291,7 +296,7 @@ export async function probeTerminalBackground(
 	// When PanTerm is already known from the environment, fold CSI ? 7701 h into the same query so we pay one
 	// terminal round trip instead of two; otherwise probe refresh only if XTVERSION discovers PanTerm.
 	const probeRefreshInline = terminalHost(env).panterm !== null;
-	const query = `${themeForced ? "" : "\u001b]11;?\u0007"}\u001b[>0q${probeRefreshInline ? `\u001b[?${PANTERM_REFRESH_MODE}h` : ""}\u001b[c`;
+	const query = `${themeForced ? "" : "\u001b]11;?\u0007"}${XTVERSION_QUERY}${probeRefreshInline ? `\u001b[?${PANTERM_REFRESH_MODE}h` : ""}\u001b[c`;
 	const reply = await probeUntilDa1(
 		stdin,
 		stdout,
