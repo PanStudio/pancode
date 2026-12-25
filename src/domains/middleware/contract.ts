@@ -16,14 +16,18 @@ import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookResult, Middl
  */
 export interface MiddlewareContract {
 	runHook(input: MiddlewareHookInput): MiddlewareHookResult;
-	/** Await the optional serialized phase after `runHook`; never used by tool admission. */
+	/**
+	 * Await the optional serialized phase after `runHook`; never used by tool admission. `hostOnly` leaves the
+	 * registrations that set `awaited` to `runAwaitedHook`.
+	 */
 	runAsyncHook?(
 		input: MiddlewareHookInput,
 		priorEffects?: ReadonlyArray<MiddlewareEffect>,
+		hostOnly?: boolean,
 	): Promise<MiddlewareHookResult>;
 	/** Synchronous: whether any awaited registration matches this point and, at a tool point, this tool. */
 	hasAwaitedHook?(hook: "before_tool" | "after_tool" | "turn_start", toolName?: string): boolean;
-	/** The awaited phase at tool points and turn_start: only registrations that set `awaited`. */
+	/** The awaited phase at tool points, turn_start and turn_end: only registrations that set `awaited`. */
 	runAwaitedHook?(
 		input: MiddlewareHookInput,
 		priorEffects?: ReadonlyArray<MiddlewareEffect>,

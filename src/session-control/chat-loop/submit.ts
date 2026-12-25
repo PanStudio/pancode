@@ -283,6 +283,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				}
 			}
 		} finally {
+			await middleware.endTurn(turnHolds);
 			// Settlements land before the lease release flushes, and possibly seals, the session's journal.
 			turn.collection?.abort();
 			middleware.releaseTurnHolds(turnHolds);

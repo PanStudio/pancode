@@ -503,6 +503,8 @@ interface UserHookRegistrationDeps {
 	/** Runs commands asynchronously without blocking the host event loop. */
 	runCommand: UserHookCommandRunner;
 	now?: () => number;
+	/** The id a session has, or will have once its first turn is filed: that turn's hooks run before the session exists. */
+	sessionId?: () => string | undefined;
 	/** Published project hooks stop executing after their approved surface changes or is revoked. */
 	isTrusted?: () => boolean;
 }
@@ -572,7 +574,7 @@ export function userHookToRegistration(
 	const shouldRun = (input: MiddlewareHookInput): boolean => {
 		if (!hook.enabled) return false;
 		if (hook.once === "session") {
-			const session = input.sessionId ?? "";
+			const session = input.sessionId ?? deps.sessionId?.() ?? "";
 			if (sessionsRun.has(session)) return false;
 			sessionsRun.add(session);
 		}
@@ -618,7 +620,7 @@ export function userHookToRegistration(
 					return [];
 				}
 				const spec = hook.spec;
-				const runOptions = commandRunOptions(hook, spec, input);
+				const runOptions = commandRunOptions(hook, spec, deps, input);
 				const settled = compactionTail
 					.then(async () => {
 						// Recheck drain and project hook trust right before launch, since either may change while queued.
@@ -655,7 +657,7 @@ export function userHookToRegistration(
 			const base = baseReceipt(input);
 			if (hook.spec.kind !== "command") return evaluateNonCommandHook(hook.spec, deps, base);
 			const startedAt = performance.now();
-			const result = await deps.runCommand(hook.spec.argv, commandRunOptions(hook, hook.spec, input));
+			const result = await deps.runCommand(hook.spec.argv, commandRunOptions(hook, hook.spec, deps, input));
 			return settleCommandResult(hook, hook.spec, deps, base, result, startedAt);
 		} catch (err) {
 			return recordAndHandleError(input, err);
@@ -700,7 +702,13 @@ function receiptExtension(source: UserHookExtensionSource): HookReceiptExtension
  * shapes its arguments as that agent does; results stay PanCode's own shapes. A
  * result that would push the payload past its cap is left out and flagged.
  */
-function hookPayload(hook: NormalizedUserHook, spec: NormalizedCommandHook, input: MiddlewareHookInput): string {
+function hookPayload(
+	hook: NormalizedUserHook,
+	spec: NormalizedCommandHook,
+	deps: UserHookRegistrationDeps,
+	input: MiddlewareHookInput,
+): string {
+	const sessionId = input.sessionId ?? (input.runId === undefined ? deps.sessionId?.() : undefined);
 	const call =
 		input.toolName === undefined
 			? undefined
@@ -709,7 +717,7 @@ function hookPayload(hook: NormalizedUserHook, spec: NormalizedCommandHook, inpu
 				: { name: input.toolName, input: input.toolArgs };
 	const payload: Record<string, unknown> = {
 		hook_event_name: spec.eventName ?? hook.on,
-		...(input.sessionId !== undefined ? { session_id: input.sessionId } : {}),
+		...(sessionId !== undefined ? { session_id: sessionId } : {}),
 		...(input.turnId !== undefined ? { turn_id: input.turnId } : {}),
 		...(input.runId !== undefined ? { run_id: input.runId } : {}),
 		cwd: spec.cwd ?? process.cwd(),
@@ -744,12 +752,13 @@ function isCommandLaunchFailure(result: UserHookCommandResult): boolean {
 function commandRunOptions(
 	hook: NormalizedUserHook,
 	spec: NormalizedCommandHook,
+	deps: UserHookRegistrationDeps,
 	input: MiddlewareHookInput,
 ): Parameters<UserHookCommandRunner>[1] {
 	return {
 		timeoutMs: spec.timeoutMs,
 		...(spec.cwd !== undefined ? { cwd: spec.cwd } : {}),
-		input: hookPayload(hook, spec, input),
+		input: hookPayload(hook, spec, deps, input),
 		origin: hook.source.origin,
 	};
 }

@@ -8,7 +8,7 @@
  * the settling firings held for the next request live here as plain fields.
  */
 
-import type { MiddlewareReminderSeverity } from "../../domains/middleware/index.js";
+import type { MiddlewareHookInput, MiddlewareReminderSeverity } from "../../domains/middleware/index.js";
 import type { TurnMiddlewareDeps } from "../turn-middleware.js";
 
 export interface PendingReminder {
@@ -35,4 +35,9 @@ export interface TurnMiddlewareScope {
 	readonly armed: Set<string>;
 	/** The awaited turn_start gate's firings, from the gate until fireTurnStart applies their effects. */
 	readonly gated: Set<string>;
+	/**
+	 * The started turn whose declared `turn_end` hooks have not run, and the event they get. A hook hears one end for
+	 * each start: a request that failed, a nudge or a message the run carries on with ends no turn.
+	 */
+	owedEnd: { token: number; input: MiddlewareHookInput } | null;
 }

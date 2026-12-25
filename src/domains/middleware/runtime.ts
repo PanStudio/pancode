@@ -91,7 +91,7 @@ export interface MiddlewareHookRegistration {
 	): Promise<ReadonlyArray<MiddlewareEffect>>;
 	/**
 	 * Opt into the per-tool or turn_start gate. A per-tool registration is not a batch-end observer.
-	 * At turn_end the host runs every matching async registration, with or without this flag.
+	 * At turn_end it marks a declared hook, which the host runs once, where the turn ends.
 	 */
 	awaited?: true;
 	/** `evaluate` runs a subprocess, so its first run gets no budget warmup grace. Only command hooks set it. */

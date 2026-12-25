@@ -6,7 +6,7 @@ import type { MiddlewareEffect, MiddlewareHookInput, MiddlewareHookResult } from
 import type { TurnMiddlewareScope } from "./scope.js";
 
 /** Each effect of a settling firing, mapped to that firing's id, by the order the runtime records them in. */
-export function firingsOf(result: MiddlewareHookResult): Map<MiddlewareEffect, string> {
+function firingsOf(result: MiddlewareHookResult): Map<MiddlewareEffect, string> {
 	const owners = new Map<MiddlewareEffect, string>();
 	let offset = 0;
 	for (const rule of result.fired ?? []) {
@@ -56,19 +56,22 @@ export function createHookRunners(scope: Pick<TurnMiddlewareScope, "deps">) {
 		}
 	};
 
+	/** The host's own async registrations, or with `declared` the hooks a user or an extension declared. */
 	const runMiddlewareTurnHookAsync = async (
 		input: MiddlewareHookInput,
 		priorEffects: ReadonlyArray<MiddlewareEffect>,
+		declared = false,
 	): Promise<typeof NO_HOOK_RESULT> => {
-		if (!deps.middleware?.runAsyncHook) return NO_HOOK_RESULT;
 		try {
-			const result = await deps.middleware.runAsyncHook(input, priorEffects);
-			return { effects: result.effects, firings: firingsOf(result) };
+			const result = declared
+				? await deps.middleware?.runAwaitedHook?.(input, priorEffects)
+				: await deps.middleware?.runAsyncHook?.(input, priorEffects, true);
+			return result === undefined ? NO_HOOK_RESULT : { effects: result.effects, firings: firingsOf(result) };
 		} catch (error) {
 			reportHookFailure(input.hook, error);
 			return NO_HOOK_RESULT;
 		}
 	};
 
-	return { reportHookFailure, runMiddlewareTurnHook, runMiddlewareTurnHookAsync };
+	return { runMiddlewareTurnHook, runMiddlewareTurnHookAsync };
 }
