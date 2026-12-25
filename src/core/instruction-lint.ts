@@ -37,7 +37,7 @@ const HABITS: readonly InstructionHabit[] = [
 		name: "verification ritual",
 		why: "Current models already check their work, so a reminder to check again buys repeated passes; name the command or the fact that settles it instead.",
 		pattern: anyOf(
-			"(?<!\\b(?:an?|the|final|quick|ready) (?:[\\w-]+ )?)\\b(?:double|triple)[-\\s]check(?:ing)?\\b",
+			"\\b(?:double|triple)[-\\s]check(?:ing)?\\b",
 			"\\b(?:verify|check|review) (?:all )?(?:of )?your (?:own )?(?:work|answers?)\\b",
 			"\\bre-?(?:check|verify|read|validate)\\b[^.;:\\n]{0,40} after (?:every|each)\\b",
 		),
@@ -47,7 +47,7 @@ const HABITS: readonly InstructionHabit[] = [
 		why: "Current models plan their own reasoning, so a script adds tokens, and a request to write the reasoning out can be refused; say what the answer must contain.",
 		pattern: anyOf(
 			"\\b(?:think|reason)\\b[^.;:\\n]{0,30} step[-\\s]by[-\\s]step\\b",
-			`\\b(?:(?:write|spell|lay) out|show|output|print|include) (?:all )?(?:of )?your (?:\\w+ )?${REASONING}(?! (?:level|effort|budget))\\b`,
+			`\\b(?:(?:write|spell|lay) out|show|output|print|include) (?:all )?(?:of )?your (?:\\w+ )?${REASONING}\\b`,
 			`\\b(?:in|inside|within|use|using|wrap|open|write|put|output)\\b[^.;\\n]{0,40}${REASONING_TAG}\`?`,
 			`^[^\\S\\n]*${REASONING_TAG}`,
 		),
