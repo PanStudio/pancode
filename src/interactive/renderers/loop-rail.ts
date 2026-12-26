@@ -10,7 +10,7 @@ import { jobPollFailure } from "../../core/job-types.js";
 import { GLYPH } from "../theme/index.js";
 
 /** A loop whose record failed to save or whose polls keep failing; the operator has something to look at. */
-export function isLoopFailing(job: JobRecord): boolean {
+function isLoopFailing(job: JobRecord): boolean {
 	return job.persistenceError !== null || (job.state === "active" && jobPollFailure(job) !== null);
 }
 
@@ -38,7 +38,7 @@ export function compareLoopPriority(left: JobRecord, right: JobRecord, now: numb
 	);
 }
 
-export function selectPrimaryLoop(
+function selectPrimaryLoop(
 	jobs: readonly JobRecord[],
 	now: number,
 ): { primary: JobRecord; othersCount: number; otherFailingCount: number } | null {
@@ -54,13 +54,13 @@ export function selectPrimaryLoop(
 }
 
 /** `3/20` for a bounded loop; `16 runs` for one that runs until stopped. */
-export function formatLoopCount(job: JobRecord): string {
+function formatLoopCount(job: JobRecord): string {
 	if (job.spec.count !== null) return `${job.settled}/${job.spec.count}`;
 	return `${job.settled} ${job.settled === 1 ? "run" : "runs"}`;
 }
 
 /** The job id on one line, at most ten cells. */
-export function shortLoopId(id: string): string {
+function shortLoopId(id: string): string {
 	const cleanId =
 		id
 			.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")

@@ -7,7 +7,7 @@
 import type { ExtensionStatus } from "@pancode/sdk/extension";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { boxIsland, GLYPH, onRaisedTheme, type PancodeTheme, padAnsi } from "../theme/index.js";
+import { GLYPH, type PancodeTheme } from "../theme/index.js";
 import type { SemanticRole } from "../theme/tokens.js";
 
 /** One extension's current status line (a `ui: status` set or a long command's progress). */
@@ -27,8 +27,6 @@ const TONE_ROLES = {
 	error: "error",
 } as const satisfies Record<ExtensionFact["tone"], SemanticRole>;
 
-/** The deck lists at most this many facts; the island's header counts the rest. */
-const DECK_FACT_ROWS = 4;
 const OWNER_PREFIX_SEP = /^[\s:·-]+/u;
 
 function cleanFactText(value: string): string {
@@ -71,32 +69,4 @@ export function extensionFactLine(theme: PancodeTheme, fact: ExtensionFact, room
 		GLYPH.ellipsis,
 		false,
 	);
-}
-
-/** The deck's Extensions island: one row per fact, its pack id then its status. Empty without facts. */
-export function renderExtensionsIsland(
-	baseTheme: PancodeTheme,
-	facts: ReadonlyArray<ExtensionFact> | undefined,
-	width: number,
-): string[] {
-	const shown = (facts ?? [])
-		.map((fact) => ({ id: cleanFactText(fact.id), text: cleanFactText(fact.text), tone: fact.tone }))
-		.filter((fact) => fact.text.length > 0);
-	if (shown.length === 0) return [];
-	const theme = onRaisedTheme(baseTheme);
-	const contentWidth = Math.max(1, width - 4);
-	const listed = shown.slice(0, DECK_FACT_ROWS);
-	const idCol = Math.min(Math.max(...listed.map((fact) => visibleWidth(fact.id))), Math.floor(contentWidth * 0.4));
-	const lines = listed.map((fact) => {
-		const id = padAnsi(theme.fg("fieldName", fact.id), idCol, GLYPH.ellipsis);
-		const text = truncateToWidth(fact.text, Math.max(1, contentWidth - idCol - 2), GLYPH.ellipsis, false);
-		return `${id}  ${theme.fg(TONE_ROLES[fact.tone], text)}`;
-	});
-	const more = shown.length - listed.length;
-	return boxIsland(baseTheme, {
-		title: "Extensions",
-		...(more > 0 ? { rightMeta: theme.fg("metadata", `+${more} more`), rightMetaRaw: true } : {}),
-		lines,
-		width,
-	});
 }

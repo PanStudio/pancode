@@ -14,7 +14,6 @@ import {
 } from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
 import { projectTaskMemoryActivity } from "../../domains/memory/task-memory-status.js";
-import { pluginSnapshotFor } from "../../domains/plugins/index.js";
 import { resolveModelDestination } from "../../domains/safety/index.js";
 import { createShareArchiver } from "../../domains/share/index.js";
 import { readTaskMemorySpendSummary } from "../../domains/telemetry/index.js";
@@ -103,15 +102,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		if (distillationNotice !== null) initialNotices.push(distillationNotice);
 	}
 
-	const activePluginIds = () =>
-		pluginSnapshotFor(process.cwd())
-			.packages.filter((p) => p.loadable && (p.kind === undefined || p.kind === "plugin"))
-			.map((p) => p.id);
-	let dashboardPlugins = activePluginIds();
-	const unsubscribeDashboardPlugins = bus.subscribe("plugin.reloaded", () => {
-		dashboardPlugins = activePluginIds();
-	});
-	termination.onTerminate(() => unsubscribeDashboardPlugins());
 	const unsubscribeInteractiveLedgerWake = onHostLedgerAppend((ledger, seq) => {
 		bus.emit("ledger.appended", { ledger, seq });
 	});
@@ -228,10 +218,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		options.attach ?? (configuredAttach !== "off" && process.platform !== "win32" ? configuredAttach : undefined);
 	await startInteractive({
 		jobs: jobHost.operations,
-		getConnections: () => ({
-			mcp: toolBootstrap.mcpCapabilities?.connectedIds() ?? [],
-			plugins: dashboardPlugins,
-		}),
 		...(mcpSubmit ? { mcpSubmit } : {}),
 		bus,
 		providers,
@@ -399,7 +385,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		...(session ? { getSessionId: () => session.current()?.id ?? null } : {}),
 		...(contextDomain
 			? {
-					getContextState: (cwd?: string) => contextDomain.contextState(cwd),
 					onInit: runContextInit,
 					onContextClear: async (
 						options: {

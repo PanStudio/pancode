@@ -699,7 +699,6 @@ interface PriorSessionSummary {
 	lastActiveAt: string;
 	name: string | null;
 	firstMessagePreview: string | null;
-	messageCount: number;
 }
 
 /** A session touched this recently may still be open in another window; it is not "prior". */
@@ -712,15 +711,14 @@ const PRIOR_SESSION_QUIET_MS = 10 * 60 * 1000;
  * each transcript, then parses only the chosen one, so its cost stays flat as
  * history grows. Excluded: the current session, its fork parent and children,
  * sessions active within the last ten minutes (a concurrent window), and
- * sessions with fewer than `minOperatorMessages` operator messages. The
- * session-start prompt fact and the TUI's `last here` both take one, so they
- * name the session `/resume` lists first (dogfood F7).
+ * sessions `/resume` hides because no model answered in them, so the
+ * session-start prompt fact and the TUI's `last here` name the session
+ * `/resume` lists first (dogfood F7).
  */
 export function latestPriorSession(
 	cwd: string,
 	currentSessionId: string,
 	now = Date.now(),
-	minOperatorMessages = 2,
 ): PriorSessionSummary | null {
 	const dir = join(pancodeStatePath(), "sessions", cwdHash(cwd));
 	if (!existsSync(dir)) return null;
@@ -771,7 +769,7 @@ export function latestPriorSession(
 			// Skip unreadable ledgers so an older readable session still surfaces.
 			continue;
 		}
-		if (scan.messageCount < minOperatorMessages) continue;
+		if (!scan.hasModelTurn) continue;
 		// This line rides a later session that holds none of these labels and may go anywhere, so a restricted
 		// session offers its id and time only: labels are per session, and a name can be set after the read.
 		// A session recorded with memory off gets the same answer, because off also covers what later prompts may read.
@@ -783,7 +781,6 @@ export function latestPriorSession(
 			name: withheld ? null : scan.name || null,
 			// Uncut: the quoting site bounds it on a token boundary, and a cut here could split a secret first.
 			firstMessagePreview: preview,
-			messageCount: scan.messageCount,
 		};
 	}
 	return null;

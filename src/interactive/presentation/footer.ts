@@ -17,11 +17,10 @@ const ROWS_FOR_BOTH = 40;
 
 export function createPresentationFooter(scope: PresentationScope) {
 	const { deps, factories, requestRender } = scope;
-	const { fleetBand, harnessFacts, notify } = scope.factsStage;
+	const { harnessFacts, notify } = scope.factsStage;
 	const footerDeps: FooterDashboardDeps = {
 		facts: harnessFacts,
 		providers: deps.providers,
-		fleetBand,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
 		getAsk: () => dockTop(deps.tui)?.frame.dockAsk?.() ?? null,
 		isScrolledAway: () => scope.transcriptView?.isFollowingEnd === false,
@@ -33,7 +32,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 		},
 		hasDraft: () => (scope.composerEditor?.getText() ?? "").length > 0,
 		onNoRoom: () => notify("info", "The footer opens in a window of 60 columns and 23 rows or more.", "keyboard:footer"),
-		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		...(deps.workspaceSurfaces
 			? {
@@ -41,12 +39,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 					getWorkspaceLine: (width: number) => deps.workspaceSurfaces?.footerLine(width) ?? null,
 				}
 			: {}),
-		...(deps.backgroundWork
-			? {
-					getBackgroundShells: () => deps.backgroundWork?.list() ?? [],
-					stopBackgroundShell: (id: string) => deps.backgroundWork?.stop(id, "stopped by the operator"),
-				}
-			: {}),
+		...(deps.backgroundWork ? { getBackgroundShells: () => deps.backgroundWork?.list() ?? [] } : {}),
 		getTerminalColumns: () => deps.terminal.columns,
 		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
 		onHeightChange: (rows) => {
