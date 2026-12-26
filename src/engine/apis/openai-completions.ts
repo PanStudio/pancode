@@ -445,7 +445,8 @@ function normalizeIncomingToolArgsPayload(payload: unknown): boolean {
 			if (!isRecord(container) || !Array.isArray(container.tool_calls)) continue;
 			for (const tc of container.tool_calls) {
 				if (!isRecord(tc) || !isRecord(tc.function)) continue;
-				if (tc.function.arguments !== undefined && typeof tc.function.arguments !== "string") {
+				// Null says this chunk carries no arguments. As the text "null" it would lead the real ones and break the call.
+				if (tc.function.arguments != null && typeof tc.function.arguments !== "string") {
 					tc.function.arguments = JSON.stringify(tc.function.arguments);
 					changed = true;
 				}
