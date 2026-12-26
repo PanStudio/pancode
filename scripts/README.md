@@ -46,7 +46,7 @@ use system `/tmp` or commit run output under `scripts/`.
 
 `build/` (build and bundling):
 
-- `build/build.ts`: `pnpm run build`. Regenerates the runtime registration module, runs tsup for the CLI and worker bundles, then the three asset steps below in order; `--clean` empties `dist/` first and `--watch` rebuilds the bundles on change.
+- `build/build.ts`: `pnpm run build`. Regenerates the runtime registration module, runs tsup for the CLI and worker bundles beside the three asset steps below; `--clean` empties `dist/` first and `--watch` rebuilds the bundles on change.
 - `build/tsup.config.ts`: tsup bundle entries, chunk merging, declaration emit, and post-build GUI/grammar/notice asset assembly imported by `build/build.ts`.
 - `build/build-runtime-registration.ts`: generates `src/domains/extensions/runtime-registration.mjs` from the SDK's registration rules; lint checks the committed module.
 - `build/build-output.ts`: shared stage timing, size and color output for the build steps.
@@ -75,12 +75,13 @@ use system `/tmp` or commit run output under `scripts/`.
   - `hygiene/packaging.ts`: `package.json` allowlist vs `release-manifest.json` and `resolvePackageRoot()` call sites.
   - `hygiene/repo-and-ci.ts`: hub pin, third-party notices, license headers, runtime registration, site docs snapshot, gitignored references, tracked-ignored paths.
 - `ci/check-lane.mjs` (+ `.d.mts`): `pnpm run check:lane`.
-- `ci/ci.mjs`: `pnpm run ci`, here and in `.github/workflows/ci.yml`.
+- `ci/ci.mjs`: `pnpm run ci`; `.github/workflows/ci.yml` runs the same steps on several machines with `--part`.
 - `ci/check-window-glyphs.mjs`: holds the characters `src/` prints against the fonts the PanCode window embeds.
 - `ci/ci-tests.mjs`: the root, GUI, package, coverage, local, and full test selections and their runner.
 - `ci/ci-tools.mjs`: fetches the pinned ripgrep and fd release archives the test tiers use, locally and in CI.
 - `ci/gate-env.mjs` (+ `.d.mts`): pins one time zone and locale for every gate process.
 - `ci/gui-no-network-preload.mjs`: preloaded by `test:file` so GUI tests refuse live network calls.
+- `ci/warm-tsx.mjs`: compiles every TypeScript file the tests load into tsx's cache once, while the gate builds.
 - `ci/test-file-bound.mjs`: enforces the per-file timeout and process cleanup for `test:file` on Linux.
 - `ci/check-dist.mjs`: refuses a `dist/` built from another commit before `test:full`.
 - `ci/check-packed-install.mjs`: `pnpm run check:packed-install`.
@@ -128,6 +129,7 @@ Shipped installers (root):
 - `release/release.mjs`: `pnpm run release`. Tests, pushes, builds on GitHub, approves and publishes the release of `HEAD`.
 - `release/build.mjs`: `pnpm run release:build`. Builds the npm tarball, the bundles, the installers, `SHA256SUMS` and the website into one directory.
 - `release/bundle.mjs`: assembles one bundle per target from the pinned Node.js, the npm tarball and the lockfile's production dependencies.
+- `release/pgzip.py`: `gzip -n -9` on every core, for the bundles.
 - `release/panterm.mjs`: finds, downloads and validates the published PanTerm archives, and puts them into the release's `assets/` directory and `SHA256SUMS`.
 - `release/node-runtime.json`, `release/pin-node.mjs`: the Node.js release every bundle carries, with the SHA-256 of its archive per target, and the script that writes that file after checking the Node.js release signature.
 - `release/smoke.mjs`: `pnpm run release:smoke`.
@@ -137,7 +139,8 @@ Shipped installers (root):
 - `release/release-manifest.json`: runtime files the installed package must contain.
 - `release/release-audit.mjs` (+ `.d.mts`): audits the exact bundled dependency versions for advisories.
 
-The required check `ci (24)` runs `pnpm run ci` on every pull request and version
-branch push. A release is a dispatch of the same workflow by `pnpm run release`:
-`build` makes every file from the commit, `npm` and `publish` publish them, and
-`install` tries them on Linux and Windows afterwards.
+The required check `ci (24)` passes when every part of `pnpm run ci` passed, on
+every pull request and version branch push. A release is a dispatch of the same
+workflow by `pnpm run release`: `build` makes every file from the commit, `npm`
+and `publish` publish them, and `install` tries them on Linux and Windows
+afterwards.
