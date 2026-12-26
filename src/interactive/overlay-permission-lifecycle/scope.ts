@@ -53,6 +53,7 @@ export interface WorkerEscalationEntry {
 	actionClass: ActionClass;
 	axis: ApprovalRequestView["axis"];
 	reason: string;
+	netReason?: string;
 	target?: string;
 	consequence?: string[];
 	fallback: "deny" | "fail";

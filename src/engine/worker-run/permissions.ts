@@ -9,6 +9,7 @@
 
 import { homedir } from "node:os";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
+import { OTHER_COMPUTER_RULE_ID } from "../../core/views/approval-words.js";
 import type { ApprovalAuthority } from "../../domains/safety/admission.js";
 import { describeBashCallConsequences } from "../../domains/safety/command-consequence.js";
 import { confirmationRuleOf } from "../../domains/safety/decision-events.js";
@@ -384,6 +385,11 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 			// `target` is flattened to one redacted line. Display text only, never read by a decision.
 			const consequence = describeBashCallConsequences(call.tool, call.args, { home: homedir });
 			const summary = `${call.tool} requires ${actionClass} confirmation`;
+			// Only the judgement knows which other computer a call leads to; its first reason says so, cleaned and cut.
+			const reasons = [
+				...(decision.policy?.ruleId === OTHER_COMPUTER_RULE_ID ? decision.policy.reasons.slice(0, 1) : []),
+				...decision.classification.reasons,
+			];
 			emit({
 				type: "pancode_permission_escalated",
 				payload: {
@@ -395,7 +401,7 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 					axis: meta.axis,
 					decision: {
 						actionClass,
-						reasons: decision.classification.reasons,
+						reasons,
 						...(decision.policy?.reasonCode ? { reasonCode: decision.policy.reasonCode } : {}),
 						...(decision.policy?.ruleId ? { ruleId: decision.policy.ruleId } : {}),
 						...(decision.policy?.policySource ? { policySource: decision.policy.policySource } : {}),
@@ -417,7 +423,7 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 					argDigest,
 					effect,
 					summary,
-					reasons: decision.classification.reasons.slice(0, 8),
+					reasons: reasons.slice(0, 8),
 					axis: meta.axis,
 					timeoutMs: escalationConfig.timeoutMs,
 					...(meta.toolCallId !== undefined ? { toolCallId: meta.toolCallId } : {}),

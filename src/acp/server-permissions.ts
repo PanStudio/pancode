@@ -14,6 +14,7 @@ import {
 	DISPATCH_READ_ROOTS_RULE_ID,
 	OTHER_COMPUTER_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
+	safetyNetRailText,
 } from "../core/views/approval-words.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
 import { COMMAND_CONSEQUENCE_MAX_SEVERE } from "../domains/safety/command-consequence.js";
@@ -34,6 +35,7 @@ import {
 	mainApprovalRequestView,
 	mutationFacts,
 	sessionApprovalTask,
+	workerNetReason,
 } from "../session-control/approval-request-facts.js";
 import type { ApprovalRequestView, MutationFacts } from "../session-control/approval-request-view.js";
 import type { AttachApprovalScreenPort, AttachControlSurface } from "../session-control/attach-host.js";
@@ -403,13 +405,20 @@ function installWorkerAskBridge(
 					input.diagnostics?.(`worker permission ${ask.requestId} had no open tool call to ask under`);
 					return;
 				}
+				const axis = workerAskAxis(payload);
 				const facts = decisionFactsForPermission({
 					tool: ask.tool,
 					actionClass: decisionActionClass(payload.actionClass),
-					axis: workerAskAxis(payload),
+					axis,
 					origin: { kind: "worker", agentId: ask.agentId, runId: ask.runId },
 				});
-				const presentation = classifyDecisionPresentation(facts);
+				const viewAxis: ApprovalRequestView["axis"] =
+					axis.kind === "safety-net" ? { kind: "net", ruleId: axis.ruleId } : axis;
+				const netReason = workerNetReason(viewAxis, payload.reasons);
+				const presentation = sayOtherComputer(classifyDecisionPresentation(facts), {
+					axis: viewAxis,
+					...(netReason !== undefined ? { netReason } : {}),
+				});
 				const approveAction = presentation.requiredActions.find((action) => action.id === "approve-once");
 				const denyAction = presentation.requiredActions.find((action) => action.id === "deny");
 				const stopAction = presentation.requiredActions.find((action) => action.id === "stop");
@@ -433,7 +442,6 @@ function installWorkerAskBridge(
 				const cancelled = new Promise<{ kind: "cancelled"; reason: string }>((resolveCancelled) => {
 					queue.cancel = (reason: string) => resolveCancelled({ kind: "cancelled", reason });
 				});
-				const axis = workerAskAxis(payload);
 				const directSlot = createDirectDecisionSlot(
 					queue,
 					{
@@ -441,8 +449,9 @@ function installWorkerAskBridge(
 						tool: ask.tool,
 						origin: { kind: "worker", agentId: ask.agentId, runId: ask.runId },
 						actionClass: decisionActionClass(payload.actionClass),
-						axis: axis.kind === "safety-net" ? { kind: "net", ruleId: axis.ruleId } : axis,
+						axis: viewAxis,
 						reason: snapshot.title,
+						...(netReason !== undefined ? { netReason } : {}),
 						...(typeof payload.target === "string" ? { target: payload.target } : {}),
 						consequence,
 					},
@@ -666,6 +675,15 @@ function decisionCopy(value: string): string {
 	return boundString(redactCallText(sanitizeCallTargetText(value)), ACP_MAX_DECISION_COPY_BYTES);
 }
 
+/** What every rail's card says here tells nothing about this call; this rail knows which computer hears of it. */
+function sayOtherComputer(
+	presentation: DecisionPresentation,
+	{ axis, netReason }: Pick<ApprovalRequestView, "axis" | "netReason">,
+): DecisionPresentation {
+	if (axis.kind !== "net" || axis.ruleId !== OTHER_COMPUTER_RULE_ID) return presentation;
+	return { ...presentation, consequenceCopy: netReason ?? safetyNetRailText(axis.ruleId) };
+}
+
 /**
  * The classification the server already performed to label the two options,
  * attached to the ask instead of discarded. Everything here is host-derived:
@@ -885,10 +903,7 @@ export function installPermissionBridge(input: {
 		// A dispatch plan is named by what one approval starts, as the terminal card names it.
 		const planTitle = meta.dispatchPlan !== undefined ? dispatchPlanTitle(meta.dispatchPlan) : undefined;
 		const view = mainApprovalRequestView(call, decision, meta, DEFAULT_AUTONOMY_LEVEL, undefined);
-		const presentation = classifyDecisionPresentation(facts);
-		// What every rail's card says here tells nothing about this call; this rail knows which computer hears of it.
-		if (view.axis.kind === "net" && view.axis.ruleId === OTHER_COMPUTER_RULE_ID && view.netReason !== undefined)
-			presentation.consequenceCopy = view.netReason;
+		const presentation = sayOtherComputer(classifyDecisionPresentation(facts), view);
 		const approveAction = presentation.requiredActions.find((action) => action.id === "approve-once");
 		const denyAction = presentation.requiredActions.find((action) => action.id === "deny");
 		const stopAction = presentation.requiredActions.find((action) => action.id === "stop");
