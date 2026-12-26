@@ -1107,15 +1107,10 @@ function malformedToolArgsMessage(
 	model: Model<"openai-completions">,
 	toolName: string,
 	requiredFields: ReadonlyArray<string>,
-	argumentsError: string | undefined,
 ): string {
 	const metadata = modelRoute(model);
 	const connection = metadata?.connectionId ?? model.provider;
 	const runtime = metadata?.runtimeId ?? model.provider;
-	// Pi 1.3 empties the arguments of a call whose JSON did not parse and names the fault (upstream #10897). The
-	// call still fails closed here, but as malformed JSON rather than as the empty-arguments template fault.
-	if (argumentsError !== undefined)
-		return `Tool-call arguments are not valid JSON for connection '${connection}' model '${model.id}' tool '${toolName}' on an OpenAI-compatible runtime: ${argumentsError.split("\n", 1)[0]}`;
 	const required = requiredFields.length > 0 ? ` Required fields: ${requiredFields.join(", ")}.` : "";
 	const workaround =
 		model.provider === "llamacpp" || runtime === "llamacpp"
@@ -1284,16 +1279,17 @@ function malformedToolCallsStage(model: Model<"openai-completions">, context: Co
 			// salvage-parsed arguments) and continues with error tool results.
 			// Turning that into an error here aborts the worker before recovery.
 			if (event.type === "done" && event.message.stopReason !== "length") {
+				// Pi also empties the arguments of a call whose JSON did not parse and names the fault on it (upstream
+				// #10897). That call goes on to the agent loop, which refuses it and tells the model what to send again.
 				const malformed = event.message.content.find(
-					(block) => block.type === "toolCall" && requiredByTool.has(block.name) && hasEmptyArguments(block.arguments),
+					(block) =>
+						block.type === "toolCall" &&
+						block.argumentsError === undefined &&
+						requiredByTool.has(block.name) &&
+						hasEmptyArguments(block.arguments),
 				);
 				if (malformed?.type === "toolCall") {
-					const message = malformedToolArgsMessage(
-						model,
-						malformed.name,
-						requiredByTool.get(malformed.name) ?? [],
-						malformed.argumentsError,
-					);
+					const message = malformedToolArgsMessage(model, malformed.name, requiredByTool.get(malformed.name) ?? []);
 					ctl.settle(finalErrorFromPartial(event.message, message));
 					return null;
 				}

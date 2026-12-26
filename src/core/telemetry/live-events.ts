@@ -313,6 +313,8 @@ export interface LoopBlockedPayload {
 	disposition: LoopBlockedDisposition;
 	/** The blocked call's own earlier failure, as the block restates it; absent when it never failed. */
 	priorFailure?: string;
+	/** Present when none of the repeats ran because their arguments were refused: the fault they share. */
+	argumentFault?: string;
 	at: number;
 	turnId?: string;
 }

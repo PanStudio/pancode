@@ -270,6 +270,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		observeRejectedAttempt,
 		guardOverrideForRejectedAttempt,
 		guardBlocked,
+		refusedCallBlock,
 	} = createRegistryAttempts(reg);
 
 	const { routeAsk, judgeJobHostEffects } = createRegistryAsk(reg);
@@ -310,6 +311,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 				if (admission.kind === "allow") prepareSnapshot(call, admission.decision, options);
 			});
 		},
+		refusedCallBlock,
 		async invoke(call, options) {
 			// A multi-path read is N single-path reads: each takes the single-call entry, so admission, the safety
 			// policy, denial memory, hooks and the observation pool all see one path per call, as they always have.

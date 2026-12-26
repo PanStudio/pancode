@@ -22,6 +22,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
 import { refusedTaskLines } from "../../core/views/approval-words.js";
 import { projectDiff } from "../../core/views/diff-presentation.js";
+import { argumentFault } from "../../core/views/tool-words.js";
 import { withoutModelRejectionAdvice } from "../../domains/safety/rejection-feedback.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -713,7 +714,9 @@ export function renderToolPreview(
 				const tally = command
 					? (index: number) => TEST_TALLY_LINE.test(stripTerminalSequences(ink[index] ?? ""))
 					: undefined;
-				rows.push(...previewLines(body, resultLimit, width, command || !finished, rail, BODY_INDENT_VISIBLE_WIDTH, tally));
+				// A command refused for its arguments never ran: its text opens on the fault and ends on their echo.
+				const tail = !finished || (command && argumentFault(safeText) === null);
+				rows.push(...previewLines(body, resultLimit, width, tail, rail, BODY_INDENT_VISIBLE_WIDTH, tally));
 			}
 		}
 		// Guidance middleware attached for the model is not the tool's output and asks

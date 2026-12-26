@@ -254,6 +254,13 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		bumpBoundedCounter(succeededFingerprints, callIdentity(tool, input.toolArgs), SUCCEEDED_FINGERPRINT_LIMIT);
 	};
 
+	/** A call refused for its arguments never reaches after_tool; its fault is what a block restates. */
+	const recordRefusal = (identity: string, argumentFault: string): string => {
+		const failure = clipFailure(argumentFault) ?? argumentFault;
+		setBoundedLruEntry(failedResults, identity, failure, SUCCEEDED_FINGERPRINT_LIMIT);
+		return failure;
+	};
+
 	// after_tool touchpoint: extend or reset the per-turn stagnation streak. A
 	// result without a fingerprint (errors, non-string outputs) breaks the
 	// streak rather than extending it.
@@ -355,6 +362,7 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		},
 		recordWorkspaceMutation,
 		recordMonitorCollectProgress,
+		recordRefusal,
 		recordSuccessfulResult,
 		recordResultForStagnation,
 		recordRepeatCredit,

@@ -75,6 +75,7 @@ export function buildToolHookInput(
 	// outer occurrence. Every other hook still fires under the inner name.
 	if (options?.nested === true) metadata.nested = true;
 	if (options?.origin === "harness") metadata.origin = "harness";
+	if (options?.argumentFault !== undefined) metadata.argumentFault = options.argumentFault;
 	// A prompt template's turn bounds, for the loop guard's per-turn budget and step policy.
 	const { budget, turnPolicy, mode } = options?.turnConstraints ?? {};
 	if (mode !== undefined) metadata.turnMode = mode;

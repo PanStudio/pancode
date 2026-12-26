@@ -22,6 +22,15 @@ export function formatSize(bytes: number): string {
 	return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 }
 
+/**
+ * What a call refused for its arguments got wrong (`command: missing`), or null for any other text. The refusal ends
+ * on the arguments it echoes for the model, so its last lines never name the fault.
+ */
+export function argumentFault(text: string): string | null {
+	const refusal = /^(?:Validation failed|Invalid arguments) for tool "[^\n]*?":\s*(?:- )?(.+)/u.exec(text);
+	return refusal?.[1]?.replace(/, so the call did not run.*$/u, "") ?? null;
+}
+
 /** A call's arguments as a subject rule reads them: always an object. */
 type SubjectArgs = Readonly<Record<string, unknown>>;
 

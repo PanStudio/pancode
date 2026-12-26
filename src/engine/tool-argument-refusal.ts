@@ -5,6 +5,20 @@ import { repairJson } from "@earendil-works/pi-ai";
 const RECEIVED_DELIMITER = "\n\nReceived arguments:\n";
 const EXCERPT_CHARS = 40;
 
+/**
+ * The fault a refusal names, without the advice and the echoed arguments that follow it. Of broken JSON no piece stays, not
+ * even the one the parser quotes in its own message: it may hold a secret, and the loop guard repeats this text everywhere.
+ */
+export function argumentFaultOf(refusal: string): string {
+	const told = refusal.split(RECEIVED_DELIMITER, 1)[0] ?? refusal;
+	return /^[^\n]*\nWhat failed: .*?(?=[.:]?\n|, (?:\.{3})?")/su.exec(told)?.[0] ?? told;
+}
+
+/** The fault without the character or the list index it was found at: a mistake that only moves is still the same one. */
+export function faultWithoutPlace(fault: string): string {
+	return fault.replace(/ (?:token '|at position ).+| at character \d+|\.\d+(?=[.:])/gsu, "");
+}
+
 /** Pi parses the repaired text, so its position runs ahead of the received text by one for each raw tab or newline. */
 function receivedOffset(received: string, repairedOffset: number): number {
 	let low = 0;

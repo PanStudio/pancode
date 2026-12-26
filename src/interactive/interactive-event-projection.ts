@@ -332,7 +332,9 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 			} else if (event.disposition !== "stop") {
 				deps.appendTranscriptNotice(
 					"warn",
-					`[loop-guard] blocked ${event.tool}: identical call repeated ${event.repeatCount}x in window (block ${event.blocksThisTurn}/${event.budget} this turn).`,
+					event.argumentFault === undefined
+						? `[loop-guard] blocked ${event.tool}: identical call repeated ${event.repeatCount}x in window (block ${event.blocksThisTurn}/${event.budget} this turn).`
+						: `[loop-guard] ${event.tool} was refused in ${event.repeatCount} messages for the same fault in its arguments (block ${event.blocksThisTurn}/${event.budget} this turn).`,
 				);
 			}
 			deps.requestRender();

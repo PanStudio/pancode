@@ -91,6 +91,15 @@ export function loopBlockBaseReason(
 	);
 }
 
+/** The block of a call whose arguments were refused again for the fault the model was already told. */
+export function refusedArgumentsReason(tool: string, repeatCount: number, fault: string): string {
+	return (
+		`loop detected: ${tool} was called in ${repeatCount} messages with arguments that were refused for the same fault, so ` +
+		`none of these calls ran:\n${fault}\nNext: send arguments that fix what the error names, use a different tool, or answer ` +
+		"from the results you already have."
+	);
+}
+
 /**
  * A model that repeats a call which failed for a stated reason has lost that
  * reason; the block says it again so the fix is in front of the model (WTF-P
@@ -132,10 +141,10 @@ export function clipFailure(message: string): string | undefined {
 }
 
 /** Blocked-call result text for the backstop stop (the operator sees loopBlockedStopReason). */
-export function synthesisBackstopReason(tool: string): string {
+export function synthesisBackstopReason(tool: string, argumentFault?: string): string {
 	return (
 		`loop guard: tool calls stayed disabled and ${tool} was called again instead of answering, so the turn is ` +
-		"being stopped. Summarize what you found for the operator."
+		`being stopped. ${argumentFault === undefined ? "" : `Its arguments were refused each time: ${argumentFault.split("\n", 1)[0]}. `}Summarize what you found for the operator.`
 	);
 }
 
