@@ -47,7 +47,7 @@ function cutMiddle(name: string, max: number): string {
  * way leads there; the card shows it whole as the call's target. `computer` is null when it cannot be said which one.
  */
 export function otherComputerText(computer: string | null, link: string | null): string {
-	const where = link === null ? "this path is on" : `${cutMiddle(link, 20)} leads to`;
+	const where = link === null ? "this path is on" : `${cutMiddle(link, 28)} leads to`;
 	return `${where} another computer, ${computer === null ? "and PanCode cannot tell which one" : cutMiddle(computer, 48)}`;
 }
 

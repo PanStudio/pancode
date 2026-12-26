@@ -3,6 +3,7 @@
 
 import {
 	actionClassWords,
+	OTHER_COMPUTER_RULE_ID,
 	safetyNetRailText,
 	TERMINAL_SURFACE_EFFECT_TEXT,
 	TERMINAL_SURFACE_RULE_ID,
@@ -76,10 +77,11 @@ export function renderToolAwaitingApproval(
 		view.axis.kind === "net" && view.axis.ruleId === TERMINAL_SURFACE_RULE_ID
 			? TERMINAL_SURFACE_EFFECT_TEXT
 			: actionClassWords(view.actionClass, approvedWorkers(view));
+	const axis = approvalAxisText(view);
 	const why =
 		view.axis.kind === "autonomy"
-			? `At ${approvalAxisText(view)}, PanCode asks you before a call that ${actionWords}`
-			: `${approvalAxisText(view)} held this call for you; it ${actionWords}`;
+			? `At ${axis}, PanCode asks you before a call that ${actionWords}`
+			: `${axis}${axis === view.netReason ? ", so this call waits for you" : " held this call for you"}; it ${actionWords}`;
 	lines.push(...cardRows(toolMeta(why), width, false));
 	const facts = [
 		...(target !== undefined && target.length > 0 && !leadShowsTarget ? [["target", target]] : []),
@@ -98,11 +100,13 @@ export function renderToolAwaitingApproval(
  * it. The System One gate and the session's test-runner consent are named as
  * themselves: their rail ids only keep the audit row and the approval axis
  * distinct, and "safety-net rail" would send someone scrolling back to look
- * for a standing rule that does not exist.
+ * for a standing rule that does not exist. The rule about other computers is
+ * stated by the computer it asked about.
  */
-export function approvalAxisText(view: Pick<ApprovalRequestView, "axis">): string {
+export function approvalAxisText(view: Pick<ApprovalRequestView, "axis" | "netReason">): string {
 	// `default autonomy`, the setting's own words, rather than the field name `autonomy level default`.
 	if (view.axis.kind === "autonomy") return `${view.axis.level} autonomy`;
+	if (view.axis.ruleId === OTHER_COMPUTER_RULE_ID && view.netReason !== undefined) return view.netReason;
 	return safetyNetRailText(view.axis.ruleId);
 }
 
