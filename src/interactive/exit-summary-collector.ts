@@ -109,7 +109,7 @@ export interface ExitSummarySnapshot {
 	 * config value; `path` is then the config file that sets it.
 	 */
 	gitHooks?: ReadonlyArray<{ path: string; kind: string; key?: string }>;
-	/** The loops this exit pauses, by label; absent when none was active. One paused before stays as it was. */
+	/** The loops this exit pauses, by label; empty when each was paused before, absent when the session holds none. */
 	pausedLoops?: ReadonlyArray<string>;
 	/**
 	 * Git operations PanCode ran itself after such a change, by `outcome`: a
@@ -355,6 +355,18 @@ function exitSpend(
 		verified: verifiedOutcomeWords(view, sessionVerifiedOutcomes(view, entries, workerRunIds)),
 		cache: cacheShareWords(view),
 		economy: view.economy().total,
+	};
+}
+
+/**
+ * The session's unfinished loops. The card is written before the job controller closes, which pauses exactly the ones
+ * still active here.
+ */
+function sessionLoops({ jobs }: Pick<CollectorDeps, "jobs">): Pick<ExitSummarySnapshot, "pausedLoops"> {
+	const loops = (jobs?.list() ?? []).filter((job) => job.state !== "terminal");
+	if (loops.length === 0) return {};
+	return {
+		pausedLoops: loops.filter((job) => job.state === "active").map((job) => loopLabel(job, PAUSED_LOOP_CHARS)),
 	};
 }
 
@@ -853,10 +865,11 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 		deps.bus.subscribe("run.completed", settled),
 		deps.bus.subscribe("run.failed", settled),
 	];
-	/** The session the summary names: null until a model turn ran in it, or when the visit reopened it. */
+	/** The session the summary names: null until it holds a model turn or a loop, unless the visit reopened it. */
 	const namedSession = (): { id: string; name: string | null } | null => {
 		const session = deps.session?.current();
-		if (!session || (!hasModelTurn && reopenedSessionId !== session.id)) return null;
+		if (!session) return null;
+		if (!hasModelTurn && reopenedSessionId !== session.id && !sessionLoops(deps).pausedLoops) return null;
 		return { id: session.id, name: session.name ?? null };
 	};
 	return {
@@ -970,10 +983,6 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			const sessions = new Set([...visitSessions, session.id]).size;
 			const turns = visitTurns.count(session.id);
 			const humanWaitMs = visitHumanWaitMs(entries, visitFrom);
-			// The card is written before the job controller closes, which pauses exactly the loops still active here.
-			const pausedLoops = (deps.jobs?.list() ?? [])
-				.filter((job) => job.state === "active")
-				.map((job) => loopLabel(job, PAUSED_LOOP_CHARS));
 			return {
 				sessionId: session.id,
 				sessionName: session.name,
@@ -1007,7 +1016,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 				workers: [...workers.values()],
 				compactions: compactions.get(session.id) ?? 0,
 				...(gitHooks.length > 0 ? { gitHooks } : {}),
-				...(pausedLoops.length > 0 ? { pausedLoops } : {}),
+				...sessionLoops(deps),
 				...(autonomy !== null ? { autonomy } : {}),
 				...(sessions > 1
 					? {

@@ -439,7 +439,7 @@ function pausedLoopFacts(snapshot: Pick<ExitSummarySnapshot, "pausedLoops">): st
 	const [first, ...others] = snapshot.pausedLoops ?? [];
 	if (first === undefined) return null;
 	const more = others.length > 0 ? ` and ${others.length} more` : "";
-	return [`${sanitizeCallTargetText(first)}${more}`, "resume, then /loop resume"];
+	return [`${sanitizeCallTargetText(first)}${more}`, "resume shows how to go on"];
 }
 
 /**
@@ -512,7 +512,14 @@ export function renderExitSummary(
 	// The visit's own figures: a card too tight for them folds them into `glance` rather than dropping them.
 	const core: Section[] = [];
 	let glance: Section | null = null;
-	if (!tierPolicy(tier).evidence) {
+	// A session that holds a loop alone never made a call, so its totals would read as zeros and gaps.
+	const loopOnly =
+		snapshot.pausedLoops !== undefined &&
+		snapshot.workers.length === 0 &&
+		spend.kind === "ready" &&
+		!sessionWide &&
+		spend.visitCalls + spend.visitNeverSent === 0;
+	if (!tierPolicy(tier).evidence && !loopOnly) {
 		const model = models.at(-1);
 		routine.push({
 			label: "",
@@ -532,7 +539,7 @@ export function renderExitSummary(
 			],
 		});
 		core.push(...routine);
-	} else {
+	} else if (tierPolicy(tier).evidence) {
 		const hooks = gitHooksSummary(snapshot);
 		const git = internalGitSummary(snapshot);
 		// A hook runs outside the sandbox on the next git command, so these follow the disclosures.
@@ -616,9 +623,11 @@ export function renderExitSummary(
 			lines: [clean(spend.kind === "ready" ? whole(tokenRowFacts(spend.breakdown, tier)) : [SPEND_NOT_AVAILABLE])],
 		};
 		const cost: Section = { label: "cost", lines: [clean(whole(sessionCostFacts(spend, tier)))] };
-		routine.push(tokens, cost);
-		core.push(tokens, cost);
-		routine.push({ label: "verified", lines: [clean(whole(verifiedFacts(spend, tier)))] });
+		if (!loopOnly) {
+			routine.push(tokens, cost);
+			core.push(tokens, cost);
+			routine.push({ label: "verified", lines: [clean(whole(verifiedFacts(spend, tier)))] });
+		}
 		if (tierPolicy(tier).provenance && spend.kind === "ready" && spend.cache !== null) {
 			routine.push({
 				label: "cache",
