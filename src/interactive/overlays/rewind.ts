@@ -22,7 +22,14 @@ import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAn
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { type IslandRisk, type IslandWindow, islandButtons, islandFace, islandVerdict } from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
-import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
+import {
+	buildResponsiveHint,
+	createCachedBody,
+	FocusBox,
+	pageVerb,
+	type RowBudgetedBody,
+	showPancodeOverlayFrame,
+} from "../overlay-frame.js";
 import {
 	chip,
 	chipRows,
@@ -42,6 +49,9 @@ import { detailWithHead, type ListOverlayItem } from "./list-overlay-model.js";
 
 const REWIND_EMPTY =
 	"No workspace snapshots in this session yet. PanCode takes one before it first changes files in a turn and before every destructive command, in a Git work tree with safety.snapshots on.";
+
+const forkEmpty = (original: string): string =>
+	`No workspace snapshots in this fork yet. Files changed before the fork can be rewound in the original session: /resume ${original}, then /rewind.`;
 
 /** Why nothing restores while the session is busy; `inFlight` is what keeps it busy. */
 export const rewindRefusal = (inFlight: string): string =>
@@ -64,8 +74,8 @@ function differenceChip(n: number, counts: RewindCounts): string {
 	if (count === undefined) return statusChip(theme, "warning", "not counted");
 	const ignored = counts.ignored?.get(n) ?? 0;
 	if (count === 0 && ignored === 0) return statusChip(theme, "ok", "same as now");
-	if (count === 0) return statusChip(theme, "ok", `0 to restore ${GLYPH.sep} ${ignored} ignored`);
-	if (ignored > 0) return chip(theme, `${count} to restore ${GLYPH.sep} ${ignored} ignored`, "neutral");
+	if (count === 0) return statusChip(theme, "ok", `0 to restore ${GLYPH.sep} ${ignored} left alone`);
+	if (ignored > 0) return chip(theme, `${count} to restore ${GLYPH.sep} ${ignored} left alone`, "neutral");
 	return chip(theme, `${count} file${count === 1 ? "" : "s"} differ${count === 1 ? "s" : ""}`, "neutral");
 }
 
@@ -201,6 +211,8 @@ function rewindListItems(
 
 export interface OpenRewindListOptions {
 	records: ReadonlyArray<WorkspaceSnapshotRecord>;
+	/** With no records: the session this one was forked from, which holds the snapshots from before the fork. */
+	original?: string;
 	/** A turn may still change these files, so the list reads but offers no restore while it runs. */
 	turnInFlight?: () => string | false;
 	onSelect: (n: number) => void;
@@ -220,7 +232,7 @@ export function openRewindListOverlay(tui: TUI, options: OpenRewindListOptions):
 		items: rewindListItems(options.records, "pending", turnInFlight),
 		layout: "split",
 		unit: "snapshots",
-		emptyMessage: REWIND_EMPTY,
+		emptyMessage: options.original === undefined ? REWIND_EMPTY : forkEmpty(options.original),
 		hints: () => (turnInFlight() ? [] : [{ key: "Enter", verb: "preview rewind", short: "preview", critical: true }]),
 		leadWithHints: true,
 		status: (width) => {
@@ -253,44 +265,60 @@ function rewindVerdictText(record: WorkspaceSnapshotRecord, plan: RewindPlan): s
 	const r = plan.restore.length;
 	const rm = plan.remove.length;
 	const headResets = resetsHead(plan);
-	if (r + rm === 0 && !headResets) return `Snapshot #${record.n}: 0 to restore, 0 to remove (already matches).`;
+	if (r + rm === 0 && !headResets)
+		return `Snapshot #${record.n}: 0 to restore, 0 to remove${plan.kept.some((kept) => kept.gone) ? "" : " (already matches)"}.`;
 	return `Rewind to snapshot #${record.n}: restore ${r}, remove ${rm}${headResets ? ", reset HEAD and index" : ""}.`;
 }
 
 /**
- * Confirmation island parts: verdict with risk tag plus pinned snapshot reason/time and pre-rewind recovery promise,
- * windowed evidence (paths, refs, guarantees, literal recovery commands), and actionable buttons.
+ * What stays in place around the evidence: the verdict with its risk tag, the warnings, the snapshot's reason and time
+ * and the promise of a pre-rewind snapshot above it, the buttons below.
  */
-function buildRewindIslandParts(
+function rewindIslandEdges(
 	rawRecord: WorkspaceSnapshotRecord,
-	rawPlan: RewindPlan,
+	plan: RewindPlan,
 	writers: string,
 	width: number,
-): { verdict: string[]; body: string[]; buttons: string[] } {
+): { verdict: string[]; buttons: string[] } {
 	const theme = pancodeTheme();
-	const pathsShown = tierPolicy().decisionPreviewRows;
 	const record = displaySafe(rawRecord);
-	const plan = displaySafe(rawPlan);
 	const inner = Math.max(8, Math.floor(width));
-	const risk = rewindRisk(rawPlan);
-	const headResets = resetsHead(rawPlan);
+	const risk = rewindRisk(plan);
+	const headResets = resetsHead(plan);
 	const actionable = plan.restore.length + plan.remove.length > 0 || headResets;
+	const gone = plan.kept.filter((kept) => kept.gone).map((kept) => kept.path);
 
-	// Pinned: verdict with risk tag, snapshot reason and time, and the pre-rewind recovery promise.
 	const when = `${dateLocal(record.at)} ${clockLocal(record.at)} ${GLYPH.sep} ${snapshotWhat(record)}`;
 	const promise = !actionable
-		? "The workspace already matches this snapshot. Nothing would change."
+		? `${gone.length > 0 ? "Everything else" : "The workspace"} already matches this snapshot. Nothing would change.`
 		: headResets
 			? "A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command for HEAD."
 			: "A pre-rewind snapshot is taken first, so /rewind can undo this.";
+	const warned = (line: string): string[] => (line ? wrapTextWithAnsi(theme.fg("warning", line), inner) : []);
 	const verdict = [
 		...islandVerdict(theme, theme.style("heading", rewindVerdictText(record, plan), { bold: true }), risk, inner),
-		...(actionable && writers ? wrapTextWithAnsi(theme.fg("warning", writers), inner) : []),
+		...warned(namesLine("Gone and not in this snapshot, so their files do not come back", gone)),
+		...(actionable ? warned(writers) : []),
+		...warned(
+			namesLine("Changed by you or another program while no tool ran; the pre-rewind snapshot keeps them", plan.outside),
+		),
 		...wrapTextWithAnsi(theme.fg("annotation", when), inner),
 		...wrapTextWithAnsi(theme.fg("info", promise), inner),
 	];
+	const entries = [
+		...(actionable ? [{ label: ["Restore", "Restore"] as const, key: "Enter" }] : []),
+		{ label: ["Back to snapshots", "Back"] as const, key: "Esc" },
+	];
+	return { verdict, buttons: islandButtons(theme, entries, risk, [], inner) };
+}
 
-	// Windowed evidence: paths, pinned refs, literal recovery commands, and guarantees.
+/** What scrolls: every path the rewind touches or leaves, the pinned refs with their commands, and the guarantees. */
+function rewindEvidence(rawPlan: RewindPlan, width: number): string[] {
+	const theme = pancodeTheme();
+	const plan = displaySafe(rawPlan);
+	const inner = Math.max(8, Math.floor(width));
+	const headResets = resetsHead(plan);
+	const outside = new Set(plan.outside);
 	const body: string[] = [];
 	const pushWrapped = (token: Parameters<typeof theme.fg>[0], text: string): void => {
 		body.push(...wrapTextWithAnsi(theme.fg(token, text), inner));
@@ -298,8 +326,9 @@ function buildRewindIslandParts(
 	const group = (heading: string, paths: ReadonlyArray<string>): void => {
 		if (paths.length === 0) return;
 		body.push(sectionRule(theme, inner, heading, { meta: String(paths.length) }));
-		for (const rel of paths.slice(0, pathsShown)) pushWrapped("menuDescription", `  ${rel}`);
-		if (paths.length > pathsShown) pushWrapped("annotation", `  and ${paths.length - pathsShown} more`);
+		const [first, rest] = [paths.filter((rel) => outside.has(rel)), paths.filter((rel) => !outside.has(rel))];
+		for (const rel of first) pushWrapped("warning", `${GLYPH.warn} ${rel}`);
+		for (const rel of rest) pushWrapped("menuDescription", `  ${rel}`);
 	};
 	group("Restore", plan.restore);
 	group("Remove", plan.remove);
@@ -334,13 +363,7 @@ function buildRewindIslandParts(
 				: "A rewind restores files only. Run the commands shown to bring back a moved or deleted ref.",
 		);
 	}
-
-	const entries = [
-		...(actionable ? [{ label: ["Restore", "Restore"] as const, key: "Enter" }] : []),
-		{ label: ["Back to snapshots", "Back"] as const, key: "Esc" },
-	];
-	const buttons = islandButtons(theme, entries, risk, [], inner);
-	return { verdict, body, buttons };
+	return body;
 }
 
 export interface OpenRewindConfirmOptions {
@@ -354,21 +377,24 @@ export interface OpenRewindConfirmOptions {
 	onCancel: () => void;
 }
 
-/** The writers a preview names before it counts the rest, so the buttons stay on a small screen. */
-const WRITERS_SHOWN = 3;
+/** The names a pinned line shows before it counts the rest, so the buttons stay on a small screen. */
+const NAMES_SHOWN = 3;
 
-function writersLine(writers: ReadonlyArray<string>): string {
-	if (writers.length === 0) return "";
-	const more = writers.length > WRITERS_SHOWN ? ` and ${writers.length - WRITERS_SHOWN} more` : "";
-	return displaySafe(
-		`${GLYPH.warn} Still running, can overwrite the restored files: ${writers.slice(0, WRITERS_SHOWN).join(", ")}${more}.`,
-	);
+function namesLine(what: string, names: ReadonlyArray<string>): string {
+	if (names.length === 0) return "";
+	const more = names.length > NAMES_SHOWN ? ` and ${names.length - NAMES_SHOWN} more` : "";
+	return displaySafe(`${GLYPH.warn} ${what}: ${names.slice(0, NAMES_SHOWN).join(", ")}${more}.`);
 }
+
+const writersLine = (writers: ReadonlyArray<string>): string =>
+	namesLine("Still running, can overwrite the restored files", writers);
 
 class RewindConfirmBody implements Component, RowBudgetedBody {
 	private rows = 0;
 	private writers = "";
 	private readonly window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: true };
+	/** Kept between frames: a rewind can touch thousands of paths. */
+	private readonly evidence = createCachedBody((width) => rewindEvidence(this.plan, width));
 
 	constructor(
 		private readonly record: WorkspaceSnapshotRecord,
@@ -385,8 +411,14 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 		this.rows = Math.max(0, Math.floor(rows));
 	}
 
-	scrollBy(delta: number): void {
-		this.window.scroll = Math.max(0, Math.min(this.window.scroll + delta, this.window.maxScroll));
+	/** Whether `data` is a scroll key. A page is what the window shows, so paging skips no path. */
+	scroll(data: string): boolean {
+		const { pageRows, maxScroll } = this.window;
+		const steps = { up: -1, down: 1, pageUp: -pageRows, pageDown: pageRows, first: -maxScroll, last: maxScroll };
+		const step = steps[pageVerb(data) as keyof typeof steps];
+		if (step === undefined) return false;
+		this.window.scroll = Math.max(0, Math.min(this.window.scroll + step, maxScroll));
+		return true;
 	}
 
 	buttonsShown(): boolean {
@@ -396,11 +428,13 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 	render(width: number): string[] {
 		const theme = pancodeTheme();
 		this.writers = writersLine(this.stillWriting());
-		const parts = buildRewindIslandParts(this.record, this.plan, this.writers, width);
-		return islandFace(theme, parts, width, this.rows, this.window);
+		const edges = rewindIslandEdges(this.record, this.plan, this.writers, width);
+		return islandFace(theme, { ...edges, body: this.evidence.render(width) }, width, this.rows, this.window);
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.evidence.invalidate();
+	}
 }
 
 export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOptions): OverlayHandle {
@@ -411,13 +445,7 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 		x: 0,
 		onInput: (data: string): void => {
 			if (settled || isKeyRelease(data)) return;
-			if (matchesKey(data, "up")) {
-				body.scrollBy(-1);
-				tui.requestRender();
-				return;
-			}
-			if (matchesKey(data, "down")) {
-				body.scrollBy(1);
+			if (body.scroll(data)) {
 				tui.requestRender();
 				return;
 			}
@@ -472,7 +500,8 @@ export function formatRewindOutcome(outcome: RewindOutcome): {
 			level: "error",
 			text: `/rewind failed: ${outcome.reason}. Snapshot #${outcome.preRewind.n} holds the files from before the rewind.`,
 		};
-	const { kept, failed } = outcome;
+	const { failed } = outcome;
+	const kept = outcome.kept.filter((entry) => !entry.gone);
 	const named = failed.slice(0, DETAIL_LIST_SHOWN).map((entry) => `${entry.path}: ${entry.why}`);
 	if (failed.length > named.length) named.push(`and ${failed.length - named.length} more`);
 	const recover = outcome.refs.flatMap((ref) => (ref.recover !== null ? [`  ${ref.recover}`] : []));

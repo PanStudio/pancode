@@ -214,7 +214,7 @@ export function islandButtons(
  */
 export function islandFace(
 	theme: PancodeTheme,
-	face: { verdict: string[]; body: string[]; buttons: string[] },
+	face: { verdict: string[]; body: ReadonlyArray<string>; buttons: string[] },
 	width: number,
 	budget: number,
 	window: IslandWindow,

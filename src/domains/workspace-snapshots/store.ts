@@ -6,8 +6,14 @@ import { performance } from "node:perf_hooks";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { errorText } from "../../core/type-guards.js";
-import { recordedSessionIds, sessionRecorded } from "../../engine/session.js";
+import {
+	readSessionFileEntries,
+	recordedSessionIds,
+	sessionCurrentPath,
+	sessionRecorded,
+} from "../../engine/session.js";
 import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, SnapshotUnavailableError } from "./git.js";
+import { changedOutsideCalls, type WriteSpan } from "./outside-changes.js";
 import {
 	pinIdentity,
 	type RefState,
@@ -19,7 +25,7 @@ import {
 	snapshotPins,
 	unpinnedRefs,
 } from "./pins.js";
-import { applyRewind, ignoredOccupied, leftOutPaths, placePins, planRewind } from "./rewind.js";
+import { applyRewind, goneSkips, ignoredOccupied, leftOutPaths, placePins, planRewind } from "./rewind.js";
 import {
 	compactPrivateObjects,
 	nameIndex,
@@ -167,6 +173,8 @@ export interface WorkspaceSnapshotRecord {
 	skipped: SnapshotSkip[];
 	/** Refs this snapshot keeps reachable. */
 	pins: SnapshotPin[];
+	/** ISO time the rewind this snapshot was taken for had written its files. */
+	rewoundAt?: string;
 }
 
 export interface WorkspaceSnapshotRequest {
@@ -194,6 +202,8 @@ export type WorkspaceSnapshotOutcome =
 export interface RewindKept {
 	path: string;
 	why: string;
+	/** Nothing is left at the path and the snapshot has no copy, so a rewind does not bring its files back. */
+	gone?: true;
 }
 
 export interface RewindPlan {
@@ -204,6 +214,8 @@ export interface RewindPlan {
 	remove: string[];
 	/** Differences a rewind leaves alone, with the reason. */
 	kept: RewindKept[];
+	/** Those of `restore` and `remove` changed while nothing of this session ran; empty unless the preview was told what did. */
+	outside: string[];
 	/** The snapshot's ref pins against the refs as they stand; only a before-the-land rewind moves HEAD. */
 	refs: RewindRef[];
 }
@@ -242,7 +254,8 @@ export interface WorkspaceSnapshots {
 	list(): WorkspaceSnapshotRecord[];
 	/** How many files each snapshot differs from the workspace by, keyed by snapshot number. */
 	differences(): Promise<SnapshotDifferences>;
-	preview(n: number): Promise<RewindPreview>;
+	/** `others`: when the session's runs and other work the session file does not time ran; only with it is `outside` read. */
+	preview(n: number, others?: ReadonlyArray<WriteSpan>): Promise<RewindPreview>;
 	restore(n: number): Promise<RewindOutcome>;
 }
 
@@ -349,6 +362,8 @@ interface WorkspaceReading {
 const readySnapshots = new Map<string, WorkspaceReading>();
 /** A ready snapshot is trusted as long as the plumbing config it was staged under. */
 const READY_MS = 60_000;
+/** What a land may take to merge into the checkout after its snapshot; a run's own times end before it. */
+const LAND_MS = 60_000;
 /** By then the request that carries a call's result is out, and the model's answer to it is not back yet. */
 export const AFTER_REQUEST_MS = 100;
 /** Session directories where none could be made ready in time; their calls wait for their own snapshot alone. */
@@ -665,6 +680,37 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			return outcome;
 		} catch (error) {
 			return { kind: "failed", reason: errorText(error), preRewind: pre };
+		} finally {
+			const log = readLog(dir);
+			const own = log?.snapshots.find((record) => record.n === pre.n);
+			if (log && own) {
+				own.rewoundAt = new Date().toISOString();
+				try {
+					writeLog(dir, log);
+				} catch {
+					// A full disk: the next preview then takes the files this rewind wrote for changes from outside.
+				}
+			}
+		}
+	};
+
+	/** See {@link changedOutsideCalls}; none where the session keeps no file to tell by. */
+	const outsideChanges = (
+		root: string,
+		target: WorkspaceSnapshotRecord,
+		paths: string[],
+		others: ReadonlyArray<WriteSpan>,
+	): string[] => {
+		try {
+			const own = (readLog(dir)?.snapshots ?? []).flatMap(({ at, reason, rewoundAt }): WriteSpan[] => {
+				const from = Date.parse(at);
+				if (rewoundAt !== undefined) return [{ from, to: Date.parse(rewoundAt) }];
+				return reason === "land" ? [{ from, to: from + LAND_MS }] : [];
+			});
+			const entries = readSessionFileEntries(sessionCurrentPath(sessionId), { onWarning: () => {} });
+			return changedOutsideCalls({ root, cwd, paths }, Date.parse(target.at), entries, [...own, ...others]);
+		} catch {
+			return [];
 		}
 	};
 
@@ -740,7 +786,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 						const own = entries.filter((entry) => entry.pair === pair);
 						const leftOut = await leftOutPaths(staging, repo, record, own, deadline);
 						const alone = own.filter((entry) => ignoredEntries.has(entry) || leftOut.has(entry.path)).length;
-						ignored.set(record.n, alone);
+						ignored.set(record.n, alone + goneSkips(repo.root, record).length);
 						counts.set(record.n, own.length - alone);
 					}
 					return { kind: "counts" as const, counts, ignored };
@@ -749,7 +795,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 				return { kind: "unavailable", reason: errorText(error) };
 			}
 		},
-		async preview(n) {
+		async preview(n, others) {
 			if (idProblem !== null) return { kind: "unavailable", reason: idProblem };
 			try {
 				return await locked(async () => {
@@ -758,7 +804,9 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 					const repo = await resolveRepository(cwd, deadline);
 					const current = (await stage(repo, deadline)).tree;
 					const { converted: _, ...plan } = await planRewind(staging, repo, target, current, deadline);
-					return { kind: "plan" as const, plan: { ...plan, refs: await placePins(repo, target, deadline) } };
+					const paths = [...plan.restore, ...plan.remove];
+					const outside = others === undefined ? [] : outsideChanges(repo.root, target, paths, others);
+					return { kind: "plan" as const, plan: { ...plan, outside, refs: await placePins(repo, target, deadline) } };
 				});
 			} catch (error) {
 				return { kind: "unavailable", reason: errorText(error) };
