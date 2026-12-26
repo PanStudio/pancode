@@ -52,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, 1/2, 2/2]
+        part: [checks, package, 1/4, 2/4, 3/4, 4/4]
     steps:
       - run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,9 +71,16 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare -Urpf --kill-child --mount-proc true
+      # What tsx compiled in an earlier run, so only changed files are compiled again. tsx drops entries after a week.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ contains(matrix.part, '/') }}
+        with:
+          path: ${{ runner.temp }}/tsx-*
+          key: tsx-${{ github.run_id }}
+          restore-keys: tsx-
       # How long each test file took, so the next run starts the longest first.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ matrix.part != 'checks' }}
+        if: ${{ contains(matrix.part, '/') }}
         with:
           path: ${{ runner.temp }}/pancode-test-seconds.json
           key: test-seconds-${{ matrix.part }}-${{ github.run_id }}

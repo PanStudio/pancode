@@ -35,7 +35,7 @@ A version with no suffix (`0.9.9`) or ending in `-rc.N` (`0.9.9-rc.2`) publishes
 
 | Where | What | Time |
 | --- | --- | --- |
-| This machine | `pnpm run ci`: checks, build, every test tier, and this machine's install, upgrade, rollback and uninstall. Skipped for a commit it already passed on here | 4.5 min |
+| This machine | `pnpm run ci`: checks, build, every test tier, and this machine's install, upgrade, rollback and uninstall. Skipped for a commit it already passed on here | about 2 min |
 | This machine | Only when `apps/panterm` changed: builds the Linux and Windows window and publishes them as `window-<version>`, where the `build` job picks them up | 9 min from nothing |
 | `build` | The npm tarball, every bundle, the installers and the website from the commit, and an install of the tarball. Holds no secret | about 4 min |
 | `npm` | Hands the tarball to npm | seconds |
@@ -49,7 +49,7 @@ The command approves the `release` environment only after the gate passed here, 
 
 **Mac.** GitHub often has no free Mac, so only an x.y.0 release uses one: it builds a changed Mac window before the release and tries the install after it. Every other release carries the newest Mac window there is, which may be older than the Linux and Windows one.
 
-Every push to a version branch and every pull request runs `ci (24)`, the same `pnpm run ci` on Linux plus the rebuild check of the native binaries. A release does not wait for it. `pnpm run release:build -- --out <dir>` and `pnpm run release:smoke -- <dir>/assets` run the two halves of a build alone.
+Every push to a version branch and every pull request runs the parts of `pnpm run ci` side by side on Linux, plus the rebuild check of the native binaries. `ci (24)` passes when all of them did. A release does not wait for it. `pnpm run release:build -- --out <dir>` and `pnpm run release:smoke -- <dir>/assets` run the two halves of a build alone.
 
 After finishing a release line, create the next version branch from `main` and set the next development version.
 
