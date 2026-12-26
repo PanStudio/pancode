@@ -45,7 +45,7 @@ describe("worker RPC", { concurrency: 4 }, () => {
 			t.after(() => slow.close());
 			await slow.ready();
 			await slow.call("programs.list", {});
-			await assert.rejects(slow.call("programs.list", {}, { deadlineMs: 15 }), /exceeded its deadline/);
+			await assert.rejects(slow.call("programs.list", {}, { deadlineMs: 200 }), /exceeded its deadline/);
 			assert.equal(slow.pendingCount, 1);
 			await setTimeout(900);
 			assert.equal(slow.pendingCount, 0);
