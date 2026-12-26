@@ -32,7 +32,8 @@ export function pancodeCredentialStorePaths(home: string = homedir()): string[] 
  * `<state>/agentives` holds raw agent ledger segments across all audiences, so
  * workers must read only their filtered view through the host socket.
  * `<state>/mailbox` holds cross-session envelopes, launch tokens and nudge
- * sockets across every PanCode session on this machine. Masked as whole
+ * sockets across every PanCode session on this machine.
+ * `<state>/drafts` holds what the operator typed and never sent. Masked as whole
  * directories, so a later rewrite of a file inside cannot drop the mask,
  * and resolved without creating anything.
  */
@@ -43,6 +44,7 @@ export function pancodeControlPaths(): string[] {
 			path.join(state, "gui"),
 			path.join(state, "agentives"),
 			path.join(state, "mailbox"),
+			path.join(state, "drafts"),
 			...backgroundServiceDirs(),
 		];
 	} catch {

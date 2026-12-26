@@ -132,6 +132,7 @@ export function removeSessionDirectory(sessionId: string, closing?: PancodeSessi
 	// The record is already gone under the claim lock; removal needs no lock.
 	rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 	rmSync(join(stateDir, "memory", "banks", `${sessionId}.json`), { force: true });
+	rmSync(join(stateDir, "drafts", `${sessionId}.json`), { force: true });
 	forgetCachedListing(basename(dirname(dir)), sessionId);
 	forgetExtensionSessionState(stateDir, sessionId);
 	// An undeletable ledger stays; nothing reads it once no session descends from it.
