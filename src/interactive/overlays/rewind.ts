@@ -22,7 +22,14 @@ import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAn
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { type IslandRisk, type IslandWindow, islandButtons, islandFace, islandVerdict } from "../decision-island.js";
 import { displaySafe } from "../display-safe.js";
-import { buildResponsiveHint, FocusBox, type RowBudgetedBody, showPancodeOverlayFrame } from "../overlay-frame.js";
+import {
+	buildResponsiveHint,
+	createCachedBody,
+	FocusBox,
+	pageVerb,
+	type RowBudgetedBody,
+	showPancodeOverlayFrame,
+} from "../overlay-frame.js";
 import {
 	chip,
 	chipRows,
@@ -259,26 +266,23 @@ function rewindVerdictText(record: WorkspaceSnapshotRecord, plan: RewindPlan): s
 }
 
 /**
- * Confirmation island parts: verdict with risk tag plus pinned snapshot reason/time and pre-rewind recovery promise,
- * windowed evidence (paths, refs, guarantees, literal recovery commands), and actionable buttons.
+ * What stays in place around the evidence: the verdict with its risk tag, the warnings, the snapshot's reason and time
+ * and the promise of a pre-rewind snapshot above it, the buttons below.
  */
-function buildRewindIslandParts(
+function rewindIslandEdges(
 	rawRecord: WorkspaceSnapshotRecord,
-	rawPlan: RewindPlan,
+	plan: RewindPlan,
 	writers: string,
 	width: number,
-): { verdict: string[]; body: string[]; buttons: string[] } {
+): { verdict: string[]; buttons: string[] } {
 	const theme = pancodeTheme();
-	const pathsShown = tierPolicy().decisionPreviewRows;
 	const record = displaySafe(rawRecord);
-	const plan = displaySafe(rawPlan);
 	const inner = Math.max(8, Math.floor(width));
-	const risk = rewindRisk(rawPlan);
-	const headResets = resetsHead(rawPlan);
+	const risk = rewindRisk(plan);
+	const headResets = resetsHead(plan);
 	const actionable = plan.restore.length + plan.remove.length > 0 || headResets;
 	const gone = plan.kept.filter((kept) => kept.gone).map((kept) => kept.path);
 
-	// Pinned: verdict with risk tag, snapshot reason and time, and the pre-rewind recovery promise.
 	const when = `${dateLocal(record.at)} ${clockLocal(record.at)} ${GLYPH.sep} ${snapshotWhat(record)}`;
 	const promise = !actionable
 		? `${gone.length > 0 ? "Everything else" : "The workspace"} already matches this snapshot. Nothing would change.`
@@ -293,8 +297,19 @@ function buildRewindIslandParts(
 		...wrapTextWithAnsi(theme.fg("annotation", when), inner),
 		...wrapTextWithAnsi(theme.fg("info", promise), inner),
 	];
+	const entries = [
+		...(actionable ? [{ label: ["Restore", "Restore"] as const, key: "Enter" }] : []),
+		{ label: ["Back to snapshots", "Back"] as const, key: "Esc" },
+	];
+	return { verdict, buttons: islandButtons(theme, entries, risk, [], inner) };
+}
 
-	// Windowed evidence: paths, pinned refs, literal recovery commands, and guarantees.
+/** What scrolls: every path the rewind touches or leaves, the pinned refs with their commands, and the guarantees. */
+function rewindEvidence(rawPlan: RewindPlan, width: number): string[] {
+	const theme = pancodeTheme();
+	const plan = displaySafe(rawPlan);
+	const inner = Math.max(8, Math.floor(width));
+	const headResets = resetsHead(plan);
 	const body: string[] = [];
 	const pushWrapped = (token: Parameters<typeof theme.fg>[0], text: string): void => {
 		body.push(...wrapTextWithAnsi(theme.fg(token, text), inner));
@@ -302,8 +317,7 @@ function buildRewindIslandParts(
 	const group = (heading: string, paths: ReadonlyArray<string>): void => {
 		if (paths.length === 0) return;
 		body.push(sectionRule(theme, inner, heading, { meta: String(paths.length) }));
-		for (const rel of paths.slice(0, pathsShown)) pushWrapped("menuDescription", `  ${rel}`);
-		if (paths.length > pathsShown) pushWrapped("annotation", `  and ${paths.length - pathsShown} more`);
+		for (const rel of paths) pushWrapped("menuDescription", `  ${rel}`);
 	};
 	group("Restore", plan.restore);
 	group("Remove", plan.remove);
@@ -338,13 +352,7 @@ function buildRewindIslandParts(
 				: "A rewind restores files only. Run the commands shown to bring back a moved or deleted ref.",
 		);
 	}
-
-	const entries = [
-		...(actionable ? [{ label: ["Restore", "Restore"] as const, key: "Enter" }] : []),
-		{ label: ["Back to snapshots", "Back"] as const, key: "Esc" },
-	];
-	const buttons = islandButtons(theme, entries, risk, [], inner);
-	return { verdict, body, buttons };
+	return body;
 }
 
 export interface OpenRewindConfirmOptions {
@@ -374,6 +382,8 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 	private rows = 0;
 	private writers = "";
 	private readonly window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: true };
+	/** Kept between frames: a rewind can touch thousands of paths. */
+	private readonly evidence = createCachedBody((width) => rewindEvidence(this.plan, width));
 
 	constructor(
 		private readonly record: WorkspaceSnapshotRecord,
@@ -390,8 +400,14 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 		this.rows = Math.max(0, Math.floor(rows));
 	}
 
-	scrollBy(delta: number): void {
-		this.window.scroll = Math.max(0, Math.min(this.window.scroll + delta, this.window.maxScroll));
+	/** Whether `data` is a scroll key. A page is what the window shows, so paging skips no path. */
+	scroll(data: string): boolean {
+		const { pageRows, maxScroll } = this.window;
+		const steps = { up: -1, down: 1, pageUp: -pageRows, pageDown: pageRows, first: -maxScroll, last: maxScroll };
+		const step = steps[pageVerb(data) as keyof typeof steps];
+		if (step === undefined) return false;
+		this.window.scroll = Math.max(0, Math.min(this.window.scroll + step, maxScroll));
+		return true;
 	}
 
 	buttonsShown(): boolean {
@@ -401,11 +417,13 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 	render(width: number): string[] {
 		const theme = pancodeTheme();
 		this.writers = writersLine(this.stillWriting());
-		const parts = buildRewindIslandParts(this.record, this.plan, this.writers, width);
-		return islandFace(theme, parts, width, this.rows, this.window);
+		const edges = rewindIslandEdges(this.record, this.plan, this.writers, width);
+		return islandFace(theme, { ...edges, body: this.evidence.render(width) }, width, this.rows, this.window);
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.evidence.invalidate();
+	}
 }
 
 export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOptions): OverlayHandle {
@@ -416,13 +434,7 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 		x: 0,
 		onInput: (data: string): void => {
 			if (settled || isKeyRelease(data)) return;
-			if (matchesKey(data, "up")) {
-				body.scrollBy(-1);
-				tui.requestRender();
-				return;
-			}
-			if (matchesKey(data, "down")) {
-				body.scrollBy(1);
+			if (body.scroll(data)) {
 				tui.requestRender();
 				return;
 			}
