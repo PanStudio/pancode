@@ -11,7 +11,7 @@
  */
 
 import type { PancodeSettings } from "../core/config.js";
-import { installDiagnosticSink } from "../core/diagnostics.js";
+import { type DiagnosticLevel, installDiagnosticSink } from "../core/diagnostics.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
 import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { getTerminationCoordinator, setShutdownTextWrapper } from "../core/termination.js";
@@ -52,7 +52,7 @@ interface BootDiagnostic {
 	readonly stream: "stdout" | "stderr";
 	readonly text: string;
 	/** What the writer said it is; absent for raw boot output. */
-	readonly level?: "warning" | "error";
+	readonly level?: DiagnosticLevel;
 }
 
 /** A boot line for the first screen. One with no level has it read from its words. */
@@ -99,7 +99,7 @@ export interface TerminalLease {
 	readonly state: TerminalLeaseState;
 	readonly epoch: number;
 	readonly abortSignal: AbortSignal;
-	writeDiagnostic(stream: "stdout" | "stderr", text: string, level?: BootDiagnostic["level"]): void;
+	writeDiagnostic(stream: "stdout" | "stderr", text: string, level?: DiagnosticLevel): void;
 	/** Trace-only output held until after terminal restoration. */
 	deferDiagnostic(stream: "stdout" | "stderr", text: string): void;
 	takeDiagnostics(): BootDiagnostic[];
@@ -485,7 +485,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		stream: "stdout" | "stderr",
 		text: string,
 		buf: typeof diagBuf,
-		level?: BootDiagnostic["level"],
+		level?: DiagnosticLevel,
 	): void => {
 		if (state === "closed") {
 			write(stream, text);
