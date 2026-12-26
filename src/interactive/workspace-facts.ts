@@ -123,15 +123,17 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 		// Git running out of time is no answer: the last known facts stay on screen.
 		if (git.undetermined === true) return false;
 		const before = liveWorkspaceSnapshot;
-		// ahead/behind/recentCommits stay as session bind captured them. The polling
-		// probe does not read them (two subprocesses for fields the footer never
-		// paints), and the workspace context tool reads the bound snapshot, not this one.
+		// recentCommits stay as session bind captured them: the probe does not read them, and the workspace context tool
+		// reads the bound snapshot, not this one.
 		const { gitUnknown: _unknown, detachedAt: _detached, ...known } = base;
 		liveWorkspaceSnapshot = {
 			...known,
 			isGit: git.isGit,
 			branch: git.branch,
 			dirty: git.dirty,
+			ahead: git.ahead,
+			behind: git.behind,
+			changedFiles: git.changedFiles,
 			...(git.detachedAt !== undefined ? { detachedAt: git.detachedAt } : {}),
 		};
 		const after = liveWorkspaceSnapshot;

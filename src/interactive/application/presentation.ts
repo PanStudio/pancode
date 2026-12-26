@@ -242,7 +242,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		extensionCommands: () => operatorExtensions?.commands(readLivePrompts()) ?? [],
 		...(workspaceSurfaces ? { workspaceSurfaces } : {}),
 		...(scope.contextBoard ? { transcriptSide: scope.contextBoard } : {}),
-		...(threadHeader ? { getThreadTitle: () => threadHeader.title() } : {}),
+		...(threadHeader ? { getThreadTitle: () => threadHeader.title(), getThreadLink: () => threadHeader.link() } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
 		getShutdownArmed: () => scope.shutdownArmed,

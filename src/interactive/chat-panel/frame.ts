@@ -25,6 +25,7 @@ import { MOTION_BASE_MS } from "../motion.js";
 import { type TranscriptDetailPolicy, transcriptDetail } from "../transcript-detail.js";
 import {
 	type EntryRun,
+	entryAtRow,
 	entryRows,
 	joinRows,
 	type PlacedPiece,
@@ -379,6 +380,27 @@ export function createChatFrame(scope: ChatPanelScope) {
 	/** Where the last frame's pieces sit, so a re-layout can find the entries around the viewport. */
 	let frameLayout: readonly PlacedPiece[] = [];
 	const scrollback = createRegularScrollback(scope, () => frameLayout);
+	/** The last walk back to the operator's message: from which entry, and where it ended. */
+	let walked = { from: -1, entry: undefined as TranscriptEntry | undefined, asked: -1 };
+	const askedAbove = (view: TranscriptViewport): string | null => {
+		const last = frameLayout.at(-1);
+		if (last === undefined) return null;
+		const total = last.start + last.rows;
+		const bottom = Math.min(total, total - view.fromEnd);
+		const from = entryAtRow(frameLayout, bottom - 1)?.entry ?? -1;
+		// A walk stops where the one before it began, so a long turn is not walked again for every row it grows.
+		const known = scope.transcript[walked.from] === walked.entry ? walked : null;
+		let index = from;
+		for (; index >= 0; index--) {
+			if (known && index === known.from) index = known.asked;
+			if (scope.transcript[index]?.role === "user") break;
+		}
+		walked = { from, entry: scope.transcript[from], asked: index };
+		const entry = scope.transcript[index];
+		const rows = entryRows(frameLayout, index);
+		if (entry?.role !== "user" || rows === null) return null;
+		return rows.end <= total - view.fromEnd - view.rows ? entry.text : null;
+	};
 	const { scheduleRelayout, schedulePrerender, resumePrerender } = createIdleLayout(scope);
 	const deferRelayout = options.deferRelayout === true && options.scheduleIdle !== undefined;
 	const unboundedToolBodies = options.unboundedToolBodies === true;
@@ -791,7 +813,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		return cachedLines;
 	};
 
-	return { renderFrame, render, resumePrerender, ...scrollback.api };
+	return { renderFrame, render, resumePrerender, askedAbove, ...scrollback.api };
 }
 
 interface RegularScrollbackFrame {

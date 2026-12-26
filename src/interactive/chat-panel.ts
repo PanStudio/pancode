@@ -95,6 +95,8 @@ export interface ChatPanel extends Component {
 	 * Returns an idempotent dismissal callback invalidated on panel reset.
 	 */
 	stagePendingUser(text: string, note?: string): () => void;
+	/** The operator's message the rows in `view` answer, from the last frame's layout; null while it is in view itself. */
+	askedAbove(view: TranscriptViewport): string | null;
 	/** Something else was submitted since the last failed turn, so ↑ no longer recalls that turn's prompt. */
 	forgetPromptRecall(): void;
 	/**
@@ -399,7 +401,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const runSettle = createChatRunSettle(scope);
 	const queueTail = createChatQueueTail(scope);
 	const frame = createChatFrame(scope);
-	const { render, renderFrame } = frame;
+	const { render, renderFrame, askedAbove } = frame;
 	const events = createChatEvents(scope);
 	const { applyEvent } = events;
 
@@ -587,6 +589,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		applyEvent,
 		render,
 		renderRegions: renderFrame,
+		askedAbove,
 		invalidate(): void {
 			markDirty();
 		},

@@ -34,19 +34,35 @@ const settledFacts = new Map<string, { at: number; remoteUrl: string | null }>()
 
 const BRANCH_HEAD = "# branch.head ";
 
+/** What one `git status` tells: all of it null when it ran out of time. */
+type StatusFacts = Pick<GitStatusProbeResult, "dirty" | "ahead" | "behind" | "changedFiles">;
+
 /** The branch as `rev-parse --abbrev-ref HEAD` names it, `HEAD` while detached and none before the first commit. */
-async function branchAndStatusAsync(cwd: string): Promise<{ branch: GateAnswer; dirty: boolean | null }> {
+async function branchAndStatusAsync(cwd: string): Promise<{ branch: GateAnswer; facts: StatusFacts }> {
 	const timeout = statusTimeouts.get(cwd) ?? TIMEOUT_MS;
-	const answer = await askGit(cwd, ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "--", "."], timeout);
+	const answer = await askGit(cwd, ["status", "--porcelain=v2", "--branch", "--", "."], timeout);
 	statusTimeouts.set(cwd, nextStatusTimeout(timeout, answer.timedOut));
 	const [oid = "", head = "", ...changes] = (answer.out ?? "").split("\n");
 	// A status that ran out of time says nothing about the branch, which Git names at once.
 	if (!head.startsWith(BRANCH_HEAD))
-		return { branch: await gateAsync(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]), dirty: null };
+		return {
+			branch: await gateAsync(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
+			facts: { dirty: null, ahead: null, behind: null, changedFiles: null },
+		};
 	const name = head.slice(BRANCH_HEAD.length);
 	return {
 		branch: { out: oid.endsWith(" (initial)") ? null : name === "(detached)" ? "HEAD" : name, timedOut: false },
-		dirty: changes.some((line) => !line.startsWith("# ")),
+		facts: {
+			dirty: changes.some((line) => !line.startsWith("# ")),
+			...aheadBehindFrom(
+				/^# branch\.ab \+(\d+) -(\d+)$/mu
+					.exec(answer.out ?? "")
+					?.slice(1)
+					.join(" ") ?? null,
+			),
+			// Untracked files are not counted: a new folder is one line here, however many files it holds.
+			changedFiles: changes.filter((line) => /^[12u] /u.test(line)).length,
+		},
 	};
 }
 
@@ -67,15 +83,17 @@ export interface GitProbeResult {
 }
 
 /**
- * The subset a live status surface actually paints. Deliberately narrower than
- * `GitProbeResult`: ahead/behind and recent commits cost two more subprocesses
- * per poll and are only ever read by the workspace context tool, which probes
- * once at session bind rather than on a timer.
+ * The subset a live status surface actually paints, all of it from one `git status`. Recent commits would cost one more
+ * subprocess per probe and are only read by the workspace context tool, which probes once at session bind.
  */
 export interface GitStatusProbeResult {
 	isGit: boolean;
 	branch: string | null;
 	dirty: boolean | null;
+	ahead: number | null;
+	behind: number | null;
+	/** Tracked files that differ from HEAD. */
+	changedFiles: number | null;
 	remoteUrl: string | null;
 	/** HEAD names no branch (a tag checkout, a rebase in progress): the commit it sits on, abbreviated. */
 	detachedAt?: string;
@@ -95,7 +113,15 @@ const EMPTY_PROBE: GitProbeResult = {
 	remoteUrl: null,
 };
 
-const EMPTY_STATUS_PROBE: GitStatusProbeResult = { isGit: false, branch: null, dirty: null, remoteUrl: null };
+const EMPTY_STATUS_PROBE: GitStatusProbeResult = {
+	isGit: false,
+	branch: null,
+	dirty: null,
+	ahead: null,
+	behind: null,
+	changedFiles: null,
+	remoteUrl: null,
+};
 const OUTSIDE_WORK_TREE_PROBE: GitProbeResult = { ...EMPTY_PROBE, outsideWorkTree: true };
 const OUTSIDE_WORK_TREE_STATUS_PROBE: GitStatusProbeResult = { ...EMPTY_STATUS_PROBE, outsideWorkTree: true };
 const UNDETERMINED_PROBE: GitProbeResult = { ...EMPTY_PROBE, undetermined: true };
@@ -315,7 +341,7 @@ export async function probeGitAsync(cwd: string): Promise<GitProbeResult> {
 }
 
 /**
- * Branch, dirty flag, and remote only. After the work-tree and ignored-workspace
+ * Branch, status and remote only. After the work-tree and ignored-workspace
  * gates, the three fact probes run concurrently and off the loop. This is what
  * the interactive footer polls and re-reads at the end of every turn.
  */
@@ -331,7 +357,7 @@ export async function probeGitStatusAsync(cwd: string): Promise<GitStatusProbeRe
 		if (ignored.timedOut) return UNDETERMINED_STATUS_PROBE;
 		if (ignored.out !== null) return EMPTY_STATUS_PROBE;
 	}
-	const [{ branch, dirty }, remoteRaw] = await Promise.all([
+	const [{ branch, facts }, remoteRaw] = await Promise.all([
 		branchAndStatusAsync(cwd),
 		settled === null ? gitOkAsync(cwd, ["remote", "get-url", "origin"]) : null,
 	]);
@@ -348,7 +374,7 @@ export async function probeGitStatusAsync(cwd: string): Promise<GitStatusProbeRe
 	return {
 		isGit: true,
 		branch: branchFrom(branch.out),
-		dirty,
+		...facts,
 		remoteUrl,
 		...detached,
 	};

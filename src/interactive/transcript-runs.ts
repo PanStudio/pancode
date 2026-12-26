@@ -127,7 +127,7 @@ export interface PlacedPiece {
 }
 
 /** The entry a frame's row belongs to and the row that entry starts at, its leading gap included. */
-function entryAtRow(layout: readonly PlacedPiece[], row: number): { entry: number; start: number } | null {
+export function entryAtRow(layout: readonly PlacedPiece[], row: number): { entry: number; start: number } | null {
 	let low = 0;
 	let high = layout.length - 1;
 	while (low <= high) {
@@ -183,7 +183,7 @@ export function entryRows(layout: readonly PlacedPiece[], index: number): { star
 	return { start: (layout[lead] as PlacedPiece).start, end: piece.start + piece.rows };
 }
 
-/** Where the operator's viewport sits over the transcript, in transcript rows from its end; 0 follows the end. */
+/** Where the operator's viewport sits over the transcript, in transcript rows from its end; 0 or less follows the end. */
 export interface TranscriptViewport {
 	fromEnd: number;
 	rows: number;
