@@ -16,7 +16,6 @@ import {
 	type TextContent,
 	type ThinkingBudgets,
 	type ThinkingContent,
-	type Tool,
 	type Usage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -44,7 +43,7 @@ import {
 import type { ThinkingLevel } from "../../domains/providers/types/capability-flags.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { isProviderContentFilter, providerContentFilterMessage } from "../ai.js";
-import { normalizeContext, resolvedRequestContext } from "../context.js";
+import { normalizeContext } from "../context.js";
 import { gemmaChannelStage, usesGemmaChannelMarkers } from "../gemma-channel-filter.js";
 import {
 	HARMONY_SERVER_ERROR_PATTERN,
@@ -445,7 +444,8 @@ function normalizeIncomingToolArgsPayload(payload: unknown): boolean {
 			if (!isRecord(container) || !Array.isArray(container.tool_calls)) continue;
 			for (const tc of container.tool_calls) {
 				if (!isRecord(tc) || !isRecord(tc.function)) continue;
-				if (tc.function.arguments !== undefined && typeof tc.function.arguments !== "string") {
+				// Null says this chunk carries no arguments. As the text "null" it would lead the real ones and break the call.
+				if (tc.function.arguments != null && typeof tc.function.arguments !== "string") {
 					tc.function.arguments = JSON.stringify(tc.function.arguments);
 					changed = true;
 				}
@@ -1070,18 +1070,6 @@ function withLiteLLMRequestOptions<TOptions extends StreamOptions>(
 	return { ...options, headers } as TOptions;
 }
 
-function requiredToolArguments(tool: Tool): ReadonlyArray<string> {
-	const schema = tool.parameters as unknown;
-	if (schema === null || typeof schema !== "object" || Array.isArray(schema)) return [];
-	const required = (schema as Record<string, unknown>).required;
-	if (!Array.isArray(required)) return [];
-	return required.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
-}
-
-function hasEmptyArguments(args: Record<string, unknown>): boolean {
-	return Object.keys(args).length === 0;
-}
-
 function emptyErrorMessage(model: Model<Api>, message: string): AssistantMessage {
 	return {
 		role: "assistant",
@@ -1101,30 +1089,6 @@ function failStream(stream: AssistantMessageEventStream, model: Model<Api>, caus
 	error.stopReason = cause instanceof Error && cause.name === "AbortError" ? "aborted" : "error";
 	stream.push({ type: "error", reason: error.stopReason, error });
 	stream.end(error);
-}
-
-function malformedToolArgsMessage(
-	model: Model<"openai-completions">,
-	toolName: string,
-	requiredFields: ReadonlyArray<string>,
-): string {
-	const metadata = modelRoute(model);
-	const connection = metadata?.connectionId ?? model.provider;
-	const runtime = metadata?.runtimeId ?? model.provider;
-	const required = requiredFields.length > 0 ? ` Required fields: ${requiredFields.join(", ")}.` : "";
-	const workaround =
-		model.provider === "llamacpp" || runtime === "llamacpp"
-			? "For llama.cpp, verify --jinja, the model chat template, reasoning flags, and tool parser support for this model."
-			: "For LM Studio, verify the model's tool-use capability and active chat template in LM Studio.";
-	return `OpenAI-compatible runtime returned empty tool-call arguments for connection '${connection}' model '${model.id}' tool '${toolName}'.${required} ${workaround}`;
-}
-
-function finalErrorFromPartial(partial: AssistantMessage, message: string): AssistantMessage {
-	return {
-		...partial,
-		stopReason: "error",
-		errorMessage: message,
-	};
 }
 
 function positiveNumber(value: unknown): boolean {
@@ -1264,44 +1228,6 @@ function sentinelsStage(): RelayStage {
 	};
 }
 
-function malformedToolCallsStage(model: Model<"openai-completions">, context: Context): RelayStage | undefined {
-	const requiredByTool = new Map<string, ReadonlyArray<string>>();
-	for (const tool of context.tools ?? []) {
-		const required = requiredToolArguments(tool);
-		if (required.length > 0) requiredByTool.set(tool.name, required);
-	}
-	if (requiredByTool.size === 0) return undefined;
-	return {
-		name: "malformedToolCalls",
-		event(event, ctl) {
-			// The final stop reason distinguishes malformed output from a token
-			// limit. pi rejects every call in a length-truncated message (even
-			// salvage-parsed arguments) and continues with error tool results.
-			// Turning that into an error here aborts the worker before recovery.
-			if (event.type === "done" && event.message.stopReason !== "length") {
-				// Pi also empties the arguments of a call whose JSON did not parse and names the fault on it (upstream
-				// #10897). That call goes on to the agent loop, which refuses it and tells the model what to send again.
-				const malformed = event.message.content.find(
-					(block) =>
-						block.type === "toolCall" &&
-						block.argumentsError === undefined &&
-						requiredByTool.has(block.name) &&
-						hasEmptyArguments(block.arguments),
-				);
-				if (malformed?.type === "toolCall") {
-					const message = malformedToolArgsMessage(model, malformed.name, requiredByTool.get(malformed.name) ?? []);
-					ctl.settle(finalErrorFromPartial(event.message, message));
-					return null;
-				}
-			}
-			return event;
-		},
-		thrown() {
-			return undefined;
-		},
-	};
-}
-
 /**
  * Relay stages for one OpenAI-compatible completion attempt, outermost first:
  * option hooks run outer to inner before opening the stream and event, terminal
@@ -1309,7 +1235,6 @@ function malformedToolCallsStage(model: Model<"openai-completions">, context: Co
  */
 function completionsStages(
 	model: Model<"openai-completions">,
-	context: Context,
 	resolved: ResolvedModelRuntimeCapabilities,
 	diffusion: boolean,
 	onReportedUsage?: (usage: { completionTokens?: number; reasoningTokens?: number }) => void,
@@ -1323,7 +1248,6 @@ function completionsStages(
 						event.type === "done" ? { ...event, reason: doneReason(event.message.stopReason, event.reason) } : event,
 				}
 			: undefined,
-		malformedToolCallsStage(model, resolvedRequestContext(context)),
 		reasoningEstimateStage(),
 		// The sentinel stripper accumulates deltas and rewrites the partial from
 		// that sum, which is exactly wrong for a stream whose deltas are whole
@@ -1649,7 +1573,7 @@ function streamCompletions<TOptions extends StreamOptions>(
 						withRemainingContextBudget(requestModel, effectiveContext, sampled),
 					);
 				}),
-			completionsStages(model, context, resolved, diffusion, (usage) => watchdogUsageSink?.(usage)),
+			completionsStages(model, resolved, diffusion, (usage) => watchdogUsageSink?.(usage)),
 		);
 	};
 	// Two deterministic vLLM Harmony failures get one engine retry, then a

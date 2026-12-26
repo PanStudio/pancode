@@ -58,8 +58,7 @@ models:
           medium: medium
           high: high
         guidance: Harmony accepts low, medium and high reasoning effort. There is no upstream thinking-off mode; off
-          and minimal resolve to low. Tool calls use Harmony assistant messages addressed to functions, with
-          analysis and final channels.
+          and minimal resolve to low.
     recommendations:
       runtimePreference:
         llamaCpp: Use the checkpoint chat template with --jinja and the OpenAI-compatible chat-completions endpoint.
@@ -129,8 +128,7 @@ models:
               xhigh: xhigh
             lmstudio: unsupported
         guidance: The upstream template defaults to thinking on and accepts exactly low, medium and xhigh. High and
-          max resolve to xhigh; off uses enable_thinking:false. preserve_thinking defaults to true. Tools use
-          <tool_call><function=...><parameter=...> XML and <tool_response> replies.
+          max resolve to xhigh; off uses enable_thinking:false. preserve_thinking defaults to true.
     recommendations:
       sampling:
         thinking:
@@ -206,8 +204,7 @@ models:
           high when omitted; minimal resolves to low, medium to high, and max to xhigh. Off sends top-level effort
           none with enable_thinking:false and effort off in chat_template_kwargs, pre-closing an empty think block for
           zero reasoning tokens; a top-level off is refused, as is enable_thinking:true with off or false with any
-          other effort. preserve_thinking defaults to true. Tools use <tool_call><function=...><parameter=...> XML and
-          <tool_response> replies.
+          other effort. preserve_thinking defaults to true.
     recommendations:
       sampling:
         thinking:
@@ -256,8 +253,7 @@ models:
       thinking:
         mechanism: on-off
         guidance: The instruction-tuned upstream template defaults enable_thinking to false. Set it true to emit
-          <|channel>thought blocks; intermediate effort levels resolve to on. Native tool calls use
-          <|tool_call>call:name{...}<tool_call|>, converted by the runtime to OpenAI tool_calls.
+          <|channel>thought blocks; intermediate effort levels resolve to on.
     recommendations:
       sampling:
         thinking:
@@ -310,9 +306,8 @@ models:
       thinking:
         mechanism: on-off
         guidance: The upstream template defaults enable_thinking to true and supports true/false per request.
-          Intermediate effort levels resolve to on. There is no documented numeric reasoning budget. Tool use
-          follows the Qwen coder XML template and requires the runtime tool parser. The card recommends
-          force_nonempty_content:true for coding agents; it requires a runtime that forwards template kwargs.
+          Intermediate effort levels resolve to on. There is no documented numeric reasoning budget. The card
+          recommends force_nonempty_content:true for coding agents; it requires a runtime that forwards template kwargs.
         chatTemplateKwargs:
           static:
             force_nonempty_content: true
@@ -396,8 +391,7 @@ models:
       thinking:
         mechanism: on-off
         guidance: The upstream template defaults to thinking on. Disable it with
-          chat_template_kwargs.enable_thinking:false; intermediate effort levels resolve to on. Tools use
-          <tool_call><function=...><parameter=...> XML and <tool_response> replies.
+          chat_template_kwargs.enable_thinking:false; intermediate effort levels resolve to on.
     recommendations:
       sampling:
         thinking:
