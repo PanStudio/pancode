@@ -66,7 +66,7 @@
 <a href="#review-an-existing-patch">Review an existing patch</a>
 <a href="#planned-evaluation">Planned evaluation</a>
 <a href="#related-guides">Related guides</a></details><h2 id="what-the-reviewer-sees">What the reviewer sees</h2>
-<p>Set <code>review: true</code> on a <a href="/docs/guide/fleet-dispatch.html">dispatch</a> to give the coder a read-only reviewer. In PanCode 0.9.14, <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/dispatch/evidence-packet.ts">evidence-packet.ts</a> collects the coder&#39;s reply, the diff and check results. The reviewer cites evidence for its verdict. <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/dispatch/gate-decisions.ts">gate-decisions.ts</a> limits how often the coder can revise the patch.</p>
+<p>Set <code>review: true</code> on a <a href="/docs/guide/fleet-dispatch.html">dispatch</a> to give the coder a read-only reviewer. In PanCode 0.9.14, <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/dispatch/evidence-packet.ts">evidence-packet.ts</a> collects the coder&#39;s reply, the diff and check results. The reviewer cites evidence for its verdict. <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/dispatch/gate-decisions.ts">gate-decisions.ts</a> limits how often the coder can revise the patch.</p>
 <p>A reviewer can agree with the coder for the wrong reason. If both rely on a test that skips empty input, neither may notice a parser that crashes on an empty file.</p>
 <h2 id="review-an-existing-patch">Review an existing patch</h2>
 <p>To try the reviewer without starting another build, ask it about a specific failure:</p>
@@ -74,7 +74,7 @@
 <p>Run <code>pancode evidence inspect &lt;run-id&gt;</code> with the reviewer&#39;s run ID. Compare the verdict with the evidence it cites. The built-in reviewer has no shell, so run the regression test yourself.</p>
 <h2 id="planned-evaluation">Planned evaluation</h2>
 <p><strong>Planned, not yet run.</strong> We&#39;ll compare a lone coder, a coder that checks and repairs its own patch, and a coder with a reviewer. We&#39;ll use public bugs and independent tests, then compare elapsed time and token use per accepted patch.</p>
-<p><a href="https://github.com/panmorphic/pancode/issues">Suggest a bug</a> with a regression test or <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md">contribute a case</a> for the <a href="/tutorials/run-a-playbook-and-land-it.html">review workflow</a>.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Suggest a bug</a> with a regression test or <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md">contribute a case</a> for the <a href="/tutorials/run-a-playbook-and-land-it.html">review workflow</a>.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a></li><li><a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></li></ul></nav>
       </div>

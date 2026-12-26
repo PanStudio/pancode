@@ -66,7 +66,7 @@
 <a href="#check-the-final-files">Check the final files</a>
 <a href="#planned-evaluation">Planned evaluation</a>
 <a href="#related-guides">Related guides</a></details><h2 id="when-a-pass-goes-stale">When a pass goes stale</h2>
-<p>Suppose Panos runs the tests, then edits the parser. In PanCode 0.9.14, <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/safety/run-effects.ts">run-effects.ts</a> sets aside the earlier pass when it records the write. If the change goes unchecked, <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/safety/finish-contract.ts">finish-contract.ts</a> can mark the task <code>partly_done</code> even when Panos claims <code>done</code>.</p>
+<p>Suppose Panos runs the tests, then edits the parser. In PanCode 0.9.14, <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/safety/run-effects.ts">run-effects.ts</a> sets aside the earlier pass when it records the write. If the change goes unchecked, <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/safety/finish-contract.ts">finish-contract.ts</a> can mark the task <code>partly_done</code> even when Panos claims <code>done</code>.</p>
 <h2 id="check-the-final-files">Check the final files</h2>
 <p>In a project you trust, ask PanCode to <a href="/tutorials/check-a-change-against-your-repository.html">run the check</a> after the turn. The command you give <code>--verify</code> runs on the host, outside the sandbox.</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode run &quot;Fix the failing parser test&quot; \
@@ -76,7 +76,7 @@
 <p>Compare <code>completion.claimed</code> with <code>completion.assessed</code>. <code>--fail-on-verify</code> makes failures and timeouts fail the job. <code>--exit-code</code> also catches <code>partly_done</code> and <code>not_done</code>.</p>
 <h2 id="planned-evaluation">Planned evaluation</h2>
 <p><strong>Planned, not yet run.</strong> We&#39;ll try late edits, missing tests, <a href="/research/scientific-and-hpc-workflows.html">numerical drift</a> and impossible requests with <code>PANCODE_RIGOR</code> set to <code>normal</code> and <code>high</code>. We&#39;ll count both unsupported claims that PanCode accepts and valid claims it rejects.</p>
-<p><a href="https://github.com/panmorphic/pancode/issues">Report a missed edit</a> with the order of writes and checks, or <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md">contribute a regression test</a>.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Report a missed edit</a> with the order of writes and checks, or <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md">contribute a regression test</a>.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/quality-policy.html">Require project checks</a></li><li><a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a></li></ul></nav>
       </div>

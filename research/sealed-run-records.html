@@ -65,7 +65,7 @@
         <details class="doc-toc-mobile"><summary>On this page</summary><a href="#verify-a-run-offline">Verify a run offline</a>
 <a href="#planned-evaluation">Planned evaluation</a>
 <a href="#related-guides">Related guides</a></details><h2 id="verify-a-run-offline">Verify a run offline</h2>
-<p>Set <code>RUN_ID</code> to a finished run&#39;s ID from <code>pancode evidence list</code>. PanCode 0.9.14 checks the journal entries in order and compares file sizes and hashes with the <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/telemetry/seal.ts">seal</a>.</p>
+<p>Set <code>RUN_ID</code> to a finished run&#39;s ID from <code>pancode evidence list</code>. PanCode 0.9.14 checks the journal entries in order and compares file sizes and hashes with the <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/telemetry/seal.ts">seal</a>.</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode telemetry verify --run &quot;$RUN_ID&quot;
 pancode telemetry share --run &quot;$RUN_ID&quot; --profile content-free --dry-run</code></pre></div>
 <p>Read the preview before you share. The <code>content-free</code> profile leaves out captured prompts and tool output, but model and connection names can remain. To write and check a local archive without uploading it, run:</p>
@@ -74,7 +74,7 @@ pancode telemetry verify run.tar.gz</code></pre></div>
 <p>PanCode seals the filtered copy separately. <code>verified</code> means its files agree with that seal. The seal has no signature. Someone who can replace the files can replace the seal too.</p>
 <h2 id="planned-evaluation">Planned evaluation</h2>
 <p><strong>Planned, not yet run.</strong> We&#39;ll repeat the same task in clean checkouts with the commit, PanCode build, model and route fixed. We&#39;ll compare calls, token use, cost, duration and test outcomes, then check which differences another reader can explain from the archives alone.</p>
-<p><a href="https://github.com/panmorphic/pancode/issues">Report a gap</a> in what you could verify or <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md">contribute an archive test</a>. Keep private run data out of the report.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Report a gap</a> in what you could verify or <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md">contribute an archive test</a>. Keep private run data out of the report.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a></li></ul></nav>
       </div>

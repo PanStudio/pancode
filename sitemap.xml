@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://pancode.dev/</loc><lastmod>2026-12-25T11:41:20-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/privacy.html</loc><lastmod>2026-12-25T11:41:20-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/</loc><lastmod>2026-12-26T13:50:35-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/privacy.html</loc><lastmod>2026-12-26T13:50:35-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/install.html</loc><lastmod>2026-12-23T09:28:40-06:00</lastmod></url>
   <url><loc>https://pancode.dev/docs/guide/show-me-around.html</loc><lastmod>2026-12-22T20:25:22-06:00</lastmod></url>
@@ -74,9 +74,9 @@
   <url><loc>https://pancode.dev/research/scientific-and-hpc-workflows.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
   <url><loc>https://pancode.dev/research/context-and-retrieval.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
   <url><loc>https://pancode.dev/research/system-one-decisions.html</loc><lastmod>2026-12-23T07:40:38-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/hub.html</loc><lastmod>2026-12-25T11:41:20-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/hub.html</loc><lastmod>2026-12-26T13:50:35-06:00</lastmod></url>
   <url><loc>https://pancode.dev/research.html</loc><lastmod>2026-12-25T10:23:32-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/compare.html</loc><lastmod>2026-12-25T11:41:20-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/about.html</loc><lastmod>2026-12-25T11:41:20-06:00</lastmod></url>
-  <url><loc>https://pancode.dev/thanks.html</loc><lastmod>2026-12-25T11:41:20-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/compare.html</loc><lastmod>2026-12-26T13:50:35-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/about.html</loc><lastmod>2026-12-26T13:50:35-06:00</lastmod></url>
+  <url><loc>https://pancode.dev/thanks.html</loc><lastmod>2026-12-26T13:50:35-06:00</lastmod></url>
 </urlset>

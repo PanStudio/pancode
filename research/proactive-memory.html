@@ -66,12 +66,12 @@
 <a href="#try-the-task-without-the-reminder">Try the task without the reminder</a>
 <a href="#related-guides">Related guides</a></details><h2 id="trace-a-reminder">Trace a reminder</h2>
 <p>Open <code>/memory</code> and choose a repository lesson about a command that failed. For example, the tests might need a build first. A task note stays in its session unless you or PanCode approve it for later use.</p>
-<p>For PanCode 0.9.14 to <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/memory/guardian-gate.ts">approve a fix automatically</a>, two other sessions must each reproduce the failure and the fix. A contradiction or a note backed only by a file quote needs your review.</p>
+<p>For PanCode 0.9.14 to <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/memory/guardian-gate.ts">approve a fix automatically</a>, two other sessions must each reproduce the failure and the fix. A contradiction or a note backed only by a file quote needs your review.</p>
 <p>For a command reminder, <code>delivered</code> means PanCode sent the advice. <code>held</code> means the exact command later succeeded. Panos might have chosen it anyway.</p>
 <h2 id="try-the-task-without-the-reminder">Try the task without the reminder</h2>
 <p>In <code>settings.yaml</code>, change <code>context.memory.surfaces.delivery</code> from <code>decision</code> to <code>off</code> to stop <a href="/docs/guide/proactive-memory.html">automatic reminders</a>. Repeat the task from the same commit in a fresh session, then restore your setting. Panos can still request a lesson with <code>memory_recall</code>.</p>
 <p>Check whether Panos repeats the failed command before building. If other lessons changed too, you can&#39;t attribute a difference to this reminder alone.</p>
-<p><a href="https://github.com/panmorphic/pancode/issues">Report a lesson</a> that arrived too late, or <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md">contribute a test</a> for when PanCode should withhold it.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Report a lesson</a> that arrived too late, or <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md">contribute a test</a> for when PanCode should withhold it.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/proactive-memory.html">Memory and lessons</a></li></ul></nav>
       </div>

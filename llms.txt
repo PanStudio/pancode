@@ -10,7 +10,7 @@ PanCode is a product of Panmorphic. It needs no account and no root, and sends n
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 24.7 or newer): `npm install -g @panmorphic/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.16. Source: https://github.com/panmorphic/pancode. License: PanCode License 1.0.
+- Current release: v0.9.17. Source: https://github.com/panmorphic/pancode. License: PanCode License 1.0.
 
 ## Start
 

@@ -66,14 +66,14 @@
 <a href="#compare-the-same-wait">Compare the same wait</a>
 <a href="#related-guides">Related guides</a></details><h2 id="what-the-provider-can-reuse">What the provider can reuse</h2>
 <p>Suppose Panos is waiting for your test suite. If the provider drops the prompt from its cache before the tests finish, you may pay to process the same instructions again.</p>
-<p>In PanCode 0.9.14, <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/prompts/compiler.ts">compiler.ts</a> puts changing guidance after stable instructions. On supported routes, <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/engine/cache-keepalive.ts">cache-keepalive.ts</a> can replay a request during a long wait. PanCode estimates whether the refresh will pay for itself. The provider decides what stays cached.</p>
+<p>In PanCode 0.9.14, <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/prompts/compiler.ts">compiler.ts</a> puts changing guidance after stable instructions. On supported routes, <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/engine/cache-keepalive.ts">cache-keepalive.ts</a> can replay a request during a long wait. PanCode estimates whether the refresh will pay for itself. The provider decides what stays cached.</p>
 <h2 id="compare-the-same-wait">Compare the same wait</h2>
 <p><a href="/tutorials/choose-model-for-your-project.html">Choose a model</a> that reports cache reads. Run the same task with the same test suite in fresh sessions. Leave <code>chat.cacheKeepalive</code> at its default <code>true</code> for one session, set it to <code>false</code> in <code>settings.yaml</code> for the other, then restore your setting.</p>
 <p>Set <code>SESSION_ID</code> to each session&#39;s ID in turn:</p>
 <div class="code-block shell-example"><p class="code-label">Shell</p><pre tabindex="0"><code class="language-sh">pancode telemetry tokens --session &quot;$SESSION_ID&quot; --by-source
 pancode telemetry cost &quot;$SESSION_ID&quot;</code></pre></div>
 <p>Compare total cost, including refreshes. PanCode estimates the split by source. Missing usage is unknown, not free.</p>
-<p>If you can reproduce an unexplained cache miss, <a href="https://github.com/panmorphic/pancode/issues">report the route and sequence of calls</a> without prompt text. <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md">Contribute a test</a> for the case.</p>
+<p>If you can reproduce an unexplained cache miss, <a href="https://github.com/panmorphic/pancode/issues">report the route and sequence of calls</a> without prompt text. <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md">Contribute a test</a> for the case.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/configuration-and-connections.html">Connect a model</a></li></ul></nav>
       </div>

@@ -67,11 +67,11 @@
 <a href="#related-guides">Related guides</a></details><h2 id="check-a-constraint-after-compaction">Check a constraint after compaction</h2>
 <p>Give Panos a constraint you can test, such as keeping a command&#39;s output byte for byte compatible with an existing fixture. Save the expected output before the first edit. Once the conversation has enough history, wait for the turn to finish and run:</p>
 <div class="code-block"><pre tabindex="0"><code class="language-text">/context compact Keep the output format, changed files and last test result.</code></pre></div>
-<p>PanCode 0.9.14 adds <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/session/compaction/exact-facts.ts">file hashes and line counts</a> to the checkpoint. Those facts help identify a file. They don&#39;t say whether the summary kept your instruction about its contents.</p>
+<p>PanCode 0.9.14 adds <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/session/compaction/exact-facts.ts">file hashes and line counts</a> to the checkpoint. Those facts help identify a file. They don&#39;t say whether the summary kept your instruction about its contents.</p>
 <p>Ask Panos to continue without repeating the constraint. Compare the output with the fixture. If it differs, inspect the summary before blaming the edit. We don&#39;t know how often a summary loses an instruction.</p>
 <h2 id="separate-recall-from-search">Separate recall from search</h2>
 <p>Use <code>/context recall &lt;ref&gt;</code> to recover a saved tool result. To look for the rule in project material instead, <a href="/docs/guide/semantic-context.html">configure semantic search</a>, then run <code>pancode semantic search &quot;output format&quot;</code>. Finding the rule again doesn&#39;t mean it survived compaction.</p>
-<p><a href="https://github.com/panmorphic/pancode/issues">Report a missing constraint</a> with a public fixture or <a href="https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md">contribute a test</a> that checks the output.</p>
+<p><a href="https://github.com/panmorphic/pancode/issues">Report a missing constraint</a> with a public fixture or <a href="https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md">contribute a test</a> that checks the output.</p>
 
         <h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul><li><a href="/docs/guide/context-continuity.html">Save and resume work</a></li><li><a href="/docs/guide/semantic-context.html">Semantic context</a></li></ul></nav>
       </div>

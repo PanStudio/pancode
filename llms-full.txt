@@ -10,9 +10,9 @@ PanCode is a product of Panmorphic. It needs no account and no root, and sends n
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 24.7 or newer): `npm install -g @panmorphic/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.16. Source: https://github.com/panmorphic/pancode. License: PanCode License 1.0.
+- Current release: v0.9.17. Source: https://github.com/panmorphic/pancode. License: PanCode License 1.0.
 
-This file holds the public PanCode guides (documentation for v0.9.16), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
+This file holds the public PanCode guides (documentation for v0.9.17), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
 
 ---
 
@@ -311,7 +311,7 @@ Local runtimes probe the server, report the loaded models, and price usage as fr
 
 When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart.
 
-If a runtime fails to load, check stderr. The [provider adapter cookbook](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+If a runtime fails to load, check stderr. The [provider adapter cookbook](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
 
 ---
 
@@ -519,7 +519,7 @@ When the cap cut content that was already collected, the notice also names a rea
 
 Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/views` shows what the tools produced, including the full output when PanCode saved a copy.
 
-The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/docs/architecture/prompt-envelope-and-tools.md).
+The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/architecture/prompt-envelope-and-tools.md).
 
 ---
 
@@ -1130,7 +1130,7 @@ Some failures retry automatically and some never do:
 
 A remote host that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that host, and each reroute is recorded on the run.
 
-Read the stop reason in **Agents** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
+Read the stop reason in **Agents** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
 
 ---
 
@@ -2231,13 +2231,13 @@ Source: https://pancode.dev/hub.html
 
 > Search skills, agents, MCP servers and extensions for PanCode. Read what each package contains and may run, then install it with one command.
 
-The 49 installable packages listed in the index bundled with PanCode v0.9.16, from `hub/index.yaml` (sha256 bc4f07d5ee4bf276ed1741ab773f5c019b7ccff11692b229f825bdcfe89e2f67). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
+The 49 installable packages listed in the index bundled with PanCode v0.9.17, from `hub/index.yaml` (sha256 18d3b7cd1f95ea789cccaac4deed6432b58e04c5e80f5fbd76305c1f001eeafd). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
 
 ## Developer tools
 
 - `skill:ast-grep` v0.4.3, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find. Instructions only. Install: `pancode hub install skill:ast-grep`
 - `skill:branch-closeout` v0.2.2, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use team-lead. Instructions only. Install: `pancode hub install skill:branch-closeout`
-- `skill:code-review` v0.1.1, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council. Instructions only. Install: `pancode hub install skill:code-review`
+- `skill:code-review` v0.1.2, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council. Instructions only. Install: `pancode hub install skill:code-review`
 - `skill:extension-authoring` v0.1.16, Native, core, pancode, LicenseRef-PanCode-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Instructions only. Install: `pancode hub install skill:extension-authoring`
 - `skill:file-ticket` v0.4.2, Curated by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue. Instructions only. Install: `pancode hub install skill:file-ticket`
 - `skill:find-skills` v0.4.4, Curated by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring. Instructions only. Install: `pancode hub install skill:find-skills`
@@ -2265,7 +2265,7 @@ The 49 installable packages listed in the index bundled with PanCode v0.9.16, fr
 - `skill:context-handoff` v0.6.1, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime. Includes a script Panos can run. Install: `pancode hub install skill:context-handoff`
 - `skill:context-prime` v0.5.1, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Orients a fresh session in a repository by loading the last handoff, git state, the project constitution, and active-work signals before acting. Not for writing the handoff; use context-handoff. Instructions only. Install: `pancode hub install skill:context-prime`
 - `skill:design-council` v0.7.1, Native, core, pancode, LicenseRef-PanCode-1.0: Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly. Instructions only. Install: `pancode hub install skill:design-council`
-- `skill:map-codebase` v0.2.4, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence. Instructions only. Install: `pancode hub install skill:map-codebase`
+- `skill:map-codebase` v0.2.5, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence. Instructions only. Install: `pancode hub install skill:map-codebase`
 - `skill:plan-interview` v0.6.1, Curated by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council. Instructions only. Install: `pancode hub install skill:plan-interview`
 - `skill:prd` v0.5.1, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Takes an idea to a product requirements document through a phase-gated interview: the problem, its evidence and a falsifiable hypothesis first (intent depth, with zero engineering decisions), then features, stack, data model and milestone prompt files a coding agent can run cold (build depth). Not for engineering decisions; use architecture. Not for slicing a milestone into a sprint; use sprint-plan. Instructions only. Install: `pancode hub install skill:prd`
 - `skill:socratic-tutor` v0.1.1, Synthesized by Panmorphic, core, pancode, LicenseRef-PanCode-1.0: Tutors a person through this codebase to working mastery by questions, one per turn: builds a subskill map from the repository's areas, places the learner with a short diagnostic, checks exercises by running real code in a scratch directory, and raises a level only on two independent checks including one unprompted recall. Interactive only: it needs a live learner, so never start it headless. Not for a one-off explanation; answer it. Not for a written repository overview; use map-codebase. Instructions only. Install: `pancode hub install skill:socratic-tutor`
@@ -2290,7 +2290,7 @@ The 49 installable packages listed in the index bundled with PanCode v0.9.16, fr
 ## Papers, citations and writing
 
 - `skill:arxiv-literature` v0.6.8, Native, core, pancode, LicenseRef-PanCode-1.0: Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey. Not for decision-driven research across non-arXiv sources, competing explanations, and switching values; use deep-research. Not for drafting a narrative report or slide deck from findings; use report-writing. Instructions only. Install: `pancode hub install skill:arxiv-literature`
-- `plugin:literature` v0.3.7, Native, core, pancode, LicenseRef-PanCode-1.0: Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup. 2 skills. Includes 2 scripts Panos can run. Also installs `skill:arxiv-literature`. Install: `pancode hub install plugin:literature`
+- `plugin:literature` v0.3.8, Native, core, pancode, LicenseRef-PanCode-1.0: Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup. 2 skills. Includes 2 scripts Panos can run. Also installs `skill:arxiv-literature`. Install: `pancode hub install plugin:literature`
 - `plugin:pancite` v0.5.1, Native, verified, panmorphic, Apache-2.0: PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches. 1 MCP server. The `pancite` server starts after you run `pancode mcp trust pancite`. Install: `pancode hub install plugin:pancite`
 - `plugin:panwrite` v1.4.2, Native, verified, panmorphic, Apache-2.0: Portable, evidence-grounded academic research and writing workflows. 7 skills, 11 agents, 2 playbooks, 37 prompts and 1 MCP server. The `pancite` server starts after you run `pancode mcp trust pancite`. Install: `pancode hub install plugin:panwrite`
 - `extension:panwrite` v1.4.2, Native, verified, panmorphic, Apache-2.0: The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code. Runs its own code. Add `--dry-run` to read what it may do before you install it. Works with `plugin:panwrite`, which you install separately. Its permissions are pinned as `5d06c768d382`. Install: `pancode hub install extension:panwrite`
@@ -5428,7 +5428,7 @@ Written for PanCode v0.9.14.
 
 ## When a pass goes stale
 
-Suppose Panos runs the tests, then edits the parser. In PanCode 0.9.14, [run-effects.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/safety/run-effects.ts) sets aside the earlier pass when it records the write. If the change goes unchecked, [finish-contract.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/safety/finish-contract.ts) can mark the task `partly_done` even when Panos claims `done`.
+Suppose Panos runs the tests, then edits the parser. In PanCode 0.9.14, [run-effects.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/safety/run-effects.ts) sets aside the earlier pass when it records the write. If the change goes unchecked, [finish-contract.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/safety/finish-contract.ts) can mark the task `partly_done` even when Panos claims `done`.
 
 ## Check the final files
 
@@ -5448,7 +5448,7 @@ Compare `completion.claimed` with `completion.assessed`. `--fail-on-verify` make
 
 **Planned, not yet run.** We'll try late edits, missing tests, [numerical drift](https://pancode.dev/research/scientific-and-hpc-workflows.html) and impossible requests with `PANCODE_RIGOR` set to `normal` and `high`. We'll count both unsupported claims that PanCode accepts and valid claims it rejects.
 
-[Report a missed edit](https://github.com/panmorphic/pancode/issues) with the order of writes and checks, or [contribute a regression test](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md).
+[Report a missed edit](https://github.com/panmorphic/pancode/issues) with the order of writes and checks, or [contribute a regression test](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md).
 
 ---
 
@@ -5462,7 +5462,7 @@ Written for PanCode v0.9.14.
 
 ## What the reviewer sees
 
-Set `review: true` on a [dispatch](https://pancode.dev/docs/guide/fleet-dispatch.html) to give the coder a read-only reviewer. In PanCode 0.9.14, [evidence-packet.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/dispatch/evidence-packet.ts) collects the coder's reply, the diff and check results. The reviewer cites evidence for its verdict. [gate-decisions.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/dispatch/gate-decisions.ts) limits how often the coder can revise the patch.
+Set `review: true` on a [dispatch](https://pancode.dev/docs/guide/fleet-dispatch.html) to give the coder a read-only reviewer. In PanCode 0.9.14, [evidence-packet.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/dispatch/evidence-packet.ts) collects the coder's reply, the diff and check results. The reviewer cites evidence for its verdict. [gate-decisions.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/dispatch/gate-decisions.ts) limits how often the coder can revise the patch.
 
 A reviewer can agree with the coder for the wrong reason. If both rely on a test that skips empty input, neither may notice a parser that crashes on an empty file.
 
@@ -5480,7 +5480,7 @@ Run `pancode evidence inspect <run-id>` with the reviewer's run ID. Compare the 
 
 **Planned, not yet run.** We'll compare a lone coder, a coder that checks and repairs its own patch, and a coder with a reviewer. We'll use public bugs and independent tests, then compare elapsed time and token use per accepted patch.
 
-[Suggest a bug](https://github.com/panmorphic/pancode/issues) with a regression test or [contribute a case](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md) for the [review workflow](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html).
+[Suggest a bug](https://github.com/panmorphic/pancode/issues) with a regression test or [contribute a case](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md) for the [review workflow](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html).
 
 ---
 
@@ -5496,7 +5496,7 @@ Written for PanCode v0.9.14.
 
 Open `/memory` and choose a repository lesson about a command that failed. For example, the tests might need a build first. A task note stays in its session unless you or PanCode approve it for later use.
 
-For PanCode 0.9.14 to [approve a fix automatically](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/memory/guardian-gate.ts), two other sessions must each reproduce the failure and the fix. A contradiction or a note backed only by a file quote needs your review.
+For PanCode 0.9.14 to [approve a fix automatically](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/memory/guardian-gate.ts), two other sessions must each reproduce the failure and the fix. A contradiction or a note backed only by a file quote needs your review.
 
 For a command reminder, `delivered` means PanCode sent the advice. `held` means the exact command later succeeded. Panos might have chosen it anyway.
 
@@ -5506,7 +5506,7 @@ In `settings.yaml`, change `context.memory.surfaces.delivery` from `decision` to
 
 Check whether Panos repeats the failed command before building. If other lessons changed too, you can't attribute a difference to this reminder alone.
 
-[Report a lesson](https://github.com/panmorphic/pancode/issues) that arrived too late, or [contribute a test](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md) for when PanCode should withhold it.
+[Report a lesson](https://github.com/panmorphic/pancode/issues) that arrived too late, or [contribute a test](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md) for when PanCode should withhold it.
 
 ---
 
@@ -5522,7 +5522,7 @@ Written for PanCode v0.9.14.
 
 On Linux or WSL 2, run `pancode doctor` and check `shell sandbox` before asking Panos to run tests. `WARN` means commands can run without containment. PanCode 0.9.14 defaults to `safety.sandbox: auto`.
 
-At default autonomy, [admission.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/safety/admission.ts) applies fixed restrictions before PanCode consults the [safety judge](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/safety/safety-judge.ts). If the sandbox blocks a command, only you can approve a rerun outside it. The judge cannot grant that exception.
+At default autonomy, [admission.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/safety/admission.ts) applies fixed restrictions before PanCode consults the [safety judge](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/safety/safety-judge.ts). If the sandbox blocks a command, only you can approve a rerun outside it. The judge cannot grant that exception.
 
 ## Compare decisions with your intent
 
@@ -5530,7 +5530,7 @@ Use a disposable checkout. Before asking Panos to fix a test, write down which a
 
 Repeat with `safety.judge.enabled` set to `false` in your user `settings.yaml`, then restore the default `true`. Fewer prompts alone cannot tell you whether PanCode made the right calls. [Rewind](https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html) can restore files, but it cannot undo a push.
 
-[Report a mismatch](https://github.com/panmorphic/pancode/issues) with a harmless example or [contribute a test](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md) for the decision you expected.
+[Report a mismatch](https://github.com/panmorphic/pancode/issues) with a harmless example or [contribute a test](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md) for the decision you expected.
 
 ---
 
@@ -5544,7 +5544,7 @@ Written for PanCode v0.9.14.
 
 ## Verify a run offline
 
-Set `RUN_ID` to a finished run's ID from `pancode evidence list`. PanCode 0.9.14 checks the journal entries in order and compares file sizes and hashes with the [seal](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/telemetry/seal.ts).
+Set `RUN_ID` to a finished run's ID from `pancode evidence list`. PanCode 0.9.14 checks the journal entries in order and compares file sizes and hashes with the [seal](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/telemetry/seal.ts).
 
 ```sh
 pancode telemetry verify --run "$RUN_ID"
@@ -5564,7 +5564,7 @@ PanCode seals the filtered copy separately. `verified` means its files agree wit
 
 **Planned, not yet run.** We'll repeat the same task in clean checkouts with the commit, PanCode build, model and route fixed. We'll compare calls, token use, cost, duration and test outcomes, then check which differences another reader can explain from the archives alone.
 
-[Report a gap](https://github.com/panmorphic/pancode/issues) in what you could verify or [contribute an archive test](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md). Keep private run data out of the report.
+[Report a gap](https://github.com/panmorphic/pancode/issues) in what you could verify or [contribute an archive test](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md). Keep private run data out of the report.
 
 ---
 
@@ -5580,7 +5580,7 @@ Written for PanCode v0.9.14.
 
 Suppose Panos is waiting for your test suite. If the provider drops the prompt from its cache before the tests finish, you may pay to process the same instructions again.
 
-In PanCode 0.9.14, [compiler.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/prompts/compiler.ts) puts changing guidance after stable instructions. On supported routes, [cache-keepalive.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/engine/cache-keepalive.ts) can replay a request during a long wait. PanCode estimates whether the refresh will pay for itself. The provider decides what stays cached.
+In PanCode 0.9.14, [compiler.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/prompts/compiler.ts) puts changing guidance after stable instructions. On supported routes, [cache-keepalive.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/engine/cache-keepalive.ts) can replay a request during a long wait. PanCode estimates whether the refresh will pay for itself. The provider decides what stays cached.
 
 ## Compare the same wait
 
@@ -5595,7 +5595,7 @@ pancode telemetry cost "$SESSION_ID"
 
 Compare total cost, including refreshes. PanCode estimates the split by source. Missing usage is unknown, not free.
 
-If you can reproduce an unexplained cache miss, [report the route and sequence of calls](https://github.com/panmorphic/pancode/issues) without prompt text. [Contribute a test](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md) for the case.
+If you can reproduce an unexplained cache miss, [report the route and sequence of calls](https://github.com/panmorphic/pancode/issues) without prompt text. [Contribute a test](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md) for the case.
 
 ---
 
@@ -5623,7 +5623,7 @@ Start from the original commit. With `mode: "compete"` in a [dispatch](https://p
 
 Run your independent test on the selected patch. Compare the time and work across all candidates with the single run. An unpriced local route still uses your machine, and a winning patch can still fail the test.
 
-[Suggest a bug](https://github.com/panmorphic/pancode/issues) with several plausible fixes or [contribute a test](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md) that distinguishes them.
+[Suggest a bug](https://github.com/panmorphic/pancode/issues) with several plausible fixes or [contribute a test](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md) that distinguishes them.
 
 ---
 
@@ -5639,17 +5639,17 @@ Written for PanCode v0.9.14.
 
 When Panos reads a file again after an edit, the first copy may be useless. Removing it can still cost more than keeping it if the provider must process everything after it again.
 
-PanCode 0.9.14 uses `structural-v2` by default. It looks for superseded reads and resolved failures before it considers age. On cached routes, [cache-price.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/context/working-set/policies/cache-price.ts) weighs the cost of rewriting the cache against future reads. Forced reductions skip that calculation.
+PanCode 0.9.14 uses `structural-v2` by default. It looks for superseded reads and resolved failures before it considers age. On cached routes, [cache-price.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/context/working-set/policies/cache-price.ts) weighs the cost of rewriting the cache against future reads. Forced reductions skip that calculation.
 
 ## Recover a result
 
-Open `/context` during a [long task](https://pancode.dev/tutorials/keep-long-coding-tasks-on-track.html). When PanCode replaces a tool result with a marker, use `/context recall <ref>` with the marker's reference. [recall.ts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/context/working-set/recall.ts) reads the saved result, even if the file has since changed.
+Open `/context` during a [long task](https://pancode.dev/tutorials/keep-long-coding-tasks-on-track.html). When PanCode replaces a tool result with a marker, use `/context recall <ref>` with the marker's reference. [recall.ts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/context/working-set/recall.ts) reads the saved result, even if the file has since changed.
 
 ## Planned evaluation
 
 **Planned, not yet run.** We'll repeat tasks that fill the context window, changing `context.workingSet.policy` in `settings.yaml` from `structural-v2` to `age-horizon`. We'll compare fresh input, cache rewrites and summary size, and check whether the final patches pass the same tests.
 
-[Suggest a task](https://github.com/panmorphic/pancode/issues) where an old result matters later, or [contribute a case](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md) that tests what [survives a summary](https://pancode.dev/research/context-and-retrieval.html).
+[Suggest a task](https://github.com/panmorphic/pancode/issues) where an old result matters later, or [contribute a case](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md) that tests what [survives a summary](https://pancode.dev/research/context-and-retrieval.html).
 
 ---
 
@@ -5678,7 +5678,7 @@ pancode store put results baseline.csv --note "reference output"
 pancode store verify results
 ```
 
-Store verification checks the saved files. It cannot establish that the solver is correct. [Propose a public reference case](https://github.com/panmorphic/pancode/issues) or [contribute a check](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md) for a known error.
+Store verification checks the saved files. It cannot establish that the solver is correct. [Propose a public reference case](https://github.com/panmorphic/pancode/issues) or [contribute a check](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md) for a known error.
 
 ---
 
@@ -5698,7 +5698,7 @@ Give Panos a constraint you can test, such as keeping a command's output byte fo
 /context compact Keep the output format, changed files and last test result.
 ```
 
-PanCode 0.9.14 adds [file hashes and line counts](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/src/domains/session/compaction/exact-facts.ts) to the checkpoint. Those facts help identify a file. They don't say whether the summary kept your instruction about its contents.
+PanCode 0.9.14 adds [file hashes and line counts](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/src/domains/session/compaction/exact-facts.ts) to the checkpoint. Those facts help identify a file. They don't say whether the summary kept your instruction about its contents.
 
 Ask Panos to continue without repeating the constraint. Compare the output with the fixture. If it differs, inspect the summary before blaming the edit. We don't know how often a summary loses an instruction.
 
@@ -5706,7 +5706,7 @@ Ask Panos to continue without repeating the constraint. Compare the output with 
 
 Use `/context recall <ref>` to recover a saved tool result. To look for the rule in project material instead, [configure semantic search](https://pancode.dev/docs/guide/semantic-context.html), then run `pancode semantic search "output format"`. Finding the rule again doesn't mean it survived compaction.
 
-[Report a missing constraint](https://github.com/panmorphic/pancode/issues) with a public fixture or [contribute a test](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md) that checks the output.
+[Report a missing constraint](https://github.com/panmorphic/pancode/issues) with a public fixture or [contribute a test](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md) that checks the output.
 
 ---
 
@@ -5737,4 +5737,4 @@ pancode run --systemone off "Find where the parser drops empty fields"
 
 Check the answer against the source with `grep`. Use `pancode usage report` to see whether Panos called the decision model at all. Making the tool available doesn't mean Panos used it.
 
-[Suggest a search](https://github.com/panmorphic/pancode/issues) with a known answer or [contribute a filter test](https://github.com/panmorphic/pancode/blob/ef7318d0cd43742282bcd4fc08ae69f62a3ffc7f/CONTRIBUTING.md).
+[Suggest a search](https://github.com/panmorphic/pancode/issues) with a known answer or [contribute a filter test](https://github.com/panmorphic/pancode/blob/c2d030803fe804ef4aaa57cc3e1726db076c08c3/CONTRIBUTING.md).
