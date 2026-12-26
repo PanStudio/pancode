@@ -95,7 +95,9 @@ export function renderRunView(model: RunViewModel, width: number = DEFAULT_WIDTH
 		model.outcome === null
 			? model.terminal
 				? "terminal, outcome not recorded"
-				: "running"
+				: model.phase === "orphaned"
+					? "orphaned"
+					: "running"
 			: model.outcomeDetail === null || model.outcomeDetail.length === 0
 				? model.outcome
 				: `${model.outcome} (${sanitizeBounded(model.outcomeDetail, PROSE_MAX_WIDTH)})`;

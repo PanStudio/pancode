@@ -388,7 +388,7 @@ function isCleanSuccess(model: RunViewModel): boolean {
 
 function laneStatusOf(model: RunViewModel | null): SurfaceState {
 	if (model === null) return "failed";
-	const view = model.terminal ? runOutcomeView(model.outcome ?? "failed") : "running";
+	const view = model.terminal || model.phase === "orphaned" ? runOutcomeView(model.outcome ?? "failed") : "running";
 	return runSurfaceState(view, model.needsInput, isCleanSuccess(model));
 }
 

@@ -524,7 +524,7 @@ export function listPreservedTaskWorktrees(
 		else if (claim.owner === null)
 			out.push(preservedView(claim, "active", "its claim names no readable owner", canonical));
 		else if (!ownerIsAlive(claim.owner))
-			out.push(preservedView(claim, "active", "its owner is gone; the next start recovers it", canonical));
+			out.push(preservedView(claim, "active", "its owner is gone; opening pancode here recovers it", canonical));
 	}
 	return out;
 }
