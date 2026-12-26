@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, realpath, rm, symlink } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rm, stat, symlink } from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
 import type { TaskWorktree } from "./task-worktree.js";
 import { assertOwnership } from "./task-worktree-ownership.js";
 import { gitAsync, gitBytes } from "./worktree-git.js";
@@ -60,6 +60,12 @@ function dependencyInput(path: string): Promise<Buffer | null> {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw error;
 	});
+}
+
+/** Git checks a file out with CRLF under `core.autocrlf`, while a package manager writes the project's copy with LF. */
+function sameInput(parent: Buffer, task: Buffer): boolean {
+	const lines = (input: Buffer) => input.toString("latin1").replaceAll("\r\n", "\n");
+	return parent.equals(task) || lines(parent) === lines(task);
 }
 
 /** Workspace package directories (relative, never "."), from pnpm-workspace.yaml or package.json workspaces. */
@@ -127,6 +133,13 @@ interface SharedWorktreeDependencies {
 /** Fills in progress by destination: steps of one playbook share a worktree and wait for the same fill. */
 const pendingFills = new Map<string, Promise<void>>();
 
+/** Windows lets few users make a symbolic link, and every user a junction, which only a folder can have. */
+async function linkEntry(source: string, destination: string): Promise<void> {
+	if (process.platform !== "win32") return symlink(source, destination);
+	const isFile = (await stat(source).catch(() => null))?.isFile() === true;
+	return isFile ? copyFile(source, destination) : symlink(source, destination, "junction");
+}
+
 /** Creates `destination` and links every non-ephemeral entry of `source` into it, removing it again on failure. */
 function fillDependencyDir(source: string, destination: string): Promise<void> {
 	const fill = (async () => {
@@ -135,7 +148,7 @@ function fillDependencyDir(source: string, destination: string): Promise<void> {
 		try {
 			for (const entry of await readdir(source)) {
 				if (EPHEMERAL_DEPENDENCY_ENTRIES.has(entry)) continue;
-				await symlink(join(source, entry), join(destination, entry));
+				await linkEntry(join(source, entry), join(destination, entry));
 			}
 		} catch (error) {
 			await rm(destination, { recursive: true, force: true });
@@ -187,7 +200,7 @@ export async function shareWorktreeDependencies(worktree: {
 					dependencyInput(join(worktree.root, inputName)),
 					dependencyInput(join(worktree.path, inputName)),
 				]);
-				return parent === null ? task === null : task !== null && parent.equals(task);
+				return parent === null ? task === null : task !== null && sameInput(parent, task);
 			}),
 		);
 		if (!matched.every(Boolean)) continue;
@@ -221,7 +234,7 @@ export function hasSharedWorktreeVenv(worktree: { root: string; path: string }):
 		const source = realpathSync(join(worktree.root, ".venv"));
 		for (const entry of readdirSync(dest)) {
 			const target = join(dest, entry);
-			if (lstatSync(target).isSymbolicLink() && realpathSync(target).startsWith(`${source}/`)) return true;
+			if (lstatSync(target).isSymbolicLink() && realpathSync(target).startsWith(`${source}${sep}`)) return true;
 		}
 		return false;
 	} catch {
