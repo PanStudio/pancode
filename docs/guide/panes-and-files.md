@@ -68,8 +68,8 @@ terminals and keep the startup folder confirmation prompt.
 
 Inside the PanCode window, the native vertical left sidebar (`Ctrl+Shift+B`,
 persisted atomically in `<config_dir>/sidebar.json`) owns workspaces, projects,
-islands, and live tabs outside the TUI so PanCode's transcript, thread header,
-and overlays keep the full terminal width.
+islands, and live tabs outside the TUI so PanCode's transcript, header, and
+overlays keep the full terminal width.
 
 ### Native sidebar and window chrome
 
@@ -114,10 +114,10 @@ and context menus directly in the window layer (`apps/panterm/patches/0008-model
   replaying arbitrary commands). With `false`, saved tabs remain inactive until
   you choose to resume them.
 
-The thread header (`Ctrl+G` then `e`) sits above the transcript and shows the
-active thread's goal, config chip, an **Open on the web** control (shown only
-where a browser can open), attached folders and sessions (refreshing live when
-a session is renamed). **Open on the web** and `/web` open this session in the
+Once the session has started, `Ctrl+G` then `e` opens its card, with the model
+and autonomy, the folders, the linked plan, branch, pull request or issue, up to
+three other sessions to switch to, and **Open in the browser** (shown only where
+a browser can open). **Open in the browser** and `/web` open this session in the
 local web view, reusing a running web service or starting a private one that
 ends with this PanCode; where no browser can open, `/web` prints the plain
 address and `pancode gui --no-open --path /sessions/<id>` for a fresh signed-in
