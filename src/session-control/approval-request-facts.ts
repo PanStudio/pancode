@@ -14,11 +14,13 @@ import { ToolNames } from "../core/tool-names.js";
 import {
 	DISPATCH_READ_ROOTS_RULE_ID,
 	MCP_SKILL_APPROVAL_RULE_ID,
+	OTHER_COMPUTER_RULE_ID,
 	TERMINAL_SURFACE_RULE_ID,
 } from "../core/views/approval-words.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
 import { askAxis } from "../domains/safety/approval-axis.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
+import { fitConsequenceLine } from "../domains/safety/command-consequence.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
 import { escapeScopeOptionConsequence, escapeScopeOptionLabel } from "../domains/safety/escape-scope.js";
 import { HUB_CONFIRM_RULE_ID } from "../domains/safety/routing-settings.js";
@@ -122,11 +124,25 @@ function netReasonOf(decision: SafetyDecision): string | undefined {
 		...(decision.policy?.kind === "ask" ? decision.policy.reasons : []),
 		...(decision.match?.reason !== undefined ? [decision.match.reason] : []),
 	];
+	return firstReasonWords(reasons);
+}
+
+function firstReasonWords(reasons: ReadonlyArray<string>): string | undefined {
 	for (const reason of reasons) {
 		const words = reasonSentence(reason);
 		if (words !== null) return sanitizeCallTargetText(netReasonWords(words));
 	}
 	return undefined;
+}
+
+/**
+ * The same for a worker's ask about another computer, whose reasons cross the worker's stdout: cleaned like the main
+ * agent's and cut besides. Undefined for every other rule, and for reasons that say nothing in words.
+ */
+export function workerNetReason(axis: ApprovalRequestView["axis"], reasons: unknown): string | undefined {
+	if (axis.kind !== "net" || axis.ruleId !== OTHER_COMPUTER_RULE_ID || !Array.isArray(reasons)) return undefined;
+	const words = firstReasonWords(reasons.filter((reason): reason is string => typeof reason === "string"));
+	return words ? fitConsequenceLine(words) : undefined;
 }
 
 /** A damage-control match's reason names its rule first (`matched truncate-size-zero: …`); the card keeps the words. */

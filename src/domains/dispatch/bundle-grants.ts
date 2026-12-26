@@ -391,6 +391,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 				summary: record.summary,
 				...(record.target !== undefined ? { target: record.target } : {}),
 				...(record.consequence !== undefined ? { consequence: [...record.consequence] } : {}),
+				...(record.axis !== undefined ? { axis: record.axis } : {}),
 				reasons: [...record.reasons],
 				timeoutMs: workerApprovalWindows.read(record.requestId)?.remainingMs ?? Math.max(0, record.deadlineAt - now()),
 				fallback,

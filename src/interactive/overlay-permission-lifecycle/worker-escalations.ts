@@ -7,7 +7,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { COMMAND_CONSEQUENCE_MAX_SEVERE, fitConsequenceLine } from "../../domains/safety/command-consequence.js";
 import { decisionActionClass } from "../../domains/safety/decision-presentation.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { axisViewFromId } from "../../session-control/approval-request-facts.js";
+import { axisViewFromId, workerNetReason } from "../../session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../../session-control/approval-request-view.js";
 import type { PermissionCountdownReader, PermissionWindowReader, WorkerWindowReader } from "../permission-overlay.js";
 import { startUnattendedCountdown, type UnattendedCountdown } from "../unattended-countdown.js";
@@ -49,6 +49,12 @@ function workerEscalationEntry(
 	const runId = liveWorkerEscalationRunId(payload);
 	if (runId === null || typeof payload.requestId !== "string") return null;
 	const consequence = workerConsequenceLines(payload.consequence);
+	const axis =
+		axisViewFromId(typeof payload.axis === "string" ? payload.axis : undefined, autonomy) ??
+		(typeof payload.ruleId === "string"
+			? { kind: "net" as const, ruleId: payload.ruleId }
+			: { kind: "autonomy" as const, level: autonomy });
+	const netReason = workerNetReason(axis, payload.reasons);
 	return {
 		runId,
 		...(payload.sessionId === undefined ? {} : { sessionId: payload.sessionId }),
@@ -57,14 +63,11 @@ function workerEscalationEntry(
 		agentId: typeof payload.agentId === "string" ? payload.agentId : "worker",
 		tool: typeof payload.tool === "string" ? payload.tool : "unknown",
 		actionClass: decisionActionClass(payload.actionClass),
-		axis:
-			axisViewFromId(typeof payload.axis === "string" ? payload.axis : undefined, autonomy) ??
-			(typeof payload.ruleId === "string"
-				? { kind: "net" as const, ruleId: payload.ruleId }
-				: { kind: "autonomy" as const, level: autonomy }),
+		axis,
 		reason:
 			payload.rejection?.short ??
 			(typeof payload.summary === "string" ? payload.summary : `${payload.tool ?? "worker"} requires approval`),
+		...(netReason !== undefined ? { netReason } : {}),
 		...(typeof payload.target === "string" && payload.target.length > 0
 			? { target: sanitizeCallTargetText(payload.target) }
 			: {}),
@@ -95,6 +98,7 @@ function workerApprovalRequestView(
 		axis: entry.axis,
 		origin: { kind: "worker", agentId: entry.agentId, runId: entry.runId, ...(endsWithTurn ? { endsWithTurn } : {}) },
 		reason: entry.reason,
+		...(entry.netReason !== undefined ? { netReason: entry.netReason } : {}),
 		...(entry.target !== undefined && entry.target.length > 0 ? { target: entry.target } : {}),
 		...(entry.consequence !== undefined ? { consequence: entry.consequence } : {}),
 		...(entry.grant !== undefined ? { workerGrant: entry.grant } : {}),

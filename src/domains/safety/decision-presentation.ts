@@ -9,6 +9,7 @@ import {
 	SHELL_EGRESS_RULE_ID,
 	TERMINAL_SURFACE_EFFECT_TEXT,
 	TERMINAL_SURFACE_RULE_ID,
+	WORKER_ASK_CONSEQUENCE,
 } from "../../core/views/approval-words.js";
 import type { AutonomyExposure } from "../../lib/autonomy/autonomy.js";
 import { ACTION_CLASSES, type ActionClass } from "./action-classifier.js";
@@ -322,7 +323,7 @@ function consequenceCopy(facts: TrustedDecisionFacts, tier: DecisionTier): strin
 		case "system":
 			return "The call can change state outside the workspace or state the classifier cannot safely bound.";
 		case "worker":
-			return "A dispatched worker is parked until you answer or its window runs out. This run remembers a denial of exactly this call, and never an approval; other runs are unaffected.";
+			return WORKER_ASK_CONSEQUENCE;
 	}
 }
 
