@@ -310,12 +310,6 @@ export const SCRATCH_DISPOSABLE_REASON_CODE = "scratch-disposable";
  */
 export const STARTUP_PATH_RULE_ID = "startup-path-confirm";
 
-/**
- * Rule of a call that names a path on another computer at default. The operator is asked on every such call, by name or
- * through a link; the safety judge and the main agent never answer it, and no answer is kept.
- */
-export const OTHER_COMPUTER_RULE_ID = "other-computer-confirm";
-
 /** Why a typed write, edit or delete to `startupPath` requires operator approval. */
 export function startupPathReason(startupPath: string): string {
 	return `'${startupPath}' is a protected editor, agent, git or shell startup path that host programs load outside the sandbox; changing it requires operator approval and is denied for workers and headless runs`;

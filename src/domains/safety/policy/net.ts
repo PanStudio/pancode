@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { createPathWalkMemo, freeComputers, type PathWalkMemo, wayToAnother } from "../../../core/path-canonical.js";
+import {
+	createPathWalkMemo,
+	freeComputers,
+	type PathWalkMemo,
+	resolveOperand,
+	wayToAnother,
+} from "../../../core/path-canonical.js";
 import { projectLookupDirs } from "../../../core/project-root.js";
 import { ToolNames } from "../../../core/tool-names.js";
+import { OTHER_COMPUTER_RULE_ID, otherComputerText } from "../../../core/views/approval-words.js";
 import { autonomyAskRejection } from "../../../lib/autonomy/autonomy.js";
+import { renderAllowedTargetValue } from "../../../lib/call-target/call-target.js";
+import { expandPath } from "../../../tools/path-utils.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { bashDeleteReasons, classify, normalizeCallPaths, resolveScratchDeleteOperands } from "../action-classifier.js";
 import { placesNamed } from "../call-consequence.js";
@@ -12,7 +21,6 @@ import { readCommand } from "../command-reading.js";
 import {
 	GIT_CONTROL_FILE_RULE_ID,
 	gitControlFileReason,
-	OTHER_COMPUTER_RULE_ID,
 	SCRATCH_DISPOSABLE_REASON_CODE,
 	SNAPSHOT_RECOVERABLE_REASON_CODE,
 } from "../containment.js";
@@ -102,6 +110,20 @@ function otherComputerAsk({ cwd, writeRootCwd, writeRoots }: EngineNetDeps) {
 		...readScopeExemptRoots(cwd),
 		...writeRoots.map((root) => ({ path: path.resolve(writeRootCwd, root), operatorOwned: false })),
 	];
+	/** The first place outside the free ones, with why it is asked about. Only this judgement knows; the cards look nowhere. */
+	const firstAway = (call: ClassifierCall, memo: PathWalkMemo): { raw: string; why: string } | undefined => {
+		for (const { raw, base } of placesNamed(call, cwd)) {
+			for (const spelling of readScopeSpellings(raw, base, memo)) {
+				const way = wayToAnother(spelling, base, free);
+				if (way?.computer === undefined || readScopeEscape(spelling, base, cwd, freeRoots, memo) === null) continue;
+				// A link leads off the drive or share the call names.
+				const linked = path.parse(resolveOperand(base, expandPath(raw))).root !== path.parse(way.at ?? "").root;
+				const link = linked ? renderAllowedTargetValue(raw) : null;
+				return { raw, why: otherComputerText(renderAllowedTargetValue(way.computer), link) };
+			}
+		}
+		return undefined;
+	};
 	return (
 		decision: SafetyPolicyDecision,
 		call: ClassifierCall,
@@ -112,19 +134,13 @@ function otherComputerAsk({ cwd, writeRootCwd, writeRoots }: EngineNetDeps) {
 		if (process.platform !== "win32" || posture === "yolo" || posture === CONFIRMED_POSTURE) return decision;
 		if (decision.kind === "block" || (decision.kind === "ask" && OPERATOR_ONLY_ASKS.has(decision.ruleId ?? "")))
 			return decision;
-		const away = placesNamed(call, cwd).find(({ raw, base: from }) =>
-			readScopeSpellings(raw, from, memo).some(
-				(spelling) =>
-					wayToAnother(spelling, from, free)?.computer !== undefined &&
-					readScopeEscape(spelling, from, cwd, freeRoots, memo) !== null,
-			),
-		);
+		const away = firstAway(call, memo);
 		if (away === undefined) return decision;
 		return {
 			...gateDecision("ask", base, {
 				ruleId: OTHER_COMPUTER_RULE_ID,
 				reasonCode: OTHER_COMPUTER_RULE_ID,
-				reasons: [`read-path-outside-workspace: ${away.raw}`, ...decision.reasons],
+				reasons: [away.why, `read-path-outside-workspace: ${away.raw}`, ...decision.reasons],
 				policySource: "builtin-classifier",
 				readScope: "outside-workspace",
 			}),
