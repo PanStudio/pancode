@@ -85,9 +85,16 @@ export function untrackedPaths(path: string): string[] {
 	return nullDelimitedPaths(gitBytes(path, ["ls-files", "--others", "--exclude-standard", "-z"]));
 }
 
-/** A cache a check leaves, or a generated tree PanCode lets nobody write into by hand and links into worktrees itself. */
+/** The reports a coverage run writes anew each time. Only for ignored paths: a source folder can have the same name. */
+const COVERAGE_REPORT = /(?:^|\/)(?:coverage|htmlcov|\.nyc_output)\//u;
+
+/** A cache or report a check leaves, or a generated tree PanCode lets nobody write into by hand and links into worktrees itself. */
 function derivedPath(entry: string): boolean {
-	return DERIVED_CACHE.test(entry) || BUILD_OUTPUT_PATHS.some((tree) => `/${entry}`.includes(`/${tree}`));
+	return (
+		DERIVED_CACHE.test(entry) ||
+		COVERAGE_REPORT.test(entry) ||
+		BUILD_OUTPUT_PATHS.some((tree) => `/${entry}`.includes(`/${tree}`))
+	);
 }
 
 /** The files Git ignores in the worktree at `path` that are no cache and no build tree; a folder of many by its name. */
@@ -107,9 +114,9 @@ function ignoredPaths(path: string): string[] {
  * repository ignores them, or they sit in a submodule's folder. They are never
  * forced into history and never copied into the checkout, so they live only in
  * the worktree, which must outlive the landing. Every file Git ignores counts,
- * because a shell command leaves no write record, except in the caches and build
- * trees that would keep every worktree of a project that has them; a file the
- * run wrote there by a mutation call (`authoredPaths`) counts as well.
+ * because a shell command leaves no write record, except in the caches, coverage
+ * reports and build trees that would keep every worktree of a project that has
+ * them; a file the run wrote there by a mutation call (`authoredPaths`) counts as well.
  */
 export function ignoredAuthoredPaths(
 	path: string,
