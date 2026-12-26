@@ -71,6 +71,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 	const lastCheck = createLastCheck({
 		sessionId: () => deps.session?.current()?.id ?? null,
 		readEntries: () => deps.session?.readEntries() ?? [],
+		scratchRoots: () => (deps.getSettings?.() ?? settings).safety.scratchRoots,
 		subscribe: deps.chat.onEvent,
 		onRead: requestRender,
 	});

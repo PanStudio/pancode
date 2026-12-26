@@ -294,11 +294,25 @@ export function standingChecksFrom(
 	return foldStanding(entries.slice(start), workspaceRoot, scratchRoots, declared, cache, pathStartedAt(entries)).checks;
 }
 
-/** The last check a stretch of the session path settled, whatever changed after it: for a surface that says when it ran. */
-export function lastCheckIn(entries: ReadonlyArray<unknown>, workspaceRoot: string): ObservedCheck | null {
-	const declared = declaredVerifierCommands(workspaceRoot, []);
-	// Which programs git runs only decides what a git command may change, and this reads no change.
-	return foldStanding(entries, workspaceRoot, [], declared, undefined, undefined, false).last;
+/**
+ * The same fold for a surface that follows one session: `add` takes the entries that are new, in ledger order, and
+ * `checks` says what stands after them. `entries` is the ledger at its opening, read only for when the session began. A
+ * dispatch run record is no check anyone ran, so it is left out.
+ */
+export function followStandingChecks(
+	entries: ReadonlyArray<unknown>,
+	workspaceRoot: string,
+	scratchRoots: ReadonlyArray<string>,
+	declared: ReadonlyArray<DeclaredVerifierCommand>,
+): { add(entries: ReadonlyArray<unknown>): void; checks(): ReadonlyArray<ObservedCheck> } {
+	const fold = openFold(workspaceRoot, scratchRoots, declared, undefined, pathStartedAt(entries));
+	return {
+		add: fold.add,
+		checks() {
+			const { checks, dispatchRuns } = fold.read();
+			return checks.filter((check) => !dispatchRuns.has(check.name));
+		},
+	};
 }
 
 /** When the path's first timestamped entry was written: an untracked check log born before it is not the session's. */
@@ -386,8 +400,22 @@ export function runCheckFacts(
 	};
 }
 
-function foldStanding(
-	entries: ReadonlyArray<unknown>,
+interface StandingFold {
+	checks: ObservedCheck[];
+	passCalls: Map<string, ObservedCheck>;
+	sealed: Map<string, boolean>;
+	freshRed: Set<string>;
+	dispatchRuns: Set<string>;
+	retired: { checks: string[]; change: string } | null;
+}
+
+function foldStanding(entries: ReadonlyArray<unknown>, ...how: Parameters<typeof openFold>): StandingFold {
+	const fold = openFold(...how);
+	fold.add(entries);
+	return fold.read();
+}
+
+function openFold(
 	workspaceRoot: string,
 	scratchRoots: ReadonlyArray<string>,
 	declared: ReadonlyArray<DeclaredVerifierCommand>,
@@ -395,15 +423,7 @@ function foldStanding(
 	startedAt?: number,
 	/** The run's own answer at `workspaceRoot`, when the caller already read it this run. */
 	gitHelpers?: boolean,
-): {
-	checks: ObservedCheck[];
-	passCalls: Map<string, ObservedCheck>;
-	sealed: Map<string, boolean>;
-	freshRed: Set<string>;
-	dispatchRuns: Set<string>;
-	retired: { checks: string[]; change: string } | null;
-	last: ObservedCheck | null;
-} {
+): { add(entries: ReadonlyArray<unknown>): void; read(): StandingFold } {
 	const root = path.resolve(workspaceRoot);
 	const helpers = cache?.gitHelpers ?? gitHelpers ?? gitRunsConfiguredHelpers(root);
 	const outputTarget = checkOutputReader(root, process.env, scratchRoots, cache?.gitAnswers, startedAt);
@@ -426,8 +446,8 @@ function foldStanding(
 	const identities = new Map<string, string>();
 	const dispatchRuns = new Set<string>();
 	let retired: { checks: string[]; change: string } | null = null;
-	let last: ObservedCheck | null = null;
 	let revision = 0;
+	let folded = 0;
 	const settle = (call: TrackedCall, failed: boolean, at: string, key: string, echoed = false): void => {
 		const settlement = settleCheckCall(call.reading, failed, failed ? "error" : "ok", call.revision === revision);
 		if (settlement.mutation) {
@@ -456,37 +476,36 @@ function foldStanding(
 		}
 		sealed.set(call.name, !failed);
 		standingCalls.set(call.name, key);
-		last = {
+		standing.set(call.name, {
 			name: call.name,
 			...(call.check ? { check: call.check } : {}),
 			passed: !failed,
 			observedAt: at,
-		};
-		standing.set(call.name, last);
+		});
 	};
-	for (const [index, entry] of capabilityEntries(entries).entries()) {
+	const step = (entry: unknown, index: number): void => {
 		const item = record(entry);
 		const at = text(item?.timestamp) ?? "";
 		if (item?.kind === "bashExecution") {
 			const command = text(item.command);
-			if (command === null || item.cancelled === true || typeof item.exitCode !== "number") continue;
+			if (command === null || item.cancelled === true || typeof item.exitCode !== "number") return;
 			const args = { command, ...(text(item.cwd) ? { cwd: item.cwd } : {}) };
 			settle(trackCall("bash", args, replay, revision), item.exitCode !== 0, at, `#${index}`);
-			continue;
+			return;
 		}
-		if (item?.kind !== "message") continue;
+		if (item?.kind !== "message") return;
 		const payload = record(item.payload);
-		if (payload === null) continue;
+		if (payload === null) return;
 		const id = text(payload.toolCallId) ?? text(payload.tool_call_id) ?? text(payload.id);
-		if (id === null) continue;
+		if (id === null) return;
 		if (item.role === "tool_call") {
 			const tool = text(payload.name) ?? text(payload.toolName) ?? text(payload.tool);
 			if (tool !== null) calls.set(id, trackCall(tool, record(payload.args) ?? undefined, replay, revision, id));
-			continue;
+			return;
 		}
-		if (item.role !== "tool_result") continue;
+		if (item.role !== "tool_result") return;
 		const call = calls.get(id);
-		if (call === undefined) continue;
+		if (call === undefined) return;
 		calls.delete(id);
 		const result = record(payload.result);
 		const details = record(result?.details);
@@ -498,7 +517,7 @@ function foldStanding(
 			details.backgroundId.length > 0
 		) {
 			backgrounded.set(details.backgroundId, call);
-			continue;
+			return;
 		}
 		if (
 			call.tool === "monitor" &&
@@ -508,9 +527,9 @@ function foldStanding(
 			typeof details.batchId === "string" &&
 			details.batchId.length > 0
 		) {
-			if (collectedShells.has(details.batchId)) continue;
+			if (collectedShells.has(details.batchId)) return;
 			const admission = record(details.chainAdmission)?.outcome ?? payload.outcome;
-			if (admission === "blocked" || isRefusalToolResultError(result)) continue;
+			if (admission === "blocked" || isRefusalToolResultError(result)) return;
 			collectedShells.add(details.batchId);
 			let bgCall = backgrounded.get(details.batchId);
 			backgrounded.delete(details.batchId);
@@ -525,7 +544,7 @@ function foldStanding(
 					0,
 				);
 			}
-			if (bgCall === undefined) continue;
+			if (bgCall === undefined) return;
 			const echoed = echoedCheckExit(details);
 			const hasExit = typeof details.exitCode === "number";
 			const explicitFail =
@@ -536,12 +555,12 @@ function foldStanding(
 				(echoed !== null && echoed !== 0);
 			const explicitPass =
 				!explicitFail && (echoed === 0 || (hasExit && details.exitCode === 0) || details.outcome === "success");
-			if (!explicitFail && !explicitPass) continue;
+			if (!explicitFail && !explicitPass) return;
 			settle(bgCall, explicitFail, at, id, echoed !== null);
-			continue;
+			return;
 		}
 		const outcome = resultStanding(payload);
-		if (outcome === "refused") continue;
+		if (outcome === "refused") return;
 		settle(call, outcome === "failed", at, id, echoedCheckExit(details) !== null);
 		if (call.dispatch && outcome === "passed") {
 			const summary = dispatchRunRecordEvidence(
@@ -556,21 +575,28 @@ function foldStanding(
 				standing.set(run, { name: run, passed: true, observedAt: at });
 			}
 		}
-	}
-	// Commands filed apart can still run one check id: a red among them answers for it, never a narrower green.
-	const red = new Set([...standing.values()].flatMap((item) => (!item.passed && item.check ? [item.check] : [])));
-	const checks = [...standing.values()].map((item) =>
-		item.passed && item.check !== undefined && red.has(item.check)
-			? { name: item.name, passed: item.passed, observedAt: item.observedAt }
-			: item,
-	);
-	const passCalls = new Map(
-		checks.flatMap((item) => {
-			const key = item.passed ? standingCalls.get(item.name) : undefined;
-			return key === undefined ? [] : [[key, item] as const];
-		}),
-	);
-	return { checks, passCalls, sealed, freshRed, dispatchRuns, retired, last };
+	};
+	return {
+		add(entries) {
+			for (const entry of capabilityEntries(entries)) step(entry, folded++);
+		},
+		read() {
+			// Commands filed apart can still run one check id: a red among them answers for it, never a narrower green.
+			const red = new Set([...standing.values()].flatMap((item) => (!item.passed && item.check ? [item.check] : [])));
+			const checks = [...standing.values()].map((item) =>
+				item.passed && item.check !== undefined && red.has(item.check)
+					? { name: item.name, passed: item.passed, observedAt: item.observedAt }
+					: item,
+			);
+			const passCalls = new Map(
+				checks.flatMap((item) => {
+					const key = item.passed ? standingCalls.get(item.name) : undefined;
+					return key === undefined ? [] : [[key, item] as const];
+				}),
+			);
+			return { checks, passCalls, sealed, freshRed, dispatchRuns, retired };
+		},
+	};
 }
 
 /** A change as the operator would name it: its command, or the tool and the first path it changed. */

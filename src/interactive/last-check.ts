@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { setImmediate as nextTurn } from "node:timers/promises";
+import type { followStandingChecks } from "../domains/safety/observed-checks.js";
 import type { SessionEntry } from "../domains/session/index.js";
 import type { ObservedCheck } from "../domains/session/task-board.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
 
+/** How many entries one step folds before the next frame may come. */
+const STRETCH = 200;
+
 interface LastCheckDeps {
 	sessionId(): string | null;
 	readEntries(): ReadonlyArray<SessionEntry>;
-	/** A tool that settles or a turn that ends can have run a check. */
+	/** `safety.scratchRoots`: a write there changes none of the project's files. */
+	scratchRoots(): ReadonlyArray<string>;
+	/** A tool that settles or a turn that ends can have run a check or changed a file. */
 	subscribe: ChatLoop["onEvent"];
 	/** Called when a read found something else than the one before it. */
 	onRead(): void;
@@ -16,38 +22,63 @@ interface LastCheckDeps {
 
 export interface LastCheck {
 	current(): ObservedCheck | null;
-	/** The ledger may hold a new check. */
+	/** The ledger may hold a new check or a change. */
 	changed(): void;
 	dispose(): void;
 }
 
 /**
- * The last check this session ran, from its ledger. A frame gets what the last read found and only asks for the next
- * one, which runs between frames: turn by turn from the end, and never again over a turn that is over.
+ * The check this session's header names: the last one that failed and has not passed since, else the last one that
+ * passed and that no later change retired, by the task board's own rule. A frame gets what the last read found and only
+ * asks for the next one, which runs between frames and folds the entries that are new.
  */
 export function createLastCheck(deps: LastCheckDeps): LastCheck {
-	let found: { id: string | null; from: number; check: ObservedCheck | null } = { id: null, from: 0, check: null };
+	let found: { id: string | null; check: ObservedCheck | null } = { id: null, check: null };
+	type Fold = ReturnType<typeof followStandingChecks>;
+	let fold: (Fold & { key: string; read: number; last: SessionEntry | undefined }) | null = null;
 	let stale = false;
 	let reading = false;
-	const read = async (): Promise<void> => {
-		const { lastCheckIn } = await import("../domains/safety/observed-checks.js");
-		stale = false;
-		const id = deps.sessionId();
+	const standing = async (id: string | null): Promise<ObservedCheck | null> => {
+		const { followStandingChecks } = await import("../domains/safety/observed-checks.js");
+		const { declaredVerifierCommands } = await import("../domains/safety/declared-checks.js");
 		const entries = deps.readEntries();
-		const known = found.id === id && found.from <= entries.length ? found : { from: 0, check: null };
-		let from = entries.length;
-		let check: ObservedCheck | null = null;
-		for (let end = from; end > known.from && check === null; ) {
-			let start = end - 1;
-			while (start > known.from && !isPrompt(entries[start])) start--;
-			check = lastCheckIn(entries.slice(start, end), process.cwd());
-			if (end === entries.length) from = start;
-			end = start;
+		const root = process.cwd();
+		const how = [root, deps.scratchRoots(), declaredVerifierCommands(root, [])] as const;
+		const key = JSON.stringify([id, how]);
+		// Another session or other rules, or a ledger that is not the one read so far with more at its end, start afresh.
+		if (fold?.key !== key || fold.last !== entries[fold.read - 1])
+			fold = { ...followStandingChecks(entries, ...how), key, read: 0, last: undefined };
+		while (fold.read < entries.length) {
+			fold.add(entries.slice(fold.read, fold.read + STRETCH));
+			fold.read = Math.min(entries.length, fold.read + STRETCH);
+			fold.last = entries[fold.read - 1];
 			await nextTurn();
 		}
-		check ??= known.check;
-		const same = check?.observedAt === found.check?.observedAt;
-		found = { id, from, check };
+		const checks = fold.checks();
+		const failed = checks.filter((check) => !check.passed);
+		return (failed.length > 0 ? failed : checks).reduce<ObservedCheck | null>(
+			(last, check) => (last !== null && last.observedAt > check.observedAt ? last : check),
+			null,
+		);
+	};
+	const read = async (): Promise<void> => {
+		reading = true;
+		let next: typeof found;
+		// What changes during a read is read right after it, since no frame may come to ask for it.
+		do {
+			stale = false;
+			next = { id: deps.sessionId(), check: null };
+			await nextTurn();
+			try {
+				next.check = await standing(next.id);
+			} catch {
+				// A ledger that cannot be read names no check; the next change asks again.
+				fold = null;
+			}
+		} while (stale || deps.sessionId() !== next.id);
+		reading = false;
+		const same = found.check === next.check;
+		found = next;
 		if (!same) deps.onRead();
 	};
 	const changed = (): void => {
@@ -61,21 +92,8 @@ export function createLastCheck(deps: LastCheckDeps): LastCheck {
 		changed,
 		current() {
 			const id = deps.sessionId();
-			if (id !== null && (stale || id !== found.id) && !reading) {
-				reading = true;
-				void nextTurn()
-					.then(read)
-					// A ledger that cannot be read names no check; the next change asks again.
-					.catch(() => {
-						found = { id, from: 0, check: null };
-					})
-					.finally(() => {
-						reading = false;
-					});
-			}
+			if (id !== null && (stale || id !== found.id) && !reading) void read();
 			return id === found.id ? found.check : null;
 		},
 	};
 }
-
-const isPrompt = (entry: SessionEntry | undefined): boolean => entry?.kind === "message" && entry.role === "user";
