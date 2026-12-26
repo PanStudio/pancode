@@ -54,8 +54,6 @@ export interface TierPolicy {
 	runSubRows: number;
 	/** Worker tool trail rows on the worker card and pane detail. */
 	runTrail: number;
-	/** Run rows of the fleet dock; 0 keeps only its summary row. */
-	dockRuns: number;
 	/** Fleet Runs and `/usage` Workers columns; host and account show only when the data has them. */
 	boardColumns: readonly BoardColumn[];
 	/** Facts of the selected Fleet Runs run; `all` shows every fact the run has. */
@@ -107,7 +105,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		workerActivity: false,
 		runSubRows: 0,
 		runTrail: 0,
-		dockRuns: 0,
 		boardColumns: BASE_COLUMNS,
 		boardFacts: ["doing", "task"],
 		hintRow: false,
@@ -144,7 +141,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		workerActivity: false,
 		runSubRows: 0,
 		runTrail: 0,
-		dockRuns: 3,
 		boardColumns: TOKEN_COLUMNS,
 		boardFacts: ["doing", "task", "slots", "started"],
 		hintRow: true,
@@ -181,7 +177,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		workerActivity: true,
 		runSubRows: 1,
 		runTrail: 3,
-		dockRuns: 5,
 		boardColumns: [...TOKEN_COLUMNS, "cost", "host", "account"],
 		boardFacts: "all",
 		hintRow: true,
