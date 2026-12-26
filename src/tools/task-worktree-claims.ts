@@ -133,7 +133,7 @@ export function stepRefs(runId: string): string {
 
 const putAsideList = (runId: string) => ["for-each-ref", "--format=%(refname)", `${stepRefs(runId)}aside-*`];
 
-/** The work of cut-off steps a resume put aside from this worktree, which goes with it. */
+/** The work of failed and cut-off steps a resume put aside from this worktree, which goes with it. */
 export function putAsideRefs({ root, runId }: Pick<TaskWorktree, "root" | "runId">): string[] {
 	return git(root, putAsideList(runId)).split("\n").filter(Boolean);
 }
@@ -176,7 +176,7 @@ export function workHeldBy(claim: TaskWorktree, unrecorded = false): string | nu
 		if (dirty.length > 0) return `${dirty.split("\n").length} uncommitted path(s)`;
 		runGitSteps(removalHeadSteps(claim, tip));
 		const aside = putAsideRefs(claim);
-		if (aside.length > 0) return `the work of a step that was cut off, put aside as ${aside.join(", ")}`;
+		if (aside.length > 0) return `the work of a step that did not succeed, put aside as ${aside.join(", ")}`;
 		const ignored = unrecorded ? ignoredAuthoredPaths(claim.path, null) : [];
 		if (ignored.length === 0) return null;
 		return `${ignored.length} path(s) Git ignores: ${ignored.slice(0, 10).join(", ")}${ignored.length > 10 ? ` and ${ignored.length - 10} more` : ""}`;

@@ -55,12 +55,7 @@ import type {
 	FleetRunStepOutcome,
 } from "./fleet-run-types.js";
 import { fleetPlanWaveIndex, fleetStepIntent, type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
-import {
-	fleetStepStarts,
-	keepFleetTaskWorktree,
-	openFleetTaskWorktree,
-	stepEndedByItself,
-} from "./fleet-task-worktree.js";
+import { fleetStepStarts, keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
 import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
@@ -742,11 +737,10 @@ async function runFleetHoldingWorkspace(
 			},
 			beforeWriters: (stepIds) => starts?.begin(stepIds),
 			async onStepSettled(step, stepResult) {
-				const byItself =
-					stepResult.succeeded ||
-					(input.signal?.aborted !== true && stepEndedByItself(unrecordedSettles.get(step.id)?.outcome));
 				await onFleetStepSettled(fleet, step, stepResult);
-				starts?.settled(step.id, byItself);
+				// A loop goes on after a check that said no or broke: going back to before it would undo the repair that followed.
+				const loopCheck = step.loop?.role === "check" && input.signal?.aborted !== true;
+				starts?.settled(step.id, stepResult.succeeded || loopCheck);
 			},
 			spliceAfter: (currentPlan, step, stepResult) => spliceFleetPlan(fleet, currentPlan, step, stepResult),
 			replayed,
