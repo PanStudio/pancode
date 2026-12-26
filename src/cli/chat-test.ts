@@ -104,8 +104,11 @@ export function chatTestFix(
 		return `${where} gave no answer within ${CHAT_TEST_TIMEOUT_MS / 1000} s${proxy ? ` (through the proxy ${proxy})` : ""}. Check the address, or save anyway and try later.`;
 	if (outcome.httpStatus === 401 || outcome.httpStatus === 403)
 		return `${route.provider} refused the key (${outcome.httpStatus}). Change the key, or check that it belongs to ${route.provider}.`;
+	// A server that serves the address names the model it lacks; any other 404 is about the path.
 	if (outcome.httpStatus === 404)
-		return `${route.provider} has no model ${route.model} for this account. Choose a different model.`;
+		return route.url === undefined || /\bmodel/iu.test(outcome.message) || outcome.message.includes(route.model)
+			? `${route.provider} has no model ${route.model} for this account. Choose a different model.`
+			: `${where} takes no chat requests (404). Check the address.`;
 	if (outcome.stage === "transport" || /ECONNREFUSED|ENOTFOUND|fetch failed|EAI_AGAIN|ECONNRESET/u.test(outcome.message))
 		return `PanCode could not connect to ${where}${proxy ? ` through the proxy ${proxy}` : ""}. Check the address.`;
 	if (/content[- ]type|not a model reply|Unexpected token|JSON/iu.test(outcome.message))
