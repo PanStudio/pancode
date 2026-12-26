@@ -6,7 +6,7 @@ import type { Playbook } from "../agents/playbook.js";
 import { type ExecutionPlan, executionPlanAncestors, executionPlanIdentityHash } from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { liveFleetRoot } from "./fleet-root-record.js";
-import { type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
+import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
 import { parseReviewGateResult } from "./gate-decisions.js";
 import type { FleetRunRecord } from "./state.js";
 
@@ -103,13 +103,15 @@ interface TakenOverStep {
 export function takenOverSteps(
 	plan: ExecutionPlan,
 	prior: ReadonlyMap<string, ExecutionStepResult>,
-	verifySealed: boolean,
+	sealedRoot: string | null,
 ): Map<string, TakenOverStep> {
 	const proven = new Map<string, TakenOverStep>();
+	const verdictHolds = sealedRoot === null ? null : sealedStepVerdicts(sealedRoot);
 	for (const step of plan.steps) {
 		const result = prior.get(step.id);
 		if (result === undefined || !result.integrityValid) continue;
-		const verified = verifySealed ? verifyReplayedStep(step, result) : { ok: true as const, run: null };
+		if (verdictHolds !== null && !verdictHolds(step.id, result)) continue;
+		const verified = verdictHolds !== null ? verifyReplayedStep(step, result) : { ok: true as const, run: null };
 		if (verified.ok) proven.set(step.id, { result, run: verified.run });
 	}
 	const passed = new Set<string>();
@@ -194,6 +196,6 @@ export function planFleetResume(
 		return { ok: false, reason: "plan-hash", priorHash, currentHash, diff };
 	}
 	const priorByStep = new Map(record.steps.map((entry) => [entry.stepId, entry.result]));
-	const taken = takenOverSteps(plan, priorByStep, options?.verifySealed === true);
+	const taken = takenOverSteps(plan, priorByStep, options?.verifySealed === true ? record.id : null);
 	return { ok: true, replayed: new Map([...taken].map(([id, { result }]) => [id, result])) };
 }

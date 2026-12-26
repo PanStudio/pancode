@@ -947,6 +947,19 @@ export const CodeStepSettledSchema = Type.Object(
 	},
 	closed,
 );
+/**
+ * A fleet's verdict on one step, in the root's journal. The step's run or command settles before its write boundary and
+ * its gate are judged, so that record alone may say it succeeded when the step did not.
+ */
+export const FleetStepSettledSchema = Type.Object(
+	{
+		stepId: ExistingId,
+		runId: ExistingId,
+		succeeded: Type.Boolean(),
+		boundaryViolated: Type.Optional(Type.Literal(true)),
+	},
+	closed,
+);
 const runtimeKind = vocabulary(["http", "sdk", "subprocess", "acp-delegation"]);
 /**
  * A run admitted to dispatch. It lands in the run's journal when the run already has one (a retry or fleet step at

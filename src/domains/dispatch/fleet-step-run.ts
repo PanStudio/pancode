@@ -52,8 +52,8 @@ export function stepRunOf(result: RunResult): StepRun {
 	};
 }
 
-/** A replayed step's run from its sealed scope; null when it never settled that way under the digest the fleet recorded. */
-function replayedStepRun(runId: string, digest: string, succeeded: boolean): StepRun | null {
+/** A replayed step's run from its sealed scope; null when it never settled under the digest the fleet recorded. */
+function replayedStepRun(runId: string, digest: string): StepRun | null {
 	let record: ReturnType<typeof readVerifiedRun>;
 	try {
 		record = readVerifiedRun(pancodeStateDir(), runId, digest);
@@ -61,7 +61,7 @@ function replayedStepRun(runId: string, digest: string, succeeded: boolean): Ste
 		// Invalid run ids or unreadable state directories never verify as a sealed run.
 		return null;
 	}
-	if (record === null || (record.settled.outcome === "succeeded") !== succeeded) return null;
+	if (record === null) return null;
 	const settled = record.settled;
 	const delivered = record.result?.state === "resolved" ? record.result.value : null;
 	// The run's folded spend keeps a measured subtotal its settled fact collapses to unknown once any call is (#434).
@@ -90,7 +90,7 @@ function replayedStepRun(runId: string, digest: string, succeeded: boolean): Ste
 /** Verify a replayed code step against the sealed `code_step.settled` record in its root telemetry scope. */
 function verifyReplayedCodeStep(
 	stepId: string,
-	result: Pick<ExecutionStepResult, "succeeded" | "terminalRunId" | "runDigest" | "commandRecord">,
+	result: Pick<ExecutionStepResult, "terminalRunId" | "runDigest" | "commandRecord">,
 ): boolean {
 	const commandRecord = result.commandRecord;
 	if (commandRecord === undefined || commandRecord.digest !== result.runDigest) return false;
@@ -107,22 +107,39 @@ function verifyReplayedCodeStep(
 			record.k === "code_step.settled" &&
 			record.data.stepId === stepId &&
 			record.data.runId === result.terminalRunId &&
-			record.data.reportDigest === result.runDigest &&
-			(record.data.exitCode === 0 && !record.data.timedOut && record.data.signal === null) === result.succeeded,
+			record.data.reportDigest === result.runDigest,
 	);
+}
+
+/** Whether the sealed journal of a fleet root holds this very verdict on the step, a loop's red check included. */
+export function sealedStepVerdicts(rootId: string): (stepId: string, result: ExecutionStepResult) => boolean {
+	let records: ReturnType<typeof readSealedScopeRecords> = null;
+	try {
+		records = readSealedScopeRecords(pancodeStateDir(), { kind: "run", id: rootId });
+	} catch {
+		// An unreadable state directory holds no verdict.
+	}
+	return (stepId, { terminalRunId, succeeded }) =>
+		records?.some(
+			({ k, data }) =>
+				k === "fleet_step.settled" &&
+				data.stepId === stepId &&
+				data.runId === terminalRunId &&
+				data.succeeded === succeeded,
+		) === true;
 }
 
 /**
  * Verify a candidate replayed step against its sealed run record on disk: agent steps require a verified run record
- * matching `runDigest`; code steps require a verified `code_step.settled` record in their sealed root journal. Either
- * must have ended as the fleet record says it did, a loop's red check included.
+ * matching `runDigest`; code steps require a verified `code_step.settled` record in their sealed root journal. Whether
+ * the step succeeded is the fleet's verdict, which {@link sealedStepVerdicts} reads.
  */
 export function verifyReplayedStep(
 	step: ExecutionPlanStep,
 	result: ExecutionStepResult,
 ): { ok: true; run: StepRun | null } | { ok: false } {
 	if (step.kind === "agent") {
-		const run = replayedStepRun(result.terminalRunId, result.runDigest, result.succeeded);
+		const run = replayedStepRun(result.terminalRunId, result.runDigest);
 		return run === null ? { ok: false } : { ok: true, run };
 	}
 	return verifyReplayedCodeStep(step.id, result) ? { ok: true, run: null } : { ok: false };

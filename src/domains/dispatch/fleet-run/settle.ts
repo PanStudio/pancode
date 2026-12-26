@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { telemetryHub } from "../../../core/telemetry/hub.js";
 import { telemetryJournalPath, telemetryRunDirectory } from "../../../core/telemetry/paths.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import {
@@ -74,9 +75,30 @@ export async function decideFleetLoop(
 	return { resolved: decided.verdict === "pass", findings: decided.findings, needsDecision: decided.needsDecision };
 }
 
+/**
+ * Put the fleet's verdict on a step into the root's journal. The step's own run or command may have ended well while the
+ * step broke its boundary or its gate, and a resume takes over only what this record says succeeded.
+ */
+export async function journalStepVerdict(
+	rootTelemetry: FleetRunScope["rootTelemetry"],
+	stepId: string,
+	{ terminalRunId, succeeded, boundaryViolated }: ExecutionStepResult,
+): Promise<void> {
+	const verdict = {
+		stepId,
+		runId: terminalRunId,
+		succeeded,
+		...(boundaryViolated === true ? { boundaryViolated } : {}),
+	};
+	if (!telemetryHub().emit("fleet_step.settled", verdict, rootTelemetry.context))
+		throw new Error(`the verdict on fleet step '${stepId}' could not be enqueued`);
+	await rootTelemetry.flush();
+}
+
 export async function onFleetStepSettled(
 	fleet: Pick<
 		FleetRunScope,
+		| "rootTelemetry"
 		| "fleetRunRecord"
 		| "fleetRootId"
 		| "workspaceRoot"
@@ -112,6 +134,7 @@ export async function onFleetStepSettled(
 		stepResult.workspaceCheckpoint = ref;
 		notice(`loop ${step.loop.loopId} cycle ${step.loop.attempt} checkpoint=${ref}`, "gate");
 	}
+	await journalStepVerdict(fleet.rootTelemetry, step.id, stepResult);
 	const entry = { stepId: step.id, result: stepResult };
 	fleetRunRecord.steps.push(entry);
 	const manifestStepCount = fleetRunRecord.steps.length;

@@ -47,7 +47,7 @@ import {
 	NO_WORKER_RESERVATION,
 	resultContractAuthorship,
 } from "./fleet-run/scope.js";
-import { decideFleetLoop, onFleetStepSettled, spliceFleetPlan } from "./fleet-run/settle.js";
+import { decideFleetLoop, journalStepVerdict, onFleetStepSettled, spliceFleetPlan } from "./fleet-run/settle.js";
 import type {
 	ExecuteFleetRunInput,
 	FleetNoticeKind,
@@ -353,8 +353,11 @@ async function runFleetHoldingWorkspace(
 	// a step whose sealed record fails its digest or cannot be read is not replayed as succeeded and reruns instead.
 	const replayed = new Map<string, ExecutionStepResult>();
 	const candidateReplayed = input.resume?.replayed ?? new Map<string, ExecutionStepResult>();
-	for (const [stepId, { result: taken, run }] of takenOverSteps(livePlan, candidateReplayed, true)) {
+	const resumedRoot = input.resume?.record.id ?? fleetRootId;
+	for (const [stepId, { result: taken, run }] of takenOverSteps(livePlan, candidateReplayed, resumedRoot)) {
 		replayed.set(stepId, taken);
+		// A later resume of this run reads the verdict in this run's own journal.
+		await journalStepVerdict(rootTelemetry, stepId, taken);
 		if (run !== null) receiptsByStep.set(stepId, run);
 	}
 	const refused = [...candidateReplayed.keys()].find((stepId) => !replayed.has(stepId));
