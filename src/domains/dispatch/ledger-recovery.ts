@@ -18,7 +18,7 @@ import {
 	readLedgerSource,
 	releaseHostLedger,
 } from "../agentives/index.js";
-import { readSettledRun } from "../telemetry/index.js";
+import { readSettledRun, telemetryRunDirectory } from "../telemetry/index.js";
 import { SETTLEMENT_DIGEST } from "./attempt-ledger.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import {
@@ -29,6 +29,7 @@ import {
 	readFleetRootRecord,
 	writeFleetResult,
 } from "./fleet-root-record.js";
+import { sealTerminalRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 
 /**
@@ -182,9 +183,9 @@ function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: Run
 }
 
 /**
- * Seal every fleet root whose owner died before its verdict: its collective closes failed, saying so, and its root
- * record seals with the owner-gone result `fleet wait` prints. Nothing else would, since only the owner seals a root.
- * A collective with a run still open, or on a session another live process holds, stays open for that process.
+ * Seal every fleet root whose owner died before its verdict: its collective closes failed, saying so, its journal gets
+ * its seal, and its root record seals with the owner-gone result `fleet wait` prints. Nothing else would, since only
+ * the owner seals a root. A root with a run still open, or on a session another live process holds, is left alone.
  */
 export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string): Promise<number> {
 	let sealed = 0;
@@ -223,6 +224,13 @@ export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string
 			}
 		}
 		if (deferred) continue;
+		try {
+			// Before the result, which ends the root: no later start looks at it again. A resume takes over a command only
+			// when this journal's seal proves it.
+			await sealTerminalRunJournal(telemetryRunDirectory(stateDir, record.rootId), null);
+		} catch (error) {
+			reportDispatchDiagnostic(`seal the journal of the orphaned fleet root ${record.rootId}`, error);
+		}
 		try {
 			writeFleetResult(record.rootId, ownerGoneFleetDocument(record));
 			sealed += 1;
