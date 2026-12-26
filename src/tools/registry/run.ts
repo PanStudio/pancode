@@ -13,6 +13,7 @@ import { followNamedLinks } from "../../core/unread-links.js";
 import type { MiddlewareEffect, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { placesNamed } from "../../domains/safety/call-consequence.js";
+import { OTHER_COMPUTER_RULE_ID } from "../../domains/safety/containment.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { escapeScopeOptionConsequence, escapeScopeOptionLabel } from "../../domains/safety/escape-scope.js";
 import {
@@ -64,6 +65,17 @@ import {
 	SNAPSHOT_REQUIRED_REASON_CODE,
 	withFlowRestrictions,
 } from "./verdicts.js";
+
+/** Do a part of an allowed call: it goes through the links the call names, and all parts find the same file (unread-links.ts). */
+function throughNamedLinks<T>(call: ClassifierCall, work: () => T): T {
+	return followNamedLinks(
+		() =>
+			placesNamed(call, process.cwd()).flatMap(({ raw, base }) =>
+				readScopeSpellings(raw, base).map((spelling) => resolveOperand(base, spelling)),
+			),
+		work,
+	);
+}
 
 /**
  * Whether a completed bash call may have created or moved a file in the workspace. Only a clean ok result whose
@@ -259,7 +271,8 @@ export function createRegistryRun(reg: RegistryScope) {
 		// Resolved at admission for every path tool so a link swapped before the
 		// body or publish cannot move the target past admission (SAF-3). Non-path
 		// tools resolve their hook landing only when an awaited hook matches.
-		let landing: ToolCallLanding | null | undefined = admittedLanding ?? admittedPathLanding(spec, call) ?? undefined;
+		let landing: ToolCallLanding | null | undefined =
+			admittedLanding ?? throughNamedLinks(call, () => admittedPathLanding(spec, call)) ?? undefined;
 		// A flow refusal records the decision it re-shapes, then settles as blocked.
 		const flowBlocked = (reason: string): RegistryVerdict => {
 			reg.recordRegistryDisposition(call, decision, "blocked", { reasonCode: FLOW_BLOCK_REASON_CODE });
@@ -493,14 +506,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				bodyStartedAt = performance.now();
 				execution = { executionStarted: true };
 				notifyBodyStart(options);
-				// The call was allowed, so it reads through the links it names (unread-links.ts).
-				const result = await followNamedLinks(
-					() =>
-						placesNamed(call, process.cwd()).flatMap(({ raw, base }) =>
-							readScopeSpellings(raw, base).map((spelling) => resolveOperand(base, spelling)),
-						),
-					() => spec.run(preparedArgs, executionOptions),
-				);
+				const result = await throughNamedLinks(call, () => spec.run(preparedArgs, executionOptions));
 				bodyResult = result;
 				if (
 					WORKSPACE_WRITING_TOOLS.has(spec.name) &&
@@ -658,14 +664,7 @@ export function createRegistryRun(reg: RegistryScope) {
 			return reg.observeBlockedAttempt(admissionCall, outcome.verdict, options) ?? outcome.verdict;
 		}
 		if (outcome.kind === "execute") {
-			const admittedLanding = admittedPathLanding(outcome.spec, admissionCall) ?? undefined;
-			return runSpec(
-				outcome.spec,
-				admissionCall,
-				outcome.decision,
-				withEscapeScopeOffer(admissionCall, options),
-				admittedLanding,
-			);
+			return runSpec(outcome.spec, admissionCall, outcome.decision, withEscapeScopeOffer(admissionCall, options));
 		}
 		if (outcome.kind === "judge_host_effects") return reg.judgeJobHostEffects(admissionCall, outcome, options);
 		if (deps.validateProjectMcpConfig !== undefined) {
@@ -692,7 +691,11 @@ export function createRegistryRun(reg: RegistryScope) {
 				}
 			}
 		}
-		const admittedLanding = judgeByText(() => admittedPathLanding(factSpec, admissionCall)) ?? undefined;
+		// The user has not said yes to the other computer yet, and a drive's letter does not show that it is on one.
+		const admittedLanding =
+			outcome.decision.policy?.ruleId === OTHER_COMPUTER_RULE_ID
+				? undefined
+				: (judgeByText(() => admittedPathLanding(factSpec, admissionCall)) ?? undefined);
 		return reg.routeAsk(admissionCall, factCall, outcome, options, undefined, admittedLanding);
 	};
 	return { runSpec, invokeAdmitted };
