@@ -37,7 +37,9 @@ import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { COUNCIL_SEALED_REPORT_AGENT_ID } from "../session-control/council.js";
+import { loopLabel } from "../session-control/loop-command.js";
 import type { WorkerRunResultFacts } from "../session-control/worker-stream.js";
+import type { JobOperations } from "../tools/job-types.js";
 import { TURN_TIMING_ENTRY } from "./command-output.js";
 import { positiveDuration, sessionTokenQuantity } from "./turn-spend.js";
 import {
@@ -48,6 +50,9 @@ import {
 	type VerifiedOutcomeWords,
 	verifiedOutcomeWords,
 } from "./usage-words.js";
+
+/** With a count and the way back beside it, the paused row still fits one line at 80 columns. */
+const PAUSED_LOOP_CHARS = 24;
 
 export interface ExitSummarySnapshot {
 	sessionId: string;
@@ -104,6 +109,8 @@ export interface ExitSummarySnapshot {
 	 * config value; `path` is then the config file that sets it.
 	 */
 	gitHooks?: ReadonlyArray<{ path: string; kind: string; key?: string }>;
+	/** The loops this exit pauses, by label; absent when none was active. One paused before stays as it was. */
+	pausedLoops?: ReadonlyArray<string>;
 	/**
 	 * Git operations PanCode ran itself after such a change, by `outcome`: a
 	 * mutation with hooks off and the changed config overridden (`hooks-off`)
@@ -190,6 +197,7 @@ interface CollectorDeps {
 	readSessionEntries?: () => ReadonlyArray<SessionEntry>;
 	/** The git hook drift guard's account of hook files changed this visit (src/domains/safety/hook-drift.ts). */
 	gitHookChanges?: () => ReadonlyArray<{ path: string; kind: string; key?: string }>;
+	jobs?: Pick<JobOperations, "list">;
 	/** The autonomy window's audit; null when the session never ran at yolo. */
 	autonomy?: () => AutonomyReport | null;
 	/**
@@ -962,6 +970,10 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 			const sessions = new Set([...visitSessions, session.id]).size;
 			const turns = visitTurns.count(session.id);
 			const humanWaitMs = visitHumanWaitMs(entries, visitFrom);
+			// The card is written before the job controller closes, which pauses exactly the loops still active here.
+			const pausedLoops = (deps.jobs?.list() ?? [])
+				.filter((job) => job.state === "active")
+				.map((job) => loopLabel(job, PAUSED_LOOP_CHARS));
 			return {
 				sessionId: session.id,
 				sessionName: session.name,
@@ -995,6 +1007,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 				workers: [...workers.values()],
 				compactions: compactions.get(session.id) ?? 0,
 				...(gitHooks.length > 0 ? { gitHooks } : {}),
+				...(pausedLoops.length > 0 ? { pausedLoops } : {}),
 				...(autonomy !== null ? { autonomy } : {}),
 				...(sessions > 1
 					? {

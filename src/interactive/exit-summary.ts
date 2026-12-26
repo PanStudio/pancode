@@ -434,6 +434,14 @@ interface Row {
 	value: string;
 }
 
+/** The loops the exit paused and how they go on; the resumed session names each with its own command. */
+function pausedLoopFacts(snapshot: Pick<ExitSummarySnapshot, "pausedLoops">): string[] | null {
+	const [first, ...others] = snapshot.pausedLoops ?? [];
+	if (first === undefined) return null;
+	const more = others.length > 0 ? ` and ${others.length} more` : "";
+	return [`${sanitizeCallTargetText(first)}${more}`, "resume, then /loop resume"];
+}
+
 /**
  * The closing line for a visit with no conversation: a launch that sent nothing,
  * or one that only ran a fleet plan. There is no session a resume line could
@@ -464,7 +472,9 @@ export function renderExitSummary(
 	if (snapshot === null) return [];
 	const id = sanitizeCallTargetText(snapshot.sessionId);
 	const resumeCommand = `pancode --resume ${id}`;
-	if (preference === "off") return ["To resume:", resumeCommand];
+	const paused = pausedLoopFacts(snapshot);
+	if (preference === "off")
+		return [...(paused ? [`Paused: ${paused.join(DISPLAY_SEPARATOR)}`] : []), "To resume:", resumeCommand];
 	const tier = outputStyle;
 	const theme = tty ? pancodeTheme() : null;
 	const cells = Math.max(1, Math.floor(width));
@@ -810,6 +820,11 @@ export function renderExitSummary(
 		const rows = placed.get(section);
 		return rows ? [{ section, rows }] : [];
 	});
+	// Outside the height budget and no wider than the `resume` label, so it changes no other row.
+	if (paused) {
+		const section: Section = { label: "paused", lines: [paused] };
+		body.push({ section, rows: layout(section, paused.length, false) });
+	}
 	body.push({ section: resumeSection, rows: resumeRows });
 
 	const sessionText = `${narrow ? "" : "session "}${snapshot.sessionName ? `${sanitizeCallTargetText(snapshot.sessionName)} ${GLYPH.sep} ` : ""}${id}`;

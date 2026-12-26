@@ -157,6 +157,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		getToolCounts: () => presentation.toolCounts(),
 		...(deps.readSessionEntries ? { readSessionEntries: deps.readSessionEntries } : {}),
 		...(deps.gitHookChanges !== undefined ? { gitHookChanges: deps.gitHookChanges } : {}),
+		...(deps.jobs ? { jobs: deps.jobs } : {}),
 		...(deps.autonomy !== undefined ? { autonomy: deps.autonomy } : {}),
 		readRunResult: (runId) => readWorkerRunResultFacts(runId, deps.stateDir),
 		getModel: () => {

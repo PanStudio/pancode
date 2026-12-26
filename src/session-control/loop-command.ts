@@ -485,12 +485,12 @@ function runnerText(job: JobRecord): string {
  * How a result notice names a loop: by its task, which the operator wrote and can
  * recognize. The job id belongs on the control lines that need one to type.
  */
-function loopLabel(job: JobRecord): string {
+export function loopLabel(job: JobRecord, chars = NOTICE_LABEL_CHARS): string {
 	const runner = job.spec.runner;
-	if (runner.kind === "main") return `"${preview(runner.prompt, NOTICE_LABEL_CHARS)}"`;
-	if (runner.kind === "mcp_event") return `"${preview(`${runner.server} ${runner.event}`, NOTICE_LABEL_CHARS)}"`;
+	if (runner.kind === "main") return `"${preview(runner.prompt, chars)}"`;
+	if (runner.kind === "mcp_event") return `"${preview(`${runner.server} ${runner.event}`, chars)}"`;
 	const [program = "", ...rest] = runner.argv;
-	return `"${preview([program.split("/").pop() ?? program, ...rest].join(" "), NOTICE_LABEL_CHARS)}"`;
+	return `"${preview([program.split("/").pop() ?? program, ...rest].join(" "), chars)}"`;
 }
 
 function runsText(job: JobRecord): string {
