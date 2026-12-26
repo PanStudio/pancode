@@ -3,10 +3,10 @@
 	"tagline": "Every model and coding agent in one terminal window",
 	"summary": "PanCode opens in its own terminal window. Connect any model, delegate to Claude Code or Codex, and verify every change against your tests.",
 	"description": "PanCode opens in its own window and runs the same engine in any terminal, scripts and CI, ACP editors, and the local web interface. Connect Copilot, ChatGPT or Claude plans, API keys or local servers, assign roles with scoped route tables, delegate work to Claude Code, Codex, OpenCode, Copilot CLI or Antigravity, verify changes with declared checks, and run eligible shell commands in an OS sandbox. Install without root, including on HPC login nodes.",
-	"version": "0.9.16",
+	"version": "0.9.17",
 	"origin": "https://pancode.dev",
 	"repository": "https://github.com/panmorphic/pancode",
-	"publishedVersion": "0.9.16",
+	"publishedVersion": "0.9.17",
 	"analytics": {
 		"ga4": "G-65SSCG9E0G"
 	},

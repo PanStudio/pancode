@@ -1,6 +1,68 @@
 # Changelog
 
-## Unreleased
+## 0.9.17 - 2026-12-26
+
+### What's new
+
+- **A calmer terminal.** In a conversation the header is one row: folder and branch on the left, your last message on the right once it has scrolled away. The footer opens only as high as it needs.
+- **Three output details that really differ.** `Alt+O` switches the whole screen at once, also far up in the text and while a turn runs. Compact keeps the steps, the words and a short receipt. Standard also shows the model's thinking and the end of each command's output. Detailed adds when each step began, and in the header the last check, the linked issue or pull request, the changed files and the session's age.
+- **Your unsent text survives.** Close the terminal with half a message in the input box and it is back, marked `restored`, when you open the session again. It is never sent by itself.
+- **A playbook goes on where it stopped.** After a failure, a stop or a kill, `pancode fleet run --resume` keeps every finished step whose change is still in the files and starts the others from clean files. What a broken step had changed is put aside and named.
+- **`/rewind` tells you everything first.** The preview lists every path it restores or removes, the files you changed by hand, what still runs and could write over them, and nested repositories that will not come back.
+- **A garbled tool call no longer ends the turn.** When a model sends broken or empty arguments, it is told what is wrong and tries again.
+- **Windows asks before it contacts another computer.** At the default level, a path on a server or a mapped drive is left alone until you say yes, and the card names the computer. A project's own files that are links to a server stay unread at the start, and PanCode says which.
+
+### Changed, look here first
+
+- On Windows, reading or writing a path on another computer asks every time at the default level. Only you can allow it, and no answer is kept.
+- Compact shows one footer row and no rows for the model's thinking.
+- A project's `settings.yaml` with a wrong value is named at every start with file, line and reason, in the terminal, in `pancode run` and in `pancode doctor`.
+- `pancode configure --url` refuses an address that cannot be a server's, such as one that ends in `/v1/chat/completions`.
+- Quitting pauses a loop instead of ending it. The next start of the session names it and the command that continues it.
+- `/restart` refuses while a background command runs.
+- A resume that names an older run of a playbook continues from the last run in the same worktree. It is refused when PanCode cannot tell which one that is.
+- A playbook run recorded by an earlier version starts from its first step on a resume. A check-and-repair loop that ran out of tries starts over on top of its earlier repairs.
+- We did not try this version on a Mac before the release. If something breaks there, `/report` reaches us.
+
+### Terminal
+
+- The footer says when YOLO runs without a sandbox. Opened, it also lists the command the turn itself runs.
+- A session's generated title follows what you talk about. A title you typed stays.
+- A session that holds only a council, a poll or an oracle is named as the last one here.
+
+### Workers and playbooks
+
+- Files that Git ignores are no longer lost when a worker crashes, or when only a command wrote them.
+- A worker's answer is kept when Git refuses to commit its work.
+- `pancode fleet land` prints the folder and the one command that moves the work on when it cannot go on.
+- A run whose owner died is called `orphaned` in `fleet view`, `status` and `list` alike.
+- A reviewer's verdict counts only as its sealed report states it.
+
+### Sessions and settings
+
+- Saving a setting keeps your comments and aliases in `settings.yaml`.
+- A background command that was lost when the session closed is named on the next start, and the model is told.
+- Mail that arrived just before a session ended is delivered again.
+- `/rewind` brings a deleted private file back as private.
+- `pancode doctor` reports the route `pancode run` really takes when none is saved, and says when bash or git is missing, what does not work without it and how to install it. `pancode run` warns once too.
+
+### Models and packages
+
+- Muse-Glimmer 1.5 runs at the thinking level you choose. It cannot stop thinking, so `off` runs at `low` and says so.
+- The guidance for some local models no longer shows them raw tool markup, which made them send empty calls.
+- The code-review, map-codebase and literature packages in PanHub offer first prompts again (#117). They need 0.9.16 or later.
+
+### Windows
+
+- A rule for a path holds against every spelling of it: short names, `/c/repo`, a trailing dot, links and mapped drives.
+- The places where tools keep their logins on Windows are protected.
+- The files a `cmd` or PowerShell command touches are seen.
+- `pancode store` reads and verifies the same blob more than once.
+
+### For contributors
+
+- The full gate on GitHub takes 2 min 39 s to 2 min 52 s with filled caches (two runs) and 3 min 28 s without (one run), instead of 9 min 51 s, the mean of the nine runs before. The tests are the same, spread over six machines.
+- A release build takes 58 s instead of 149 s on our test machine.
 
 ## 0.9.16 - 2026-12-25
 
