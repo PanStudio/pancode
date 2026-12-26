@@ -5,6 +5,8 @@ import { isDeepStrictEqual } from "node:util";
 import { GLYPH } from "../../core/glyphs.js";
 import { repositoryRoot } from "../../core/project-root.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
+import { sessionAncestorIds } from "../../domains/dispatch/ownership.js";
+import { forkParentSessionId } from "../../domains/session/fork-journal.js";
 import {
 	createWorkspaceSnapshots,
 	type RewindPlan,
@@ -33,6 +35,7 @@ export function createRewindOpener(
 		| "refreshFooter"
 		| "requestRender"
 		| "getSessionId"
+		| "getSessionMeta"
 		| "stateDir"
 		| "dispatch"
 		| "backgroundWork"
@@ -150,15 +153,22 @@ export function createRewindOpener(
 		// A refusal from an earlier attempt would sit on the footer of the very list it said could not open.
 		deps.dismissNotification?.("rewind:no-session");
 		deps.dismissNotification?.("rewind:turn");
-		const snapshots = createWorkspaceSnapshots({
-			stateDir: deps.stateDir,
-			sessionId,
-			cwd: process.cwd(),
-		});
+		const snapshotsOf = (id: string): WorkspaceSnapshots =>
+			createWorkspaceSnapshots({ stateDir: deps.stateDir, sessionId: id, cwd: process.cwd() });
+		const snapshots = snapshotsOf(sessionId);
 		const records = snapshots.list();
+		// A fork starts with no snapshots of its own; the nearest ancestor that has some can still rewind to them.
+		const parentOf = (id: string): string | null => forkParentSessionId(deps.stateDir, id);
+		const original =
+			records.length > 0
+				? undefined
+				: sessionAncestorIds(sessionId, deps.getSessionMeta()?.parentSessionId, parentOf).find(
+						(id) => snapshotsOf(id).list().length > 0,
+					);
 		deps.transitions.state = "rewind";
 		const list = openRewindListOverlay(deps.tui, {
 			records,
+			...(original !== undefined ? { original } : {}),
 			turnInFlight: () => deps.isTurnInFlight?.() ?? false,
 			onSelect: (n) => previewRewind(snapshots, n, list),
 			onClose: deps.closeOverlay,

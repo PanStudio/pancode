@@ -50,6 +50,9 @@ import { detailWithHead, type ListOverlayItem } from "./list-overlay-model.js";
 const REWIND_EMPTY =
 	"No workspace snapshots in this session yet. PanCode takes one before it first changes files in a turn and before every destructive command, in a Git work tree with safety.snapshots on.";
 
+const forkEmpty = (original: string): string =>
+	`No workspace snapshots in this fork yet. Files changed before the fork can be rewound in the original session: /resume ${original}, then /rewind.`;
+
 /** Why nothing restores while the session is busy; `inFlight` is what keeps it busy. */
 export const rewindRefusal = (inFlight: string): string =>
 	`${inFlight}, so nothing restores now. Wait for it to finish, or close this and stop it.`;
@@ -208,6 +211,8 @@ function rewindListItems(
 
 export interface OpenRewindListOptions {
 	records: ReadonlyArray<WorkspaceSnapshotRecord>;
+	/** With no records: the session this one was forked from, which holds the snapshots from before the fork. */
+	original?: string;
 	/** A turn may still change these files, so the list reads but offers no restore while it runs. */
 	turnInFlight?: () => string | false;
 	onSelect: (n: number) => void;
@@ -227,7 +232,7 @@ export function openRewindListOverlay(tui: TUI, options: OpenRewindListOptions):
 		items: rewindListItems(options.records, "pending", turnInFlight),
 		layout: "split",
 		unit: "snapshots",
-		emptyMessage: REWIND_EMPTY,
+		emptyMessage: options.original === undefined ? REWIND_EMPTY : forkEmpty(options.original),
 		hints: () => (turnInFlight() ? [] : [{ key: "Enter", verb: "preview rewind", short: "preview", critical: true }]),
 		leadWithHints: true,
 		status: (width) => {
