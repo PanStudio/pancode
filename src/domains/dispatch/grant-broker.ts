@@ -109,7 +109,6 @@ export interface GrantRequestInput {
 	/** Card text only, composed by the worker from its full command. */
 	consequence?: ReadonlyArray<string>;
 	reasons: ReadonlyArray<string>;
-	/** Kept only for the rule about other computers, whose card reads its reason by it. */
 	axis?: string;
 	/** Epoch ms after which the request expires. */
 	deadlineAt: number;

@@ -242,6 +242,10 @@ export const DECISION_TIER_LABELS = {
 	worker: "Worker escalation",
 } as const;
 
+/** What a worker's ask means for its run, on every worker card. */
+export const WORKER_ASK_CONSEQUENCE =
+	"A dispatched worker is parked until you answer or its window runs out. This run remembers a denial of exactly this call, and never an approval; other runs are unaffected.";
+
 /** The session test-runner consent's tier label: approving it covers later runs, so it is not a plain safety net. */
 export const SESSION_CODE_CONSENT_TIER_LABEL = "Test runner consent";
 

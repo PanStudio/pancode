@@ -35,6 +35,7 @@ import {
 	safetyNetRailText,
 	UNREAD_COMMAND_EFFECT,
 	unansweredWords,
+	WORKER_ASK_CONSEQUENCE,
 	workerAuthorityWords,
 } from "../../../../src/core/views/approval-words.js";
 import { countNoun } from "../../../../src/core/views/count-words.js";
@@ -314,6 +315,7 @@ export function decisionRows(
 	push("Authorization", decision.authorizationCopy);
 	const why = askedBecause(decision, plan);
 	if (decision.consequenceCopy !== why) push("Consequence", decision.consequenceCopy);
+	else if (decision.tier === "worker") push("Consequence", WORKER_ASK_CONSEQUENCE);
 	// The sentences the agent wrote from the whole command sit directly under the generic
 	// consequence, so an operator reads what this command does before the reversibility.
 	const effects = decision.consequenceLines ?? [];

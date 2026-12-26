@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import { OTHER_COMPUTER_RULE_ID } from "../../core/views/approval-words.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { LedgerProposal } from "../../lib/worker-wire/agentives.js";
 import type {
 	WorkerGrantRequestFrame,
@@ -284,7 +284,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			...(request.target !== undefined ? { target: request.target } : {}),
 			...(request.consequence !== undefined ? { consequence: [...request.consequence] } : {}),
 			reasons: request.reasons,
-			...(request.axis === `net:${OTHER_COMPUTER_RULE_ID}` ? { axis: request.axis } : {}),
+			...(request.axis !== undefined ? { axis: sanitizeCallTargetText(request.axis) } : {}),
 			// A window this process runs ends the request and a hold can reach the
 			// ceiling. Otherwise the broker expires a little before the worker's own
 			// timer, so the denial it sends is the one that settles the request.
