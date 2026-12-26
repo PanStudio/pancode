@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "bc4f07d5ee4bf276ed1741ab773f5c019b7ccff11692b229f825bdcfe89e2f67",
+		"sha256": "18d3b7cd1f95ea789cccaac4deed6432b58e04c5e80f5fbd76305c1f001eeafd",
 		"rows": 49,
 		"revoked": 0
 	},
@@ -116,7 +116,7 @@
 			"kind": "skill",
 			"name": "code-review",
 			"publisher": "pancode",
-			"version": "0.1.1",
+			"version": "0.1.2",
 			"description": "Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council.",
 			"domain": "developer-tools",
 			"lineage": {
@@ -135,7 +135,7 @@
 					"name": "code-review"
 				}
 			],
-			"sha256": "7942a5fbbc381aeaaba7b4c27ab880fae0b264f931c413a125b353539b4000ee",
+			"sha256": "43db2a2edbd45921d0351b09f36dbe9ba4c0a0bc392e6e96bb4f6a82502484d4",
 			"install": "pancode hub install skill:code-review"
 		},
 		{
@@ -790,7 +790,7 @@
 			"kind": "skill",
 			"name": "map-codebase",
 			"publisher": "pancode",
-			"version": "0.2.4",
+			"version": "0.2.5",
 			"description": "Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence.",
 			"domain": "planning-and-teamwork",
 			"lineage": {
@@ -809,7 +809,7 @@
 					"name": "map-codebase"
 				}
 			],
-			"sha256": "05bd409b7a3e74f65deb87924fd991621d328081d8e510e3c8692c7f4ef446ad",
+			"sha256": "b318db19b5879b412544c02059eda2966fa2a57c59257cdb938c0d9db91d84c6",
 			"install": "pancode hub install skill:map-codebase"
 		},
 		{
@@ -1305,7 +1305,7 @@
 			"kind": "plugin",
 			"name": "literature",
 			"publisher": "pancode",
-			"version": "0.3.7",
+			"version": "0.3.8",
 			"description": "Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup.",
 			"domain": "papers-and-writing",
 			"lineage": {
@@ -1329,7 +1329,7 @@
 					"name": "hypothesis-workflow"
 				}
 			],
-			"sha256": "6340f340b2aae7db6460af6acea2fa3b76d32e152122061115b8e389be169ff1",
+			"sha256": "70d12c2e2e9fb4d5c5b07fea09e652d348a0f8e12ecd372386dc9643e67d9ea1",
 			"install": "pancode hub install plugin:literature"
 		},
 		{
