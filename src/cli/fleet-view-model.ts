@@ -4,9 +4,9 @@
 import { readSettings } from "../core/config.js";
 import { GLYPH } from "../core/glyphs.js";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
-import { runRecordWord } from "../core/views/run-lifecycle.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type LedgerBoardRef, renderAgentLedgerSection } from "../domains/dispatch/agent-ledger.js";
+import { runStateWord } from "../domains/dispatch/fleet-root-record.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
 import { feedNeedsInput, type RunFeedLine, readRunFeed, runFeedPath } from "../domains/dispatch/run-feed.js";
 import { callReportedModelLabel, responseModelIdWords } from "../domains/dispatch/run-upstream.js";
@@ -112,10 +112,15 @@ function evidenceLine(run: RunEnvelope): { text: string; record?: SettledRunReco
 	} catch (error) {
 		return { text: `run record unavailable: ${error instanceof Error ? error.message : String(error)}` };
 	}
-	if (record?.settled == null)
+	if (record?.settled == null) {
+		if (run.endedAt !== null) return { text: "run record unavailable; it never settled" };
 		return {
-			text: run.endedAt === null ? "run pending; it has not settled" : "run record unavailable; it never settled",
+			text:
+				runStateWord(run) === "orphaned"
+					? "run not settled; the PanCode that ran it is gone"
+					: "run pending; it has not settled",
 		};
+	}
 	// The same reader `evidence inspect` uses, so the two surfaces cannot disagree on a run's trust (bt-20).
 	const { integrity, trust } = readRunTrust(record, readRunGateIndex(pancodeStateDir())(run.id));
 	if (integrity.state === "failed")
@@ -396,7 +401,7 @@ export function loadRunViewModel(runId: string, options: LoadRunViewOptions = {}
 		model: run.wireModelId,
 		connection: run.connectionId,
 		host: run.host?.id ?? "local",
-		phase: runRecordWord(run),
+		phase: runStateWord(run),
 		startedAt: run.startedAt,
 		task: task.length > 0 ? task : undefined,
 		transcript,

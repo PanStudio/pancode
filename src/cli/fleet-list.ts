@@ -45,17 +45,22 @@ interface FleetRootRow {
 	readonly sealReason: FleetRootSeal["reason"];
 }
 
-function rootRow(record: FleetRunRecord): FleetRootRow {
+/** A root's state for `fleet list` and `fleet view`, with the seal it was read from. */
+export function fleetRunState(record: FleetRunRecord): { state: FleetRootState; seal: FleetRootSeal | null } {
 	const seal = inspectFleetRootSeal(record.id);
-	const outcome = seal?.outcome ?? null;
 	const ownerRecord = readFleetRootRecord(record.id);
 	const ownerState = ownerRecord !== null ? fleetRootState(ownerRecord, readFleetResult(record.id) !== null) : null;
 	let state: FleetRootState;
 	if (seal?.state === "failed") state = "seal-failed";
 	else if (ownerState === "result_not_saved") state = "result_not_saved";
-	else if (outcome !== null) state = "sealed";
+	else if (seal?.outcome != null) state = "sealed";
 	else if (record.endedAt !== null) state = "ended";
 	else state = ownerState === "running" ? "running" : "orphaned";
+	return { state, seal };
+}
+
+function rootRow(record: FleetRunRecord): FleetRootRow {
+	const { state, seal } = fleetRunState(record);
 	return {
 		rootId: record.id,
 		playbook: record.fleet,
@@ -67,7 +72,7 @@ function rootRow(record: FleetRunRecord): FleetRootRow {
 		stepCount: record.stepIds.length,
 		settledStepCount: record.steps.length,
 		state,
-		outcome,
+		outcome: seal?.outcome ?? null,
 		sealReason: seal?.state === "failed" ? seal.reason : null,
 	};
 }

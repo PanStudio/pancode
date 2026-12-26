@@ -12,6 +12,7 @@ import { WRITE_BOUNDARY_VIOLATION_REASON } from "../domains/dispatch/write-bound
 import { type CodeStepRowV1, codeStepsReport, runTelemetry } from "../domains/telemetry/read-model-runs.js";
 import { loadRunTelemetrySource } from "../domains/telemetry/telemetry-source.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { fleetRunState } from "./fleet-list.js";
 import type { fleetInspectionScope } from "./fleet-project-scope.js";
 import {
 	DEFAULT_WIDTH,
@@ -63,8 +64,8 @@ interface FleetRunViewModel {
 	fleet: string;
 	startedAt: string;
 	telemetry?: RunTelemetryV1;
-	/** True while the record carries no end stamp. */
-	running: boolean;
+	/** The state `fleet list` gives the root. */
+	state: ReturnType<typeof fleetRunState>["state"];
 	resumedFrom: string | null;
 	plannedSteps: number;
 	recordedSteps: number;
@@ -123,7 +124,7 @@ export function loadFleetRunViewModel(
 		telemetry,
 		fleet: record.fleet,
 		startedAt: record.startedAt,
-		running: record.endedAt === null,
+		state: fleetRunState(record).state,
 		resumedFrom: record.resumedFrom,
 		plannedSteps: stepIds.length,
 		recordedSteps: settled.size,
@@ -224,7 +225,7 @@ export function renderFleetRunView(model: FleetRunViewModel, width: number = DEF
 	const resumed = model.resumedFrom === null ? "" : `  resumed from ${sanitizeBounded(model.resumedFrom, 64)}`;
 	lines.push(
 		truncatePlain(
-			`started ${model.startedAt}  elapsed ${model.telemetry?.activity.elapsed.display ?? "not available"}  ${model.recordedSteps} of ${model.plannedSteps} steps recorded${model.running ? "  (running)" : ""}${resumed}`,
+			`started ${model.startedAt}  elapsed ${model.telemetry?.activity.elapsed.display ?? "not available"}  ${model.recordedSteps} of ${model.plannedSteps} steps recorded${model.state === "running" || model.state === "orphaned" ? `  (${model.state})` : ""}${resumed}`,
 			columns,
 		),
 	);

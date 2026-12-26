@@ -218,26 +218,11 @@ async function emptySnapshot(all: boolean, nowMs: number): Promise<StatusSnapsho
 function rowHeartbeat(row: RunEnvelope): RunningRow["heartbeat"] {
 	if (row.status === "stale") return "stale";
 	if (row.status === "dead") return "dead";
-	// Another host's pid cannot be probed from here; trust its recorded running status, as workerGone does.
+	// Another host's pid cannot be probed from here; trust its recorded running status.
 	if (row.identity !== undefined && row.identity.host !== hostname()) {
 		return row.status === "running" ? "alive" : "dead";
 	}
 	return row.pid !== null && processAlive(row.pid) ? "alive" : "dead";
-}
-
-/**
- * An open row whose worker this host recorded and can see is gone: its owner died before the run finalized. Status is
- * read-only, so the row stays open until the next start's recovery seals it; until then it reads `orphaned`, as
- * `fleet list` reads its root, and is not counted as running. Another host's row is left to that host, as recovery does.
- */
-function workerGone(row: RunEnvelope): boolean {
-	return (
-		row.status !== "queued" &&
-		!runRecordEnded(row) &&
-		(row.identity === undefined || row.identity.host === hostname()) &&
-		row.pid !== null &&
-		!processAlive(row.pid)
-	);
 }
 
 /**
@@ -253,6 +238,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 		{ runTelemetry },
 		{ fleetTotals },
 		{ BLIND_RUNS_NOTE, blindRuns },
+		{ runStateWord },
 	] = await Promise.all([
 		import("./fleet-project-scope.js"),
 		import("../domains/dispatch/state.js"),
@@ -260,6 +246,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 		import("../domains/telemetry/read-model-runs.js"),
 		import("../domains/telemetry/read-model-usage.js"),
 		import("../domains/agentives/index.js"),
+		import("../domains/dispatch/fleet-root-record.js"),
 	]);
 	const scope = fleetInspectionScope(all);
 	const stateDir = pancodeStateDir();
@@ -270,7 +257,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 	if (told.length < rows.length) stderr.write(`pancode fleet: ${BLIND_RUNS_NOTE}\n`);
 	const records = told.map((row) => ({
 		row,
-		orphaned: workerGone(row),
+		state: runStateWord(row),
 		telemetry: runTelemetry(row.id, readRunCallsJournalSource(stateDir, row.id), { now }),
 	}));
 	const { capacityDrain } = await import("../domains/dispatch/capacity-lease.js");
@@ -278,7 +265,7 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 		generatedAt: now.toISOString(),
 		admission: admissionStatus(capacityDrain(nowMs)),
 		running: records
-			.filter(({ row, orphaned }) => row.status !== "queued" && !runRecordEnded(row) && !orphaned)
+			.filter(({ row, state }) => row.status !== "queued" && !runRecordEnded(row) && state !== "orphaned")
 			.map(({ row, telemetry }) => ({
 				runId: row.id,
 				agentId: row.agentId,
@@ -295,10 +282,10 @@ async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter)
 			})),
 		roots: await runningRoots(all),
 		retrying: [],
-		runs: records.map(({ row, orphaned, telemetry }) => ({
+		runs: records.map(({ row, state, telemetry }) => ({
 			runId: row.id,
 			agentId: row.agentId,
-			state: orphaned ? "orphaned" : runRecordWord(row),
+			state,
 			startedAt: row.startedAt,
 			endedAt: row.endedAt,
 			elapsed: telemetry.activity.elapsed,

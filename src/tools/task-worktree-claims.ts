@@ -185,9 +185,14 @@ export function workHeldBy(claim: TaskWorktree, unrecorded = false): string | nu
 	}
 }
 
-/** `git -C <path>` for a person to paste. Double quotes are the ones cmd, PowerShell and Git Bash all take. */
+/** A path in a command for a person to paste. Double quotes are the ones cmd, PowerShell and Git Bash all take. */
+export function pastedPath(path: string): string {
+	return process.platform === "win32" ? `"${path}"` : shellJoin([path]);
+}
+
+/** `git -C <path>` for a person to paste. */
 export function gitAt(path: string): string {
-	return `git -C ${process.platform === "win32" ? `"${path}"` : shellJoin([path])}`;
+	return `git -C ${pastedPath(path)}`;
 }
 
 /** The command that shows what a kept worktree holds. `git log` shows none of the files a run left uncommitted. */
@@ -471,6 +476,28 @@ export async function pruneMergedTaskWorktrees(
 }
 
 /**
+ * The task worktree `cwd` is in and the checkout whose run made it, which holds its claim and is where it lands; null
+ * anywhere else, and in a task worktree that dispatched worktrees of its own.
+ */
+export function enclosingTaskWorktree(cwd: string): { checkout: string; runId: string } | null {
+	let path: string;
+	try {
+		path = realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]));
+	} catch {
+		// Outside any checkout; the landing says so itself.
+		return null;
+	}
+	if (existsSync(diskWorktreeParent(path))) return null;
+	for (const line of git(path, ["worktree", "list", "--porcelain"]).split("\n")) {
+		if (!line.startsWith("worktree ")) continue;
+		const checkout = resolve(line.slice("worktree ".length));
+		const claim = readTaskClaims(checkout, [dirname(path)]).find((candidate) => candidate.path === path);
+		if (claim !== undefined) return { checkout, runId: claim.runId };
+	}
+	return null;
+}
+
+/**
  * A finished run's task worktree as `fleet land` needs it, ownership token
  * included so landing can release the claim. A claim whose owner is alive is a
  * run in flight whose worker may still write, so it is reported as running.
@@ -524,7 +551,7 @@ export function listPreservedTaskWorktrees(
 		else if (claim.owner === null)
 			out.push(preservedView(claim, "active", "its claim names no readable owner", canonical));
 		else if (!ownerIsAlive(claim.owner))
-			out.push(preservedView(claim, "active", "its owner is gone; the next start recovers it", canonical));
+			out.push(preservedView(claim, "active", "its owner is gone; opening pancode here recovers it", canonical));
 	}
 	return out;
 }
