@@ -4,6 +4,7 @@ import type { RunAbortSource, TurnAbortSource } from "../../core/telemetry/live-
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { AgentMessage } from "../../engine/types.js";
+import { describeCallAction } from "../../lib/call-target/call-target.js";
 import { TOOL_MARKUP_REPROMPT_NOTICE_KEY } from "../../session-control/chat-loop/messages.js";
 import type { ChatLoopEvent, RetryStatusPhase } from "../../session-control/chat-loop.js";
 import {
@@ -154,16 +155,6 @@ function refreshMeaningful(prev: AgentStatus, ctx: ReduceContext): AgentStatus {
 		localRuntime: ctx.localRuntime,
 		...(ctx.runId !== undefined ? { runId: ctx.runId } : {}),
 	};
-}
-
-function compactPreview(value: unknown): string {
-	if (value === undefined) return "";
-	if (typeof value === "string") return value.slice(0, 60);
-	try {
-		return JSON.stringify(value).slice(0, 60);
-	} catch {
-		return String(value).slice(0, 60);
-	}
 }
 
 function overlayFrame(status: AgentStatus): OverlayFrame {
@@ -708,7 +699,7 @@ function reduceEvent(prev: AgentStatus, event: StatusInputEvent, ctx: ReduceCont
 				toolCallId: event.toolCallId,
 				startedAt: ctx.now,
 				toolName: call.toolName,
-				toolPreview: compactPreview(call.viaGateway ? call.args : event.args),
+				target: describeCallAction(call.toolName, call.args)?.object ?? call.toolName,
 			};
 			// Stamp this call's own start so the footer's running-tool timer counts
 			// from here, not from turn start.

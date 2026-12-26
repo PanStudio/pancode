@@ -83,7 +83,7 @@ export function createPresentationFacts(scope: PresentationScope) {
 			...(scope.localBashCancelledAt === null ? {} : { cancelRequestedAt: scope.localBashCancelledAt }),
 			tool: {
 				toolName: "bash",
-				toolPreview: "local shell",
+				target: "local shell",
 				startedAt: scope.localBashStartedAt,
 				operatorShell: true,
 			},

@@ -6,10 +6,11 @@
  */
 
 import { formatCount } from "../../core/format-time.js";
-import { tierPolicy } from "../../core/presentation-tier.js";
-import { COST_NOT_MEASURED } from "../../core/telemetry/render.js";
+import { LONG_TOOL_DURATION_MS, tierPolicy } from "../../core/presentation-tier.js";
+import { renderCalls } from "../../core/telemetry/render.js";
 import { terminalBackground } from "../../core/terminal-background.js";
-import { asciiOnly, colorDepth } from "../../core/terminal-preferences.js";
+import { asciiOnly, colorDepth, screenReaderMode } from "../../core/terminal-preferences.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
 import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
@@ -96,12 +97,6 @@ function turnClock(ms: number): string {
 		: `${Math.floor(minutes / 60)} h ${two(minutes % 60)} min`;
 }
 
-/** `42 s` as `42s`, `3 min 05 s` as `3:05` and `1 h 05 min` as `1h05`, for the large figures. */
-const clockFigures = (clock: string): string =>
-	clock
-		.replace(/ min(?: (\d+) s)?$/u, (_, seconds?: string) => (seconds ? `:${seconds}` : ""))
-		.replace(/ ([sh]) ?/u, "$1");
-
 /** What keeps the next prompt from an answer. */
 function routeFault(state: FooterDashboardRenderState): string | null {
 	const { readiness, status } = state;
@@ -146,7 +141,7 @@ function scrolledWords(): readonly string[] {
 
 /**
  * The one thing said at the left end, the most urgent first; null leaves it to the tasks. The opened footer has the
- * tasks and the week elsewhere and the branch there, which only a warning, an error or what is under way displaces.
+ * tasks and the week elsewhere and the loops there, which only a warning, an error or what is under way displaces.
  */
 function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean, opened: boolean): StoneFacts["notice"] {
 	const { now, status } = state;
@@ -184,10 +179,17 @@ function leftNotice(state: FooterDashboardRenderState, hasTasks: boolean, opened
 	);
 }
 
-/** The yolo cap that is nearly used up, or that the window has paused. */
-function yoloFacts(state: FooterDashboardRenderState): { limit: string | null; paused: boolean } {
+/** The yolo cap that is nearly used up or that the window has paused, and what yolo runs without. */
+function yoloFacts(state: FooterDashboardRenderState): NonNullable<StoneFacts["yolo"]> & { paused: boolean } {
 	const window = state.session.autonomyWindow;
-	if (!window) return { limit: null, paused: false };
+	const { word, tone } = autonomyModeReadout({
+		confinement: state.session.yoloConfinement,
+		osSandbox: window?.osSandbox,
+		narrow: true,
+		dot: "",
+	});
+	const exposed = tone === "error" || window?.osSandbox === false ? word : null;
+	if (!window) return { limit: null, exposed, paused: false };
 	// A settled turn's tool count is history once the turn ends.
 	const { turn, ...settled } = window;
 	const readout = autonomyWindowReadout(isMainBusy(state.status) && turn !== undefined ? window : settled, {
@@ -198,7 +200,7 @@ function yoloFacts(state: FooterDashboardRenderState): { limit: string | null; p
 	const leftMs =
 		window.caps.minutes > 0 ? window.caps.minutes * 60_000 - window.usage.activeMs : Number.POSITIVE_INFINITY;
 	const near = readout !== null && !readout.halted && (readout.tone === "warning" || leftMs < WINDOW_ENDING_MS);
-	return { limit: near ? readout.text : null, paused: readout?.halted === true };
+	return { limit: near ? readout.text : null, exposed, paused: readout?.halted === true };
 }
 
 const PAUSED: StoneAsk = {
@@ -231,8 +233,50 @@ const activeWorkers = (state: FooterDashboardRenderState): DispatchBoardRow[] =>
 	state.dispatchRows.filter((row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status));
 const runningShells = (state: FooterDashboardRenderState) =>
 	(state.backgroundShells ?? []).filter((shell) => shell.state === "running");
+/**
+ * The command the turn itself runs; one that is over at once would only flicker. Of several it is the first, so a short
+ * one beside it moves no row. A dispatch stands there as its workers.
+ */
+function turnCommand({ now, status }: FooterDashboardRenderState) {
+	const { phase, resumePhase, activeTools = [], tool } = status;
+	// A command silent for minutes reads as stuck and still runs.
+	if ((phase === "stuck" ? resumePhase : phase) !== "tool_running") return [];
+	const call = [...activeTools, tool].find(
+		(at) =>
+			at && !at.judging && at.toolName !== ToolNames.Dispatch && now - (at.startedAt ?? now) >= LONG_TOOL_DURATION_MS,
+	);
+	return call ? [{ id: "", command: call.target, startedAt: call.startedAt ?? now }] : [];
+}
+
 /** How long the turn at work has run. */
 const turnMs = ({ now, status }: FooterDashboardRenderState): number => (status.since > 0 ? now - status.since : 0);
+
+const windowSize = (state: FooterDashboardRenderState): string => {
+	const { contextWindow } = contextOccupancyFrom(state);
+	return contextWindow ? formatCount(contextWindow).replace(".0", "") : "";
+};
+
+/** What Detailed adds to the closed footer; a fact nobody knows is left out. */
+function detailRows(state: FooterDashboardRenderState): StoneFacts["rows"] {
+	const { session, status, telemetry } = state;
+	const { used } = contextOccupancyFrom(state);
+	const [first] = runningThings(state);
+	const [loops, every] = lastWords(state) ?? [isMainBusy(status) ? "Nothing else is running" : "Nothing is running", ""];
+	const said = (...words: Array<string | false | null>): string => words.filter(Boolean).join(", ");
+	const window = windowSize(state);
+	return {
+		runs: first ? [first.name, first.time] : [loops, every],
+		spent: said(
+			telemetry.calls && renderCalls(telemetry.calls, "call"),
+			telemetry.tokens && `${telemetry.tokens} tokens`,
+		),
+		route: said(session.connection && clean(session.connection), window !== "" && `window of ${window}`),
+		context: said(
+			used !== null && `${formatCount(used)} in use`,
+			telemetry.cached && `${telemetry.cached} from the cache`,
+		),
+	};
+}
 
 export function footerFacts(state: FooterDashboardRenderState, opened = false): StoneFacts {
 	const { status, session, thinking } = state;
@@ -251,6 +295,7 @@ export function footerFacts(state: FooterDashboardRenderState, opened = false): 
 		autonomy: session.modelId ? "asks first" : "",
 		yolo,
 		used: used === null || !contextWindow ? null : Math.min(1, used / contextWindow),
+		rows: !opened && tierPolicy().provenance ? detailRows(state) : null,
 	};
 }
 
@@ -260,7 +305,7 @@ export interface FooterChoice {
 	readonly id: string;
 }
 
-/** Workers and shells: the one that waits for the operator first, then the newest. */
+/** The turn's own command, workers and shells: the one that waits for the operator first, then the newest. */
 function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts["things"][number] & FooterChoice> {
 	const { now } = state;
 	const things = [
@@ -273,7 +318,7 @@ function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts[
 			ms: row.status === "enqueued" ? 0 : row.startedAtMs === undefined ? row.elapsedMs : now - row.startedAtMs,
 			queued: row.status === "enqueued",
 		})),
-		...runningShells(state).map((shell) => ({
+		...[...turnCommand(state), ...runningShells(state)].map((shell) => ({
 			id: shell.id,
 			name: clean(shell.command),
 			does: "",
@@ -291,10 +336,11 @@ function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts[
 	}));
 }
 
-/** The running things in the order they stand in, the tasks before them and the loops after them. */
+/** The running things in their order between the tasks and the loops. The turn's own command has no id: Esc stops it. */
 export function footerChoices(state: FooterDashboardRenderState): FooterChoice[] {
 	const tasks: FooterChoice[] = footerFacts(state, true).tasks === null ? [] : [{ kind: "tasks", id: "tasks" }];
-	return [...tasks, ...runningThings(state), ...(state.loops ?? []).map(({ id }) => ({ kind: "loop" as const, id }))];
+	const things = runningThings(state).filter(({ id }) => id !== "");
+	return [...tasks, ...things, ...(state.loops ?? []).map(({ id }) => ({ kind: "loop" as const, id }))];
 }
 
 /** `loop 1 of 2, every 5 min: check the build`. */
@@ -307,33 +353,19 @@ function chosenLoop(loops: NonNullable<FooterDashboardRenderState["loops"]>, at:
 	return `${which}, every ${turnClock(spec.intervalMs).replace(/ 00 \w+$/u, "")}: ${clean(does)}`;
 }
 
-/** The loops and how often they run, `every 5, 30 min`, or, without one, the branch and whether it has changes. */
-function lastWords({ loops = [], workspace }: FooterDashboardRenderState): OpenStoneFacts["foot"] {
+/** The loops and how often they run, `every 5, 30 min`. */
+function lastWords({ loops = [] }: FooterDashboardRenderState): OpenStoneFacts["foot"] {
 	const every = [...new Set(loops.map(({ spec }) => spec.intervalMs))]
 		.sort((a, b) => a - b)
 		.map((ms) => turnClock(ms).replace(/ 00 \w+$/u, ""))
 		.join(", ")
 		.replace(/ (\w+)(?=, \d+ \1(?:,|$))/gu, "");
-	if (every) return [loops.length === 1 ? "loop" : `${loops.length} loops`, `every ${every}`];
-	const at = workspace.branch ?? workspace.detachedAt;
-	const changes = workspace.dirty === null ? "" : workspace.dirty ? "has changes" : "has no changes";
-	return at ? [clean(at), changes] : null;
+	return every ? [loops.length === 1 ? "loop" : `${loops.length} loops`, `every ${every}`] : null;
 }
 
 export function openFooterFacts(state: FooterDashboardRenderState, chosen?: FooterChoice): OpenStoneFacts {
 	const facts = footerFacts(state, true);
-	const { level } = facts;
-	const osSandbox = state.session.autonomyWindow?.osSandbox;
-	const { word, tone } = autonomyModeReadout({
-		confinement: state.session.yoloConfinement,
-		osSandbox,
-		narrow: true,
-		dot: "",
-	});
-	const unconfined = tone === "error";
-	const { contextWindow } = contextOccupancyFrom(state);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
-	const cost = state.telemetry.kind === "ready" ? state.telemetry.cost : null;
 	const opens = `${GLYPH.enterKey} opens`;
 	const loops = state.loops ?? [];
 	const loop = chosen?.kind === "loop" ? loops.findIndex(({ id }) => id === chosen.id) : -1;
@@ -341,16 +373,13 @@ export function openFooterFacts(state: FooterDashboardRenderState, chosen?: Foot
 		chosen?.kind === "shell" ? ["x stops"] : [`${opens}, x stops`, `${GLYPH.enterKey} open, x stop`, "x stops"];
 	return {
 		...facts,
-		exposed: facts.yolo && (unconfined || osSandbox === false) ? { word, alarm: unconfined } : null,
 		...(loop >= 0 ? { notice: null, footChosen: true } : {}),
 		...(chosen?.kind === "tasks" ? { tasksKey: opens } : {}),
 		things: runningThings(state).map((thing) => (thing.id === chosen?.id ? { ...thing, keys } : thing)),
 		foot: loop >= 0 ? [chosenLoop(loops, loop), "x stops"] : lastWords(state),
-		thinking: level === "" || Object.values(LEVEL_WORDS).includes(level) ? level : `thinking ${level}`,
-		window: contextWindow ? formatCount(contextWindow).replace(".0", "") : "",
+		window: windowSize(state),
 		week: weekly?.used ?? null,
-		cost: cost === COST_NOT_MEASURED ? null : cost,
-		figures: clockFigures(facts.clock ?? ""),
+		cost: state.telemetry.cost,
 	};
 }
 
@@ -367,7 +396,7 @@ export function footerMoves(facts: StoneFacts): boolean {
 
 function footerColours(): StoneColours {
 	const depth = colorDepth();
-	const shape = !asciiOnly() && (depth === "truecolor" || depth === "256");
+	const shape = !asciiOnly() && !screenReaderMode() && (depth === "truecolor" || depth === "256");
 	return { light: terminalBackground() === "light", ground: null, depth, shape };
 }
 
@@ -377,5 +406,8 @@ export const renderOpenFooterRows = (facts: OpenStoneFacts, width: number, room:
 export function renderFooterRows(facts: StoneFacts, now: number, width: number): string[] {
 	// It enters and leaves dark, so the start of the next crossing is no jump.
 	const glint = footerMoves(facts) ? ((now % MOTION_FLOW_MS) / MOTION_FLOW_MS) * 1.8 - 0.4 : undefined;
-	return drawStone(facts, Math.max(1, Math.floor(width)), footerColours(), glint);
+	const draw = (shown: StoneFacts) => drawStone(shown, Math.max(1, Math.floor(width)), footerColours(), glint);
+	if (tierPolicy().footerRows > 1) return draw(facts);
+	// The one row is the middle one, with the words it cannot do without.
+	return draw({ ...facts, running: 0, level: "", autonomy: "" }).slice(1, 2);
 }

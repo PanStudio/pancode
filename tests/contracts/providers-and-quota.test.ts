@@ -1751,7 +1751,6 @@ describe("quota tui", () => {
 			getNotifications: () => notices,
 			getTerminalColumns: () => columns,
 			getTerminalRows: () => 48,
-			resolveCurrentBranch: async () => null,
 		});
 		try {
 			const compact = footer.view.render(160);
@@ -1813,7 +1812,6 @@ describe("quota tui", () => {
 			getQuotaSnapshots: () => quotaRows(critical()),
 			getTerminalColumns: () => 160,
 			getTerminalRows: () => 48,
-			resolveCurrentBranch: async () => null,
 		});
 		try {
 			match(plain(boundFooter.view.render(160)), /weekly 96% used/);

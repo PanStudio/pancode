@@ -230,7 +230,7 @@ export function turnWorkersFact(workers: TurnWorkerCounts, spend: TurnWorkerSpen
  * them on its own row. The live receipt froze before they existed, so this reader leaves them out and a replay of the
  * same journal says what the live turn said.
  */
-export function turnQuantityReader(
+function turnQuantityReader(
 	view: TelemetryView,
 	turnId: string,
 	scope: FactScope,
