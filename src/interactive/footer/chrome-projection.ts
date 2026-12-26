@@ -10,44 +10,20 @@
 
 import { dataClassOf } from "../../core/data-class.js";
 import { dataClassWord } from "../../core/views/data-class-words.js";
-import { copilotContextTierLabel } from "../../domains/providers/index.js";
-import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
 import type { HarnessFactsSnapshot, HarnessRouteReadinessData, HarnessThinkingFacts } from "../harness-facts.js";
-import { animationStep, collapseHomePath, formatConnectionLabel, GLYPH } from "../theme/index.js";
+import { animationStep } from "../theme/index.js";
 import { thinkingNoteWords } from "../thinking-note.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import type { ExtensionFact } from "./extension-facts.js";
 import { routeFirstOutput, silenceNoteForms } from "./silence-note.js";
 import { footerTelemetry } from "./spend.js";
-import type { WorkspaceFacts } from "./widgets.js";
 
 export interface FooterRenderUiContext {
 	readonly now: number;
 	readonly readiness?: HarnessRouteReadinessData | null;
 	readonly extensionFacts?: ReadonlyArray<ExtensionFact>;
 	readonly workspaceLine?: string | null;
-}
-
-function workspaceFactsFrom(snapshot: WorkspaceSnapshot | null, branchFallback: string | null): WorkspaceFacts {
-	if (snapshot) {
-		return {
-			cwd: collapseHomePath(snapshot.cwd),
-			branch: snapshot.branch,
-			...(snapshot.detachedAt !== undefined ? { detachedAt: snapshot.detachedAt } : {}),
-			...(snapshot.pending || snapshot.gitUnknown ? { branchPending: true } : {}),
-			dirty: snapshot.dirty,
-			projectType: snapshot.projectType && snapshot.projectType !== "unknown" ? snapshot.projectType : null,
-			remote: snapshot.remoteUrl,
-		};
-	}
-	return {
-		cwd: collapseHomePath(process.cwd()),
-		branch: branchFallback,
-		dirty: null,
-		projectType: null,
-		remote: null,
-	};
 }
 
 export function projectThinkingRail(facts: HarnessThinkingFacts): ThinkingRailFacts {
@@ -83,21 +59,12 @@ export function projectFooterRenderState(
 ): FooterDashboardRenderState {
 	const { route, autonomy, activity, context, work, telemetry, workspace, notices } = snapshot;
 	const frame = animationStep(ui.now);
-	const tierLabel = copilotContextTierLabel(route.connectionStatus?.connection, {
-		modelId: route.wireModelId ?? route.modelId,
-		modelContextWindows: route.connectionStatus?.probeModelContextWindows,
-	});
-	const routeLabel = formatConnectionLabel(route.connectionId ?? undefined, route.modelId ?? undefined, {
-		abbreviate: false,
-	});
-	const connection = tierLabel ? `${routeLabel} ${GLYPH.sep} ${tierLabel}` : routeLabel;
 	const routeDataClassWord =
 		route.connectionStatus?.connection !== undefined
 			? dataClassWord(
 					dataClassOf(route.connectionStatus.connection, route.effectiveModelId ?? null, route.runtimeTier ?? undefined),
 				)
 			: undefined;
-	const spend = footerTelemetry(telemetry.view);
 	const silenceNotes = activity.hasStatusProducer
 		? silenceNoteForms(
 				activity.status,
@@ -120,10 +87,9 @@ export function projectFooterRenderState(
 					},
 				}
 			: {}),
-		workspace: workspaceFactsFrom(workspace.snapshot, workspace.branchFallback),
 		session: {
 			name: workspace.session.name,
-			connection,
+			connection: route.connectionId,
 			autonomy: autonomy.mode,
 			yoloConfinement: autonomy.yoloConfinement,
 			...(autonomy.window ? { autonomyWindow: autonomy.window } : {}),
@@ -153,7 +119,7 @@ export function projectFooterRenderState(
 		status: activity.status,
 		dispatchRows: work.liveRows,
 		lastCleanTurnSettledAt: work.lastCleanTurnSettledAt,
-		telemetry: spend,
+		telemetry: footerTelemetry(telemetry.view),
 		tick: frame,
 		now: ui.now,
 		thinking: projectThinkingRail(snapshot.thinking),

@@ -18,6 +18,8 @@ export type Run = readonly [text: string, ink: Ink, bold?: boolean];
 
 /** From this width on the words stand in their long forms. */
 const WIDE = 118;
+/** From this width on Detailed says over what it counted. */
+const ROOMY = 100;
 /** Where the light on the finished part stands still. */
 const STILL = 0.9;
 /** A notice cut shorter than this says nothing. */
@@ -68,6 +70,13 @@ export interface StoneFacts {
 	readonly yolo: { readonly limit: string | null; readonly exposed: string | null } | null;
 	/** Share of the context window in use; null while nobody knows. */
 	readonly used: number | null;
+	/** What the first and the last row say in Detailed, at their left and right ends; null leaves them empty. */
+	readonly rows: {
+		readonly runs: readonly [name: string, time: string];
+		readonly spent: string;
+		readonly route: string;
+		readonly context: string;
+	} | null;
 }
 
 const tonesOf = (light: boolean) => {
@@ -304,6 +313,21 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 			piece === "used" ? lit : deep + near,
 		);
 	});
+
+	const { rows } = facts;
+	if (rows !== null && ask === null) {
+		const room = Math.floor(middle) - 7;
+		const soft = mixInk(k.mid, k.ink, 0.65);
+		const [name, time] = rows.runs;
+		const took = time && `  ${time}`;
+		const spent = rows.spent && cols >= ROOMY ? `${rows.spent} this session` : rows.spent;
+		sheet.words(3, 0, [[cut(name, room - visibleWidth(took)) + took, k.ink]]);
+		sheet.words(3, 2, [[cut(spent, room), soft]]);
+		for (const [y, words] of [[0, rows.route] as const, [2, rows.context] as const]) {
+			const said = cut(words, room);
+			sheet.words(right - 2 - visibleWidth(said), y, [[said, yolo ? k.dark : soft]]);
+		}
+	}
 
 	const word = (runs: readonly Run[], from: number) => sheet.words(from, 1, runs);
 	word(said, Math.round(middle - wide(said) / 2));

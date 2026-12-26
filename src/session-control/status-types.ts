@@ -77,7 +77,8 @@ export interface ToolOverlay {
 	toolCallId?: string;
 	startedAt?: number;
 	toolName: string;
-	toolPreview: string;
+	/** What the call works on, `pnpm run typecheck`, or the tool's name where it names nothing. */
+	target: string;
 	/** The operator started this process directly; no model asked for it. */
 	operatorShell?: boolean | undefined;
 	/** The safety judge holds the call before admission: started by the engine, not yet running. */

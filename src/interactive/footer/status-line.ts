@@ -6,8 +6,8 @@
  */
 
 import { formatCount } from "../../core/format-time.js";
-import { tierPolicy } from "../../core/presentation-tier.js";
-import { COST_NOT_MEASURED } from "../../core/telemetry/render.js";
+import { LONG_TOOL_DURATION_MS, tierPolicy } from "../../core/presentation-tier.js";
+import { renderCalls } from "../../core/telemetry/render.js";
 import { terminalBackground } from "../../core/terminal-background.js";
 import { asciiOnly, colorDepth } from "../../core/terminal-preferences.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
@@ -235,6 +235,37 @@ const runningShells = (state: FooterDashboardRenderState) =>
 /** How long the turn at work has run. */
 const turnMs = ({ now, status }: FooterDashboardRenderState): number => (status.since > 0 ? now - status.since : 0);
 
+const windowSize = (state: FooterDashboardRenderState): string => {
+	const { contextWindow } = contextOccupancyFrom(state);
+	return contextWindow ? formatCount(contextWindow).replace(".0", "") : "";
+};
+
+/** What Detailed adds to the closed footer; a fact nobody knows is left out. */
+function detailRows(state: FooterDashboardRenderState): StoneFacts["rows"] {
+	const { now, session, status, telemetry } = state;
+	const { used } = contextOccupancyFrom(state);
+	const { tool, toolStartedAt } = status;
+	const ran = status.phase === "tool_running" && tool && !tool.judging && toolStartedAt ? now - toolStartedAt : 0;
+	// A call that is over at once would only flicker here.
+	const call = tool && ran >= LONG_TOOL_DURATION_MS ? { name: clean(tool.target), time: turnClock(ran) } : null;
+	const [first] = [...(call ? [call] : []), ...runningThings(state)];
+	const [loops, every] = lastWords(state) ?? [isMainBusy(status) ? "Nothing else is running" : "Nothing is running", ""];
+	const said = (...words: Array<string | false | null>): string => words.filter(Boolean).join(", ");
+	const window = windowSize(state);
+	return {
+		runs: first ? [first.name, first.time] : [loops, every],
+		spent: said(
+			telemetry.calls && renderCalls(telemetry.calls, "call"),
+			telemetry.tokens && `${telemetry.tokens} tokens`,
+		),
+		route: said(session.connection && clean(session.connection), window !== "" && `window of ${window}`),
+		context: said(
+			used !== null && `${formatCount(used)} in use`,
+			telemetry.cached && `${telemetry.cached} from the cache`,
+		),
+	};
+}
+
 export function footerFacts(state: FooterDashboardRenderState, opened = false): StoneFacts {
 	const { status, session, thinking } = state;
 	const board = state.agent.taskBoard ? taskBoardCounts(state.agent.taskBoard) : null;
@@ -252,6 +283,7 @@ export function footerFacts(state: FooterDashboardRenderState, opened = false): 
 		autonomy: session.modelId ? "asks first" : "",
 		yolo,
 		used: used === null || !contextWindow ? null : Math.min(1, used / contextWindow),
+		rows: !opened && tierPolicy().provenance ? detailRows(state) : null,
 	};
 }
 
@@ -320,9 +352,7 @@ function lastWords({ loops = [] }: FooterDashboardRenderState): OpenStoneFacts["
 
 export function openFooterFacts(state: FooterDashboardRenderState, chosen?: FooterChoice): OpenStoneFacts {
 	const facts = footerFacts(state, true);
-	const { contextWindow } = contextOccupancyFrom(state);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
-	const cost = state.telemetry.kind === "ready" ? state.telemetry.cost : null;
 	const opens = `${GLYPH.enterKey} opens`;
 	const loops = state.loops ?? [];
 	const loop = chosen?.kind === "loop" ? loops.findIndex(({ id }) => id === chosen.id) : -1;
@@ -334,9 +364,9 @@ export function openFooterFacts(state: FooterDashboardRenderState, chosen?: Foot
 		...(chosen?.kind === "tasks" ? { tasksKey: opens } : {}),
 		things: runningThings(state).map((thing) => (thing.id === chosen?.id ? { ...thing, keys } : thing)),
 		foot: loop >= 0 ? [chosenLoop(loops, loop), "x stops"] : lastWords(state),
-		window: contextWindow ? formatCount(contextWindow).replace(".0", "") : "",
+		window: windowSize(state),
 		week: weekly?.used ?? null,
-		cost: cost === COST_NOT_MEASURED ? null : cost,
+		cost: state.telemetry.cost,
 	};
 }
 

@@ -5,7 +5,6 @@ import type { PancodeSettings } from "../../core/config.js";
 import type { OutputStyle } from "../../core/defaults.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { tierRevision } from "../../core/presentation-tier.js";
-import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { AutonomyStatus } from "../../domains/safety/autonomy-window.js";
@@ -108,6 +107,7 @@ export interface FooterDashboardDeps {
 	/** True while `/fleet` owns the dock, which hides the deck. */
 	isFleetBoardOpen?: () => boolean;
 	now?: () => number;
+	/** Nothing reads it; two footer contracts still pass it. */
 	resolveCurrentBranch?: (cwd: string) => Promise<string | null>;
 }
 
@@ -129,7 +129,8 @@ export interface FooterDashboardRenderState {
 	/** The operator scrolled the transcript away from its newest text. */
 	scrolledAway?: boolean;
 
-	workspace: WorkspaceFacts;
+	/** Nothing reads it since the header names the branch; the footer fixture still sets it. */
+	workspace?: WorkspaceFacts;
 	session: SessionFacts;
 	context: ContextEngineFacts;
 	agent: AgentWorkFacts;
@@ -288,11 +289,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				extensionFactsKey(deps.getExtensionFacts?.()),
 			].join("\x1d"),
 	);
-	let branchSlot: string | null = null;
 	// Cached snapshot & readiness so pure clock/spinner ticks and keyContext switches never
 	// re-run `facts.snapshot()` (`contextUsage` / `#historyBudget` / `providers.list`).
 	let cachedSnapshot: HarnessFactsSnapshot | null = null;
-	let cachedSnapshotBranch: string | null = null;
 	let cachedSnapshotTierRev = -1;
 	let cachedReadiness: HarnessRouteReadinessData | null = null;
 	// Sub-second animation ticks reuse the projected render state within the same second when no UI input changed.
@@ -336,15 +335,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const now = currentNow();
 		const second = Math.floor(now / 1000);
 		let snapshot = cachedSnapshot;
-		if (
-			refreshFacts ||
-			snapshot === null ||
-			cachedSnapshotBranch !== branchSlot ||
-			cachedSnapshotTierRev !== tierRevision()
-		) {
-			snapshot = facts.snapshot(branchSlot);
+		if (refreshFacts || snapshot === null || cachedSnapshotTierRev !== tierRevision()) {
+			snapshot = facts.snapshot();
 			cachedSnapshot = snapshot;
-			cachedSnapshotBranch = branchSlot;
 			cachedSnapshotTierRev = tierRevision();
 			cachedReadiness = facts.routeReadiness();
 			cachedProjected = null;
@@ -418,16 +411,6 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		refresh();
 	};
 	refresh();
-	// Workspace facts own the Git branch probe; only an explicit caller-supplied resolver populates the fallback slot.
-	if (deps.resolveCurrentBranch !== undefined) {
-		const resolveBranch = deps.resolveCurrentBranch;
-		const branchCwd = process.cwd();
-		void runInOwnTurn(() => (disposed ? null : resolveBranch(branchCwd))).then((name) => {
-			if (disposed || name === null) return;
-			branchSlot = name;
-			refresh();
-		});
-	}
 	return {
 		view,
 		activity: {
