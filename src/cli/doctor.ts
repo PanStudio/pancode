@@ -99,7 +99,7 @@ import { dispatchAdmissionFindings } from "./doctor-dispatch-admission.js";
 import { hpcToolchainFindings } from "./doctor-hpc.js";
 import { installRecordFindings } from "./doctor-install-records.js";
 import { installationFindings } from "./doctor-installation.js";
-import { pdfAttachmentFinding, programFindings } from "./doctor-programs.js";
+import { pdfAttachmentFinding, programFindings, shellAndGitFinding } from "./doctor-programs.js";
 import {
 	homeStorageFinding,
 	installRootFinding,
@@ -909,7 +909,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// Resolution reads PATH and the vendor root and creates nothing, but on an
 	// untouched home there is no vendor root to look at and the answer would be
 	// "none" for every row regardless, so the sweep stays with the others.
-	const toolChecks = [...(untouched ? [] : programFindings()), pdfCheck];
+	const toolChecks = [shellAndGitFinding(), ...(untouched ? [] : programFindings()), pdfCheck];
 	// The store roots and their free space, and tags placed on a root no longer
 	// configured. It reads statfs and placement.json and creates nothing, so it
 	// runs on an untouched home too.

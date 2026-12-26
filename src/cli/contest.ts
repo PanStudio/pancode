@@ -6,6 +6,7 @@
  *
  * Until the operator has voted on a round, nothing here says who built what: its coders are A, B, C and D.
  */
+import { noRepository } from "../core/internal-git-run.js";
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
@@ -49,7 +50,7 @@ function findContest(form: ContestForm, id: string, words: string): ContestView 
 }
 
 export function contestRoot(): string {
-	if (!isGitRepository(process.cwd())) throw new Error(`${process.cwd()} is not in a git repository`);
+	if (!isGitRepository(process.cwd())) throw new Error(noRepository(process.cwd()));
 	return git(process.cwd(), ["rev-parse", "--show-toplevel"]);
 }
 
