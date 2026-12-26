@@ -26,7 +26,7 @@ On an unidentified terminal (such as an SSH session with no `LC_TERMINAL`), PanC
 | `Shift+Tab` | `t` | Cycle thinking effort | `/thinking` |
 | `Alt+O` | `o` | Cycle output detail (compact, standard, detailed) | |
 | `Alt+L` | `l` | Toggle the Hub | `/hub` |
-| `Alt+U` | `u` | Open or fold session Details | |
+| `Alt+U` | `u` | Open or close the footer | |
 | `Alt+1`–`Alt+5` | `1`–`5` | Panels: Chat, Agents, Tasks, Board, Views (the open panel's own key returns to Chat) | `/fleet`, `/tasks`, `/board`, `/views` |
 | `Alt+S` | `s` | Send now (interrupt with draft or flush queue) | |
 | `Alt+Q` | `q` | Queue navigator | |

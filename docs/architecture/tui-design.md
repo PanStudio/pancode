@@ -22,7 +22,7 @@ Toggle tiers with **Alt+O** (`compact` → `standard` → `detailed` → `compac
 | **Knowledge Lookups** | Class fold (`§ consulted N`) | Action and outcome | 8 result rows |
 | **File Mutations** | Class fold (`± edited N files`) | 8 diff rows | 20 diff rows |
 | **User Questions** | Question and answer on 1 row | Question and answer on 1 row | Question and answer on 1 row |
-| **Agent Shell Commands** | Command and outcome | Command, outcome and 3 output rows | Command, outcome and 12 output rows |
+| **Agent Shell Commands** | Command and outcome | Command, outcome and 6 output rows | Command, outcome and 12 output rows |
 | **Live Tool Output (while running)** | None | 6 rows | 16 rows |
 | **Operator Shell (`!`/`!!`)**| 3 output rows | 6 output rows | 12 output rows |
 | **Dispatched Workers** | Identity, execution and validation outcome | Facts line (tokens processed, context, tool calls) + 3 summary rows | Facts line + 8 summary rows + call trail |
@@ -89,14 +89,15 @@ Each palette entry has three projections in [theme-token-hex.ts](../../src/core/
 
 ### 1.3 Composer Rails
 
-The composer stands between two thin rules that carry no words, no keys and no state. The draft follows a `›` mark in the first column, starts in the third column like the transcript's text, and shows at most six lines; a longer one scrolls inside them ([pancode-editor.ts](../../src/interactive/pancode-editor.ts)). What the rails below used to say belongs to the footer.
+The composer stands between two thin rules that carry no words, no keys and no state. The draft follows a `›` mark in the first column, starts in the third column like the transcript's text, and shows at most six lines; a longer one scrolls inside them ([pancode-editor.ts](../../src/interactive/pancode-editor.ts)). A row stands above the upper rule only for these drafts:
 
-| Rail | Content |
+| Draft | Row above the input box |
 | :--- | :--- |
-| Top, left | `‖ needs approval` in `CONFIRM` mode; otherwise the draft mode or worker target (`STEER`, `STEER → <agent>`, `<agent> ended`, `<agent> is queued`, `COMMAND`, `FOLLOW-UP`, or `HOLD`) and any draft note (`DRAFT KEPT`, `RESTORED`). |
-| Top, right | Hidden-line count (`↑N`) when the draft scrolls, and queued follow-up summary (`› N queued`, plus `<key> review` from 60 columns outside Compact). In fullscreen, `↓ latest` (`v latest` in ASCII) takes the right end when scrolled back. The review hint and then counts yield first. Approval and error text and cancel keys keep priority. |
-| Bottom, left | Shell draft disclosure (`$ shared shell` or `$ private shell` with `Enter runs` and visibility note, shortened once learned) and logical line-count chip (`N lines`) for visible multiline `MESSAGE` drafts, expanded pastes, or overflowing drafts. |
-| Bottom, right | Hidden-line count (`↓N`), and modal permission, steer or autocomplete key hints. |
+| Shell line | `shared shell` or `private shell`, then that `Enter` runs it and who sees the output |
+| Message to a worker | `to <agent>`, `<agent> is queued` or `<agent> ended`, then `Enter` to send while the worker can take it and `Esc` to go back |
+| Open completion list | The keys that work on the list, on its last row |
+| Draft set aside or put back | `draft kept` or `restored`, then what brings it back, or what sends it and sets it aside |
+| Dictation | The words heard so far |
 
 Context occupancy and thinking effort live in the footer and its `Alt+U` form ([status-line.ts](../../src/interactive/footer/status-line.ts)). In the closed footer the right half fills from the right edge with the share of the context window in use, and the percent stands at its end. The opened footer draws the same share as a bar under `N% of <window>`. The thinking level is a word after the model's name: `off` reads `no thinking`, `on` reads `thinks`, and a route with no reasoning control shows none. In the closed footer it is the first word to go when the width runs short, and Compact and `yolo` leave it out.
 
@@ -189,7 +190,7 @@ No row exceeds the terminal width in visible cells at any width. The thresholds 
 
 | Surface | Rule |
 | :--- | :--- |
-| Launchpad | On first boot, the 11-row stacked wordmark sits beside the facts from 76 columns and 24 rows (wide letters from 100 columns), or the 5-row one-band wordmark sits above from 57 columns and 24 rows. On subsequent boots, Standard and Detailed show the one-band wordmark from 57 columns and 30 rows, and Compact uses only `◥▼◤`. Under 44 columns fact labels stack above their values; under 20 rows every tier drops to the Compact form. |
+| Welcome | It is drawn as a picture from 60 columns and 20 rows in truecolor. Otherwise, and with the ASCII glyph set or a screen reader, the same words stand in plain rows, cut to the width. |
 | Session header | One row at every size. Under 60 columns or 20 rows it is plain text without the line of light. Your message is cut to the room the facts leave and goes when fewer than 9 cells remain. The facts have two fifths of the row, or two thirds in Detailed, plus whatever the message leaves over. Past that they give way in this order: session age, changed files, last check, linked issue, commits ahead and behind, and the branch, which is first cut to 12 cells. |
 | Council card | Side-by-side columns while every column is at least 34 cells wide after 2-cell gutters, otherwise stacked. |
 | Closed footer | Three rows in Standard and Detailed, one in Compact. Under 118 columns `N running` and the long word forms go (`3 of 5 tasks done` becomes `3 of 5 done`), and before `no sandbox` goes the model's name is shortened. A notice that does not fit takes a shorter form, then the room of `Your turn`. |
@@ -364,7 +365,7 @@ $ ran `npm test` · exit 1 ✗ · 4.1s       head: hanging wrap, status tail nev
 - **`/usage`**: 6 tabs (Activity, Accounts, Session, Models, Workers, Health) with consumption vs budget percentages ([usage-overlay.ts](../../src/interactive/usage-overlay.ts)). When all six tabs cannot fit on one row, the tab strip collapses to a single compact active-tab row (`❯ N/6 <Tab>  ←→`, degrading gracefully under tighter widths). Activity opens first. In Detailed, and in Standard once the workspace has a session, it leads with a Monday-first workspace session heatmap of up to 182 days (fewer weeks on small terminals); Activity also shows working-tree changes loaded asynchronously, session consumption and the first reported plan window. Session also counts verified outcomes and the tokens and cost per outcome, the figures the exit summary's `Session verified` row prints ([usage-words.ts](../../src/interactive/usage-words.ts)). Every tab scrolls within the dock.
 - **`/tasks`**: Session task board showing goals and subgoals, status, blockers, evidence and linked worker runs; the project operator inbox remains a separate store ([task-board.ts](../../src/domains/session/task-board.ts)). Inside the PanCode window, pressing `p` pops `/tasks` out into a floating board beside the chat ([overlay-general-openers.ts](../../src/interactive/overlay-general-openers.ts)).
 - **`/doctor`**: In-session diagnostic reports with severity-ordered findings.
-- **Key card and thread header**: On an empty composer, `?` opens a docked key card, `↓` opens Agents, and `→` opens Tasks; from Agents or Tasks, `Left` and `Esc` return to Chat (in Agents, `Up` also returns when selection cannot move to another run or tab). The card is not modal, and the next key dismisses it and is consumed. With a draft, these keys keep their editing meaning. `Ctrl+G e` focuses the thread header ([thread-header.ts](../../src/interactive/thread-header.ts)), where `←`/`→` move across state, goal, config chip, folder chips, attach, and sessions, `Enter` invokes the focused item, and `Esc` returns focus to the composer. Row 1 reserves a goal-title floor (`min(16, titleWidth)`) before shedding the right-hand web action label, full model name, extra-route count, and elided model, and paints working and waiting states in `attention` and `decisionCue` tones respectively.
+- **Key card and session card**: On an empty composer, `?` opens a docked key card, `↓` opens Agents, and `→` opens Tasks; from Agents or Tasks, `Left` and `Esc` return to Chat (in Agents, `Up` also returns when selection cannot move to another run or tab). The card is not modal, and the next key dismisses it and is consumed. With a draft, these keys keep their editing meaning. `Ctrl+G e` opens one card under the session's title ([thread-header.ts](../../src/interactive/thread-header.ts)). It offers the model and autonomy for this session, its folders, its linked plan, branch, pull request or issue, up to three other sessions to switch to, and `Open in the browser` where one can open.
 - **Native PanTerm sidebar**: Inside the PanCode window, PanTerm's native left sidebar (`Ctrl+Shift+B`, persisted in `<config_dir>/sidebar.json`) owns Workspace, Projects, Islands, and Live Tabs outside the TUI so PanCode keeps full terminal width.
 
 ### 6.1 PanTerm 0.5.32-22 Integration
