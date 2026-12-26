@@ -58,8 +58,7 @@ models:
           medium: medium
           high: high
         guidance: Harmony accepts low, medium and high reasoning effort. There is no upstream thinking-off mode; off
-          and minimal resolve to low. Tool calls use Harmony assistant messages addressed to functions, with
-          analysis and final channels.
+          and minimal resolve to low.
     recommendations:
       runtimePreference:
         llamaCpp: Use the checkpoint chat template with --jinja and the OpenAI-compatible chat-completions endpoint.
@@ -307,9 +306,8 @@ models:
       thinking:
         mechanism: on-off
         guidance: The upstream template defaults enable_thinking to true and supports true/false per request.
-          Intermediate effort levels resolve to on. There is no documented numeric reasoning budget. Tool use
-          follows the Qwen coder XML template and requires the runtime tool parser. The card recommends
-          force_nonempty_content:true for coding agents; it requires a runtime that forwards template kwargs.
+          Intermediate effort levels resolve to on. There is no documented numeric reasoning budget. The card
+          recommends force_nonempty_content:true for coding agents; it requires a runtime that forwards template kwargs.
         chatTemplateKwargs:
           static:
             force_nonempty_content: true
