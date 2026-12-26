@@ -31,6 +31,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
+import { gzipSync } from "node:zlib";
 import { hostTarget } from "./bundle.mjs";
 import { readPantermLockVersion } from "./panterm.mjs";
 import { DEV_VERSION } from "./release-version-policy.mjs";
@@ -79,8 +80,12 @@ function nextRelease(bundle, version, target, scratch, mirror, assets, pantermFi
 	const directory = join(mirror, `v${next}`);
 	mkdirSync(directory);
 	const name = `pancode-${next}-${target}.tar.gz`;
-	execFileSync(TAR, ["-czf", join(directory, name), "-C", tree, "."]);
+	// Compressed fast and not small: this archive is only for the upgrade below.
+	const plain = join(scratch, "next.tar");
+	execFileSync(TAR, ["-cf", plain, "-C", tree, "."]);
 	rmSync(tree, { recursive: true });
+	writeFileSync(join(directory, name), gzipSync(readFileSync(plain), { level: 1 }));
+	rmSync(plain);
 	const sha256 = createHash("sha256")
 		.update(readFileSync(join(directory, name)))
 		.digest("hex");
