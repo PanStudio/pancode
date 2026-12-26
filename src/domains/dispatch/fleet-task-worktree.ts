@@ -125,7 +125,7 @@ export async function keepFleetTaskWorktree(
 ): Promise<FleetKeptWorktree | null> {
 	const { fleetRootId } = run;
 	try {
-		if (!taskWorktreeHoldsWork(worktree)) {
+		if (!taskWorktreeHoldsWork(worktree, true)) {
 			if (run.resumeRootId !== null) {
 				settleTaskWorktree(worktree);
 				onNotice?.(
@@ -142,7 +142,7 @@ export async function keepFleetTaskWorktree(
 			}
 		}
 		let accounted: TaskWorktreePreview | undefined;
-		let settled: Parameters<typeof keptWorktree>[1] = {};
+		let settled: Partial<NonNullable<RunResult["worktree"]>> = {};
 		try {
 			// The fleet keeps no per-file write record across steps and code steps, so every untracked file is taken,
 			// exactly what `fleet land --yes` commits for a worktree it finds uncommitted.
@@ -169,8 +169,11 @@ export async function keepFleetTaskWorktree(
 		settleTaskWorktree(worktree, accounted);
 		const kept = keptWorktree(worktree, settled);
 		const { commit } = kept;
+		const unlisted = settled.changedPaths?.length === 0 ? settled.leftUncommitted?.paths : undefined;
 		onNotice?.(
-			`fleet ${fleetRootId} kept its work on ${worktree.branch}${commit !== null ? ` at ${commit.slice(0, 12)}` : ""} in ${worktree.path}; the checkout is unchanged. Preview: ${kept.preview}; land: ${kept.land}; drop: ${kept.preview} --discard`,
+			unlisted !== undefined
+				? `fleet ${fleetRootId} changed nothing a landing takes, but left files Git ignores (${unlisted.join(", ")}) in ${worktree.path}, which stays until you drop it: ${kept.preview} --discard`
+				: `fleet ${fleetRootId} kept its work on ${worktree.branch}${commit !== null ? ` at ${commit.slice(0, 12)}` : ""} in ${worktree.path}; the checkout is unchanged. Preview: ${kept.preview}; land: ${kept.land}; drop: ${kept.preview} --discard`,
 			"progress",
 		);
 		return kept;
