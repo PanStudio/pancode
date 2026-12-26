@@ -495,7 +495,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 	};
 
 	const commitReading = async ({ repo, n, staged }: WorkspaceReading, deadline: number): Promise<string> => {
-		const input = `PanCode snapshot ${n}\n\nSession: ${sessionId}\n`;
+		const input = `PanCode snapshot ${n}\n\nSession: ${sessionId}\nModes: ${JSON.stringify(staged.modes)}\n`;
 		const call = objects(repo, { cwd: repo.root, deadline, input, env: SNAPSHOT_IDENTITY });
 		return (await runGit(["commit-tree", "--no-gpg-sign", staged.tree], call)).stdout.trim();
 	};

@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { setImmediate } from "node:timers/promises";
 import { copyGitIndex } from "../../core/git-index-copy.js";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { type GitCall, type RawDiffEntry, runGit, SnapshotUnavailableError, splitNul } from "./git.js";
@@ -32,6 +33,8 @@ export interface Repository {
 export interface StagedWorkspace {
 	tree: string;
 	skipped: SnapshotSkip[];
+	/** What {@link privateModes} found. */
+	modes: Record<string, number>;
 	/** `performance.now()` before the first file was read. */
 	at: number;
 }
@@ -345,6 +348,33 @@ async function listTrackedIgnored(repo: Repository, deadline: number): Promise<s
 	);
 }
 
+/** `rel`'s folders inside the work tree, innermost first. */
+export function foldersOf(rel: string): string[] {
+	const parent = path.posix.dirname(rel);
+	return parent === "." ? [] : [parent, ...foldersOf(parent)];
+}
+
+/**
+ * The modes of the files and folders others may not read. Git keeps 644 or 755 of a file and nothing of a folder, so
+ * without these a private file the agent deleted would come back readable. Windows has no such mode.
+ */
+async function privateModes(repo: Repository, deadline: number): Promise<Record<string, number>> {
+	const modes: Record<string, number> = {};
+	if (process.platform === "win32") return modes;
+	const args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
+	const config = await plumbingConfig(repo, deadline);
+	const files = splitNul((await runGit(args, { cwd: repo.root, deadline, config })).stdout);
+	const readable = 0o444 & ~process.umask();
+	let looked = 0;
+	for (const rel of new Set(files.flatMap((file) => [file, ...foldersOf(file)]))) {
+		// The Git calls beside this one, and the terminal, get their turn in a large repository.
+		if (++looked % 1000 === 0) await setImmediate();
+		const stat = lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false });
+		if (stat !== undefined && !stat.isSymbolicLink() && (readable & ~stat.mode) !== 0) modes[rel] = stat.mode & 0o7777;
+	}
+	return modes;
+}
+
 /** The untracked paths a snapshot leaves out: nested repositories, and files over the limit. */
 function skipsAmong(ctx: StagingContext, repo: Repository, untracked: ReadonlyArray<string>): SnapshotSkip[] {
 	const skipped: SnapshotSkip[] = [];
@@ -386,19 +416,20 @@ export function repositoryStamp({ commonDir, realIndex }: Repository): string {
 		.join("\n");
 }
 
-/** Whether staging the work tree again would leave out the same paths and give the tree just staged. */
+/** Whether staging the work tree again would leave out the same paths and give the modes and the tree just staged. */
 export async function stillStaged(
 	ctx: StagingContext,
 	repo: Repository,
-	{ skipped }: StagedWorkspace,
+	{ skipped, modes }: StagedWorkspace,
 	deadline: number,
 ): Promise<boolean> {
-	const [skips, differences] = await Promise.all([
+	const [skips, modesNow, differences] = await Promise.all([
 		// Only what was left out needs a listing: Git names any other file that came, went, changed or grew.
 		skipped.length === 0 ? skipped : listUntracked(repo, deadline).then((listed) => skipsAmong(ctx, repo, listed)),
+		privateModes(repo, deadline),
 		addAll(ctx, repo, skipped, deadline, ["--dry-run"]),
 	]);
-	return differences.length === 0 && JSON.stringify(skips) === JSON.stringify(skipped);
+	return differences.length === 0 && JSON.stringify([skips, modesNow]) === JSON.stringify([skipped, modes]);
 }
 
 /**
@@ -430,9 +461,10 @@ export async function stageWorkspace(
 	if (seed === "existing" && existsSync(path.join(path.dirname(repo.realIndex), "info", "sparse-checkout")))
 		await clearUnwatched(ctx, repo, deadline);
 	const at = performance.now();
-	const [untracked, trackedIgnored] = await Promise.all([
+	const [untracked, trackedIgnored, modes] = await Promise.all([
 		listUntracked(repo, deadline),
 		listTrackedIgnored(repo, deadline),
+		privateModes(repo, deadline),
 	]);
 	const skipped = skipsAmong(ctx, repo, untracked);
 	try {
@@ -480,5 +512,5 @@ export async function stageWorkspace(
 	}
 	if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new SnapshotUnavailableError("git write-tree returned no tree");
 	if (seed !== "existing" || !existsSync(firstIndex(ctx))) nameIndex(ctx.indexFile, firstIndex(ctx));
-	return { tree, skipped, at };
+	return { tree, skipped, modes, at };
 }
