@@ -12,6 +12,7 @@ import {
 	Workspace,
 	type WorkspacePick,
 } from "../../contracts/sessions.js";
+import { followNamedLinks, leaveLinksUnread } from "../pancode/http-shims.js";
 import { runFolderPicker } from "../process-policy.js";
 import type { AppFiles } from "../state/files.js";
 import type { WorkerHost } from "../worker/host.js";
@@ -27,6 +28,15 @@ const RECENT_LIMIT = 40;
 /** Task opens, `@` completions and history reads each look a workspace up; a burst of them shares one merged list. */
 const LIST_REUSE_MS = 2_000;
 const workspaceId = (path: string) => createHash("sha256").update(path).digest("hex").slice(0, 32);
+/** The real path of a folder a person chose, or null for no folder. They named it, so a link to another computer is followed. */
+const chosenFolder = (path: string) =>
+	followNamedLinks(
+		() => [path],
+		async () => {
+			const real = await realpath(path);
+			return (await stat(real)).isDirectory() ? real : null;
+		},
+	).catch(() => null);
 const invalidWorkspacesMessage = (file: string) =>
 	`Recent workspace state in ${file} is invalid. Stop any running PanCode desktop app, delete ${file}, then start PanCode again.`;
 /**
@@ -92,12 +102,8 @@ export class WorkspaceService {
 			const candidate = result.windows && host.platform !== "win32" ? toServerPath(result.raw, host) : result.raw;
 			if (!candidate || !isAbsolute(candidate))
 				return { status: "unavailable", reason: `The chosen folder ${result.raw} is not reachable from this server.` };
-			try {
-				const path = await realpath(candidate);
-				if ((await stat(path)).isDirectory()) return { status: "picked", path };
-			} catch {
-				// Reported below as an unreachable choice; the dialog itself succeeded.
-			}
+			const path = await chosenFolder(candidate);
+			if (path !== null) return { status: "picked", path };
 			return { status: "unavailable", reason: `The chosen folder ${result.raw} is not reachable from this server.` };
 		} finally {
 			this.picking = false;
@@ -178,19 +184,16 @@ export class WorkspaceService {
 			throw new AppProblem("unavailable", "Workspace directory is no longer available.");
 		}
 		if (path !== row.path) throw new AppProblem("conflict", "Workspace path changed; open its canonical path again.");
+		// Every request gets its project here, before it reads anything in it.
+		leaveLinksUnread(row.path);
 		return row;
 	}
 	async open(typed: string): Promise<Workspace> {
 		// The path box completes `~`, drive and WSL share spellings, so opening accepts the same ones.
 		const path = toServerPath(typed.trim(), this.pathHost()) ?? typed;
 		if (!isAbsolute(path)) throw new AppProblem("validation", "Workspace path must be absolute.");
-		let canonical: string;
-		try {
-			canonical = await realpath(path);
-			if (!(await stat(canonical)).isDirectory()) throw new Error("directory");
-		} catch {
-			throw new AppProblem("validation", "Workspace must be an existing directory.");
-		}
+		const canonical = await chosenFolder(path);
+		if (canonical === null) throw new AppProblem("validation", "Workspace must be an existing directory.");
 		const row: Workspace = {
 			id: workspaceId(canonical),
 			path: canonical,

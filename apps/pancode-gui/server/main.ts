@@ -19,6 +19,7 @@ import { restrictNetwork } from "./network-policy.js";
 import { listenAddress, serverOptions } from "./options.js";
 import {
 	getVersionInfo,
+	leavePlacesOpen,
 	markPancodeAgentProcess,
 	ownerState,
 	qrMatrix,
@@ -387,6 +388,7 @@ export async function main(args = process.argv.slice(2)) {
 		operations = new OperationRegistry(hub);
 	const stateRoot = scratch ? join(scratch, "state") : resolvePancodeDirs().state;
 	const files = new AppFiles(stateRoot);
+	leavePlacesOpen();
 	const workspaces = new WorkspaceService(files, reads),
 		supervisor = new Supervisor(workspaces, files, hub, env, undefined, undefined, (cwd, sessionId, owner) =>
 			ops.call("sessions.recover", { cwd, sessionId, ...owner }),

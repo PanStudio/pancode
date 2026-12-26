@@ -55,6 +55,8 @@ interface UnreadLink {
 const unread: UnreadLink[] = [];
 /** Node's own, which no unread link answers for. */
 const textAt = readlinkSync;
+/** Whether the place a link leads to is closed as well, for code that reads the link's text and walks along it. */
+let placesClosed = true;
 /** The links the call at hand was allowed to follow. */
 const followed = new AsyncLocalStorage<ReadonlySet<UnreadLink>>();
 
@@ -79,7 +81,7 @@ function leaveUnread(at: string, entered: string | null, free: () => ReadonlySet
 	}
 	const text = textAt(at);
 	const computer = way.computer ?? /\\Mup\\([^\\]+)/iu.exec(text)?.[1] ?? "unknown";
-	const awayKey = way.at === null ? null : keyOf(way.at);
+	const awayKey = way.at === null || !placesClosed ? null : keyOf(way.at);
 	if (unread.length === 0) replaceFileCalls();
 	const link = Object.assign(known ?? { path: at, key, entered: new Set<string>() }, { text, computer, awayKey, free });
 	if (entered !== null) link.entered.add(entered);
@@ -156,6 +158,11 @@ export function leaveLinksUnread(entered: string): void {
 			}
 		}
 	}
+}
+
+/** For a process that serves several projects at once: where a link of one leads may be the folder of another. */
+export function leavePlacesOpen(): void {
+	placesClosed = false;
 }
 
 /** Leave such links unread in the folder this process is in, and in each one it changes to, before it reads anything there. */
