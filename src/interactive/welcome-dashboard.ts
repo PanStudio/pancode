@@ -121,6 +121,8 @@ function folderName(cwd: string): string {
 
 /** What the header can say; an empty text or a zero is a fact it does not have. */
 interface HeaderFacts {
+	/** In Detailed the facts win over your words, elsewhere your words win. */
+	detailed: boolean;
 	asked: string;
 	folder: string;
 	branch: string;
@@ -150,26 +152,28 @@ function headerEnds(f: HeaderFacts, room: number): Pick<FirstLightWords, "left" 
 		[` ${f.check.result}`, f.check.result === "failed" ? "strong" : "plain"] as HeaderRun,
 	];
 	const branch = f.branch
-		? [[plain(f.branch), [sync, "strong"] as HeaderRun], [plain(f.branch)], [plain(cut(f.branch, 12))], []]
+		? [[plain(f.branch), [sync, "strong"] as HeaderRun], [plain(f.branch)], [plain(cut(f.branch, 12))]]
 		: [];
-	// Every fact in its forms, the longest first; an empty one is a fact that may go. They give way from the left, so what
-	// stays keeps its place.
+	// Every fact in its forms, the longest first, and the first to give way first.
 	const extras: HeaderRun[][][] = [
-		f.age ? [[plain(f.age)], []] : [],
-		f.files ? [[strong(`${f.files}`), plain(` ${plural(f.files, "file")} changed`)], []] : [],
-		checked ? [[...checked, plain(f.check?.ago ?? "")], checked, []] : [],
-		f.link ? [[plain(`${f.link[0]} `), strong(`#${f.link[1]}`)], [strong(`#${f.link[1]}`)], []] : [],
+		f.age ? [[plain(f.age)]] : [],
+		f.files ? [[strong(`${f.files}`), plain(` ${plural(f.files, "file")} changed`)]] : [],
+		checked ? [[...checked, plain(f.check?.ago ?? "")], checked] : [],
+		f.link ? [[plain(`${f.link[0]} `), strong(`#${f.link[1]}`)], [strong(`#${f.link[1]}`)]] : [],
 	];
-	const right = (): HeaderRun[] =>
-		[...extras, [[strong(f.folder)]], branch]
-			.flatMap(([form = []]) => (form.length > 0 ? [plain("  "), ...form] : []))
-			.slice(1);
-	// Your words push facts out until these have two fifths of the row; from there on they are cut themselves.
-	const most = Math.max(Math.floor(room * 0.4), room - (f.asked ? visibleWidth(f.asked) + YOU.length + 3 : 0));
-	for (const fact of [...extras, branch]) while (fact.length > 1 && runsWidth(right()) > most) fact.shift();
-	const ends = right();
-	const place = runsWidth(ends) > most ? [strong(cut(f.folder, most))] : ends;
-	const left = room - runsWidth(place) - YOU.length - 3;
+	// What the facts may take before one gives way: their share of the row, and whatever your words leave over.
+	const most = Math.max(
+		Math.floor(room * (f.detailed ? 2 / 3 : 0.4)),
+		room - (f.asked ? visibleWidth(f.asked) + YOU.length + 3 : 0),
+	);
+	// From the folder outwards each fact takes the longest form that still fits, so what stays keeps its place.
+	let right = [strong(cut(f.folder, most))];
+	const fit = (rows: HeaderRun[][]): void => {
+		right = rows.find((row) => runsWidth(row) <= most) ?? right;
+	};
+	fit(branch.map((form) => [...right, plain("  "), ...form]));
+	for (const fact of extras.reverse()) fit(fact.map((form) => [...form, plain("  "), ...right]));
+	const left = room - runsWidth(right) - YOU.length - 3;
 	return {
 		left:
 			f.asked && left > 8
@@ -178,7 +182,7 @@ function headerEnds(f: HeaderFacts, room: number): Pick<FirstLightWords, "left" 
 						[cut(f.asked, left), "words"],
 					]
 				: [],
-		right: place,
+		right,
 	};
 }
 const YOU = "You  ";
@@ -344,6 +348,7 @@ export function createWelcomeDashboard(deps: WelcomeDashboardDeps): WelcomeDashb
 		};
 		const checkedAgo = old(more?.check?.observedAt);
 		return {
+			detailed: more !== undefined,
 			asked: asked.said,
 			folder: folderName(cwd),
 			branch: sanitizeCallTargetText(branch),
