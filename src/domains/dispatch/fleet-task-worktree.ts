@@ -36,8 +36,8 @@ interface FleetTaskWorktreeInput {
 	/** The operator's checkout the run was started in. */
 	workspaceRoot: string;
 	fleetRootId: string;
-	/** The prior run's worktree when this run resumes one, and the steps whose finished work is there and not run again. */
-	resume?: { worktree: string; done: ReadonlySet<string> };
+	/** The prior run's worktree when this run resumes one. */
+	resume?: string;
 	/** `fleet.worktrees.root`; absent reads as `disk`. */
 	worktreeRootSetting?: WorktreeRootSetting;
 	/** True when fleet hosts are configured, as dispatch decides it for one task worktree. */
@@ -55,19 +55,19 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 	}
 	const setting = input.worktreeRootSetting ?? "disk";
 	if (input.resume !== undefined) {
-		const kept = loadKeptTaskWorktree(root, input.resume.worktree, allowedWorktreeParents(setting, root));
+		const kept = loadKeptTaskWorktree(root, input.resume, allowedWorktreeParents(setting, root));
 		if (kept === null) {
 			throw new Error(
-				`fleet ${input.fleetRootId}: the task worktree ${input.resume.worktree} the resumed run worked in is gone (landed or removed); start a new run instead of resuming`,
+				`fleet ${input.fleetRootId}: the task worktree ${input.resume} the resumed run worked in is gone (landed or removed); start a new run instead of resuming`,
 			);
 		}
 		if (kept.kind === "running") {
-			throw new Error(`fleet ${input.fleetRootId}: task worktree ${input.resume.worktree} is still in use by a live run`);
+			throw new Error(`fleet ${input.fleetRootId}: task worktree ${input.resume} is still in use by a live run`);
 		}
 		reopenTaskWorktree(kept.worktree);
 		try {
-			for (const said of restartSteps(kept.worktree, input.resume.done))
-				input.onNotice?.(`fleet ${input.fleetRootId}: ${said}`);
+			const said = restartSteps(kept.worktree);
+			if (said !== null) input.onNotice?.(`fleet ${input.fleetRootId}: ${said}`);
 		} catch (error) {
 			settleTaskWorktree(kept.worktree);
 			const message = gitFailureReason(error, error instanceof Error ? error.message : String(error));
@@ -84,13 +84,14 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 
 /**
  * Keeps the files as they stood before the writing steps at work until all of these are done, so a resume can start one
- * that failed or was cut off from clean files. Once one was not done, every later start stays too: only so can the
- * resume tell whether the files may go back to before that one.
+ * that failed or was cut off from clean files. Once one was not done its start stays, and names every later step too.
  */
 export function fleetStepStarts(
 	worktree: Pick<TaskWorktree, "root" | "path" | "runId">,
 	onNotice: (text: string) => void,
 ): { begin(stepIds: ReadonlyArray<string>): void; settled(stepId: string, done: boolean): void } {
+	// The run has a record of its own by now, which holds only what stands since the files went back.
+	dropStepStart(worktree);
 	const open = new Set<string>();
 	let notDone = false;
 	return {

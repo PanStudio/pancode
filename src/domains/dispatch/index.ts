@@ -58,7 +58,7 @@ export {
 	readRunResultFactsForReplay,
 	runResultWireFacts,
 } from "./run-result-facts.js";
-export { type FleetStepVerdict, fleetStepOfRun, readFleetRun } from "./state.js";
+export { type FleetStepVerdict, fleetStepOfRun, readFleetRun, readFleetRunToResume } from "./state.js";
 export { buildOwnSshArgs, isRefusedLogin, sharedLoginOpen } from "./transport.js";
 export type { WorkerControlReceipt } from "./worker-control-mailbox.js";
 export {

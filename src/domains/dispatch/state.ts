@@ -21,7 +21,7 @@
 
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Compile } from "typebox/compile";
 import { Value } from "typebox/value";
 import { resolveGuardrail } from "../../core/guardrails.js";
@@ -227,6 +227,38 @@ export function listFleetRuns(limit = MAX_FLEET_RUN_SCAN): FleetRunRecord[] {
 	}
 	records.sort((a, b) => (Date.parse(b.startedAt) || 0) - (Date.parse(a.startedAt) || 0));
 	return records.slice(0, Math.max(0, limit));
+}
+
+/**
+ * The run a resume of `runId` takes up, or why it is refused: the last one that worked in its task worktree, because the
+ * files are as that one left them. Whoever repeats a resume that was killed names the run before it, whose results may
+ * be gone from the files, so this reads every record and never settles for the named one.
+ */
+export function readFleetRunToResume(runId: string): FleetRunRecord | string {
+	const missing = `resume run '${runId}' was not found in the durable fleet ledger`;
+	const named = readFleetRun(runId);
+	if (named?.worktree === undefined) return named ?? missing;
+	const untold = (why: string): string =>
+		`resume run '${runId}' is refused: the last run in its task worktree cannot be told, because ${why}; start a new run instead of resuming`;
+	const runs: FleetRunRecord[] = [];
+	const dir = dirname(fleetRunPath(runId));
+	for (const name of readdirSync(dir).filter((entry) => entry.endsWith(".json"))) {
+		const path = join(dir, name);
+		try {
+			const run = JSON.parse(readFileSync(path, "utf8")) as FleetRunRecord;
+			if (run.worktree === named.worktree) runs.push(run);
+		} catch {
+			// One last written before the named run started cannot have followed it.
+			const writtenAt = statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+			if (!(writtenAt < Date.parse(named.startedAt))) return untold(`${path} cannot be read`);
+		}
+	}
+	const [last, beside] = runs
+		.filter(({ id }) => !runs.some(({ resumedFrom }) => resumedFrom === id))
+		.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+	if (last === undefined) return missing;
+	if (last.startedAt === beside?.startedAt) return untold(`${last.id} and ${beside.id} started at the same time`);
+	return readFleetRun(last.id) ?? untold(`${fleetRunPath(last.id)} cannot be read`);
 }
 
 /** The fleet step a run settled, as the newest fleet root that recorded it judged the step. */

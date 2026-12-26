@@ -2,13 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { stepStarts } from "../../tools/task-worktree-step.js";
+import { stepStart } from "../../tools/task-worktree-step.js";
 import type { Playbook } from "../agents/playbook.js";
 import { type ExecutionPlan, executionPlanAncestors, executionPlanIdentityHash } from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { liveFleetRoot } from "./fleet-root-record.js";
 import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
-import { parseReviewGateResult } from "./gate-decisions.js";
 import type { FleetRunRecord } from "./state.js";
 
 interface FleetResumeStepDiff {
@@ -96,84 +95,54 @@ interface TakenOverStep {
 }
 
 /**
- * What a resume takes over: the proven steps in plan order up to the first that did not succeed. A loop that passed is
- * one unit, its red checks and repairs included, and the attempts it never needed have no result and end nothing. One
- * that ran out of tries or was cut off runs again from its first step that did not succeed, and ends nothing for the
- * steps beside it. With `gapEnds` false `prior` holds only what may be taken over, so a step it lacks ends nothing.
+ * What a resume takes over of `prior`: every step whose result is proven, wherever the plan lists it. What follows one
+ * that is not runs again with it, and so does what follows a plan step, whose tasks this plan does not hold. A red check
+ * stands with the repair that answered it, unless its loop ran out of tries, which starts that loop over.
  */
 export function takenOverSteps(
 	plan: ExecutionPlan,
 	prior: ReadonlyMap<string, ExecutionStepResult>,
 	sealedRoot: string | null,
-	gapEnds: boolean,
 ): Map<string, TakenOverStep> {
-	const proven = new Map<string, TakenOverStep>();
+	const taken = new Map<string, TakenOverStep>();
 	const verdictHolds = sealedRoot === null ? null : sealedStepVerdicts(sealedRoot);
 	for (const step of plan.steps) {
 		const result = prior.get(step.id);
-		if (result === undefined || !result.integrityValid) continue;
+		if (result === undefined || !result.integrityValid || (step.kind === "agent" && step.plan !== undefined)) continue;
 		if (verdictHolds !== null && !verdictHolds(step.id, result)) continue;
 		const verified = verdictHolds !== null ? verifyReplayedStep(step, result) : { ok: true as const, run: null };
-		if (verified.ok) proven.set(step.id, { result, run: verified.run });
+		if (verified.ok) taken.set(step.id, { result, run: verified.run });
 	}
-	const passed = new Set<string>();
-	/** The steps of the loops that did not pass and end nothing. */
-	const open = new Set<string>();
-	for (const loop of plan.loops) {
-		const members = plan.steps.filter((step) => step.loop?.loopId === loop.id);
-		for (const { id } of members) {
-			const member = proven.get(id);
-			const check = loop.checkStepIds.includes(id);
-			if (member === undefined || !(check || member.result.succeeded)) break;
-			if (!check || !member.result.succeeded) continue;
-			// A reviewer that ran well may still have said no; its sealed report tells, not the copy in the fleet record.
-			const review = parseReviewGateResult((member.run === null ? member.result.output : member.run.finalReport) ?? "");
-			if (loop.checkKind === "code" || (review.ok && review.result.verdict === "pass")) passed.add(loop.id);
-		}
-		const sound = members.every(({ id }) => {
-			const member = proven.get(id);
-			return member === undefined ? !prior.has(id) : member.result.succeeded || loop.checkStepIds.includes(id);
-		});
-		if (sound && !passed.has(loop.id)) for (const { id } of members) open.add(id);
+	for (const { checkStepIds, repairStepIds } of plan.loops) {
+		const spent = prior.get(checkStepIds.at(-1) ?? "")?.succeeded === false;
+		for (const [at, id] of checkStepIds.entries())
+			if (taken.get(id)?.result.succeeded === false && (spent || !taken.has(repairStepIds[at] ?? ""))) taken.delete(id);
 	}
-	const taken = new Map<string, TakenOverStep>();
-	const again = new Set<string>();
-	for (const step of plan.steps) {
-		if (step.kind === "agent" && step.plan !== undefined) break;
-		const found = proven.get(step.id);
-		const loopPassed = step.loop !== undefined && passed.has(step.loop.loopId);
-		const line = [step.id, ...executionPlanAncestors(plan, step.id)];
-		if (!loopPassed && found?.result.succeeded !== true) {
-			if (line.some((id) => open.has(id))) again.add(step.id);
-			else if (gapEnds || prior.has(step.id)) break;
-		} else if (found !== undefined && !line.some((id) => again.has(id))) taken.set(step.id, found);
-	}
+	for (const { id } of plan.steps)
+		if ([...executionPlanAncestors(plan, id)].some((before) => prior.has(before) && !taken.has(before))) taken.delete(id);
 	return taken;
 }
 
 /**
- * The results of a run that a resume may take over. After a repair that failed the files go back to before the first
- * writing step that was not done, so what was recorded from there on is no longer in them; what was recorded before
- * is, wherever the plan lists the step, and no gap ends the take-over.
+ * The results of a run whose change is still in the files once these are back at the start the worktree keeps: what was
+ * recorded before the first step of that start. In a checkout no start is kept and the files stay. A step that failed is
+ * not among them, a red check is.
  */
-function standingResults(
-	record: FleetRunRecord,
-	plan: ExecutionPlan,
-): { prior: Map<string, ExecutionStepResult>; gapEnds: boolean } {
-	const prior = new Map(record.steps.map(({ stepId, result }) => [stepId, result]));
-	const failed = plan.steps.filter(({ id, loop }) => loop?.role !== "check" && prior.get(id)?.succeeded === false);
-	if (!failed.some(({ loop }) => loop?.role === "repair")) return { prior, gapEnds: true };
-	let started: string[] = [];
+function standingResults(record: FleetRunRecord, plan: ExecutionPlan): Map<string, ExecutionStepResult> {
+	const standing = new Map(record.steps.map(({ stepId, result }) => [stepId, result]));
+	let restarted: string[] = [];
 	try {
 		if (plan.isolation === "worktree")
-			started = stepStarts({ path: record.cwd, runId: record.worktree ?? record.id }).flatMap(({ steps }) => steps);
+			restarted = stepStart({ path: record.cwd, runId: record.worktree ?? record.id })?.steps ?? [];
 	} catch {
-		// The run opens the worktree next and says what Git refuses. The files never go back behind a step taken over.
+		// Without Git nothing tells what the files hold. The run opens the worktree next and says what is wrong.
+		return new Map();
 	}
-	const back = record.steps.findIndex(({ stepId }) => started.includes(stepId));
-	if (back >= 0) for (const { stepId } of record.steps.slice(back)) prior.delete(stepId);
-	for (const { id } of failed) prior.delete(id);
-	return { prior, gapEnds: false };
+	const back = record.steps.findIndex(({ stepId }) => restarted.includes(stepId));
+	if (back >= 0) for (const { stepId } of record.steps.slice(back)) standing.delete(stepId);
+	for (const { id, loop } of plan.steps)
+		if (loop?.role !== "check" && standing.get(id)?.succeeded === false) standing.delete(id);
+	return standing;
 }
 
 /** Validate a prior record and retain what {@link takenOverSteps} takes over from it. */
@@ -222,7 +191,6 @@ export function planFleetResume(
 		}
 		return { ok: false, reason: "plan-hash", priorHash, currentHash, diff };
 	}
-	const { prior, gapEnds } = standingResults(record, plan);
-	const taken = takenOverSteps(plan, prior, options?.verifySealed === true ? record.id : null, gapEnds);
+	const taken = takenOverSteps(plan, standingResults(record, plan), options?.verifySealed === true ? record.id : null);
 	return { ok: true, replayed: new Map([...taken].map(([id, { result }]) => [id, result])) };
 }

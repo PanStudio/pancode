@@ -190,14 +190,7 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 	const worktree = await openFleetTaskWorktree({
 		workspaceRoot: input.workspaceRoot,
 		fleetRootId: input.fleetRootId,
-		...(input.resume !== undefined
-			? {
-					resume: {
-						worktree: input.resume.record.worktree ?? input.resume.record.id,
-						done: new Set(input.resume.replayed.keys()),
-					},
-				}
-			: {}),
+		...(input.resume !== undefined ? { resume: input.resume.record.worktree ?? input.resume.record.id } : {}),
 		...(input.settings?.fleet?.worktrees !== undefined
 			? { worktreeRootSetting: input.settings.fleet.worktrees.root }
 			: {}),
@@ -354,7 +347,7 @@ async function runFleetHoldingWorkspace(
 	const replayed = new Map<string, ExecutionStepResult>();
 	const candidateReplayed = input.resume?.replayed ?? new Map<string, ExecutionStepResult>();
 	const resumedRoot = input.resume?.record.id ?? fleetRootId;
-	for (const [stepId, { result: taken, run }] of takenOverSteps(livePlan, candidateReplayed, resumedRoot, false)) {
+	for (const [stepId, { result: taken, run }] of takenOverSteps(livePlan, candidateReplayed, resumedRoot)) {
 		replayed.set(stepId, taken);
 		// A later resume of this run reads the verdict in this run's own journal.
 		await journalStepVerdict(rootTelemetry, stepId, taken);

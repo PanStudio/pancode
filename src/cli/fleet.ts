@@ -77,7 +77,7 @@ import {
 	type FleetKeptWorktree,
 	type FleetRunOutcome,
 	planFleetResume,
-	readFleetRun,
+	readFleetRunToResume,
 	sealGoneFleetRootJournal,
 	WriterSetBusyError,
 } from "../domains/dispatch/index.js";
@@ -557,12 +557,10 @@ async function runFleetTracked(
 
 	let resume: ExecuteFleetRunInput["resume"];
 	if (resumeId !== undefined) {
-		const record = readFleetRun(resumeId);
-		if (record === null) {
-			return exitWith(refuse(`resume run '${resumeId}' was not found in the durable fleet ledger`));
-		}
+		const record = readFleetRunToResume(resumeId);
+		if (typeof record === "string") return exitWith(refuse(record));
 		// The start of this process leaves a root alone while one of its runs is open on another computer.
-		await sealGoneFleetRootJournal(resumeId);
+		await sealGoneFleetRootJournal(record.id);
 		const planned = planFleetResume(record, plan, playbook, vars, process.cwd(), { verifySealed: true });
 		if (!planned.ok) {
 			if (planned.reason === "fleet-name") {
