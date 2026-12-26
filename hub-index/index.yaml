@@ -167,9 +167,9 @@ entries:
       - code review since main
       - review this PR
       - check this diff against the issue
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/skills/git/code-review
-    sha256: 7942a5fbbc381aeaaba7b4c27ab880fae0b264f931c413a125b353539b4000ee
+    sha256: 43db2a2edbd45921d0351b09f36dbe9ba4c0a0bc392e6e96bb4f6a82502484d4
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -657,9 +657,9 @@ entries:
       arxiv-literature. Needs network for every lookup."
     category: papers-and-writing
     lineage: *a1
-    version: 0.3.7
+    version: 0.3.8
     sourceUrl: packs/plugins/literature
-    sha256: 6340f340b2aae7db6460af6acea2fa3b76d32e152122061115b8e389be169ff1
+    sha256: 70d12c2e2e9fb4d5c5b07fea09e652d348a0f8e12ecd372386dc9643e67d9ea1
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
@@ -711,9 +711,9 @@ entries:
       - visualize repo
       - codebase overview
       - architecture diagram
-    version: 0.2.4
+    version: 0.2.5
     sourceUrl: packs/skills/planning/map-codebase
-    sha256: 05bd409b7a3e74f65deb87924fd991621d328081d8e510e3c8692c7f4ef446ad
+    sha256: b318db19b5879b412544c02059eda2966fa2a57c59257cdb938c0d9db91d84c6
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

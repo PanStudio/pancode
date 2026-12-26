@@ -1,10 +1,10 @@
 {
 	"payloadType": "pancode.hub.index.v1",
-	"payload": "ewoJInNlcXVlbmNlIjogNTEsCgkiZ2VuZXJhdGVkQXQiOiAiMjAyNi0xMi0yNVQxODozMzowNi42ODJaIiwKCSJleHBpcmVzIjogIjIwMjctMDEtMjRUMTg6MzM6MDYuNjgyWiIsCgkiY29tbWl0IjogImVmNzMxOGQwY2Q0Mzc0MjI4MmJjZDRmYzA4YWU2OWY2MmEzZmZjN2YiLAoJImluZGV4UGF0aCI6ICJodWIvaW5kZXgueWFtbCIsCgkiaW5kZXhTaGEyNTYiOiAiYmM0ZjA3ZDVlZTRiZjI3NmVkMTc0MWFiNzczZjVjMDE5YjdjY2ZmMTE2OTJiMjI5ZjgyNWJkY2ZlODllMmY2NyIKfQ==",
+	"payload": "ewoJInNlcXVlbmNlIjogNTIsCgkiZ2VuZXJhdGVkQXQiOiAiMjAyNi0xMi0yNlQyMDozMzozOC43NDhaIiwKCSJleHBpcmVzIjogIjIwMjctMDEtMjVUMjA6MzM6MzguNzQ4WiIsCgkiY29tbWl0IjogImMyZDAzMDgwM2ZlODA0ZWY0YWFhNTdjYzNlMTcyNmRiMDc2YzA4YzMiLAoJImluZGV4UGF0aCI6ICJodWIvaW5kZXgueWFtbCIsCgkiaW5kZXhTaGEyNTYiOiAiMThkM2I3Y2QxZjk1ZWE3ODljY2NhYWM0ZGVlZDY0MzJiNThlMDRjNWU4MGY1ZmJkNzYzMDVjMWYwMDFlZWFmZCIKfQ==",
 	"signatures": [
 		{
 			"keyId": "78b16b6d15e01ae5",
-			"sig": "R4sujVr+sr8IIr1TZRzlngK0F5sMaPWQkyqzQxQsjeaduonWnknzVfWti+/Pd5HR+akheDJoinTEAt3fEXY0DQ=="
+			"sig": "7RjyuN4a2hBTWUj5ze8DOGZ+OIuvTOQGX1P+L/S2FgJO+yUKyN/649nNvsK/ea9tt1wdXJpTmtaVJq71yKUeAA=="
 		}
 	]
 }
