@@ -119,7 +119,7 @@ interface CompeteGateResult {
 type GateResultParse<T> = { ok: true; result: T } | { ok: false; reason: string };
 
 /** Parse a reviewer answer under its review-verdict contract, or a Hoare verifier report a playbook check may return. */
-function parseReviewGateResult(output: string): GateResultParse<ReviewGateResult> {
+export function parseReviewGateResult(output: string): GateResultParse<ReviewGateResult> {
 	const result = parseReviewVerdict(output) ?? parseVerifierResult(output);
 	return result === null
 		? { ok: false, reason: "reviewer did not return a valid review verdict" }
