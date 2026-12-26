@@ -343,8 +343,9 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	// A limit comes before what YOLO runs without; what has no room beside YOLO stands at the left end.
 	const warns = [yolo?.limit, yolo?.exposed].flatMap((text) => text || []);
 	const from = warns.findIndex((_, at) => wide(loud(warns.slice(at).join(", "))) <= span);
-	const beyond = warns.splice(0, from < 0 ? warns.length : from).join(", ");
-	const notice = facts.notice ?? (beyond ? { forms: [beyond], alarm: true } : null);
+	const beyond = warns.splice(0, from < 0 ? warns.length : from);
+	const notice =
+		facts.notice ?? (beyond.length > 0 ? { forms: [beyond.join(", "), ...beyond.slice(-1)], alarm: true } : null);
 	const counted: Run = [`${tasks?.done} of ${tasks?.total}`, k.ink, true];
 	const ends: Run[][] =
 		tasks !== null && ask === null ? [[counted, [small ? " done" : " tasks done", k.ink]], [counted]] : [];

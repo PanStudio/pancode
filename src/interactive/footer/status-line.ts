@@ -9,7 +9,7 @@ import { formatCount } from "../../core/format-time.js";
 import { LONG_TOOL_DURATION_MS, tierPolicy } from "../../core/presentation-tier.js";
 import { renderCalls } from "../../core/telemetry/render.js";
 import { terminalBackground } from "../../core/terminal-background.js";
-import { asciiOnly, colorDepth } from "../../core/terminal-preferences.js";
+import { asciiOnly, colorDepth, screenReaderMode } from "../../core/terminal-preferences.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
 import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
@@ -383,7 +383,7 @@ export function footerMoves(facts: StoneFacts): boolean {
 
 function footerColours(): StoneColours {
 	const depth = colorDepth();
-	const shape = !asciiOnly() && (depth === "truecolor" || depth === "256");
+	const shape = !asciiOnly() && !screenReaderMode() && (depth === "truecolor" || depth === "256");
 	return { light: terminalBackground() === "light", ground: null, depth, shape };
 }
 
