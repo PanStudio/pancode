@@ -5,6 +5,8 @@ import { join, relative, resolve, sep } from "node:path";
 import { landCommitAttribution } from "../core/git-commit-attribution.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { relativePathEscapes } from "../core/path-containment.js";
+import { DERIVED_CACHE } from "../core/workspace-files.js";
+import { BUILD_OUTPUT_PATHS } from "../domains/safety/default-path-policy.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
 import { configuredGitValue, git, gitAsync, gitBytes, gitBytesAsync, gitFailureReason } from "./worktree-git.js";
 
@@ -88,7 +90,10 @@ export function untrackedPaths(path: string): string[] {
  * repository ignores them, or they sit in a submodule's folder. They are never
  * forced into history and never copied into the checkout, so they live only in
  * the worktree, which must outlive the landing. With no write record, every
- * ignored path counts (collapsed per directory).
+ * ignored path counts (collapsed per directory) but the generated trees PanCode
+ * lets nobody write into by hand and the caches a check leaves: PanCode links
+ * `node_modules` and `.venv` into a worktree itself, so counting those would keep
+ * every worktree of a project that has them.
  */
 export function ignoredAuthoredPaths(
 	path: string,
@@ -100,6 +105,9 @@ export function ignoredAuthoredPaths(
 		return nullDelimitedPaths(
 			gitBytes(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--directory"]),
 		)
+			.filter(
+				(entry) => !DERIVED_CACHE.test(entry) && !BUILD_OUTPUT_PATHS.some((tree) => `/${entry}`.includes(`/${tree}`)),
+			)
 			.map((entry) => entry.replace(/\/$/u, ""))
 			.filter((entry) => !excluded.has(entry))
 			.sort();

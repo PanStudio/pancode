@@ -136,6 +136,10 @@ export const WORKSPACE_EXCLUDED_DIRS: ReadonlySet<string> = new Set([
 	".claude",
 ]);
 
+/** Caches a check leaves behind that hold no source: Python bytecode, test and linter caches, coverage data. */
+export const DERIVED_CACHE =
+	/(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.cache)\/|(?:^|\/)(?:\.coverage(?:\.[^/]*)?|\.eslintcache)$/u;
+
 function comparePaths(a: string, b: string): number {
 	return a === b ? 0 : a < b ? -1 : 1;
 }
