@@ -9,7 +9,7 @@
 			"manifestVersion": 1,
 			"starters": [
 				"Review my uncommitted changes. Report only what you prove.",
-				"Review this branch against main before I open a PR."
+				"Review this branch against its base before I open a PR."
 			],
 			"kind": "skill",
 			"resources": {

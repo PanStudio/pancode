@@ -169,7 +169,7 @@ entries:
       - check this diff against the issue
     version: 0.1.2
     sourceUrl: packs/skills/git/code-review
-    sha256: 48c0a671f1575e1fc99f7d869be64a81b7418a4cf23885a2a68a15795ba4068a
+    sha256: 43db2a2edbd45921d0351b09f36dbe9ba4c0a0bc392e6e96bb4f6a82502484d4
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
