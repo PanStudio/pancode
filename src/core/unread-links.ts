@@ -28,8 +28,8 @@ conventions.md .cursorrules .windsurfrules ${AGENT_FOLDERS}
 package.json cargo.toml go.mod pyproject.toml tsconfig.json makefile justfile cmakelists.txt cmakepresets.json setup.py setup.cfg
 requirements.txt pytest.ini tox.ini noxfile.py conftest.py pom.xml build.gradle build.gradle.kts gemfile composer.json mix.exs
 package.swift flake.nix dockerfile taskfile.yml compile_commands.json biome.json biome.jsonc .prettierrc .prettierrc.json
-pnpm-workspace.yaml pnpm-lock.yaml package-lock.json yarn.lock bun.lock uv.lock .venv tests test .circleci .gitlab-ci.yml
-.travis.yml azure-pipelines.yml jenkinsfile .mcp.json opencode.json opencode.jsonc readme.md readme.rst readme.txt readme
+pnpm-workspace.yaml pnpm-lock.yaml package-lock.json yarn.lock bun.lock uv.lock .venv node_modules tests test .circleci
+.gitlab-ci.yml .travis.yml azure-pipelines.yml jenkinsfile .mcp.json opencode.json opencode.jsonc readme.md readme.rst readme.txt readme
 contributing.md changelog.md security.md description citation.cff codemeta.json
 head config commondir objects refs`.split(/\s+/u);
 const RANK = new Map(NAMES_READ.map((name, rank) => [name, rank]));
