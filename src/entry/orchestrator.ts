@@ -60,7 +60,6 @@ import {
 import { cwdHash, openSession, readSessionEntriesHolding, sessionPaths } from "../engine/session.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
 import {
-	actionKeyLabel,
 	createKeybindingManagerView,
 	formatInvalidKeybindingNotice,
 	formatKeyLabel,
@@ -336,7 +335,6 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		};
 	};
 	const pipelineSeams: BootPipelineSeams = {
-		actionKeyLabel,
 		bindAcpHandoff,
 		buildBanner,
 		BUILTIN_SLASH_COMMANDS,

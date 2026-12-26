@@ -102,7 +102,6 @@ export function createTurnEnd(
 		// lifecycle observers settle their state even without final prose.
 		const stopReason = message === null ? "stop" : (message as { stopReason?: unknown }).stopReason;
 		const metadata: Record<string, MiddlewareMetadataValue> = {
-			assistantTextChars: text.length,
 			hasStructuredToolCall: terminalToolResult !== undefined || (message !== null && hasStructuredToolCall(message)),
 			runtimeId: agentRuntime.runtimeId,
 			runtimeTier: agentRuntime.runtimeResolution.runtimeTier ?? "",

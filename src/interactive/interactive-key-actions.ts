@@ -52,20 +52,16 @@ export interface KeyBindingDeps {
 }
 
 const ACTION_FEATURES: Partial<Record<PancodeKeybinding, string>> = {
-	"pancode.output.cycle": "output-style",
 	"pancode.model.select": "/model",
 	"pancode.session.tree": "/tree",
 	"pancode.panel.agents": "/fleet",
 	"pancode.panel.tasks": "/tasks",
 	"pancode.thinking.cycle": "/thinking",
-	"pancode.message.interrupt": "steer",
 };
 
 export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindingDeps): boolean {
 	const feature = ACTION_FEATURES[id];
 	if (feature !== undefined) deps.recordFeature?.(feature);
-	// A key the operator pressed retires the tip that would teach it.
-	deps.recordFeature?.(`key:${id}`);
 	switch (id) {
 		case "pancode.suspend":
 			if (!deps.suspendProcess) return false;

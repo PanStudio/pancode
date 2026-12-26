@@ -341,9 +341,8 @@ export function createInteractiveDesktopNotifications(
 }
 
 /**
- * TUI-only intake filter: advisory `tip:` info notices (the chrome does that teaching) and internal
- * cold-cache / prompt-rebuild info notices (provenance lives in `/usage` and `Context` island `cache N%`)
- * never enter `NotificationCenter` or render on the TUI Alert row at any tier. Shared `session-control`
+ * TUI-only intake filter: internal cold-cache / prompt-rebuild info notices (provenance lives in `/usage`
+ * and `Context` island `cache N%`) never enter `NotificationCenter` or render on the TUI Alert row at any tier. Shared `session-control`
  * emitters remain untouched for headless and ACP.
  */
 const SUPPRESSED_TUI_NOTICE_KEYS: ReadonlySet<string> = new Set([
@@ -359,7 +358,7 @@ function isSuppressedTuiNotice(input: {
 }): boolean {
 	if (input.level !== "info" || input.presentation === "setting") return false;
 	if (input.key != null && SUPPRESSED_TUI_NOTICE_KEYS.has(input.key)) return true;
-	return /^\s*(?:tip:|next reply may be slower:)/iu.test(input.text);
+	return /^\s*next reply may be slower:/iu.test(input.text);
 }
 
 function resolveExpiry(

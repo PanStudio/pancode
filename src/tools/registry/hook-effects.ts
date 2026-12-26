@@ -86,9 +86,6 @@ export function buildToolHookInput(
 	if (turnPolicy !== undefined) metadata.templateStepTool = turnPolicy.stepTool;
 	const template = budget?.template ?? turnPolicy?.template;
 	if ((budget?.toolCalls !== undefined || turnPolicy !== undefined) && template) metadata.templateName = template;
-	// An approval the operator granted, not the judge's, so guidance can count real stops.
-	if (options?.approval !== undefined && (options.approval.issuer ?? "operator") === "operator")
-		metadata.operatorApproved = true;
 	const validationCommand = detectedValidationCommand(call);
 	if (validationCommand !== null) {
 		metadata.validationCommand = validationCommand;

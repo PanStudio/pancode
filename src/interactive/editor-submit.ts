@@ -390,7 +390,6 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			const hiddenAddress = deps.editor.sentSteerAgent(steerMention.target);
 			const submission = submitEditorSteerMention(steerMention);
 			if (submission === "accepted") {
-				deps.recordFeature?.("steer");
 				// Recalled later, a line with a hidden address is just its words.
 				deps.editor.addToHistory(hiddenAddress !== null ? steerMention.text : literalText);
 				deps.editor.setText("");
@@ -470,7 +469,6 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 				deps.ui.requestRender();
 				throw new Error("queued boot steer was not admitted; preserving it for recovery");
 			}
-			deps.recordFeature?.("steer");
 			deps.editor.addToHistory(literalText);
 			deps.ui.requestRender();
 			return;

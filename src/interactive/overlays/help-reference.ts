@@ -310,16 +310,13 @@ export function openHelpOverlay(
 	const topicItems = (): ListOverlayItem[] => [
 		{
 			id: "topic-learning-pancode",
-			label: "learning PanCode & tips  What the tips teach, how they retire, how to quiet them",
-			cells: topicCells("learning PanCode & tips", "What the tips teach, how they retire, how to quiet them"),
+			label: "learning PanCode  Ask PanCode about itself, and the commands worth knowing",
+			cells: topicCells("learning PanCode", "Ask PanCode about itself, and the commands worth knowing"),
 			group: "Topics",
 			detail: () => [
 				"# Learning PanCode",
 				"**Ask about PanCode**: questions about PanCode itself, such as how to switch models or what workers do, get answered from its own settings and docs.",
-				"**Tips** teach as you work: the launchpad, one footer tip at a time, and after some turns a `[tip]` naming a feature that would have helped that turn. A newcomer gets two post-turn tips a session, later one.",
-				"**Tips retire**: a tip stops once you use its feature or key, or after a few showings. What you have learned is kept in `harness-profile.json` in PanCode's state directory; delete it to start the lessons over.",
 				`**Worth knowing**: /model or ${manager.actionLabel("pancode.model.select")} picks a model; /run coder <task> hands work to a background worker, and /run coder --read-only <task> one that cannot change files; /hub browses packages by domain, /hub skills narrows to skills, and /skill <name> invokes one; /usage shows quota and spend; /doctor checks the install; ${manager.actionLabel("pancode.leader")} y reviews raising this session to YOLO.`,
-				"**Quieting them**: Compact output detail in /settings stays quiet.",
 			],
 		},
 		{

@@ -12,7 +12,6 @@
 import type { PancodeSettings } from "../core/config.js";
 import type { OutputStyle, RetrySettings } from "../core/defaults.js";
 import { GLYPH } from "../core/glyphs.js";
-import { peekHarnessProfile } from "../core/harness-profile.js";
 import type { JobRecord } from "../core/job-types.js";
 import { presentationTier } from "../core/presentation-tier.js";
 import { mainRoute } from "../core/route-layers.js";
@@ -166,59 +165,6 @@ interface HarnessExtensionData {
 	readonly lifecycleHint: string | null;
 }
 
-interface LearnedFeatureFact {
-	readonly count: number;
-	readonly firstUsedAt: string | null;
-	readonly lastUsedAt: string | null;
-}
-
-export interface HarnessLearnedFacts {
-	readonly revision: number;
-	readonly hydrated: boolean;
-	readonly features: Readonly<Record<string, LearnedFeatureFact>>;
-}
-
-let cachedLearnedProfile: {
-	revision: number;
-	hydrated: boolean;
-	profile: ReturnType<typeof peekHarnessProfile>["profile"];
-	facts: HarnessLearnedFacts;
-} | null = null;
-
-function defaultLearnedFeatures(): HarnessLearnedFacts {
-	const peeked = peekHarnessProfile();
-	if (
-		cachedLearnedProfile !== null &&
-		cachedLearnedProfile.revision === peeked.revision &&
-		cachedLearnedProfile.hydrated === peeked.hydrated &&
-		cachedLearnedProfile.profile === peeked.profile
-	) {
-		return cachedLearnedProfile.facts;
-	}
-	const features: Record<string, LearnedFeatureFact> = {};
-	const times = peeked.profile.featureTimes;
-	for (const [id, count] of Object.entries(peeked.profile.features)) {
-		const timing = times?.[id];
-		features[id] = {
-			count,
-			firstUsedAt: timing?.firstUsedAt ?? null,
-			lastUsedAt: timing?.lastUsedAt ?? null,
-		};
-	}
-	const facts: HarnessLearnedFacts = {
-		revision: peeked.revision,
-		hydrated: peeked.hydrated,
-		features,
-	};
-	cachedLearnedProfile = {
-		revision: peeked.revision,
-		hydrated: peeked.hydrated,
-		profile: peeked.profile,
-		facts,
-	};
-	return facts;
-}
-
 export interface HarnessFactsSnapshot {
 	readonly revision: number;
 	readonly retrySettings: RetrySettings;
@@ -232,7 +178,6 @@ export interface HarnessFactsSnapshot {
 	readonly workspace: HarnessWorkspaceFacts;
 	readonly notices: HarnessNoticeFacts;
 	readonly extensions: HarnessExtensionData;
-	readonly learned: HarnessLearnedFacts;
 }
 
 export interface HarnessFactsProducers {
@@ -272,7 +217,6 @@ export interface HarnessFactsProducers {
 		modelId: string | null | undefined,
 		level: string,
 	) => boolean;
-	getLearnedFeatures?: () => HarnessLearnedFacts;
 }
 
 export interface HarnessFactsSource {
@@ -521,10 +465,7 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.notices.leaderArmed === next.notices.leaderArmed &&
 		prev.notices.shutdownArmed === next.notices.shutdownArmed &&
 		sameRecord(prev.notices.voice, next.notices.voice) &&
-		prev.extensions.lifecycleHint === next.extensions.lifecycleHint &&
-		prev.learned.revision === next.learned.revision &&
-		prev.learned.hydrated === next.learned.hydrated &&
-		prev.learned.features === next.learned.features
+		prev.extensions.lifecycleHint === next.extensions.lifecycleHint
 	);
 }
 
@@ -822,7 +763,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			extensions: {
 				lifecycleHint: producers.getLifecycleHint?.() ?? null,
 			},
-			learned: producers.getLearnedFeatures?.() ?? defaultLearnedFeatures(),
 		};
 		if (cached !== null && sameSnapshotData(cached, data)) return cached;
 		currentRevision += 1;
