@@ -72,7 +72,7 @@ export function recover(
 			draft.cancelRequested = false;
 			draft.pending = null;
 			draft.nextDueAt = null;
-			draft.pendingReason = "owner exited; explicit resume required";
+			draft.pendingReason = "PanCode ended";
 			if (jobHasUnresolvedCleanup(draft)) {
 				blockUnresolvedCleanup(draft);
 				return;

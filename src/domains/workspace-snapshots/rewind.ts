@@ -28,6 +28,7 @@ import {
 } from "./pins.js";
 import {
 	bytesCall,
+	foldersOf,
 	objectsCall,
 	occupied,
 	plumbingConfig,
@@ -351,7 +352,11 @@ export async function applyRewind(options: {
 		else if (blocker === null) writable.push(rel);
 		else plan.kept.push({ path: rel, why: blocker });
 	}
-	const modes = writable.map((rel) => lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false }));
+	const places = new Set(writable.flatMap((rel) => [rel, ...foldersOf(rel)]));
+	const lookAt = (rel: string) => lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false });
+	const before = new Map([...places].map((rel) => [rel, lookAt(rel)]));
+	const message = writable.length === 0 ? "" : (await runGit(["cat-file", "commit", target.commit], call)).stdout;
+	const modes = JSON.parse(/\nModes: ([^\n]*)/u.exec(message)?.[1] ?? "{}") as Record<string, number>;
 	const unwritten = new Set<string>();
 	for (const convert of [false, true]) {
 		const paths = writable.filter((rel) => plan.converted.has(rel) === convert);
@@ -376,13 +381,14 @@ export async function applyRewind(options: {
 		}
 	}
 	rmSync(indexFile, { force: true });
-	// Git writes 644 or 755 and holds no more of a mode, so a file only the operator could read stays that way.
-	for (const [i, rel] of writable.entries()) {
-		const abs = path.join(repo.root, rel);
-		const was = modes[i];
-		const now = lstatSync(abs, { throwIfNoEntry: false });
-		const sameKind = was?.isFile() === true && now?.isFile() === true && ((was.mode ^ now.mode) & 0o100) === 0;
-		if (sameKind && was.mode !== now.mode) chmodSync(abs, was.mode & 0o7777);
+	// Git writes 644 or 755 and holds no more of a mode, so a file only the operator could read stays that way or comes
+	// back that way, as does its folder. A folder that was there is not the rewind's to change.
+	for (const [rel, was] of before) {
+		const now = lookAt(rel);
+		if (now === undefined || now.isSymbolicLink() || (now.isDirectory() && was !== undefined)) continue;
+		const sameKind = was?.isFile() === true && ((was.mode ^ now.mode) & 0o100) === 0;
+		const mode = modes[rel] ?? (sameKind ? was.mode & 0o7777 : undefined);
+		if (mode !== undefined && mode !== (now.mode & 0o7777)) chmodSync(path.join(repo.root, rel), mode);
 	}
 	if (target.reason === "land" && failed.length === 0) {
 		const headPin = target.pins.find((pin) => pin.kind === "head");

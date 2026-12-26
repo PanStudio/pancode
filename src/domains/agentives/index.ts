@@ -60,6 +60,7 @@ export type { MailDelivery, MailHost } from "./mail-host.js";
 export {
 	launchedChild,
 	mailHost,
+	mailIdsIn,
 	openMailHost,
 	prepareHostSessionLaunch,
 	prepareSessionLaunch,

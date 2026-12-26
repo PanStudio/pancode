@@ -437,6 +437,7 @@ export function createAppProjection(scope: ApplicationScope) {
 				chat: deps.chat,
 				dispatch: deps.dispatch,
 				...(deps.jobs ? { jobs: deps.jobs } : {}),
+				...(deps.backgroundWork ? { backgroundWork: deps.backgroundWork } : {}),
 				operator: operatorExtensions,
 				editorBash: scope.editorSubmit.hasActiveEditorBash(),
 				reloading: deps.reloadClasses?.active === true,

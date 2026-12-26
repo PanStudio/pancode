@@ -190,6 +190,8 @@ interface MailHostOptions {
 	deliver(delivery: MailDelivery): void;
 	interruptTask?(task: string, notice: string): Promise<string>;
 	takeWaiting?(): MailDelivery[];
+	/** The ids of the mail the conversation's record holds, which is the mail its model read. */
+	readMail?(): ReadonlySet<string>;
 	withdraw?(mailId: string): WithdrawOutcome;
 	/** Put this session's team tables in force; a string says why the one its creator sent cannot be. */
 	takeTeamRoutes?(team: TeamRouting): string | null;
@@ -227,6 +229,11 @@ const quoted = (text: string): string => JSON.stringify(text).replaceAll("</", "
 function brief(text: string): string {
 	const line = text.replace(/\s+/g, " ").trim();
 	return line.length <= LABEL_SUBJECT_CHARS ? line : `${line.slice(0, LABEL_SUBJECT_CHARS - 3)}...`;
+}
+
+/** The mail ids in `text`, as {@link renderMail} writes them. */
+export function mailIdsIn(text: string): string[] {
+	return [...text.matchAll(/\[PanCode mail ([0-9a-f-]{36})\]/gu)].map(([, id = ""]) => id);
 }
 
 function renderMail(envelope: ReadableMail, name: string | undefined, me: SessionAddress): string {
@@ -849,6 +856,20 @@ async function recoverHeldTasksAtBoot(ctx: {
 		}
 		ctx.deliver(envelope, taskKey(task.assigner, task.taskId));
 	}
+}
+
+/**
+ * A mail waits in memory from its admission until a turn takes it, so one still waiting when the session ended is
+ * delivered again. As late mail it does not stop a command, whoever sent it. Tasks have their own recovery.
+ */
+function unreadMail(state: MailState, me: SessionAddress, readMail: MailHostOptions["readMail"]): ReadableMail[] {
+	if (readMail === undefined || state.received.size === 0) return [];
+	const read = readMail();
+	return [...state.received.values()].filter((envelope) => {
+		if (envelope.kind === "task.assign" || read.has(envelope.id) || state.withdrawn.has(envelope.id)) return false;
+		if (envelope.kind !== "task.status") return true;
+		return envelope.body.assigner === me && !SILENT_RECEIPTS.has(envelope.body.state);
+	});
 }
 
 function readClaimedLaunches(
@@ -1704,6 +1725,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	sweepMailboxesOnce(mailRoot);
 	const init = serial(async () => {
 		await recoverHeldTasksAtBoot({ state, move, record, flushLedger: flushWriter, armDeadline, deliver });
+		for (const envelope of unreadMail(state, me, options.readMail)) deliver(envelope, undefined, "peer");
 		await claimOwnLaunchNow({
 			me,
 			sessionId: options.sessionId,

@@ -11,6 +11,7 @@ import type { OperatorExtensions } from "../domains/extensions/operator-extensio
 import type { SessionContract } from "../domains/session/contract.js";
 import { expandFolderInput, validateFolderPath } from "../domains/session/home-entries.js";
 import type { ChatLoop } from "../session-control/chat-loop.js";
+import type { BackgroundWork } from "../tools/background-work.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ProjectTrustSession } from "./project-trust-session.js";
 import { collapseHomePath } from "./theme/labels.js";
@@ -39,6 +40,7 @@ export function interactiveRestartBusyReason(deps: {
 	chat: Pick<ChatLoop, "turnPhase" | "queuedMessages">;
 	dispatch: Pick<DispatchContract, "snapshot">;
 	jobs?: Pick<JobOperations, "list">;
+	backgroundWork?: Pick<BackgroundWork, "list">;
 	operator: Pick<OperatorExtensions, "busy"> | undefined;
 	editorBash: boolean;
 	reloading: boolean;
@@ -47,11 +49,14 @@ export function interactiveRestartBusyReason(deps: {
 	if (deps.shuttingDown) return "shutdown is already in progress";
 	if (deps.chat.turnPhase().kind !== "idle") return "a turn is running";
 	if (deps.dispatch.snapshot().running.length > 0) return "a dispatch is running";
-	// Scheduled jobs die with the process, so refuse while any job is still active or paused (#31).
-	const runningJobs = deps.jobs ? deps.jobs.list().filter((job) => job.state !== "terminal").length : 0;
+	// The end of the process pauses a scheduled job and stops its run, so refuse while one is active or runs (#31).
+	const runningJobs = deps.jobs
+		? deps.jobs.list().filter((job) => job.state === "active" || job.active !== null).length
+		: 0;
 	if (runningJobs > 0) {
 		return runningJobs === 1 ? "1 job is running; /loop shows it" : `${runningJobs} jobs are running; /loop shows them`;
 	}
+	if (deps.backgroundWork?.list().some((shell) => shell.state === "running")) return "a background command is running";
 	if (deps.operator?.busy) return "an operator command or extension reload is running";
 	if (deps.editorBash) return "an editor shell command is running";
 	if (deps.reloading) return "a reload report is running";
