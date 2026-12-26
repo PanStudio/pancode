@@ -11,8 +11,10 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	type Stats,
 	unlinkSync,
 } from "node:fs";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setImmediate } from "node:timers/promises";
@@ -33,8 +35,6 @@ export interface Repository {
 export interface StagedWorkspace {
 	tree: string;
 	skipped: SnapshotSkip[];
-	/** What {@link privateModes} found. */
-	modes: Record<string, number>;
 	/** `performance.now()` before the first file was read. */
 	at: number;
 }
@@ -354,23 +354,44 @@ export function foldersOf(rel: string): string[] {
 	return parent === "." ? [] : [parent, ...foldersOf(parent)];
 }
 
+/** How long the terminal may stand still for {@link privateModes}. */
+const MODES_SLICE_MS = 8;
+
 /**
  * The modes of the files and folders others may not read. Git keeps 644 or 755 of a file and nothing of a folder, so
  * without these a private file the agent deleted would come back readable. Windows has no such mode.
  */
-async function privateModes(repo: Repository, deadline: number): Promise<Record<string, number>> {
+export async function privateModes(repo: Repository, deadline: number): Promise<Record<string, number>> {
 	const modes: Record<string, number> = {};
 	if (process.platform === "win32") return modes;
 	const args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
 	const config = await plumbingConfig(repo, deadline);
 	const files = splitNul((await runGit(args, { cwd: repo.root, deadline, config })).stdout);
+	const paths = [...new Set(files.flatMap((file) => [file, ...foldersOf(file)]))];
 	const readable = 0o444 & ~process.umask();
-	let looked = 0;
-	for (const rel of new Set(files.flatMap((file) => [file, ...foldersOf(file)]))) {
-		// The Git calls beside this one, and the terminal, get their turn in a large repository.
-		if (++looked % 1000 === 0) await setImmediate();
-		const stat = lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false });
-		if (stat !== undefined && !stat.isSymbolicLink() && (readable & ~stat.mode) !== 0) modes[rel] = stat.mode & 0o7777;
+	const note = (rel: string, stat: Stats | null | undefined): void => {
+		if (stat && !stat.isSymbolicLink() && (readable & ~stat.mode) !== 0) modes[rel] = stat.mode & 0o7777;
+	};
+	// A local disk answers 20,000 lookups in 0.1 s here and in 1 s on Node's threads. A Windows drive under WSL answers
+	// 3,000 in 12 s here and in 1 s there.
+	let slow = false;
+	for (let next = 0; next < paths.length; ) {
+		const at = performance.now();
+		if (at >= deadline) throw new SnapshotUnavailableError("reading the file modes timed out");
+		const from = next;
+		if (slow) {
+			next += 500;
+			const batch = paths.slice(from, next);
+			// A file deleted since the listing has no mode.
+			const stats = await Promise.all(batch.map((rel) => lstat(path.join(repo.root, rel)).catch(() => null)));
+			for (const [index, rel] of batch.entries()) note(rel, stats[index]);
+			continue;
+		}
+		for (let rel = paths[next]; rel !== undefined && performance.now() - at < MODES_SLICE_MS; rel = paths[++next])
+			note(rel, lstatSync(path.join(repo.root, rel), { throwIfNoEntry: false }));
+		slow = next - from < 200;
+		// The terminal and the Git calls beside this one get their turn.
+		await setImmediate();
 	}
 	return modes;
 }
@@ -416,11 +437,11 @@ export function repositoryStamp({ commonDir, realIndex }: Repository): string {
 		.join("\n");
 }
 
-/** Whether staging the work tree again would leave out the same paths and give the modes and the tree just staged. */
+/** Whether reading the work tree again would leave out the same paths and give the same modes and tree. */
 export async function stillStaged(
 	ctx: StagingContext,
 	repo: Repository,
-	{ skipped, modes }: StagedWorkspace,
+	{ staged: { skipped }, modes }: { staged: StagedWorkspace; modes: Record<string, number> },
 	deadline: number,
 ): Promise<boolean> {
 	const [skips, modesNow, differences] = await Promise.all([
@@ -461,10 +482,9 @@ export async function stageWorkspace(
 	if (seed === "existing" && existsSync(path.join(path.dirname(repo.realIndex), "info", "sparse-checkout")))
 		await clearUnwatched(ctx, repo, deadline);
 	const at = performance.now();
-	const [untracked, trackedIgnored, modes] = await Promise.all([
+	const [untracked, trackedIgnored] = await Promise.all([
 		listUntracked(repo, deadline),
 		listTrackedIgnored(repo, deadline),
-		privateModes(repo, deadline),
 	]);
 	const skipped = skipsAmong(ctx, repo, untracked);
 	try {
@@ -512,5 +532,5 @@ export async function stageWorkspace(
 	}
 	if (!/^[0-9a-f]{40,64}$/u.test(tree)) throw new SnapshotUnavailableError("git write-tree returned no tree");
 	if (seed !== "existing" || !existsSync(firstIndex(ctx))) nameIndex(ctx.indexFile, firstIndex(ctx));
-	return { tree, skipped, modes, at };
+	return { tree, skipped, at };
 }

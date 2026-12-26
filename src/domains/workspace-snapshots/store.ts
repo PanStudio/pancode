@@ -24,6 +24,7 @@ import {
 	compactPrivateObjects,
 	nameIndex,
 	objectsCall,
+	privateModes,
 	type Repository,
 	readConverted,
 	repositoryStamp,
@@ -337,6 +338,8 @@ interface WorkspaceReading {
 	/** The refs, index and config files from before anything was read. */
 	stamp: string;
 	staged: StagedWorkspace;
+	/** What {@link privateModes} found. */
+	modes: Record<string, number>;
 	refs: { state: RefState | null; note: string | null };
 	/** Already made for a snapshot made ready. */
 	commit?: string;
@@ -472,8 +475,9 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		const stamp = repositoryStamp(repo);
 		// Refs are read beside staging: neither touches the other's state, and a
 		// failed read costs only the pins, never the snapshot or the call.
-		const [staged, refs] = await Promise.all([
+		const [staged, modes, refs] = await Promise.all([
 			stageWorkspace(context, repo, deadline),
+			privateModes(repo, deadline),
 			readRefState(repo, deadline, branches).then(
 				(state): { state: RefState | null; note: string | null } => ({
 					state,
@@ -491,11 +495,11 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 				const taken = /^(?:pins\/)?(\d+)(?:\/|$)/u.exec(ref.slice(sessionPrefix.length));
 				return taken === null ? max : Math.max(max, Number(taken[1]) + 1);
 			}, 1);
-		return { repo, log, n, stamp, staged, refs };
+		return { repo, log, n, stamp, staged, modes, refs };
 	};
 
-	const commitReading = async ({ repo, n, staged }: WorkspaceReading, deadline: number): Promise<string> => {
-		const input = `PanCode snapshot ${n}\n\nSession: ${sessionId}\nModes: ${JSON.stringify(staged.modes)}\n`;
+	const commitReading = async ({ repo, n, staged, modes }: WorkspaceReading, deadline: number): Promise<string> => {
+		const input = `PanCode snapshot ${n}\n\nSession: ${sessionId}\nModes: ${JSON.stringify(modes)}\n`;
 		const call = objects(repo, { cwd: repo.root, deadline, input, env: SNAPSHOT_IDENTITY });
 		return (await runGit(["commit-tree", "--no-gpg-sign", staged.tree], call)).stdout.trim();
 	};
@@ -627,7 +631,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		try {
 			const current = ready !== undefined && performance.now() - ready.staged.at < READY_MS;
 			if (current && request.refs === undefined && repositoryStamp(ready.repo) === ready.stamp) {
-				if (ready.staged.at >= arrived || (await stillStaged(ahead, ready.repo, ready.staged, deadline))) {
+				if (ready.staged.at >= arrived || (await stillStaged(ahead, ready.repo, ready, deadline))) {
 					const taken = await recordSnapshot(request, ready, deadline);
 					renameSync(ahead.indexFile, indexFile);
 					return taken;
