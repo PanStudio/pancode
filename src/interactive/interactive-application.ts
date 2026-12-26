@@ -133,7 +133,6 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			refreshPresentationFooter();
 			tui.requestRender();
 		},
-		...(deps.extensions ? { extensions: deps.extensions } : {}),
 	});
 	const { refreshLiveWorkspaceGit } = workspaceFacts;
 	let refreshPresentationFooter = (): void => {};

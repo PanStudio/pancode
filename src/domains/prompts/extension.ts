@@ -3,6 +3,7 @@
 
 import { isAbsolute, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { bashShellPath, missingBashOrGit } from "../../core/bash-shell.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
@@ -792,7 +793,7 @@ export function sessionStartFacts(
 		// Rigor still gates finishing through the finish contract; the fact is orientation only.
 	}
 	try {
-		const prior = latestPriorSession(cwd, sessionId, orientationCutoff, 1);
+		const prior = latestPriorSession(cwd, sessionId, orientationCutoff);
 		if (prior !== null) {
 			// The preview is raw ledger text, and this line rides every request of every later session here (#423).
 			// Bounded first: this runs synchronously at session start on a first message of any length.
@@ -808,7 +809,10 @@ export function sessionStartFacts(
 		if (fact === null) continue;
 		if ([...bounded, fact].join("\n").length <= SESSION_START_FACTS_MAX_CHARS) bounded.push(fact);
 	}
-	return ["", ...bounded, ...(contractFact === null ? [] : [contractFact])];
+	const missing = missingBashOrGit();
+	const withoutBash = bashShellPath() === null ? " Work with run_script (node or python), grep, find and verify." : "";
+	const missingFact = `- Shell and git: ${missing}.${withoutBash} When the task needs what is missing, tell the operator this.`;
+	return ["", ...bounded, ...(missing === null ? [] : [missingFact]), ...(contractFact === null ? [] : [contractFact])];
 }
 
 interface CatalogEntry {

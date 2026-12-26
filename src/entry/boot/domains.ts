@@ -20,7 +20,7 @@ import { loadSkills } from "../../domains/hub/skills/loader.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
 import { whenMemoryDeliveryLedgerSettled } from "../../domains/memory/delivery-ledger.js";
 import { withDispatchMemory } from "../../domains/memory/dispatch-section.js";
-import { MemoryRuntime, memoryRecordCount } from "../../domains/memory/index.js";
+import { MemoryRuntime } from "../../domains/memory/index.js";
 import { createMiddlewareDomain } from "../../domains/middleware/module.js";
 import { readServedPlugins } from "../../domains/plugins/index.js";
 import { PluginsDomainModule } from "../../domains/plugins/module.js";
@@ -229,7 +229,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			telemetryDomain.module,
 			SessionDomainModule,
 			createContextDomainModule({
-				memoryCount: memoryRecordCount,
 				noContextFiles: options.noContextFiles === true,
 				startupHintHost: {
 					// ACP advertises `context`, so clients can send the same slash form as the TUI.

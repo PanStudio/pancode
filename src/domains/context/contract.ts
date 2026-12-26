@@ -53,11 +53,6 @@ export interface ProjectStructuredContext {
 	verificationExpectations?: string;
 }
 
-export interface ContextState {
-	pancodeMd: "ok" | "stale" | "none" | "malformed";
-	memoryCount: number;
-}
-
 /** A session-start note about this project's context, worded for the host that shows it. */
 export interface StartupHint {
 	level: "info" | "warning";
@@ -78,7 +73,6 @@ export interface ContextContract extends DomainContract {
 	 */
 	runContextRefresh(input?: RunContextRefreshInput): Promise<RunContextRefreshResult>;
 	renderPromptContext(cwd: string): ProjectPromptContext;
-	contextState(cwd?: string): ContextState;
 	startupHints(): StartupHint[];
 	/**
 	 * Incrementally refresh the codemap for files changed during the session

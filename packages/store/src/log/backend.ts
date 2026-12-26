@@ -25,6 +25,7 @@ import { storeLockId } from "../lock.js";
 import {
 	decodeTagSegment,
 	encodeTagSegment,
+	escapeWindowsSegment,
 	isRecordsTag,
 	recordsTag,
 	STORE_DEFAULT_ROOT_NAME,
@@ -177,9 +178,15 @@ function refuseNameConflict(manifest: LogManifestPage, tag: string, blob: string
 		);
 }
 
-/** Cache path segments for a blob: S3-era names can have components longer than NAME_MAX; '#' cannot start one. */
+const windows = process.platform === "win32";
+
+/**
+ * Cache path segments for a blob: S3-era names can have components longer than NAME_MAX; '#' cannot start one. A blob
+ * put on another system can have a name Windows takes for no file.
+ */
 function cacheSegments(tag: string, blob: string): string[] {
-	return [encodeTagSegment(tag), ...blob.split("/")].flatMap((name) => {
+	const names = blob.split("/");
+	return [encodeTagSegment(tag), ...(windows ? names.map(escapeWindowsSegment) : names)].flatMap((name) => {
 		const parts: string[] = [];
 		while (name.length > 255) {
 			parts.push(`#${name.slice(0, 128)}`);
@@ -1009,7 +1016,8 @@ export function createLogStoreBackend(options: LogStoreOptions): StoreBackend & 
 			const [encodedTag, ...rest] = segments;
 			if (encodedTag === undefined || rest.length === 0) return null;
 			try {
-				const ref = { tag: decodeTagSegment(encodedTag), blob: rest.join("/") };
+				const names = windows ? rest.map(decodeURIComponent) : rest;
+				const ref = { tag: decodeTagSegment(encodedTag), blob: names.join("/") };
 				return (await backend.statBlob(ref.tag, ref.blob)) !== null ? ref : null;
 			} catch {
 				// A malformed escape, a name the store refuses or an unreachable store names no blob of ours.

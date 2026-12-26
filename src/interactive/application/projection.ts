@@ -237,8 +237,8 @@ export function createAppProjection(scope: ApplicationScope) {
 			presentation.recordToolStart(toolCallId, toolName);
 			turnObservations?.toolStart(toolCallId);
 		},
-		recordToolEnd: (toolName, toolCallId, isError, truncated, settledAsSteps) => {
-			presentation.recordToolEnd({ toolCallId, isError, truncated, ...(settledAsSteps ? { settledAsSteps } : {}) });
+		recordToolEnd: (toolName, toolCallId, isError, settledAsSteps) => {
+			presentation.recordToolEnd({ toolCallId, ...(settledAsSteps ? { settledAsSteps } : {}) });
 			turnObservations?.toolEnd(toolName, toolCallId, isError);
 		},
 		setLastTurnSummary: (summary) => presentation.setLastTurnSummary(summary),
