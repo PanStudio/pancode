@@ -24,6 +24,7 @@ import { budgetAlertNotice, safetyBlockedNotice } from "./bus-notices.js";
 import { classifyNoticeLevel } from "./footer/notifications.js";
 import { type AgentStatus, finishedTurn, type TurnSummary } from "./status/index.js";
 import type { StreamIngress } from "./stream-pacer.js";
+import type { StartupNotice } from "./terminal-lease.js";
 
 export interface InteractiveEventProjectionDeps {
 	bus: TelemetryHub;
@@ -34,7 +35,7 @@ export interface InteractiveEventProjectionDeps {
 	status: {
 		subscribe(listener: (status: AgentStatus) => void): () => void;
 	};
-	initialNotices?: ReadonlyArray<string>;
+	initialNotices?: ReadonlyArray<StartupNotice>;
 	getSettings?: () => Readonly<PancodeSettings>;
 	getSessionId?: () => string | null;
 	isReloadReporting?: () => boolean;
@@ -126,10 +127,11 @@ const CACHE_REUSE_NOTICE_KEY = "context.cache.reuse-uncertain";
 export function createInteractiveEventProjection(deps: InteractiveEventProjectionDeps): InteractiveEventProjection {
 	const routingNoticeGate = createRoutingNoticeGate();
 	for (const notice of deps.initialNotices ?? []) {
-		const text = notice.trim();
+		const { text: line, level: given } = typeof notice === "string" ? { text: notice } : notice;
+		const text = line.trim();
 		if (text.length === 0) continue;
 		const key = text.toLowerCase().includes("keybinding notice") ? "startup:keybinding-notice" : text;
-		const level = classifyNoticeLevel(text);
+		const level = given ?? classifyNoticeLevel(text);
 		// A boot warning names a condition that stays true, such as an ignored project layer; it holds until read.
 		deps.notify(level, text, key, ...(level === "info" ? [] : ([0] as const)));
 		if (level !== "info") deps.appendTranscriptNotice("info", text);

@@ -26,7 +26,12 @@ import {
 	resolveLocalConcurrency,
 } from "../domains/scheduling/local-capacity.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
-import { applyConnection, connectionApiKeyRef, deriveConnectionId } from "./configure-connection.js";
+import {
+	applyConnection,
+	connectionApiKeyRef,
+	connectionUrlProblem,
+	deriveConnectionId,
+} from "./configure-connection.js";
 import { ConfigureNavigation, type ConfigurePrompts } from "./configure-prompts.js";
 import { createInstallPresenter } from "./install-presenter.js";
 import { credentialFileProtection, credentialWriteFailed } from "./shared.js";
@@ -40,6 +45,8 @@ interface Connection {
 }
 
 function endpointUrl(value: string): string {
+	const problem = connectionUrlProblem(value);
+	if (problem !== null) throw new Error(problem);
 	const url = new URL(value.includes("://") ? value : `http://${value}`);
 	if (!["http:", "https:"].includes(url.protocol) || !url.hostname)
 		throw new Error("Use an http:// or https:// endpoint URL.");

@@ -15,7 +15,7 @@ import { agentRole, explainRoute, parseRouteTarget } from "../core/routes.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
-import { type LayeredSettings, readStrictLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
+import { type LayeredSettings, readStrictLayeredSettings } from "../core/settings-layers.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
 import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
 import { setRunDeadline } from "../core/termination-phase.js";
@@ -33,7 +33,7 @@ import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { FileReferenceError, readFileArgsAsync } from "../tools/file-references.js";
 import { isToolProfileName } from "../tools/profiles.js";
 import { type RunCliArgs, requestedRunLimits, sandboxRequiredRefusal } from "./args.js";
-import { classifyDefaultConnection } from "./default-connection.js";
+import { classifyDefaultConnection, unsavedChatRoute } from "./default-connection.js";
 import { buildInitialMessage, readPipedStdin } from "./initial-message.js";
 import { writeFrame } from "./modes/jsonl.js";
 import type { RunJsonAdmissionRefusedFrame, RunJsonAgentFrame } from "./modes/run-json-schema.js";
@@ -119,9 +119,9 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
 }
 
 /**
- * A home with no saved chat route borrows the one usable credentialed route for this run only (S-74),
- * in memory, so a CI job with one key in its environment runs without a setup step. Null leaves the
- * run to its established path; a number is the exit code for a choice the operator has to make.
+ * The route borrowed for this run only when the home has no saved one, in memory, so a CI job with one key in
+ * its environment runs without a setup step. Null leaves the run to its established path; a number is the exit
+ * code for a choice the operator has to make.
  */
 export async function borrowHeadlessRoute(
 	connectionId: string | undefined,
@@ -129,54 +129,26 @@ export async function borrowHeadlessRoute(
 	routeSet?: string,
 	preloadedLayered?: LayeredSettings,
 ): Promise<{ settings: PancodeSettings; notice: string } | number | null> {
-	let settings: PancodeSettings;
-	let projectConnections: boolean;
+	let layered: LayeredSettings;
 	try {
-		const layered = preloadedLayered ?? readStrictLayeredSettings(process.cwd());
-		// The routes the run will take: the call-scope route set (`--routes`) over the saved layers.
-		settings = applyCallRoutes(layered.settings, routeSet !== undefined ? { routeSet } : undefined);
-		// `connections` replaces wholesale across layers, so a project origin means every saved connection is the project's.
-		projectConnections = settingsSourceFor(layered.sources, "connections").startsWith("project");
+		layered = preloadedLayered ?? readStrictLayeredSettings(process.cwd());
 	} catch {
 		// The boot path reports unreadable settings with its own diagnostic.
 		return null;
 	}
-	// A project that chose its connections chose the route too; borrowing anything else would override that choice.
-	if (projectConnections) return null;
-	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
-	if (connectionId !== undefined && settings.connections.some((connection) => connection.id === connectionId))
-		return null;
-	const { headlessChatRoute } = await import("./detect-chat-routes.js");
-	const found = await headlessChatRoute(settings, connectionId, {
+	const found = await unsavedChatRoute(layered, {
+		...(connectionId !== undefined ? { connectionId } : {}),
 		...(model !== undefined ? { model } : {}),
-		projectConnections,
+		...(routeSet !== undefined ? { routeSet } : {}),
 	});
-	if (found.kind === "none") {
-		// The memory refusal is the whole answer; booting on would add the generic no-connection line after it.
-		if (found.reservedForMemory !== undefined && model === undefined) {
-			writeRunDiagnostic(
-				`pancode run: the only usable saved connection, ${found.reservedForMemory}, is reserved for memory (the memory route names it); add a chat connection or pass --route main=<connection>\n`,
-			);
-			return 2;
-		}
-		return null;
-	}
-	if (found.kind === "several") {
-		const list = found.routes.map((route) => `${route.connection.id} from ${route.source}`).join(", ");
-		writeRunDiagnostic(`pancode run: several routes are usable (${list}); choose one with --route main=<connection>\n`);
+	if (found === null) return null;
+	if ("refusal" in found) {
+		writeRunDiagnostic(`pancode run: ${found.refusal}\n`);
 		return 2;
 	}
-	if (found.kind === "needs-model") {
-		const { route } = found;
-		writeRunDiagnostic(
-			`pancode run: using ${route.connection.id} from ${route.source} needs --model <id> (no default model for ${route.runtime.id})\n`,
-		);
-		return 2;
-	}
-	const { route } = found;
 	return {
 		settings: found.settings,
-		notice: `no chat route is saved; using ${route.connection.id} / ${route.model} from ${route.source} for this run`,
+		notice: `no chat route is saved; using ${found.route} from ${found.source} for this run`,
 	};
 }
 
@@ -702,20 +674,11 @@ async function executeRunCommand(
 							...(options.noMcp ? { noMcp: true } : {}),
 							...(skillPaths.length > 0 ? { skillPaths } : {}),
 							...(borrowed !== null
-								? {
-										startupSettings: borrowed.settings,
-										...(startupLayered !== undefined
-											? { startupProjectWarning: formatSettingsLayerWarning(startupLayered) }
-											: {}),
-									}
+								? { startupSettings: borrowed.settings }
 								: startupLayered !== undefined
-									? {
-											startupSettings: startupLayered.settings,
-											startupSettingsSources: startupLayered.sources,
-											startupProjectWarning: formatSettingsLayerWarning(startupLayered),
-											emitStartupProjectWarning: true,
-										}
+									? { startupSettings: startupLayered.settings, startupSettingsSources: startupLayered.sources }
 									: {}),
+							...(startupLayered !== undefined ? { startupProjectWarning: formatSettingsLayerWarning(startupLayered) } : {}),
 							headless: {
 								// SPEC 6.8 step 1: the schema and one line ride the task text; no tool or system fragment varies.
 								prompt:

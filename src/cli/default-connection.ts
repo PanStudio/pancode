@@ -7,6 +7,7 @@ import { projectChosenConnectionUrl, projectConnectionKeyVariable } from "../cor
 import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { readSettingsDocument } from "../core/settings-document.js";
+import { type LayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { type RuntimeComponentId, runtimeComponentForRuntime } from "../domains/install/components.js";
 import { inspectRuntimeComponent, type RuntimeComponentInspection } from "../domains/install/runtime-components.js";
@@ -161,6 +162,51 @@ export async function firstRecordedMissing(settings: Readonly<PancodeSettings>):
 	const recorded = recordedRouteFacts(saved, facts.chat.model ?? saved.defaultModel);
 	const status = setupStatus({ ...facts, connection: { ...facts.connection, ...recorded } });
 	return status.stage === "needs" ? (status.missing[0] ?? null) : null;
+}
+
+type UnsavedChatRoute = { settings: PancodeSettings; route: string; source: string } | { refusal: string };
+
+/**
+ * What a headless run here does with no saved chat route: it takes the one usable credentialed route (S-74), or
+ * stops and says which choice is the operator's. `pancode run` acts on this and `pancode doctor` reports it. Null
+ * when a route is saved or nothing is usable.
+ */
+export async function unsavedChatRoute(
+	layered: Pick<LayeredSettings, "settings" | "sources">,
+	{ connectionId, model, routeSet }: { connectionId?: string; model?: string; routeSet?: string } = {},
+): Promise<UnsavedChatRoute | null> {
+	// A project that chose its connections chose the route too; borrowing anything else would override that choice.
+	// `connections` replaces wholesale across layers, so a project origin means every saved connection is the project's.
+	if (settingsSourceFor(layered.sources, "connections").startsWith("project")) return null;
+	// The routes the run will take: the call-scope route set (`--routes`) over the saved layers.
+	const settings = applyCallRoutes(layered.settings, routeSet !== undefined ? { routeSet } : undefined);
+	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
+	if (settings.connections.some((connection) => connection.id === connectionId)) return null;
+	const { headlessChatRoute } = await import("./detect-chat-routes.js");
+	const found = await headlessChatRoute(settings, connectionId, model);
+	switch (found.kind) {
+		case "none":
+			// The memory refusal is the whole answer; booting on would add the generic no-connection line after it.
+			return found.reservedForMemory !== undefined && model === undefined
+				? {
+						refusal: `the only usable saved connection, ${found.reservedForMemory}, is reserved for memory (the memory route names it); add a chat connection or pass --route main=<connection>`,
+					}
+				: null;
+		case "several": {
+			const list = found.routes.map((route) => `${route.connection.id} from ${route.source}`).join(", ");
+			return { refusal: `several routes are usable (${list}); choose one with --route main=<connection>` };
+		}
+		case "needs-model":
+			return {
+				refusal: `using ${found.route.connection.id} from ${found.route.source} needs --model <id> (no default model for ${found.route.runtime.id})`,
+			};
+		default:
+			return {
+				settings: found.settings,
+				route: `${found.route.connection.id} / ${found.route.model}`,
+				source: found.route.source,
+			};
+	}
 }
 
 /** The key or sign-in a saved connection still needs from this shell, or null when it has what it needs. */

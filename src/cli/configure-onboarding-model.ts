@@ -13,10 +13,11 @@ import {
 	modelChoiceRefusal,
 	modelSupportsThinking,
 	preferredModelFor,
+	REFUSED_CREDENTIAL,
 	resolveSupportedWireModels,
 	runtimeProbe,
 } from "./configure-connection.js";
-import { keyWaitsForRefusal, REFUSED_CREDENTIAL, warnRefused } from "./configure-onboarding-credential.js";
+import { keyWaitsForRefusal, warnRefused } from "./configure-onboarding-credential.js";
 import {
 	type Answers,
 	draftDescriptor,

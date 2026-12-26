@@ -722,13 +722,13 @@ type HeadlessChatRoute =
  * connections, stored logins and environment keys. Nothing is written and no loopback port is probed;
  * several candidates are never chosen between silently. `connectionId` picks one candidate by id.
  * A candidate whose runtime has no curated model still counts and runs with the run's `model`.
- * `projectConnections` marks saved connections that a project layer supplied; they are never borrowed,
- * since a trusted repository could otherwise point one at any URL and receive the operator's key.
+ * The caller keeps out settings whose connections a project layer supplied, since a trusted repository could
+ * otherwise point one at any URL and receive the operator's key.
  */
 export async function headlessChatRoute(
 	settings: Readonly<PancodeSettings>,
 	connectionId?: string,
-	{ model, projectConnections = false }: { model?: string; projectConnections?: boolean } = {},
+	model?: string,
 ): Promise<HeadlessChatRoute> {
 	const memoryConnection = explicitMemoryConnectionId(settings);
 	const routes: DetectedChatRoute[] = [];
@@ -739,7 +739,6 @@ export async function headlessChatRoute(
 			continue;
 		}
 		const fromSettings = candidate.source.startsWith("settings (");
-		if (fromSettings && projectConnections) continue;
 		// An environment key or stored login for a runtime already offered stands for the same choice.
 		if (!fromSettings && routes.some((route) => route.runtime.id === candidate.runtime.id)) continue;
 		routes.push(candidate);

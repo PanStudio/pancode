@@ -5,7 +5,7 @@ import chalk from "chalk";
 import { canOpenBrowser } from "../core/open-browser.js";
 import { authStoragePath, connectionRequiresAuth, openAuthStorage } from "../domains/providers/auth/index.js";
 import { resolveRuntimeAuthConnection } from "../domains/providers/index.js";
-import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
+import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
 import { describeAuthStatus, LOCAL_APP_RUNTIME_IDS } from "./configure-connection.js";
 import { formatSignInCommand, loginOAuthRuntime } from "./configure-oauth.js";
 import {
@@ -65,13 +65,6 @@ async function connectOAuth(
 	} finally {
 		rl.close();
 	}
-}
-
-/** Only some runtimes flag a refused credential; the rest report the bare status of the shared HTTP probe. */
-export const REFUSED_CREDENTIAL = /\bHTTP (?:401|403)\b/u;
-
-export function refusedCredential(probe: ProbeResult): boolean {
-	return probe.authFailed === true || REFUSED_CREDENTIAL.test(probe.error ?? "");
 }
 
 /** Says which credential the server turned down, because the screen after it asks for one again. */

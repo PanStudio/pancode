@@ -29,6 +29,7 @@ import {
 	plainConnectionProblem,
 	preferredModelFor,
 	probeReadings,
+	refusedCredential,
 	requiredUrlGuidance,
 	resolveSupportedWireModels,
 	runtimeProbe,
@@ -37,7 +38,7 @@ import {
 import { commitImport, describeImport, importChangesNothing, prepareImport } from "./configure-import.js";
 import type { ConfigureCategory } from "./configure-layout.js";
 import { CONFIGURE_CATEGORY_CHOICES } from "./configure-layout.js";
-import { refusedCredential, warnRefused } from "./configure-onboarding-credential.js";
+import { warnRefused } from "./configure-onboarding-credential.js";
 import { readModelCapabilities } from "./configure-onboarding-model.js";
 import {
 	type Answers,

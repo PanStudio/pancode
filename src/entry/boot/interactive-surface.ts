@@ -91,12 +91,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		yoloRefusal,
 	} = surface;
 	const { cells } = surface;
-	if (options.terminalLease) {
-		for (const diagnostic of options.terminalLease.takeDiagnostics()) {
-			const text = diagnostic.text.trimEnd();
-			if (text.length > 0) initialNotices.push(text);
-		}
-	}
+	if (options.terminalLease) initialNotices.push(...options.terminalLease.takeDiagnostics());
 	if (getCurrentSettings().context.memory.enabled) {
 		const distillationNotice = pendingDistillationNotice(pancodeDataDir());
 		if (distillationNotice !== null) initialNotices.push(distillationNotice);

@@ -14,18 +14,23 @@ export function formatSettingsLayerIssue(layered: Pick<LayeredSettings, "layers"
 	return `${file}${suffix}: ${key}${message}`;
 }
 
-export function formatSettingsLayerWarning(layered: LayeredSettings): string | null {
+/** What the approved project files hold that PanCode cannot use, and every entry a layer set that was skipped. */
+export function skippedLayerIssues(layered: Pick<LayeredSettings, "issues">): SettingsLayerIssue[] {
 	// Y7: trust notices already explain why unapproved project bytes stay inert.
 	const ignoredOrigins = new Set(
 		layered.issues
 			.filter((issue) => issue.message.includes("project settings ignored. Review with pancode config trust settings."))
 			.map((issue) => issue.origin),
 	);
-	const issues = layered.issues.filter(
+	return layered.issues.filter(
 		(issue) =>
 			!ignoredOrigins.has(issue.origin) &&
 			(issue.origin === "project" || issue.origin === "project.local" || issue.notice === true),
 	);
+}
+
+export function formatSettingsLayerWarning(layered: LayeredSettings): string | null {
+	const issues = skippedLayerIssues(layered);
 	return issues.length === 0
 		? null
 		: `[pancode:config] ${issues.map((issue) => formatSettingsLayerIssue(layered, issue)).join("; ")}; continuing with valid settings`;

@@ -56,10 +56,8 @@ export interface BootOptions {
 	startupSettings?: Readonly<PancodeSettings>;
 	/** Per-leaf layer origins matching `startupSettings`, handed straight to the config domain. */
 	startupSettingsSources?: Record<string, SettingsOrigin>;
-	/** Precomputed project-layer warning for `startupSettings`; `null` means none. */
+	/** Precomputed project-layer warning for `startupSettings`, which the config domain says once; `null` means none. */
 	startupProjectWarning?: string | null;
-	/** Emit `startupProjectWarning` during config domain start when preflight did not already print it. */
-	emitStartupProjectWarning?: boolean;
 	/** Set when the launch trust card ran: these notices replace the per-file trust notices (S-76). */
 	trustCardNotices?: ReadonlyArray<string>;
 	/** One-shot startup notice supplied by a desktop launcher (e.g. vanished recent folder fallback). */

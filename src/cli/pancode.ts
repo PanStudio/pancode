@@ -5,7 +5,6 @@ import { formatBootTrace } from "../core/boot-trace.js";
 import type { PancodeSettings } from "../core/config.js";
 import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
-import { writeDiagnostic } from "../core/diagnostics.js";
 import { initializePancodeHome } from "../core/init.js";
 import { consumeLauncherNotice } from "../core/launcher-notice.js";
 import type { RestartTarget } from "../core/restart-handoff.js";
@@ -585,15 +584,11 @@ export async function runPancodeCommand(
 		setupRan: false,
 		lastKeptRouteNotice: null,
 	};
-	// The project-layer notice already printed, so the trusted rereads below print only a new one.
-	let projectWarning: string | null = null;
-	let hasStartupProjectWarning = false;
+	// Said by the config domain once the shell takes diagnostics; printed here, the first full frame scrolled it away.
+	let projectWarning: string | null | undefined;
 	const readStartupSettings = (): PancodeSettings => {
 		const layered = readStrictLayeredSettings(process.cwd());
-		const warning = formatSettingsLayerWarning(layered);
-		if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
-		projectWarning = warning;
-		hasStartupProjectWarning = true;
+		projectWarning = formatSettingsLayerWarning(layered);
 		routeState.startupSettings = layered.settings;
 		routeState.startupSettingsSources = layered.sources;
 		return layered.settings;
@@ -707,7 +702,6 @@ export async function runPancodeCommand(
 				homeHandled = false;
 				deferHomeCheck = true;
 			}
-			projectWarning = null;
 			routeState.startupSettings = readStartupSettings();
 			routeGateEvaluated = false;
 		}
@@ -752,7 +746,6 @@ export async function runPancodeCommand(
 				options = { ...options, pantermWorkspace: { paneId: options.pantermWorkspace.paneId, savedTarget: false } };
 			}
 			// The picker chdir'd into a project; reload settings and re-run the route gate for the chosen workspace.
-			projectWarning = null;
 			routeState.startupSettings = readStartupSettings();
 			const gateExit = await evaluateInteractiveRouteGate(options, deps, true, readStartupSettings, routeState);
 			if (gateExit !== null) return gateExit;
@@ -846,7 +839,7 @@ export async function runPancodeCommand(
 					...(routeState.startupSettingsSources !== undefined
 						? { startupSettingsSources: routeState.startupSettingsSources }
 						: {}),
-					...(hasStartupProjectWarning ? { startupProjectWarning: projectWarning } : {}),
+					...(projectWarning !== undefined ? { startupProjectWarning: projectWarning } : {}),
 					...(trustCardNotices !== undefined ? { trustCardNotices } : {}),
 					...(pendingLauncherNotice !== null ? { launcherNotice: pendingLauncherNotice } : {}),
 					...(terminalLease ? { terminalLease } : {}),

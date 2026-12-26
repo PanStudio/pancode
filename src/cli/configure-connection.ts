@@ -15,6 +15,7 @@ import chalk from "chalk";
 import type { PancodeSettings } from "../core/config.js";
 import { resolveFundingBinding } from "../core/funding-config.js";
 import { mainRoute, routeOf } from "../core/route-layers.js";
+import { shellJoin } from "../core/shell-quote.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
 import { credentialsPresent } from "../domains/providers/credentials.js";
@@ -67,15 +68,28 @@ function trimTrailing(url: string): string {
 	return url.endsWith("/") && url.length > 1 ? url.slice(0, -1) : url;
 }
 
+/** A scheme as typed, right or not: `http//host`, `http:/host`, `http:host`, `http://http://host`. */
+const TYPED_SCHEME = /^(https?|wss?)[:;/]+(?:(https?|wss?)(?::\/+|\/\/+))*/iu;
+
+/** The end of one request's address. A connection takes the address before it and adds the rest per request. */
+const REQUEST_PATH =
+	/(?:\/chat\/completions|(?<=\/v1)\/(?:models|completions|responses|messages|embeddings)|\/api\/(?:chat|generate|tags))\/*$/iu;
+
 /**
  * What is wrong with a URL as typed, or null when it can be probed. Without this
  * a typo reached the probe and read as a dead server, because `not a url` becomes
  * `http://not a url` and every later failure looks like the network's fault.
+ * `new URL` accepts more than an address: it reads `http//host` as the host `http`
+ * and `8080` as 0.0.31.144, so those are refused here with the likely right one.
  */
 export function connectionUrlProblem(input: string): string | null {
 	const trimmed = input.trim();
 	if (trimmed.length === 0) return null;
 	if (/\s/u.test(trimmed)) return `"${trimmed}" has a space in it; a URL looks like http://host:port`;
+	const [typed = "", first = "", last = first] = TYPED_SCHEME.exec(trimmed) ?? [];
+	const scheme = `${last.toLowerCase()}://`;
+	if (typed !== "" && typed !== trimmed && typed.toLowerCase() !== scheme)
+		return `"${trimmed}" is not a URL; try ${scheme}${trimmed.slice(typed.length)}`;
 	const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(trimmed);
 	if (!hasScheme && /^[a-z][a-z0-9+.-]*:\/?$/iu.test(trimmed)) return `"${trimmed}" has a scheme but no host`;
 	let parsed: URL;
@@ -88,6 +102,11 @@ export function connectionUrlProblem(input: string): string | null {
 		return `${parsed.protocol.replace(/:$/u, "")} is not supported here; use http or https`;
 	}
 	if (parsed.hostname.length === 0) return `"${trimmed}" has no host; a URL looks like http://host:port`;
+	if (/^[\d.]+$/u.test(parsed.hostname) && !trimmed.includes(parsed.hostname))
+		return `"${trimmed}" is not a whole address; try ${/^\d+$/u.test(trimmed) ? `http://127.0.0.1:${trimmed}` : trimTrailing(parsed.href)}`;
+	const address = trimmed.replace(/[?#].*$/u, "");
+	const base = address.replace(REQUEST_PATH, "");
+	if (base !== address) return `"${trimmed}" is the address of one request, not of the server; try ${base}`;
 	return null;
 }
 
@@ -219,7 +238,7 @@ export function validateResolvedModel(
 	if (validation.warning) process.stderr.write(`warning: ${validation.warning}\n`);
 	if (knownModels.length === 0 && inventory.models.length === 0 && runtime.kind === "http") {
 		process.stderr.write(
-			`warning: could not verify model '${modelId}': ${connection.url ?? `connection '${connection.id}'`} returned no model list; it is saved as written\n`,
+			`warning: could not verify model '${modelId}': ${connection.url ?? `connection '${connection.id}'`} returned no model list\n`,
 		);
 	}
 	return true;
@@ -440,6 +459,50 @@ export function probeReadings(probe: ProbeResult): string[] {
 	return readings;
 }
 
+/** Only some runtimes flag a refused credential; the rest report the bare status of the shared HTTP probe. */
+export const REFUSED_CREDENTIAL = /\bHTTP (?:401|403)\b/u;
+
+export function refusedCredential(probe: ProbeResult): boolean {
+	return probe.authFailed === true || REFUSED_CREDENTIAL.test(probe.error ?? "");
+}
+
+/** The step that fits why a probe failed. The command it names runs as printed. */
+function probeFix(descriptor: ConnectionDescriptor, probe: ProbeResult): string {
+	const { id, url, defaultModel } = descriptor;
+	const configure = (...flags: string[]): string =>
+		shellJoin([
+			"pancode",
+			"configure",
+			"--id",
+			id,
+			"--runtime",
+			descriptor.runtime,
+			...(url ? ["--url", url] : []),
+			...flags,
+		]);
+	const recheck = "then run: pancode connections --probe";
+	if (refusedCredential(probe)) {
+		const variable = descriptor.auth?.apiKeyEnvVar;
+		if (variable)
+			return process.env[variable]
+				? `the server refused the key in ${variable}; put the right one there, ${recheck}`
+				: `the server wants a key and ${variable} is not set here; export it, ${recheck}`;
+		const runtime = getRuntimeRegistry().get(descriptor.runtime);
+		if (runtime && connectionRequiresAuth(descriptor, runtime))
+			return `the server refused the credential; enter the right one with: ${shellJoin(["pancode", "auth", "login", id])}`;
+		// With no key slot on the connection, a key stored by `auth login` would never be sent.
+		return `the server wants a key; export it as SERVER_API_KEY, then run: ${configure("--api-key-env", "SERVER_API_KEY")}`;
+	}
+	if (!url) return `fix that, ${recheck}`;
+	if (isUntrustedCertificate(probe.error))
+		return `the server answered, but its certificate is not trusted here; point NODE_EXTRA_CA_CERTS at its CA, ${recheck}`;
+	if (/\bHTTP 404\b/u.test(probe.error ?? "") && defaultModel)
+		return `the server runs but has no model list at this address; see if the model answers there: ${configure("--model", defaultModel, "--verify")}`;
+	if (/\bHTTP \d{3}\b/u.test(probe.error ?? ""))
+		return `the server runs but failed this request; see its log, ${recheck}`;
+	return `start the server or correct the address, then run: ${configure()}`;
+}
+
 /** The probe result as the lines a user reads, cause and next step included. */
 export function probeLines(descriptor: ConnectionDescriptor, probe: ProbeResult): string[] {
 	const latency = probe.latencyMs !== undefined ? ` (${probe.latencyMs}ms)` : "";
@@ -454,10 +517,7 @@ export function probeLines(descriptor: ConnectionDescriptor, probe: ProbeResult)
 			return [`probe failed${latency}: ${probe.error ?? "unknown"}`, `  ${next}`];
 		}
 		const where = descriptor.url ? ` ${descriptor.url}` : "";
-		return [
-			`probe failed${latency}:${where} ${probe.error ?? "unknown"}`,
-			`  check the server is running and reachable, then re-run: pancode configure --id ${descriptor.id} --url <url>`,
-		];
+		return [`probe failed${latency}:${where} ${probe.error ?? "unknown"}`, `  ${probeFix(descriptor, probe)}`];
 	}
 	const readings = probeReadings(probe);
 	if (readings.length > 0) return [`probe ok${latency} ${readings.join(", ")}`];

@@ -54,7 +54,7 @@ import type { TelemetryContract, TelemetryRunReaderBinder } from "../../domains/
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
 import type { releasePancodeLoadedModelsOnExit } from "../../engine/apis/residency.js";
 import type * as InteractiveIndexModule from "../../interactive/index.js";
-import type { BootInteractivity } from "../../interactive/terminal-lease.js";
+import type { BootInteractivity, StartupNotice } from "../../interactive/terminal-lease.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
 import type { answerExtensionLine, resolvePermission } from "../../session-control/index.js";
@@ -141,7 +141,7 @@ export interface BootSurfaceInput {
 	};
 	historyReviews: HistoryReviewActivity;
 	hookDrift: GitHookDriftGuard;
-	initialNotices: string[];
+	initialNotices: StartupNotice[];
 	interop: InteropContract | undefined;
 	jobHost: ReturnType<typeof createJobHost>;
 	/** Loads a deferred dispatch engine (BootOptions.acp.deferDispatchEngine); settles at once otherwise. */

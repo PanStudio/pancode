@@ -54,10 +54,8 @@ export interface ConfigBundleOptions {
 	holdReloads?: boolean;
 	/** Effective layer sources matching `initialSettings`, avoiding a second layered read on first `sources()`. */
 	initialSources?: Record<string, SettingsOrigin>;
-	/** Precomputed project-layer warning matching `initialSettings`; `null` means none. */
+	/** Precomputed project-layer warning matching `initialSettings`, said once on start; `null` means none. */
 	initialProjectWarning?: string | null;
-	/** Emit `initialProjectWarning` on start when the caller did not already print it. */
-	emitInitialProjectWarning?: boolean;
 	/** The routes this command's flags name. They hold for every snapshot, a reload's and a save's too, and are never saved. */
 	callRoutes?: CallRouteFlags;
 }
@@ -258,7 +256,7 @@ export function createConfigBundle(
 				let sources = options.initialSources !== undefined ? { ...options.initialSources } : undefined;
 				if (options.initialProjectWarning !== undefined) {
 					projectWarning = options.initialProjectWarning;
-					if (options.emitInitialProjectWarning === true && projectWarning !== null) writeDiagnostic(projectWarning);
+					if (projectWarning !== null) writeDiagnostic(projectWarning);
 				} else {
 					const layered = readLayeredSettings(process.cwd());
 					projectWarning = formatSettingsLayerWarning(layered);
