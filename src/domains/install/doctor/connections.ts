@@ -372,6 +372,8 @@ export async function runDoctorModelChecks(
 		 * interactive surfaces work, not an error.
 		 */
 		copilotKeychainLogin?: string;
+		/** What a run here uses in place of the saved settings: a route borrowed because none is saved. */
+		settings?: PancodeSettings;
 	} = {},
 ): Promise<DoctorFinding[]> {
 	const proposals: Array<{ row: DoctorFinding; repair: SettingsScalarRepair }> = [];
@@ -381,7 +383,8 @@ export async function runDoctorModelChecks(
 	try {
 		// The connections a session in this directory runs, a trusted project's included; an untrusted one adds none.
 		const layered = readLayeredSettings(process.cwd());
-		({ settings, sources } = layered);
+		sources = layered.sources;
+		settings = options.settings ?? layered.settings;
 		replacedConnections = layered.issues
 			.filter((issue) => issue.path === "connections" && issue.message === PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS)
 			.map((issue) => ({

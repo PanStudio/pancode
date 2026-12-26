@@ -93,6 +93,7 @@ import {
 	describeVerdict,
 	firstMissing,
 	type RuntimeComponentInspector,
+	unsavedChatRoute,
 } from "./default-connection.js";
 import { copilotSignInReport } from "./doctor-copilot.js";
 import { dispatchAdmissionFindings } from "./doctor-dispatch-admission.js";
@@ -505,12 +506,15 @@ export function chatReadinessFinding(
 	untouched: boolean,
 	connectionRows: ReadonlyArray<DoctorFinding>,
 	inspectComponent?: RuntimeComponentInspector,
+	unsaved: Awaited<ReturnType<typeof unsavedChatRoute>> = null,
 ): DoctorFinding {
 	const warn = (detail: string): DoctorFinding => ({ ok: true, level: "warn", name: "chat", detail });
 	const broken = (detail: string): DoctorFinding => ({ ok: false, level: "error", name: "chat", detail });
+	if (unsaved !== null && "refusal" in unsaved)
+		return warn(`\`pancode run\` stops: ${unsaved.refusal}, or save one with \`pancode routes plan --apply\``);
 	// No settings to read, and reading them through the ensuring accessors
 	// would create the home doctor promised to leave alone.
-	if (untouched) return warn(UNCONFIGURED);
+	if (untouched && unsaved === null) return warn(UNCONFIGURED);
 	let layered: LayeredSettings;
 	try {
 		// The chat route a session here runs: a trusted project's route and connections count, an untrusted one's do not.
@@ -520,7 +524,7 @@ export function chatReadinessFinding(
 			"cannot run until settings.yaml loads; repair it as the settings.yaml row says, then run `pancode doctor` again",
 		);
 	}
-	const settings = layered.settings;
+	const settings = unsaved?.settings ?? layered.settings;
 	const verdict = classifyDefaultConnection(settings, inspectComponent);
 	if (verdict.kind === "no-connection") return warn(settings.connections.length > 0 ? UNROUTED_MAIN : UNCONFIGURED);
 	if (verdict.kind === "ineligible-runtime") {
@@ -534,7 +538,9 @@ export function chatReadinessFinding(
 		return broken(`${route}; ${describeVerdict(verdict)}`);
 	}
 	if (!model) return broken(`cannot run yet: ${describeMissing({ kind: "model", connection: connectionId }).sentence}`);
-	const route = `connection '${connectionId}', model '${model}'`;
+	const route = `connection '${connectionId}', model '${model}'${
+		unsaved === null ? "" : `, taken from ${unsaved.source} for each run because no chat route is saved`
+	}`;
 	if (verdict.kind === "missing-credential") {
 		const missing = firstMissing(settings) ?? { kind: "credential", connection: connectionId, provider: verdict.store };
 		// A key variable a project connection names is fixed in the shell or in that project file, never by configure.
@@ -581,6 +587,16 @@ export function chatReadinessFinding(
 			untested ? `; ${describeMissing({ kind: "untested", connection: connectionId }).sentence}` : ""
 		}`,
 	};
+}
+
+/** The answer `pancode run` in this directory acts on when no chat route is saved. Reading it creates nothing. */
+async function unsavedRouteHere(): ReturnType<typeof unsavedChatRoute> {
+	try {
+		return await unsavedChatRoute(readStrictLayeredSettings(process.cwd()));
+	} catch {
+		// Settings that do not load have their own row.
+		return null;
+	}
 }
 
 const FIX_SCOPE =
@@ -888,8 +904,10 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// A copilot-sdk connection's login lives in the official runtime, so only that runtime can say which one it sees.
 	// It runs first: a login only the keychain holds turns the Copilot connection row into the same warning.
 	const copilot = untouched ? null : await copilotSignInReport();
+	const unsaved = await unsavedRouteHere();
 	const modelChecks = await runDoctorModelChecks({
 		fix,
+		...(!untouched && unsaved !== null && "settings" in unsaved ? { settings: unsaved.settings } : {}),
 		...(options.confirm ? { confirm: options.confirm } : {}),
 		...(copilot?.check.kind === "keychain-only" ? { copilotKeychainLogin: copilot.check.login } : {}),
 	});
@@ -941,7 +959,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// A checkout repair replaces lazy chunks. Finish every other dynamic check before rebuilding disk.
 	const installChecks = await installationFindings(fix);
 	return [
-		chatReadinessFinding(untouched, modelChecks),
+		chatReadinessFinding(untouched, modelChecks, undefined, unsaved),
 		...findings,
 		...installChecks,
 		localCapacity,
