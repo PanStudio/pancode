@@ -34,7 +34,7 @@ export function previewRows(
  * lines only, so a wrapped line is never cut between its rows, and the hint
  * counts the lines it holds back rather than rows: `14 lines` over a hidden
  * count of 25 wrapped rows read as a contradiction. A single line taller than
- * the room still shows the rows that fit.
+ * the room still shows the rows that fit. `also` names what else the block's `/views` hint stands for.
  */
 export function previewLines(
 	lines: ReadonlyArray<readonly string[]>,
@@ -44,6 +44,7 @@ export function previewLines(
 	prefix = "",
 	prefixWidth = 0,
 	pinned?: (index: number) => boolean,
+	also = "",
 ): string[] {
 	const total = lines.reduce((sum, line) => sum + line.length, 0);
 	if (total <= limit) return lines.flat();
@@ -52,7 +53,7 @@ export function previewLines(
 	if (tail && pinned !== undefined) {
 		const pinnedTail = pinnedTailLines(lines, room, pinned);
 		if (pinnedTail !== null)
-			return [previewHint(lines.length - pinnedTail.length, true, width, prefix, prefixWidth), ...pinnedTail.flat()];
+			return [previewHint(lines.length - pinnedTail.length, true, width, prefix, prefixWidth, also), ...pinnedTail.flat()];
 	}
 	const ordered = tail ? [...lines].reverse() : [...lines];
 	const kept: Array<readonly string[]> = [];
@@ -71,18 +72,28 @@ export function previewLines(
 			: row,
 	);
 	const hidden = lines.length - kept.length - (partial.length > 0 ? 1 : 0);
-	const hint = previewHint(hidden, tail, width, prefix, prefixWidth);
+	const hint = previewHint(hidden, tail, width, prefix, prefixWidth, also);
 	const shown = (tail ? kept.reverse() : kept).flat();
 	return tail ? [hint, ...partial, ...shown] : [...shown, ...partial, hint];
 }
 
-function previewHint(hidden: number, tail: boolean, width: number, prefix: string, prefixWidth: number): string {
+function previewHint(
+	hidden: number,
+	tail: boolean,
+	width: number,
+	prefix: string,
+	prefixWidth: number,
+	also: string,
+): string {
 	// Only the cut line held back: `0 more lines` read as nothing left to see.
 	const words = hidden === 0 ? "full line" : `${hidden} ${tail ? "earlier" : "more"} ${hidden === 1 ? "line" : "lines"}`;
-	return `${prefix}${pancodeTheme().fg(
-		"toolMetadata",
-		truncateToWidth(`${GLYPH.ellipsis} ${words} ${GLYPH.sep} /views`, Math.max(1, width - prefixWidth), GLYPH.ellipsis),
-	)}`;
+	const room = Math.max(1, width - prefixWidth);
+	const [whole, short] = [also, ""].map((rest) => `${GLYPH.ellipsis} ${words}${rest} ${GLYPH.sep} /views`) as [
+		string,
+		string,
+	];
+	const hint = visibleWidth(whole) <= room ? whole : truncateToWidth(short, room, GLYPH.ellipsis);
+	return `${prefix}${pancodeTheme().fg("toolMetadata", hint)}`;
 }
 
 /**

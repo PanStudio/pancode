@@ -516,6 +516,7 @@ export function renderToolPreview(
 	)
 		return rows;
 	if (policy.toolArgRow) rows.push(...argumentFactRows(row, finished ?? null, width, failure));
+	let commandHintAt = -1;
 	const args = previewArguments(call, width, detail.provenance && finished === undefined, policy.toolArgRow);
 	if (
 		args.command !== undefined &&
@@ -528,6 +529,7 @@ export function renderToolPreview(
 		settledStatus(finished) === "ok"
 	) {
 		delete args.command;
+		commandHintAt = rows.length;
 		rows.push(...cardRows(toolMeta(`full command${SEP}/views`), width, false));
 	}
 	const expanded = isRecord(args.edits) ? { ...args, ...args.edits, edits: undefined } : args;
@@ -716,7 +718,11 @@ export function renderToolPreview(
 					: undefined;
 				// A command refused for its arguments never ran: its text opens on the fault and ends on their echo.
 				const tail = !finished || (command && argumentFault(safeText) === null);
-				rows.push(...previewLines(body, resultLimit, width, tail, rail, BODY_INDENT_VISIBLE_WIDTH, tally));
+				// The hint over a cut output speaks for the cut command too, instead of two rows ending on `/views`.
+				const oneHint = commandHintAt >= 0 && body.flat().length > resultLimit;
+				if (oneHint) rows.splice(commandHintAt, 1);
+				const also = oneHint ? " and the full command" : "";
+				rows.push(...previewLines(body, resultLimit, width, tail, rail, BODY_INDENT_VISIBLE_WIDTH, tally, also));
 			}
 		}
 		// Guidance middleware attached for the model is not the tool's output and asks
