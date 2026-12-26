@@ -383,6 +383,7 @@ export function createRunTable(rt: DispatchRuntime) {
 				elapsedMs,
 				spend,
 				host: run.host !== null ? { ...run.host } : null,
+				...(run.host?.kind === "ssh" || run.permit?.ceiling.readOnly ? {} : { writesIn: run.cwd }),
 			});
 			spends.push({ spend, spendSums: meterSums(run.meter) });
 			runtimeSeconds += elapsedMs / 1000;
