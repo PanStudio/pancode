@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tmpdir } from "node:os";
+import { missingBashOrGit } from "../core/bash-shell.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
@@ -29,6 +30,14 @@ export function programFindings(): DoctorFinding[] {
 		detail: describeResolution(status),
 		level: status.resolution.source === "none" ? ("info" as const) : ("ok" as const),
 	}));
+}
+
+/** What is missing of bash and git, the two programs PanCode does not bring and does much less without. */
+export function shellAndGitFinding(): DoctorFinding {
+	const missing = missingBashOrGit();
+	return missing === null
+		? { ok: true, name: "bash and git", level: "ok", detail: "both found" }
+		: { ok: true, name: "bash and git", level: "warn", detail: missing };
 }
 
 /**

@@ -539,8 +539,9 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 			finding.detail,
 		) ||
 		// The setup-status sentence names its command as plain "Run: pancode ...", and a project trust notice as
-		// "Review with pancode config trust <surface>". No command brings back what a broken link points to.
-		/\b(?:Run:|Review with) pancode |; put it back or remove the link/.test(finding.detail) ||
+		// "Review with pancode config trust <surface>". No command brings back what a broken link points to, and a
+		// missing bash or git comes from its own installer, which that row names.
+		/\b(?:Run:|Review with) pancode |; put it back or remove the link|, then start PanCode again$/.test(finding.detail) ||
 		finding.detail.includes(REDECLARED_CONNECTION_FIX_LEAD)
 	)
 		return finding;

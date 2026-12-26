@@ -198,13 +198,10 @@ function remapCheckCommand(
 }
 
 async function removeCleanCheckout(canonicalRoot: string, checkoutPath: string): Promise<void> {
-	try {
-		await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]);
-	} catch {
-		// Fall back to direct removal then retry targeted deregistration on the now-missing path; never run a global prune.
-		await rm(checkoutPath, { recursive: true, force: true });
-		await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]).catch(() => undefined);
-	}
+	// The folder first: git on Windows exits 0 and leaves it when it holds a junction, as a shared node_modules does.
+	await rm(checkoutPath, { recursive: true, force: true });
+	// Deregisters the now-missing path; never run a global prune.
+	await gitAsync(canonicalRoot, ["worktree", "remove", "--force", checkoutPath]).catch(() => undefined);
 }
 
 const HOST_TAG = sha256Hex(hostname()).slice(0, 8);

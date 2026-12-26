@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { missingBashOrGit } from "../../../core/bash-shell.js";
 import type { CatalogRanker } from "../../../core/precomputed-rank.js";
 import { toolLimitListMatches, toolLimitMatches } from "../../../core/tool-limit-flags.js";
 import { isMcpToolName, type ToolName, ToolNames } from "../../../core/tool-names.js";
@@ -297,7 +298,8 @@ export function createGatewayToolContext(deps: GatewayToolDeps): GatewayToolCont
 		const mcp = deps.mcp
 			? ' MCP server tools load on first call and are missing until then; gateway(op="find", server="<id>") lists them.'
 			: "";
-		return `gateway: no such capability "${name}"; registered tools: ${registered.join(", ") || "(none)"}. Use these exact names; gateway(op="find") lists their descriptions.${mcp}`;
+		const why = name === ToolNames.Bash ? missingBashOrGit() : null;
+		return `gateway: no such capability "${name}"${why === null ? "" : ` (${why})`}; registered tools: ${registered.join(", ") || "(none)"}. Use these exact names; gateway(op="find") lists their descriptions.${mcp}`;
 	};
 
 	const unknownCapability = (name: string): boolean =>
