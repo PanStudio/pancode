@@ -6,9 +6,9 @@
  *
  *   pnpm run ci    check, build, test and install this checkout on this machine's Node
  *
- * CI spreads the same steps over three machines: `--part checks`, `--part 1/2` and `--part 2/2`. Each half builds for
- * itself and takes every second test file; the first also builds the website and installs the npm package, the second
- * runs the install smoke.
+ * CI spreads the same steps over machines that run side by side: `--part checks`, `--part package`, which builds the
+ * whole release and tests, installs and upgrades it, and `--part 1/4` to `4/4`, which each build `dist/` and run every
+ * fourth of the other test files.
  *
  * It builds what scripts/release/build.mjs builds for a release, and the tests run against the dist/ inside that
  * npm tarball. release.mjs adds --wait-for-window, because it builds a changed window at the same time.
@@ -60,23 +60,44 @@ async function settled(steps) {
 	if (failed.length) throw new Error(failed.map((outcome) => outcome.reason.message).join("\n"));
 }
 
-async function test(directory, { withSmoke, mine }) {
+/** The same rg and fd on every machine: a missing one skips the search contracts without failing. */
+async function useSearchTools() {
+	const tools = await ensureSearchTools(join(tmpdir(), "pancode-search-tools"));
+	process.env.PATH = withSearchTools(process.env, tools).PATH;
+	return tools;
+}
+
+/** Skips are how an environment difference hides: compare this line between a local run and its CI jobs. */
+function report({ counts, skipped }, tools) {
+	console.log(
+		`Tests: ${JSON.stringify(counts)}, skipped ${JSON.stringify(skipped)}, Node ${process.version}, rg ${tools.versions.rg}, fd ${tools.versions.fd} (${tools.source}), TZ ${process.env.TZ}`,
+	);
+}
+
+/** One machine's share of the tests that need only `dist/`, by a file's place in the fixed list. */
+async function shard(number, shards) {
+	// Only the package part downloads the window; no test runs with a token.
+	delete process.env.GH_TOKEN;
+	await settled([pnpmScript("build:release"), warm()]);
+	const tools = await useSearchTools();
+	report(await runTests(["core", "gui"], (index) => index % shards === number - 1), tools);
+}
+
+async function test(directory, { tiers, withSmoke }) {
 	const release = JSON.parse(readFileSync(join(directory, "release.json"), "utf8"));
 	const tarball = join(directory, "assets", release.tarball);
 	rmSync(join(root, "dist"), { recursive: true, force: true });
 	execFileSync("tar", ["-xzf", tarball, "--strip-components=1", "-C", root, "package/dist"]);
 	writeFileSync(join(root, "dist", "metafile-esm.json"), readFileSync(join(directory, "metafile-esm.json")));
 	process.env.PANCODE_RELEASE_TARBALL = tarball;
-	// The same rg and fd on every machine: a missing one skips the search contracts without failing.
-	const tools = await ensureSearchTools(join(tmpdir(), "pancode-search-tools"));
-	process.env.PATH = withSearchTools(process.env, tools).PATH;
+	const tools = await useSearchTools();
 	const compileCache = process.env.NODE_COMPILE_CACHE
 		? null
 		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
 	if (compileCache) process.env.NODE_COMPILE_CACHE = compileCache;
 	const failures = [];
 	const runTiers = () =>
-		runTests(["core", "gui", "package"], mine).catch((error) => {
+		runTests(tiers).catch((error) => {
 			failures.push(error.message);
 		});
 	const runScript = (label, ...args) =>
@@ -84,14 +105,13 @@ async function test(directory, { withSmoke, mine }) {
 			failures.push(error.message);
 		});
 	const runInstall = async () => {
-		if (!mine(0)) return;
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
 		const args = ["--tarball", tarball, "--prefix", join(scratch, "prefix")];
 		await runScript("check-packed-install", "scripts/ci/check-packed-install.mjs", ...args);
 		rmSync(scratch, { recursive: true, force: true });
 	};
 	const runSmoke = async () => {
-		if (withSmoke && mine(1)) await runScript("release smoke", "scripts/release/smoke.mjs", join(directory, "assets"));
+		if (withSmoke) await runScript("release smoke", "scripts/release/smoke.mjs", join(directory, "assets"));
 	};
 	let results;
 	try {
@@ -103,10 +123,7 @@ async function test(directory, { withSmoke, mine }) {
 		}
 	}
 	if (failures.length > 0) throw new Error(failures.join("; "));
-	// Skips are how an environment difference hides: compare this line between a local run and its CI job.
-	console.log(
-		`Tests: ${JSON.stringify(results.counts)}, skipped ${JSON.stringify(results.skipped)}, Node ${process.version}, rg ${tools.versions.rg}, fd ${tools.versions.fd} (${tools.source}), TZ ${process.env.TZ}`,
-	);
+	report(results, tools);
 }
 
 /** Records the commit, so release.mjs does not test it again. */
@@ -129,26 +146,25 @@ function windowPublished() {
 	}
 }
 
-async function all({ waitForWindow, part }) {
-	const [number, parts] = part ? part.split("/").map(Number) : [1, 1];
-	const mine = (index) => index % parts === number - 1;
+/** Builds the release and tests it: everything, or with `packageOnly` just what needs the packed files. */
+async function all({ waitForWindow, packageOnly }) {
 	const started = Date.now();
 	const out = mkdtempSync(join(tmpdir(), "pancode-ci-"));
 	try {
 		// The checks overlap the build; either failing fails the gate once both have ended.
-		const checking = settled(part ? [warm()] : [check(), warm()]).then(
+		const checking = settled(packageOnly ? [] : [check(), warm()]).then(
 			() => null,
 			(error) => error,
 		);
 		const installable = waitForWindow || windowPublished();
 		if (!installable) console.log("The install smoke is skipped: this commit's window is in no release yet.");
-		const release = await buildRelease({ out, targets: [hostTarget()], site: mine(0), fetchWindows: installable });
+		const release = await buildRelease({ out, targets: [hostTarget()], site: true, fetchWindows: installable });
 		// Only the window download needs it; the tests run without a token.
 		delete process.env.GH_TOKEN;
 		const checkFailure = await checking;
 		if (checkFailure) throw checkFailure;
-		await test(out, { withSmoke: installable, mine });
-		if (installable && !release.dirty && !part) recordPass(release.commit);
+		await test(out, { tiers: packageOnly ? ["package"] : ["core", "gui", "package"], withSmoke: installable });
+		if (installable && !release.dirty && !packageOnly) recordPass(release.commit);
 		console.log(
 			`PASSED ${release.commit.slice(0, 12)}${release.dirty ? " with uncommitted changes" : ""} on Node ${process.version} (${hostTarget()}) in ${Math.round((Date.now() - started) / 1000)} s`,
 		);
@@ -163,10 +179,12 @@ try {
 	const { values } = parseArgs({
 		options: { "wait-for-window": { type: "boolean", default: false }, part: { type: "string" } },
 	});
-	if (values.part !== undefined && !["checks", "1/2", "2/2"].includes(values.part))
-		throw new Error(`unknown part ${values.part}; known: checks, 1/2, 2/2`);
+	const [, number, shards] = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(values.part ?? "")?.map(Number) ?? [];
 	if (values.part === "checks") await check();
-	else await all({ waitForWindow: values["wait-for-window"], part: values.part });
+	else if (number <= shards) await shard(number, shards);
+	else if (values.part === undefined || values.part === "package")
+		await all({ waitForWindow: values["wait-for-window"], packageOnly: values.part === "package" });
+	else throw new Error(`unknown part ${values.part}; known: checks, package and shards such as 1/4`);
 } catch (error) {
 	console.error(`ci: ${error.message.split("\n")[0]}`);
 	process.exitCode = 1;
