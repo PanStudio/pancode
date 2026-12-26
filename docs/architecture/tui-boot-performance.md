@@ -43,9 +43,9 @@ Every command enables Node's module compile cache under PanCode's cache director
 
 | Mode | How it is selected | Behavior |
 | --- | --- | --- |
-| Compact | `interface.outputDetail: compact` | Identity header, any blockers and a tagline (first boot in a project adds the wordmark when the terminal fits); no orientation reads or optional learning tips. |
-| Standard | `interface.outputDetail: standard` (default) | One-band wordmark from 57 columns and 30 rows (11-row stacked wordmark on first boot from 76 columns and 24 rows), identity row, blockers, `project` (when root differs from cwd), `awareness` (with preload files when up to date), `usage` when connected subscription quota is available, `last here` and a tagline. Under 44 columns fact labels stack above their values; under 20 rows it drops to the Compact form. Route, autonomy, workspace and context remain in the footer. |
-| Detailed | `interface.outputDetail: detailed` | Adds `health` (route health verdict) and `sandbox` (OS sandbox verdict) to the Standard launchpad facts, using the same wordmark thresholds and falling back to the Compact form under 20 rows. |
+| Compact | `interface.outputDetail: compact` | The same welcome as Standard and the same header row after it. The closed footer is one row. |
+| Standard | `interface.outputDetail: standard` (default) | The welcome fills the rows above the input box until the first message, then one header row holds the folder, the branch and, once it has scrolled away, the last message. Under 60 columns or 20 rows, and without truecolor, both are plain rows. The closed footer is three rows. |
+| Detailed | `interface.outputDetail: detailed` | The same welcome as Standard. The header row adds the linked issue or pull request, the last check, the changed files and the session's age, and the closed footer fills its first and last row. |
 | No color | `NO_COLOR=1` | Same labels and meters without color. |
 
 Output detail never overrides `interface.smoothStreaming` or terminal motion preferences.

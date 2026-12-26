@@ -1323,11 +1323,13 @@ removes it.
 <details>
 <summary>What crash recovery removes, preserves, and refuses to touch</summary>
 
-At the next start in the same checkout, a claim that is still `active` while its
-owner is gone is a crash. An instruction file the run had overlaid for a
-delegated harness, which its claim names, is first put back to its base content
-and seen by git again. Recovery runs once the first frame is up, and no
-dispatch is admitted until it has finished.
+At the next start of the terminal, an ACP session or `pancode run` in the same
+checkout, a claim that is still `active` while its owner is gone is a crash.
+`pancode run --agent` and `pancode fleet run` do not look for one. An
+instruction file the run had overlaid for a delegated harness, which its claim
+names, is first put back to its base content and seen by git again. Recovery
+runs once the first frame is up, and no dispatch is admitted until it has
+finished.
 
 A worktree with no commit beyond its base and no modified, staged, or untracked
 file is removed with its branch, and so is one whose tmpfs working tree a reboot
@@ -1979,7 +1981,7 @@ When `proposals: true`, every roster member first runs with a read-only dispatch
 
 `--detach` starts the fleet in a background process and returns once the fleet root is recorded. It prints `fleet <name>: accepted root=fleet-<hex> pid=<pid> log=<path>` in text, or one `fleet_accepted` line under `--output-format json` or `stream-json`, and the background process writes its output to that log. A start refused before the root exists answers as the foreground command would. `pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]` waits for the root to seal, prints its fleet result (one summary line, or the `fleet_end` document with `--json`) and exits with the root's own exit code. It exits 1 when the owning process died before sealing and 75 when `--timeout` expires with the fleet still live. `pancode fleet list [--all-projects] [--limit N] [--json]` lists this project's fleet roots, newest first, each with its state (`sealed`, `seal-failed`, `ended`, `running` or `orphaned`) and its sealed outcome.
 
-Run resumption is separate from `pancode fleet admission open`, which reopens dispatch admission after an operator drain. A resumable fleet run records its playbook name, rendered plan hash, ordered step identifiers, variables, and terminal run references (run id and run digest) in the durable fleet ledger under the state directory. Runs started from the TUI through `/fleet run` use the same durable record and can be resumed with `fleet run --resume`. `--resume` starts a new fleet run after replaying the longest successful, integrity-valid prefix of the named prior run, in declared step order. The new run records the prior fleet run as its resume parent. Replayed steps are reported as `replayed`, retain their original run or code-report references, and do not create new runs. Replayed steps are announced after the run starts, so `stream-json` output reads `fleet_started` before the replayed `step_dispatched` and `step_settled` lines.
+Run resumption is separate from `pancode fleet admission open`, which reopens dispatch admission after an operator drain. A resumable fleet run records its playbook name, rendered plan hash, ordered step identifiers, variables, and terminal run references (run id and run digest) in the durable fleet ledger under the state directory. Runs started from the TUI through `/fleet run` use the same durable record and can be resumed with `fleet run --resume`. `--resume` starts a new fleet run that takes over every finished step of the prior run whose record is intact and whose change is still in the files, wherever the plan lists it. In a task worktree, everything recorded from the first writing step that was not done on runs again from clean files. A step that depends on one that runs again runs again too. Naming an older run of a task worktree takes up the last run of that worktree, and is refused when the last run cannot be told. The new run records the prior fleet run as its resume parent. Replayed steps are reported as `replayed`, retain their original run or code-report references, and do not create new runs. Replayed steps are announced after the run starts, so `stream-json` output reads `fleet_started` before the replayed `step_dispatched` and `step_settled` lines.
 
 The current playbook must compile to the same plan hash. A mismatch refuses before execution and names each changed step and the fields that changed, for example `step 2 b: commandId changed` followed by the prior and current value of each field (a long prompt prints as its digest). An added or removed step reads `added` or `removed`. When every step matches, the change is plan-level (the task, `maxWorkers`, `writers`, isolation, `onFailure` or loops) and the refusal says so. The plan hash covers each code step's command id, not the command's argv in `commands.yaml`. The prior run must belong to the same playbook name, and the variables must exactly match the original run. A different value, an added value, or an omitted value is refused even when the resulting task text would otherwise be similar. An unknown run id is refused as not found in the durable fleet ledger.
 
