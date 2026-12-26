@@ -61,7 +61,8 @@ export async function decideFleetLoop(
 		subjects: subject === undefined ? [] : [{ runId: subject.runId, digest: subject.digest }],
 		decider: { runId: decider.runId, digest: decider.digest },
 		correlation,
-		output: stepResult.output,
+		// A taken-over review is judged by its sealed report; the copy in the fleet record on disk proves nothing.
+		output: replayed.has(step.id) ? (decider.finalReport ?? "") : stepResult.output,
 		reviewer: decider.inspection,
 	});
 	fleet.independentReviewFresh = decided.verdict === "pass" && correlation.independent;
