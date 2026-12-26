@@ -64,6 +64,7 @@ import type { AskUserHandler } from "../../tools/ask-user.js";
 import { type BackgroundWork, backgroundShellLabel } from "../../tools/background-work.js";
 import type { ToolBootstrapHandle } from "../../tools/bootstrap.js";
 import { mcpSubmitReader } from "../../tools/gateway/mcp-submit-reader.js";
+import { restoreLostBackgroundShells } from "../../tools/lost-background-shells.js";
 import type { ToolRegistry } from "../../tools/registry/contract.js";
 import type { VisionSidecar } from "../../tools/vision-sidecar.js";
 import type { BootOptions } from "../boot-options.js";
@@ -202,6 +203,7 @@ function wireBackgroundShellLifecycle(deps: {
 	termination: ReturnType<typeof getTerminationCoordinator>;
 	emitNotice: (text: string) => void;
 	bootStderr: (text: string) => void;
+	readEntries: () => ReadonlyArray<SessionEntry>;
 }): { noteSession: (sessionId: string | null) => void; stop: () => Promise<void>; unsubscribe: () => void } {
 	let rememberedSessionId: string | null = deps.session?.current()?.id ?? null;
 	// Track lazily created sessions when a shell starts so replacing that conversation retires it (#58).
@@ -212,8 +214,11 @@ function wireBackgroundShellLifecycle(deps: {
 		const nextSessionId = deps.session?.current()?.id ?? null;
 		const previousSessionId = rememberedSessionId;
 		rememberedSessionId = nextSessionId;
-		if (previousSessionId === null || previousSessionId === nextSessionId) return;
-		const stopped = deps.backgroundWork.retire(previousSessionId, "conversation replaced");
+		if (previousSessionId === nextSessionId) return;
+		const stopped =
+			previousSessionId === null ? [] : deps.backgroundWork.retire(previousSessionId, "conversation replaced");
+		// After the retire: ids start at sh-1 in every process, so the two conversations may share one.
+		if (nextSessionId !== null) restoreLostBackgroundShells(deps.backgroundWork, nextSessionId, deps.readEntries());
 		if (stopped.length === 0) return;
 		const ids = stopped.map((shell) => shell.id).join(", ");
 		deps.emitNotice(`Background commands stopped (conversation replaced): ${ids}`);
@@ -551,6 +556,7 @@ export function startBootChat(input: BootChatInput) {
 			else bootStderr(`${text}\n`);
 		},
 		bootStderr,
+		readEntries: readCurrentSessionEntries,
 	});
 	memoryGuardian.wake("ready");
 	const wikiRuntime = wireBootWikiRuntime(input, chat);
@@ -625,6 +631,7 @@ export function startBootChat(input: BootChatInput) {
 				// parent onto.
 				const ports = { session, chat, readEntries: () => resumedEntries, buildMessages: buildResumedMessages };
 				replayCurrentSession(ports, resumedMeta.id, "leaf", leafTurnId);
+				restoreLostBackgroundShells(backgroundWork, resumedMeta.id, resumedEntries);
 			} catch (err) {
 				chat.resetForSession(leafTurnId);
 				bootStderr(

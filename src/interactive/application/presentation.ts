@@ -15,7 +15,12 @@ import { setDiffusionFramesEnabled } from "../../engine/apis/diffusion-frames.js
 import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
-import { backgroundShellFailed, backgroundShellOutcome } from "../../tools/background-work.js";
+import {
+	type BackgroundShell,
+	backgroundShellFailed,
+	backgroundShellLabel,
+	backgroundShellOutcome,
+} from "../../tools/background-work.js";
 import { rowNeedsInput } from "../activity-marks.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
@@ -503,8 +508,15 @@ export function createAppPresentation(scope: ApplicationScope) {
 				);
 			})
 		: undefined;
+	const nameLostShell = (shell: BackgroundShell): void => {
+		appendNotice("warn", `${backgroundShellOutcome(shell)} (${backgroundShellLabel(shell.command)})`, busNoticeSink);
+	};
+	// The ones the start found, before this surface listened.
+	for (const shell of deps.backgroundWork?.list() ?? []) if (shell.result?.details?.lost === true) nameLostShell(shell);
 	unsubscribeBackgroundShells = deps.backgroundWork?.subscribe((shell, change) => {
-		if (!jobNoticesOpen || change !== "finished") return;
+		if (!jobNoticesOpen) return;
+		if (change === "lost") nameLostShell(shell);
+		if (change !== "finished") return;
 		const currentSessionId = deps.session?.current()?.id ?? deps.chat.getSessionId();
 		if (shell.sessionId !== null && currentSessionId !== null && shell.sessionId !== currentSessionId) return;
 		appendNotice(backgroundShellFailed(shell) ? "warn" : "info", backgroundShellOutcome(shell), busNoticeSink);

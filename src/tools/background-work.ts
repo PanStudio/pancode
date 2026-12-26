@@ -56,8 +56,11 @@ export interface BackgroundShellLiveOutput {
 	omittedByPolicy?: boolean;
 }
 
-/** What changed for a shell: it moved to the background, settled, was collected, or was stopped by `retire`. */
-type BackgroundShellChange = "started" | "finished" | "collected" | "retired";
+/**
+ * What changed for a shell: it moved to the background, settled, was collected, was stopped by `retire`, or was found
+ * lost in a resumed conversation.
+ */
+type BackgroundShellChange = "started" | "finished" | "collected" | "retired" | "lost";
 
 export interface BackgroundWork {
 	/** Publish a running call's control; returns the deregistration handle, harmless to call twice. */
@@ -87,6 +90,8 @@ export interface BackgroundWork {
 	}): BackgroundShell;
 	/** Store the settled result of a background shell. A retired or unknown id is ignored. */
 	settleShell(id: string, result: ToolResult): void;
+	/** A command this conversation started before it closed and has no result of: finished, under its old id. */
+	restoreLost(shell: Pick<BackgroundShell, "id" | "command"> & { sessionId: string }): void;
 	/** Background shells not yet dropped, oldest first; with a session id, those of it the agent may know. */
 	list(sessionId?: string | null): ReadonlyArray<BackgroundShell>;
 	/** The agent's uncollected shells as one-run batch views (total 1, terminal 0 or 1) for the nudge, the wake and turn control. */
@@ -170,6 +175,7 @@ export function backgroundShellLabel(command: string): string {
 
 function exitWords(result: ToolResult | undefined): string {
 	const details = result?.details;
+	if (details?.lost === true) return "result lost when this conversation closed";
 	if (details?.timedOut === true) return "timed out";
 	if (details?.aborted === true) return "stopped";
 	if (typeof details?.exitCode === "number") return `exit ${details.exitCode}`;
@@ -320,6 +326,16 @@ export function createBackgroundWork(): BackgroundWork {
 			shell.result = capShellResult(result, shellLaunchCaps.get(shell) ?? DEFAULT_SETTINGS.context.toolResultMaxBytes);
 			emit(shell, "finished");
 			wakeWaiters(id);
+		},
+		restoreLost({ id, sessionId, command }) {
+			if (shells.has(id)) return;
+			nextShell = Math.max(nextShell, Number(id.slice(BACKGROUND_SHELL_PREFIX.length)) + 1);
+			const message =
+				"bash: this conversation closed while the command ran, or before its result was read. Its output is lost and it reports nothing more; run it again if it is still needed.";
+			const result: ToolResult = { kind: "error", message, details: { lost: true } };
+			const shell: BackgroundShell = { id, sessionId, command, startedAt: Date.now(), state: "finished", result };
+			shells.set(id, shell);
+			emit(shell, "lost");
 		},
 		list(sessionId) {
 			const all = [...shells.values()];
