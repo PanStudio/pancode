@@ -10,11 +10,11 @@
  * - Supersession runs before dedup: every new turn invalidates any earlier in-flight
  *   request even when the input is identical. Dedup compares exact outbound prompt
  *   bytes against the last completed refresh to avoid redundant calls.
- * - Tracks explicit operator `/rename` ownership (and treats pre-existing names as
- *   operator-owned across restarts) and invalidates all pending work on park/switch.
- * - The same title names the session's goal while the session founded it and the goal's title is still
- *   provisional. The goal and its revision are observed before the call; the store refuses the publish when the
- *   session moved or the goal changed meanwhile (an operator rename among them), so a late title touches neither goal.
+ * - Tracks explicit operator `/rename` ownership (across restarts a name is the operator's unless the
+ *   goal records it as generated) and invalidates all pending work on park/switch.
+ * - The same title names the session's goal while the session founded it and the operator has not named the goal.
+ *   The goal and its revision are observed before the call; the store refuses the publish when the session moved or
+ *   the goal changed meanwhile (an operator rename among them), so a late title touches neither goal.
  */
 
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -30,6 +30,7 @@ import {
 	effectiveThreadId,
 	type MemberRef,
 	type SessionContract,
+	type SessionMeta,
 	threadForMember,
 } from "../domains/session/index.js";
 import type { OperatorMemoryStorePort } from "./operator-memory.js";
@@ -67,7 +68,7 @@ interface PendingRefresh {
 	readonly inputKey: string;
 }
 
-/** The founder's provisional goal as observed now, or null when this session cannot name a goal. */
+/** The founder's goal as observed now, or null when this session cannot name it: the operator did, or it is not its own. */
 function founderGoal(session: SessionContract | undefined, sessionId: string): MemberRef | null {
 	const meta = session?.current();
 	if (meta?.id !== sessionId) return null;
@@ -75,10 +76,21 @@ function founderGoal(session: SessionContract | undefined, sessionId: string): M
 	if (threadId !== `t_${sessionId}`) return null;
 	try {
 		const thread = threadForMember(meta);
-		return thread.titleSource === "provisional" ? { sessionId, threadId, revision: thread.revision } : null;
+		return thread.titleSource === "user" ? null : { sessionId, threadId, revision: thread.revision };
 	} catch {
 		// An unreadable goal header is reported by goal navigation; the session title still publishes.
 		return null;
+	}
+}
+
+/** A session records its name but not who gave it; its goal records both. */
+function isGeneratedName(meta: SessionMeta, name: string): boolean {
+	try {
+		const { title, titleSource } = threadForMember(meta);
+		return titleSource === "semantic" && title === name;
+	} catch {
+		// An unreadable goal header proves nothing, so the name stays the operator's.
+		return false;
 	}
 }
 
@@ -265,8 +277,8 @@ export function createSemanticSessionTitleController(deps: SemanticSessionTitleD
 		const currentName = meta?.name?.trim() ?? "";
 		if (!seenSessions.has(sessionId)) {
 			seenSessions.add(sessionId);
-			// Any name already present when first observed (e.g. resumed after restart) is treated as operator-owned.
-			if (currentName.length > 0) operatorOwnedSessions.add(sessionId);
+			// A name already present when first observed (e.g. resumed after restart) is the operator's, unless PanCode gave it.
+			if (meta && currentName.length > 0 && !isGeneratedName(meta, currentName)) operatorOwnedSessions.add(sessionId);
 		}
 		if (operatorOwnedSessions.has(sessionId)) return;
 
