@@ -20,6 +20,7 @@ import { loadApiClient } from "../../engine/agent.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
+import { keepUnsentText } from "../kept-draft.js";
 import { projectShadowNotice } from "../project-shadow-notice.js";
 import { registerReportDraftReview } from "../report-draft-review.js";
 import { REPORT_OFFER_AWAY_MS, REPORT_OFFER_NOTICE_KEY, REPORT_OFFER_TTL_MS } from "./overlays.js";
@@ -69,6 +70,7 @@ export function createAppStartup(scope: ApplicationScope) {
 		presentation.collapseWelcomeDashboard();
 		scope.slashRuntime.dispatchCommand(`/attach ${deps.startupAttach}`);
 	}
+	if (deps.session) getTerminationCoordinator().onDrain(keepUnsentText(editor, deps.session, deps.bus));
 	if (lease) {
 		const adopted = lease.adopt({
 			root: presentation.root,

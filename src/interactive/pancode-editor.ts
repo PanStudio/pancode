@@ -84,6 +84,8 @@ export class PancodeEditor extends Editor {
 	private suggestionChrome: EditorSuggestionChrome | null = null;
 	private lastRenderWidth: number | null = null;
 	private suppressDraftMutationNotify = false;
+	/** Heard after every change to the unsent text, whatever made it. */
+	onDraftChange: (() => void) | null = null;
 	/** Right opened the `@` viewer; it stays open while the list does and shows whichever file row is selected. */
 	private fileViewOpen = false;
 	/** The file the viewer last read, how far it has scrolled, and the body rows it drew. */
@@ -172,6 +174,15 @@ export class PancodeEditor extends Editor {
 		this.restoredDraft = text.length > 0;
 	}
 
+	/** Put a draft kept with its session back. Text already in the box stays, and the draft waits aside for an empty one. */
+	returnDraft(text: string, shell: boolean): void {
+		if (this.unsentDraft() !== "") {
+			this.parkedDraft = this.parkedDraft === null ? text : `${this.parkedDraft}\n\n${text}`;
+			this.revision += 1;
+		} else if (shell) this.setText(text);
+		else this.setRestoredText(text);
+	}
+
 	/** Everything typed and not sent, including a draft set aside for a command. */
 	unsentDraft(): string {
 		return [this.parkedDraft ?? "", this.getExpandedText()].filter((part) => part.trim().length > 0).join("\n\n");
@@ -228,14 +239,14 @@ export class PancodeEditor extends Editor {
 		boardSteer: { runId: string; agentId: string } | null;
 		voicePreview: string | null;
 	}): void {
-		if (this.suppressDraftMutationNotify) return;
 		if (
 			this.getText() !== before.text ||
 			this.parkedDraft !== before.parkedDraft ||
 			this.boardSteer !== before.boardSteer ||
 			this.voicePreview !== before.voicePreview
 		) {
-			this.suggestionChrome?.onDraftMutation?.();
+			this.onDraftChange?.();
+			if (!this.suppressDraftMutationNotify) this.suggestionChrome?.onDraftMutation?.();
 		}
 	}
 
@@ -356,7 +367,8 @@ export class PancodeEditor extends Editor {
 			const cut = this.voicePreview.length > most;
 			return `${GLYPH.running} ${cut ? `${GLYPH.ellipsis}${this.voicePreview.slice(1 - most)}` : this.voicePreview}`;
 		}
-		if (this.parkedDraft !== null) return `draft kept ${GLYPH.sep} back after this command`;
+		if (this.parkedDraft !== null)
+			return `draft kept ${GLYPH.sep} back after this ${/^[/!]/u.test(this.getText()) ? "command" : "message"}`;
 		if (!this.restoredDraft) return "";
 		// Enter queues during a run, and the footer already says so.
 		const enter = this.chrome.getTurnPhase?.()?.kind === "streaming" ? "" : ` ${GLYPH.sep} Enter sends`;
@@ -1213,7 +1225,7 @@ export class PancodeEditor extends Editor {
 		try {
 			this.revision += 1;
 			if (this.restoredDraft && !this.bracketedPasteActive && (data === "/" || data === "!") && this.cursorAtEnd()) {
-				this.parkedDraft = this.getExpandedText();
+				this.parkedDraft = this.unsentDraft();
 				this.restoredDraft = false;
 				this.pastedBangOffsets.clear();
 				super.setText("");
