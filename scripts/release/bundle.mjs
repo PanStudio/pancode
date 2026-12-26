@@ -13,7 +13,7 @@
  *   <bundle>/bundle.json                   { version, target, node }
  *
  * The package tree is the same bytes in every bundle: its only native code is prebuilt for every platform
- * inside one dependency. Runs on Linux with GNU tar, gzip and unzip.
+ * inside one dependency. Runs on Linux with GNU tar, Python and unzip.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, createWriteStream, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -137,7 +137,9 @@ async function archive(file, trees, mtime) {
 		],
 		{ stdio: ["ignore", "pipe", "inherit"] },
 	);
-	const gzip = spawn("gzip", ["-n", "-9"], { stdio: ["pipe", "pipe", "inherit"] });
+	const gzip = spawn("python3", ["-S", fileURLToPath(new URL("pgzip.py", import.meta.url))], {
+		stdio: ["pipe", "pipe", "inherit"],
+	});
 	await Promise.all([
 		pipeline(tar.stdout, gzip.stdin),
 		pipeline(gzip.stdout, createWriteStream(file)),
