@@ -71,7 +71,6 @@ export function createPresentationPanels(scope: PresentationScope) {
 		providers: deps.providers,
 		getTerminalRows: () => (deps.tui as Partial<Pick<TUI, "terminal">>).terminal?.rows,
 		getWorkspaceSnapshot: getLiveWorkspaceSnapshot,
-		getTitle: () => deps.getThreadTitle?.() ?? null,
 		hasTranscript: () => chatPanel.renderRegions(deps.terminal.columns).rows > 0,
 		isPlaceTaken: () => deps.transcriptSide?.shown() === true || (deps.workspaceSurfaces?.active() ?? null) !== null,
 		scrollsAway: settings.interface.mode !== "fullscreen",

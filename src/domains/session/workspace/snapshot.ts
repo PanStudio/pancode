@@ -20,6 +20,8 @@ export interface WorkspaceSnapshot {
 	dirty: boolean | null;
 	ahead: number | null;
 	behind: number | null;
+	/** Tracked files that differ from HEAD; only the live snapshot of `workspace-facts.ts` counts them. */
+	changedFiles?: number;
 	recentCommits: ReadonlyArray<WorkspaceCommit>;
 	remoteUrl: string | null;
 	/** HEAD names no branch: the abbreviated commit it sits on (`git-probe.ts`). */

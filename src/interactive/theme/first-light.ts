@@ -3,32 +3,37 @@
 /**
  * First light, the top of PanCode's screen: the name stands on a line of light, emerald to the left and azure to the
  * right, with the mark's amber heart between Pan and Code. The welcome fills every row above the input box. When the
- * first message goes out the line rises to row four and the light becomes two wings, which hold where you are.
+ * first message goes out the line rises, the letters leave over the top, and the light stays as the one row of the
+ * header, with the heart's point at its left end and what the header says on it.
  *
  * Everything here is a pure drawing of its arguments. Shapes are drawn at an eighth of a cell, and every cell becomes
  * the block character and the two colours that fit it best: halves, quadrants and eighths only, because the
  * maintainer's font has no triangles.
  */
 import { hexRgb } from "../../core/theme-sgr.js";
-import type { Rgb } from "../../core/theme-token-hex.js";
+import { contrastRatio, type Rgb, relativeLuminance } from "../../core/theme-token-hex.js";
 import { visibleWidth } from "../../engine/tui.js";
 
-/** Rows of the header at rest. */
-export const FIRST_LIGHT_ROWS = 4;
 /** Under this width the letters have no air around them. */
 export const FIRST_LIGHT_MIN_COLS = 60;
-/** A shorter terminal keeps its rows for the chat, and its header at rest is one row. */
+/** A shorter terminal keeps its rows for the chat. */
 export const FIRST_LIGHT_MIN_ROWS = 20;
+/** Where the header's mark comes to its point, and the columns its words leave free at either end. */
+const MARK_AT = 3.5;
+export const HEADER_LEFT = 8;
+export const HEADER_RIGHT = 2;
+
+/** Words of one kind in the header; `words` are the operator's own. */
+export type HeaderRun = readonly [text: string, ink: "pan" | "strong" | "words" | "plain", bold?: boolean];
 
 export interface FirstLightWords {
 	/** The project folder's name. */
 	readonly folder: string;
-	/** The branch, `*` behind it while the tree is dirty; empty without git. */
-	readonly branch: string;
-	/** The session's title; shown at rest from 100 columns on. */
-	readonly title: string;
 	/** The welcome's last two rows: what there is, and when it was or what to do about it. */
 	readonly say: readonly [string, string];
+	/** The two ends of the header, already cut to the room they have. */
+	readonly left: readonly HeaderRun[];
+	readonly right: readonly HeaderRun[];
 }
 
 const inkOf = (hexes: Record<keyof typeof DARK, string>) =>
@@ -74,25 +79,27 @@ const mix = (a: Rgb, b: Rgb, t: number): Rgb => [
 const clamp = (x: number): number => Math.min(1, Math.max(0, x));
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 const ease = (t: number): number => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+const smooth = (x: number): number => clamp(x) ** 2 * (3 - 2 * clamp(x));
 
-/** `rows` are the rows above the input box, and `t` runs from the welcome at 0 to the header at rest at 1. */
+/** `rows` are the rows above the input box, and `t` runs from the welcome at 0 to the header at 1. */
 export function drawFirstLight(words: FirstLightWords, cols: number, rows: number, t: number, ink: FirstLightInk) {
 	const e = ease(clamp(t));
 	const middle = Math.floor(cols / 2);
 	const [largest] = SIZES.find(([size, wide]) => size <= rows * 0.28 && wide <= cols) ?? [SMALLEST];
-	const line = Math.round(lerp(rows * 0.56, FIRST_LIGHT_ROWS, e));
+	const line = Math.round(lerp(rows * 0.56, 1, e));
 	const want = lerp(largest, SMALLEST, e);
 	let size = SMALLEST;
 	for (const [other] of SIZES) if (Math.abs(other - want) <= Math.abs(size - want)) size = other;
-	const cells = new Cells(cols, Math.round(lerp(rows, FIRST_LIGHT_ROWS, e)), light(cols, ink, rows, line, e));
-	heart(cells, ink, middle, line, lerp(Math.round(largest * 0.8), FIRST_LIGHT_ROWS, e));
-	const rest = e > 0.85;
-	const pan = word("Pan", rest ? 0 : size);
+	const cells = new Cells(cols, Math.round(lerp(rows, 1, e)), light(cols, ink, rows, line, e));
+	const aside = smooth((t - 0.5) / 0.5);
+	heart(cells, ink, lerp(middle, MARK_AT, aside), line, lerp(Math.round(largest * 0.8), 4, e), aside);
+	const foot = Math.round(line * (1 - smooth((t - 0.35) / 0.3)) * 2) / 2;
 	const air = Math.round(size * 0.72) + 1;
-	cells.fill(pan.shapes, ink.pan, middle - (rest ? 5 : air) - pan.width, line);
-	cells.fill(word("Code", rest ? 0 : size).shapes, ink.code, middle + (rest ? 5.5 : air), line);
+	const pan = word("Pan", size);
+	cells.fill(pan.shapes, ink.pan, middle - air - pan.width, foot);
+	cells.fill(word("Code", size).shapes, ink.code, middle + air, foot);
 	if (e < 0.2) welcomeWords(cells, words, ink, rows, line, 1 - e * 5);
-	if (e > 0.9) restWords(cells, words, ink, (e - 0.9) * 10);
+	if (e > 0.9) headerWords(cells, words, ink, (e - 0.9) * 10);
 	return cells.rows();
 }
 
@@ -110,17 +117,22 @@ interface Light {
 function light(cols: number, ink: FirstLightInk, rows: number, line: number, e: number): Light {
 	const middle = Math.floor(cols / 2);
 	const reach = lerp(Math.min(line, cols * 0.3), 60, e ** 6);
-	const power = lerp(1.7, 0.05, e ** 3);
-	const soft = lerp(cols * 0.22, 0.01, e ** 4);
+	const power = lerp(1.7, 0, e ** 3);
+	const soft = cols * 0.22;
 	const lit: Rgb[] = [];
 	const edge: Rgb[] = [];
 	for (let x = 0; x < cols; x++) {
 		const from = x + 0.5 - middle;
-		const far = clamp(Math.abs(from) / (cols / 2)) ** lerp(1.5, 0.8, e);
+		const far = clamp(Math.abs(from) / (cols / 2)) ** 1.5;
 		const side = clamp(from / soft + 0.5);
 		const blend = side * side * (3 - 2 * side);
 		const wing = mix(mix(ink.left, ink.leftFar, far), mix(ink.right, ink.rightFar, far), blend);
-		lit.push(mix(wing, mix(ink.pan, ink.code, blend), 0.22 * (1 - e) * (1 - far)));
+		// The header's light starts at its mark: emerald that fades out, then azure that gathers at the right end.
+		const along = clamp((x - MARK_AT) / (cols - MARK_AT));
+		const near = mix(ink.left, ink.leftFar, clamp(along / 0.6) ** 0.9);
+		const end = mix(ink.right, ink.rightFar, clamp((1 - along) / 0.75) ** 1.1 * 0.55 + 0.25);
+		const row = mix(near, end, smooth((along - 0.3) / 0.45));
+		lit.push(mix(mix(wing, mix(ink.pan, ink.code, blend), 0.22 * (1 - far)), row, e));
 		edge.push(mix(ink.ground, mix(ink.pan, ink.code, side), 0.75 * (1 - far) ** 1.2));
 	}
 	const strength = (y: number): number =>
@@ -128,15 +140,16 @@ function light(cols: number, ink: FirstLightInk, rows: number, line: number, e: 
 	return { ground: ink.ground, line, lit, edge, strength };
 }
 
-/** The V of the mark cut out of the light, a bar on top and the amber heart in it. */
-function heart(cells: Cells, ink: FirstLightInk, middle: number, line: number, tall: number): void {
-	if (tall < 5.5) {
-		// At four rows it is drawn by hand: half a cell in for every half row down.
-		for (let step = 0; step < 8; step++) {
-			const bar = (width: number, colour: Rgb): void =>
-				cells.fill([box(-width / 2, step / 2 - 4, width)], colour, middle, line);
-			bar(10 - step, ink.ground);
-			if (step !== 2) bar(8 - step, step < 2 ? ink.top : mix(ink.heart, ink.heartLow, (step - 3) / 4));
+/**
+ * The V of the mark cut out of the light, a bar on top and the amber heart in it. On its way `aside` the heart widens to
+ * the point the header has, whose last form is drawn by hand.
+ */
+function heart(cells: Cells, ink: FirstLightInk, middle: number, line: number, tall: number, aside: number): void {
+	if (aside === 1) {
+		cells.fill([box(-MARK_AT, -1, 2 * MARK_AT, 1)], ink.ground, middle, line);
+		for (const [i, deep] of [3, 6, 8, 6, 3].entries()) {
+			const glow = mix(ink.heart, ink.heartLow, 0.5 - 0.15 * Math.abs(i - 2));
+			cells.fill([box(i - 2.5, -1, 1, deep / 8)], glow, middle, line);
 		}
 		return;
 	}
@@ -150,10 +163,12 @@ function heart(cells: Cells, ink: FirstLightInk, middle: number, line: number, t
 		...at(32 + half(bottom) - inset, bottom),
 		...at(32 - half(bottom) + inset, bottom),
 	];
-	cells.fill([trapeze(4, 60, 0)], ink.ground, middle, line);
-	cells.fill([trapeze(4, 22.5, 5.6)], ink.top, middle, line);
+	const toward = (from: number[], to: number[]): number[] => from.map((v, i) => lerp(v, to[i] ?? v, aside));
+	cells.fill([toward(trapeze(4, 60, 0), box(-MARK_AT, -1, 2 * MARK_AT, 1))], ink.ground, middle, line);
+	cells.fill([toward(trapeze(4, 22.5, 5.6), box(-3, -2, 6, 1))], ink.top, middle, line);
 	const glow = (y: number): Rgb => mix(ink.heart, ink.heartLow, clamp((y - (line + at(0, 27.5)[1])) / (24.4 * scale)));
-	cells.fill([[...at(19.93, 27.5), ...at(44.07, 27.5), ...at(32, 51.87)]], glow, middle, line);
+	const amber = [...at(19.93, 27.5), ...at(44.07, 27.5), ...at(32, 51.87)];
+	cells.fill([toward(amber, [-3, -1, 3, -1, 0, 0])], glow, middle, line);
 }
 
 /** One axis, everything centred on it; the first line says what the name means. */
@@ -188,23 +203,26 @@ function welcomeWords(
 }
 export const TAGLINE = "Systems software for coding agents";
 
-/** On the wings: the folder and its branch left, the session's title right where there is room for it. */
-function restWords(cells: Cells, words: FirstLightWords, ink: FirstLightInk, shown: number): void {
-	const wide = cells.cols >= 100;
-	const x = wide ? 3 : 2;
-	const room = Math.floor(cells.cols / 2) - 5 - word("Pan", 0).width - x - 1;
-	cells.write(x, 1, cut(words.folder, room), ink.strong, shown, true);
-	const dirty = words.branch.endsWith("*") ? "*" : "";
-	const branch = words.branch.slice(0, words.branch.length - dirty.length);
-	cells.write(x, 2, `${cut(branch, room - dirty.length)}${dirty}`, ink.plain, shown);
-	if (!wide) return;
-	const lines = evenLines(words.title, Math.floor(cells.cols / 2 - 29), 3);
-	for (const [index, text] of lines.entries())
-		cells.write(cells.cols - 3 - visibleWidth(text), (lines.length > 2 ? 0 : 1) + index, text, ink.strong, shown);
+/** On the light, each word as strong as it takes to be read there. */
+function headerWords(cells: Cells, words: FirstLightWords, ink: FirstLightInk, shown: number): void {
+	const say = (from: number, runs: readonly HeaderRun[]): void => {
+		let x = from;
+		for (const [text, kind, bold] of runs) {
+			let colour = ink[kind === "words" ? "strong" : kind];
+			const ground = relativeLuminance(cells.lightAt(x));
+			for (let i = 0; i < 6 && contrastRatio(relativeLuminance(colour), ground) < 4.6; i++)
+				colour = mix(colour, ink.strong, 0.4);
+			x = cells.write(x, 0, text, colour, shown, bold);
+		}
+	};
+	say(HEADER_LEFT, words.left);
+	say(cells.cols - HEADER_RIGHT - runsWidth(words.right), words.right);
 }
+export const runsWidth = (runs: readonly HeaderRun[]): number =>
+	runs.reduce((width, [text]) => width + visibleWidth(text), 0);
 
 /** `text` in `room` cells, ending in an ellipsis when it has to stop early. */
-function cut(text: string, room: number): string {
+export function cut(text: string, room: number): string {
 	if (visibleWidth(text) <= room) return text;
 	let kept = "";
 	for (const { segment } of graphemes.segment(text)) {
@@ -212,25 +230,6 @@ function cut(text: string, room: number): string {
 		kept += segment;
 	}
 	return `${kept.trimEnd()}…`;
-}
-
-/** `text` in as few lines as fit, evenly filled; what goes past `most` lines ends the last one with an ellipsis. */
-function evenLines(text: string, width: number, most: number): string[] {
-	const lay = (room: number): string[] => {
-		const lines: string[] = [];
-		for (const part of text.split(/\s+/u)) {
-			const last = lines.at(-1);
-			if (last !== undefined && (lines.length === most || visibleWidth(`${last} ${part}`) <= room))
-				lines[lines.length - 1] = `${last} ${part}`;
-			else lines.push(part);
-		}
-		return lines;
-	};
-	const fits = (lines: readonly string[], room: number): boolean => lines.every((entry) => visibleWidth(entry) <= room);
-	const { length } = lay(width);
-	let room = width;
-	while (room > 8 && fits(lay(room - 1), room - 1) && lay(room - 1).length === length) room--;
-	return lay(room).map((entry) => cut(entry, width));
 }
 
 // ---- letters ----
@@ -264,15 +263,15 @@ const OUTLINES: Readonly<Record<string, string>> = {
 const SMALL_LETTERS = 0.527;
 const CAPITALS = 0.703;
 
-/** The same letters by hand on half cells and half rows, 3.5 rows high. */
+/** The same letters by hand on half cells and half rows, 3.5 rows high, with stems of one and a half cells. */
 const BY_HAND: Readonly<Record<string, string>> = {
-	P: "#######. ##....## ##....## ##....## #######. ##...... ##......",
-	a: "....... ....... .#####. .....## .###### ##...## .######",
-	n: "....... ....... ######. ##...## ##...## ##...## ##...##",
-	C: ".######. ##....## ##...... ##...... ##...... ##....## .######.",
-	o: "....... ....... .#####. ##...## ##...## ##...## .#####.",
-	d: ".....## .....## .###### ##...## ##...## ##...## .######",
-	e: "....... ....... .#####. ##...## ####### ##..... .######",
+	P: "##########. ###.....### ###.....### ###.....### ##########. ###........ ###........",
+	a: ".......... .......... .########. .......### .######### ###....### .#########",
+	n: ".......... .......... #########. ###....### ###....### ###....### ###....###",
+	C: ".#########. ###.....### ###........ ###........ ###........ ###.....### .#########.",
+	o: ".......... .......... .########. ###....### ###....### ###....### .########.",
+	d: ".......### .......### .######### ###....### ###....### ###....### .#########",
+	e: ".......... .......... .########. ###....### ########## ###....... .#########",
 };
 
 /** Shapes relative to the word's left end and its baseline, in cells and rows. */
@@ -281,16 +280,16 @@ interface Word {
 	readonly shapes: readonly (readonly number[])[];
 }
 const drawn = new Map<string, Word>();
-/** A word at `size` rows to the em. At rest, size 0, it is the hand-drawn one; the smallest welcome has a wider cut of it. */
+/** A word at `size` rows to the em; at the smallest it is the hand-drawn one. */
 function word(text: string, size: number): Word {
 	const key = `${text}${size}`;
 	const known = drawn.get(key);
 	if (known) return known;
-	const gap = size === 0 ? 0.5 : size === SMALLEST ? 1 : Math.max(1, Math.round(size * 0.07 * CELL_RATIO * 2) / 2);
+	const gap = size === SMALLEST ? 1 : Math.max(1, Math.round(size * 0.07 * CELL_RATIO * 2) / 2);
 	const shapes: number[][] = [];
 	let x = 0;
 	for (const letter of text) {
-		const { width, shapes: own } = size > SMALLEST ? outlined(letter, size) : byHand(letter, size === SMALLEST);
+		const { width, shapes: own } = size > SMALLEST ? outlined(letter, size) : byHand(letter);
 		for (const shape of own) shapes.push(shape.map((v, i) => (i % 2 ? v : x + v)));
 		x += width + gap;
 	}
@@ -299,15 +298,14 @@ function word(text: string, size: number): Word {
 	return made;
 }
 
-/** A box half a row high. */
-const box = (x: number, y: number, width: number): number[] => [x, y, x + width, y, x + width, y + 0.5, x, y + 0.5];
+const box = (x: number, y: number, width: number, high: number): number[] => {
+	return [x, y, x + width, y, x + width, y + high, x, y + high];
+};
 
-function byHand(letter: string, wide: boolean): Word {
-	const drawing = (BY_HAND[letter] ?? "").split(" ");
-	// The wider cut has stems of one and a half cells: the second and the last but one column twice, and one more inside.
-	const rows = wide ? drawing.map((row) => row.replace(/^(.)(.)(.)(.*)(.)(.)$/u, "$1$2$2$3$3$4$5$5$6")) : drawing;
+function byHand(letter: string): Word {
+	const rows = (BY_HAND[letter] ?? "").split(" ");
 	const shapes = rows.flatMap((row, index) =>
-		[...row.matchAll(/#+/gu)].map((run) => box(run.index / 2, index / 2 - 3.5, run[0].length / 2)),
+		[...row.matchAll(/#+/gu)].map((run) => box(run.index / 2, index / 2 - 3.5, run[0].length / 2, 0.5)),
 	);
 	return { width: (rows[0]?.length ?? 0) / 2, shapes };
 }
@@ -490,6 +488,11 @@ class Cells {
 			at += width;
 		}
 		return at;
+	}
+
+	/** The light on a header's row at column `x`. */
+	lightAt(x: number): Rgb {
+		return this.behind.lit[Math.min(this.cols - 1, Math.max(0, x))] ?? this.behind.ground;
 	}
 
 	/**
