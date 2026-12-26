@@ -623,7 +623,7 @@ export async function applyTaskWorktree(input: {
 	const ignoredNote =
 		ignoredAuthored.length === 0
 			? ""
-			: `; ${ignoredAuthored.length} authored ${ignoredAuthored.length === 1 ? "file is" : "files are"} ignored by .gitignore and stay${ignoredAuthored.length === 1 ? "s" : ""} in the worktree`;
+			: `; ${ignoredAuthored.length} ${ignoredAuthored.length === 1 ? "file is" : "files are"} ignored by .gitignore and stay${ignoredAuthored.length === 1 ? "s" : ""} in the worktree`;
 	return {
 		...receipt,
 		applied: true,
@@ -752,14 +752,14 @@ export function discardTaskWorktree(worktree: TaskWorktree, preview?: TaskWorktr
 
 /**
  * The cancel-path twin of restart recovery's rule: a canceled run whose worktree
- * has no commit beyond its base and no modified, staged, or untracked file is
- * removed with its branch and claim; one that holds work is left for the
+ * has no commit beyond its base, no modified, staged, or untracked file and none
+ * Git ignores is removed with its branch and claim; one that holds work is left for the
  * caller to settle. Returns whether it was removed. Esc in the TUI and
  * `fleet cancel` both seal through the dispatch finalizer, so they share this.
  */
 export function discardIdleTaskWorktree(worktree: TaskWorktree): boolean {
 	assertOwnership(worktree);
-	if (workHeldBy(worktree) !== null) return false;
+	if (workHeldBy(worktree, true) !== null) return false;
 	cleanupTaskWorktree(worktree, true);
 	return true;
 }
