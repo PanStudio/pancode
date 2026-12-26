@@ -55,7 +55,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 		outcome: Extract<AdmitOutcome, { kind: "park" }>,
 		options: ToolInvokeOptions | undefined,
 		hookEffects?: ReadonlyArray<MiddlewareEffect>,
-		admittedLanding?: ToolCallLanding,
+		admittedLanding?: ToolCallLanding | string,
 	): Promise<RegistryVerdict> => {
 		// The hook stage already showed the loop guard this attempt; running it again would count it twice.
 		const rejected = (): string | null =>

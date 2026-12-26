@@ -75,7 +75,7 @@ function leaveUnread(at: string, entered: string | null, free: () => ReadonlySet
 	const known = unread.find((link) => link.key === key);
 	// The judgement passes every link here: a question of it that the list answered could start the same judgement again.
 	const way = followed.run(new Set(unread), () => wayToAnother(at, path.dirname(at), free()));
-	if (way === undefined) {
+	if (way === undefined || (way.computer === undefined && way.at !== null)) {
 		if (known !== undefined) known.text = null;
 		return false;
 	}

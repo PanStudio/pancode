@@ -241,7 +241,8 @@ const WSL_COMPUTERS = ["wsl.localhost", "wsl$"];
 /**
  * The first computer on the way to a path a call names, this one and those in `free` left out: by the text, through a link
  * or behind a mapped drive. A rule's computer counts, though a judgement may look there. The way ends at a computer no
- * judgement looks at, a free one too. `at` is the place there, or null when a link leads who knows where.
+ * judgement looks at, a free one too, which is not named then. `at` is the place there, or null when a link leads who
+ * knows where.
  */
 export function wayToAnother(
 	rawPath: string,
@@ -257,7 +258,7 @@ export function wayToAnother(
 			return computer !== undefined || isAnother(host, ownHosts);
 		}),
 	);
-	return computer === undefined && at !== null ? undefined : { computer, at: at ?? null };
+	return at === undefined ? undefined : { computer, at };
 }
 
 /** The computers that may hear of a session in this folder unasked: those the folder lies on or is reached through, and WSL. */

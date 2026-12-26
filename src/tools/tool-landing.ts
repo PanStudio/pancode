@@ -60,7 +60,7 @@ export function hookLandingRefusal(
 	return movedLanding(tool, now, judged.path);
 }
 
-function movedLanding(tool: string, now: string, judged: string): string {
+export function movedLanding(tool: string, now: string, judged: string): string {
 	return `${tool}: path now lands at ${now}, not at ${judged} where its extension hooks judged it; refused`;
 }
 

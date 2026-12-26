@@ -13,7 +13,6 @@ import { followNamedLinks } from "../../core/unread-links.js";
 import type { MiddlewareEffect, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { placesNamed } from "../../domains/safety/call-consequence.js";
-import { OTHER_COMPUTER_RULE_ID } from "../../domains/safety/containment.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { escapeScopeOptionConsequence, escapeScopeOptionLabel } from "../../domains/safety/escape-scope.js";
 import {
@@ -43,6 +42,8 @@ import {
 	admittedPathLanding,
 	disposeAdmissionArgs,
 	hookLanding,
+	movedElsewhere,
+	placeElsewhere,
 	prepareAdmissionCall,
 	prepareToolArgs,
 	resolveToolResultDisposition,
@@ -254,7 +255,7 @@ export function createRegistryRun(reg: RegistryScope) {
 		call: ClassifierCall,
 		decision: SafetyDecision,
 		options?: ToolInvokeOptions,
-		admittedLanding?: ToolCallLanding,
+		admittedLanding?: ToolCallLanding | string,
 		approvalNoteInput?: ApprovalNoteInput,
 	): Promise<RegistryVerdict> => {
 		let resultDisposition = spec.metadata?.resultDisposition;
@@ -271,8 +272,10 @@ export function createRegistryRun(reg: RegistryScope) {
 		// Resolved at admission for every path tool so a link swapped before the
 		// body or publish cannot move the target past admission (SAF-3). Non-path
 		// tools resolve their hook landing only when an awaited hook matches.
-		let landing: ToolCallLanding | null | undefined =
-			admittedLanding ?? throughNamedLinks(call, () => admittedPathLanding(spec, call)) ?? undefined;
+		const moved = typeof admittedLanding === "string" ? movedElsewhere(spec, call, admittedLanding) : null;
+		let landing: ToolCallLanding | null | undefined;
+		if (typeof admittedLanding === "object") landing = admittedLanding;
+		else if (moved === null) landing = throughNamedLinks(call, () => admittedPathLanding(spec, call)) ?? undefined;
 		// A flow refusal records the decision it re-shapes, then settles as blocked.
 		const flowBlocked = (reason: string): RegistryVerdict => {
 			reg.recordRegistryDisposition(call, decision, "blocked", { reasonCode: FLOW_BLOCK_REASON_CODE });
@@ -313,6 +316,7 @@ export function createRegistryRun(reg: RegistryScope) {
 			return awaited.then((effects) => [...syncAfter, ...effects]);
 		};
 		try {
+			if (moved !== null) return reg.guardBlocked(call, decision, moved);
 			// Explicit information-flow violations are final at every autonomy
 			// level, including yolo, and are decided before any hook can run the
 			// body. Permitted here grants nothing: admission already ran. A policy
@@ -691,11 +695,8 @@ export function createRegistryRun(reg: RegistryScope) {
 				}
 			}
 		}
-		// The user has not said yes to the other computer yet, and a drive's letter does not show that it is on one.
 		const admittedLanding =
-			outcome.decision.policy?.ruleId === OTHER_COMPUTER_RULE_ID
-				? undefined
-				: (judgeByText(() => admittedPathLanding(factSpec, admissionCall)) ?? undefined);
+			placeElsewhere(admissionCall) ?? judgeByText(() => admittedPathLanding(factSpec, admissionCall)) ?? undefined;
 		return reg.routeAsk(admissionCall, factCall, outcome, options, undefined, admittedLanding);
 	};
 	return { runSpec, invokeAdmitted };
