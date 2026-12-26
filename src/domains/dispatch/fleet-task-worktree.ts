@@ -67,8 +67,8 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 		}
 		reopenTaskWorktree(kept.worktree);
 		try {
-			const restarted = restartCutOffSteps(kept.worktree, input.resume.done);
-			if (restarted !== null) input.onNotice?.(`fleet ${input.fleetRootId}: ${restarted}`);
+			for (const said of restartCutOffSteps(kept.worktree, input.resume.done))
+				input.onNotice?.(`fleet ${input.fleetRootId}: ${said}`);
 		} catch (error) {
 			settleTaskWorktree(kept.worktree);
 			const message = gitFailureReason(error, error instanceof Error ? error.message : String(error));
@@ -85,7 +85,8 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 
 /**
  * Keeps the files as they stood before the writing steps at work until all of these ended by themselves, so a resume can
- * start one that was cut off from clean files.
+ * start one that was cut off from clean files. Once one was cut off, every later start stays too: only so can the resume
+ * tell whether the files may go back to before that one.
  */
 export function fleetStepStarts(
 	worktree: Pick<TaskWorktree, "root" | "path" | "runId">,
@@ -96,14 +97,14 @@ export function fleetStepStarts(
 	return {
 		begin(stepIds) {
 			open.clear();
-			cutOff = false;
 			try {
-				keepStepStart(worktree, stepIds);
+				keepStepStart(worktree, stepIds, cutOff);
 				for (const id of stepIds) open.add(id);
 			} catch (error) {
+				cutOff = false;
 				const message = gitFailureReason(error, error instanceof Error ? error.message : String(error));
 				onNotice(
-					`the files before ${stepIds.join(", ")} could not be kept (${message}); cut off now, a resume runs on top of the half work`,
+					`the files before ${stepIds.join(", ")} could not be kept (${message}); a resume runs what is cut off by then on top of its half work`,
 				);
 			}
 		},
