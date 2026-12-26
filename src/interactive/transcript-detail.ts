@@ -10,7 +10,6 @@ export interface TranscriptDetailPolicy
 		| "evidence"
 		| "provenance"
 		| "reasoningRows"
-		| "reasoningBeforeActionRows"
 		| "invocationRows"
 		| "resultRows"
 		| "liveResultRows"
@@ -33,7 +32,6 @@ function slice(tier: OutputStyle): TranscriptDetailPolicy {
 		evidence: policy.evidence,
 		provenance: policy.provenance,
 		reasoningRows: policy.reasoningRows,
-		reasoningBeforeActionRows: policy.reasoningBeforeActionRows,
 		invocationRows: policy.invocationRows,
 		resultRows: policy.resultRows,
 		liveResultRows: policy.liveResultRows,

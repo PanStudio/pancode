@@ -38,7 +38,6 @@ import {
 import { continuationMark, isBlankRow, renderTextSegmentLines, renderTextSegmentParts } from "./chat-markdown.js";
 import {
 	REASON_RAIL,
-	renderSettledThinkingMarker,
 	renderThinkingRail,
 	streamThinkingRail,
 	THINKING_NOT_RETAINED_LABEL,
@@ -60,7 +59,6 @@ import {
 	findSkillSuggestionLine,
 	hasVisibleOutput,
 	isStraySegment,
-	reasoningFromTurnUsage,
 	skillSuggestionSplit,
 	type TextSegment,
 	type TextSegmentParts,
@@ -86,7 +84,6 @@ import { RAIL_NORMAL } from "./renderers/tool-call-model.js";
 import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from "./renderers/tool-fold.js";
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
-import { UNMEASURED_REASONING } from "./status/index.js";
 import { GLYPH, type PancodeTheme, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
@@ -903,19 +900,16 @@ export function renderEntryLines(
 	const nameRequester = (entry.models?.length ?? 0) > 1;
 	const settledKey = settledLayoutKey(width, detail, terminalRows, unboundedToolBodies, nameRequester);
 	// Reasoning stays between the prose and actions that surround it, one block
-	// per run of it: stretches that nothing visible separates read as one. A run
-	// is held until the block after it is known, because what follows decides
-	// its shape: Standard shows the bounded tail of the reasoning behind PanCode's
-	// words, and the marker for the reasoning behind an action.
+	// per run of it: stretches that nothing visible separates read as one, so a run
+	// is held until the block after it. Compact shows none; `/views` keeps it.
+	const showsReasoning = unboundedToolBodies || detail.reasoningRows > 0;
 	let reasoning = "";
 	let reasoningOpen = false;
 	let reasoningIndex = 0;
 	let panosHeaderEmitted = false;
-	let lastMarker: TurnBlock | undefined;
-	// Only a live turn keeps a head: a settled one renders once into the panel's entry cache, and its last
-	// reasoning marker is rewritten from the receipt below.
+	// Only a live turn keeps a head: a settled one renders once into the panel's entry cache.
 	const headKey = entry.pending
-		? `${settledKey}|${bareFences}|${copyMarks}|${detail.reasoningRows}|${detail.reasoningBeforeActionRows}|${detail.invocationRows}|${detail.errorRows}|${entry.models?.join("\u0000") ?? ""}|${entry.sameModelAsBefore === true}`
+		? `${settledKey}|${bareFences}|${copyMarks}|${detail.reasoningRows}|${detail.invocationRows}|${detail.errorRows}|${entry.models?.join("\u0000") ?? ""}|${entry.sameModelAsBefore === true}`
 		: undefined;
 	let start = 0;
 	const head = headKey === undefined ? undefined : settledHeadFor(entry, headKey);
@@ -933,49 +927,42 @@ export function renderEntryLines(
 	// Where a longer head could end: every segment before it settled, and a finalized text block last.
 	let headable = true;
 	let cut: { through: number; blocks: number; reasoningIndex: number; panosHeaderEmitted: boolean } | undefined;
-	const flushReasoning = (_next: "action" | "words"): void => {
+	const flushReasoning = (): void => {
 		const text = reasoning;
 		reasoning = "";
-		if (text.trim().length === 0) return;
+		if (!showsReasoning || text.trim().length === 0) return;
 		const index = reasoningIndex++;
-		// One unified thinking style across actions and prose (no separate 1-line truncated style vs multi-line excerpt).
-		const rows = detail.reasoningRows;
-		if (rows > 0 || unboundedToolBodies) {
-			// A running tool's clock must not re-filter or re-wrap earlier reasoning (#428).
-			entry.reasoningRenders ??= new Map();
-			let cached = entry.reasoningRenders.get(index);
-			if (cached?.source !== text || cached.open !== reasoningOpen || cached.epoch !== skinEpoch()) {
-				const stream = reasoningOpen ? cached?.stream : undefined;
-				cached = { source: text, open: reasoningOpen, epoch: skinEpoch(), layouts: new Map() };
-				if (stream !== undefined) cached.stream = stream;
-				entry.reasoningRenders.set(index, cached);
-			}
-			const limit = previewBudget(rows, terminalRows);
-			const key = `${width}|${limit}|${unboundedToolBodies}`;
-			let lines = cached.layouts.get(key);
-			if (lines === undefined) {
-				if (reasoningOpen && !unboundedToolBodies && limit > 1) {
-					cached.stream ??= {
-						prose: new AssistantProseProjection(),
-						layout: "",
-						head: "",
-						headRows: 0,
-						headTail: [],
-						retryAt: 0,
-					};
-					lines = streamThinkingRail(cached.stream, text, wordsWidth, limit);
-				} else lines = renderThinkingRail(text, wordsWidth, limit, unboundedToolBodies, reasoningOpen);
-				cached.layouts.set(key, lines);
-				if (cached.layouts.size > 3) {
-					const oldest = cached.layouts.keys().next().value;
-					if (oldest !== undefined) cached.layouts.delete(oldest);
-				}
-			}
-			blocks.push({ kind: "thinking", lines, body: lines.length > 1 });
-			return;
+		// A running tool's clock must not re-filter or re-wrap earlier reasoning (#428).
+		entry.reasoningRenders ??= new Map();
+		let cached = entry.reasoningRenders.get(index);
+		if (cached?.source !== text || cached.open !== reasoningOpen || cached.epoch !== skinEpoch()) {
+			const stream = reasoningOpen ? cached?.stream : undefined;
+			cached = { source: text, open: reasoningOpen, epoch: skinEpoch(), layouts: new Map() };
+			if (stream !== undefined) cached.stream = stream;
+			entry.reasoningRenders.set(index, cached);
 		}
-		lastMarker = { kind: "thinking", lines: [renderSettledThinkingMarker(UNMEASURED_REASONING, width)] };
-		blocks.push(lastMarker);
+		const limit = previewBudget(detail.reasoningRows, terminalRows);
+		const key = `${width}|${limit}|${unboundedToolBodies}`;
+		let lines = cached.layouts.get(key);
+		if (lines === undefined) {
+			if (reasoningOpen && !unboundedToolBodies) {
+				cached.stream ??= {
+					prose: new AssistantProseProjection(),
+					layout: "",
+					head: "",
+					headRows: 0,
+					headTail: [],
+					retryAt: 0,
+				};
+				lines = streamThinkingRail(cached.stream, text, wordsWidth, limit);
+			} else lines = renderThinkingRail(text, wordsWidth, limit, unboundedToolBodies, reasoningOpen);
+			cached.layouts.set(key, lines);
+			if (cached.layouts.size > 3) {
+				const oldest = cached.layouts.keys().next().value;
+				if (oldest !== undefined) cached.layouts.delete(oldest);
+			}
+		}
+		blocks.push({ kind: "thinking", lines, body: lines.length > 1 });
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
 		if (split !== undefined && entry.pending && !target.finalized) {
@@ -1024,7 +1011,7 @@ export function renderEntryLines(
 		queued,
 		flushBeforeAction: (absorbed) => {
 			reasoning = joinReasoning(reasoning, absorbed);
-			flushReasoning("action");
+			flushReasoning();
 		},
 	};
 	for (let segIndex = start; segIndex < entry.segments.length; segIndex += 1) {
@@ -1033,8 +1020,9 @@ export function renderEntryLines(
 		segmentsWalked += 1;
 		if (headable && !segmentSettled(seg)) headable = false;
 		if (seg.kind === "thinking") {
+			if (!showsReasoning) continue;
 			if (seg.notRetained || seg.hiddenByProvider || seg.summarizedByProvider) {
-				flushReasoning("words");
+				flushReasoning();
 				const label = seg.hiddenByProvider
 					? THINKING_PROVIDER_HIDDEN_LABEL
 					: seg.summarizedByProvider
@@ -1080,7 +1068,7 @@ export function renderEntryLines(
 		// the model put it.
 		const skillSplit = seg.kind === "text" ? skillSuggestionSplit(seg) : null;
 		if (skillSplit) {
-			flushReasoning("words");
+			flushReasoning();
 			blocks.push({
 				kind: "tool",
 				lines: markActionLead(renderSkillSuggestionRow(skillSplit.suggestion, width), copyMarks),
@@ -1093,7 +1081,7 @@ export function renderEntryLines(
 		}
 		const suggestionOnly = seg.kind === "text" ? findSkillSuggestionLine(seg) : null;
 		if (seg.kind === "text" && suggestionOnly !== null) {
-			flushReasoning("words");
+			flushReasoning();
 			blocks.push({
 				kind: "tool",
 				lines: markActionLead(
@@ -1107,7 +1095,7 @@ export function renderEntryLines(
 		if (seg.kind === "text") {
 			const block = buildProseBlock(seg);
 			if (block === null) continue;
-			flushReasoning("words");
+			flushReasoning();
 			blocks.push(block);
 		} else {
 			const errorWidth = Math.max(1, wordsWidth - PROSE_GUTTER_WIDTH);
@@ -1116,7 +1104,7 @@ export function renderEntryLines(
 				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), errorWidth);
 			}
 			if (rendered.length === 0) continue;
-			flushReasoning("words");
+			flushReasoning();
 			blocks.push({ kind: "error", lines: hangProseLines(rendered, PANCODE_PREFIX_ERROR()) });
 		}
 		if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex, panosHeaderEmitted };
@@ -1142,11 +1130,7 @@ export function renderEntryLines(
 		}
 	}
 	// Reasoning at the tail is either still streaming or the turn's last word.
-	flushReasoning("words");
-	// A settled turn's last marker states how much reasoning its folds hold.
-	if (lastMarker !== undefined && !entry.pending && detail.reasoningRows === 0) {
-		lastMarker.lines = [renderSettledThinkingMarker(reasoningFromTurnUsage(entry.turnUsage), width)];
-	}
+	flushReasoning();
 	if (entry.turnUsage && !entry.pending) {
 		blocks.push({ kind: "receipt", lines: renderTurnUsageLine(entry.turnUsage, width, detail.receipt, nowMs) });
 	}
@@ -1277,7 +1261,11 @@ function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number
 			const candidate = segments[next];
 			if (candidate?.kind === "thinking") {
 				// Preserve provider reasoning notices inside explore bursts without altering task/knowledge folds.
-				if (family === "explore" && (candidate.notRetained || candidate.hiddenByProvider || candidate.summarizedByProvider))
+				if (
+					family === "explore" &&
+					detail.reasoningRows > 0 &&
+					(candidate.notRetained || candidate.hiddenByProvider || candidate.summarizedByProvider)
+				)
 					break;
 				between = joinReasoning(between, candidate.text);
 				continue;
