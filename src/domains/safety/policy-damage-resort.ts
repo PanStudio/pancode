@@ -3,13 +3,13 @@
 import path from "node:path";
 import { canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
+import { OTHER_COMPUTER_RULE_ID } from "../../core/views/approval-words.js";
 import type { ActionClass, Classification, ClassifierCall } from "./action-classifier.js";
 import { ACTION_CLASSES } from "./action-classifier.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
 import { findDeletesNotFollowing, removedAbsolutePaths } from "./command-readings.js";
 import {
 	cleansIgnoredFiles,
-	OTHER_COMPUTER_RULE_ID,
 	outwardShellReason,
 	SNAPSHOT_RECOVERABLE_GIT_RULE_IDS,
 	STARTUP_PATH_RULE_ID,

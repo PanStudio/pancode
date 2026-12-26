@@ -10,7 +10,11 @@ import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { PermissionRequestedPayload, PermissionResolvedPayload } from "../core/telemetry/live-events.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
-import { DISPATCH_READ_ROOTS_RULE_ID, SHELL_EGRESS_RULE_ID } from "../core/views/approval-words.js";
+import {
+	DISPATCH_READ_ROOTS_RULE_ID,
+	OTHER_COMPUTER_RULE_ID,
+	SHELL_EGRESS_RULE_ID,
+} from "../core/views/approval-words.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
 import { COMMAND_CONSEQUENCE_MAX_SEVERE } from "../domains/safety/command-consequence.js";
 import type { DecisionPresentation, TrustedDecisionFacts } from "../domains/safety/decision-presentation.js";
@@ -665,9 +669,9 @@ function decisionCopy(value: string): string {
 /**
  * The classification the server already performed to label the two options,
  * attached to the ask instead of discarded. Everything here is host-derived:
- * the copy is generated from enforced policy facts, and the one caller-shaped
- * value, the call target, is rendered from the tool's own field allowlist and
- * sanitized before it is bounded. No model-authored prose reaches this record,
+ * the copy is generated from enforced policy facts, and the caller-shaped
+ * values, the call target and the other computer it leads to, are rendered from
+ * the tool's own field allowlist and sanitized before they are bounded. No model-authored prose reaches this record,
  * which is what lets a client render it as an authority statement rather than
  * as tool output.
  */
@@ -880,7 +884,11 @@ export function installPermissionBridge(input: {
 		});
 		// A dispatch plan is named by what one approval starts, as the terminal card names it.
 		const planTitle = meta.dispatchPlan !== undefined ? dispatchPlanTitle(meta.dispatchPlan) : undefined;
+		const view = mainApprovalRequestView(call, decision, meta, DEFAULT_AUTONOMY_LEVEL, undefined);
 		const presentation = classifyDecisionPresentation(facts);
+		// What every rail's card says here tells nothing about this call; this rail knows which computer hears of it.
+		if (view.axis.kind === "net" && view.axis.ruleId === OTHER_COMPUTER_RULE_ID && view.netReason !== undefined)
+			presentation.consequenceCopy = view.netReason;
 		const approveAction = presentation.requiredActions.find((action) => action.id === "approve-once");
 		const denyAction = presentation.requiredActions.find((action) => action.id === "deny");
 		const stopAction = presentation.requiredActions.find((action) => action.id === "stop");
@@ -1009,7 +1017,7 @@ export function installPermissionBridge(input: {
 			};
 			const directSlot = createDirectDecisionSlot(
 				queue,
-				mainApprovalRequestView(call, decision, meta, DEFAULT_AUTONOMY_LEVEL, undefined),
+				view,
 				input.permissionTimeoutMs(),
 				(optionId) =>
 					ACP_PERMISSION_OPTION_IDS.some((id) => id === optionId) &&

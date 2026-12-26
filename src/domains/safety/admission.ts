@@ -7,7 +7,11 @@ import { evaluateSkillToolSurface } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { turnAllowsTool } from "../../core/turn-constraints.js";
-import { SESSION_CODE_CONSENT_RULE_ID, TERMINAL_SURFACE_RULE_ID } from "../../core/views/approval-words.js";
+import {
+	OTHER_COMPUTER_RULE_ID,
+	SESSION_CODE_CONSENT_RULE_ID,
+	TERMINAL_SURFACE_RULE_ID,
+} from "../../core/views/approval-words.js";
 import type { AutonomyExposure, AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { autonomyAskRejection, DEFAULT_AUTONOMY_LEVEL, mapAutonomy } from "../../lib/autonomy/autonomy.js";
 import { resolveVerifyCall } from "../../tools/verify/resolve.js";
@@ -19,7 +23,6 @@ import { autonomyCallInputs } from "./autonomy-inputs.js";
 import {
 	GIT_CONTROL_FILE_RULE_ID,
 	gitControlFileReason,
-	OTHER_COMPUTER_RULE_ID,
 	SCRATCH_DISPOSABLE_REASON_CODE,
 	SNAPSHOT_RECOVERABLE_REASON_CODE,
 	STARTUP_PATH_RULE_ID,

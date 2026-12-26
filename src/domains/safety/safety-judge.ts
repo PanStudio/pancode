@@ -11,7 +11,11 @@ import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-lay
 import type { RouteResolution, RouteTarget } from "../../core/routes.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { SESSION_CODE_CONSENT_RULE_ID, TERMINAL_SURFACE_RULE_ID } from "../../core/views/approval-words.js";
+import {
+	OTHER_COMPUTER_RULE_ID,
+	SESSION_CODE_CONSENT_RULE_ID,
+	TERMINAL_SURFACE_RULE_ID,
+} from "../../core/views/approval-words.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import { redactSecretString, redactToolArgs } from "../../lib/secrets/redaction.js";
 import type { ClassifierCall } from "./action-classifier.js";
@@ -25,7 +29,7 @@ import {
 	storeReplaceConsequences,
 } from "./call-consequence.js";
 import { type RefusedCompound, refusedCompound } from "./compound-refusal.js";
-import { OTHER_COMPUTER_RULE_ID, STARTUP_PATH_RULE_ID } from "./containment.js";
+import { STARTUP_PATH_RULE_ID } from "./containment.js";
 import type { SafetyDecision } from "./contract.js";
 import type { SafetyJudgementInput } from "./decision-events.js";
 import { GIT_HOOKS_CHANGED_RULE_ID, SEPARATE_GIT_DIR_RULE_ID } from "./hook-drift.js";

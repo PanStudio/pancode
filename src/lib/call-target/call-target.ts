@@ -403,7 +403,7 @@ export function describeReadRoots(roots: ReadonlyArray<string>): string {
 
 const TARGET_LIST_ITEMS_SHOWN = 4;
 
-function renderAllowedTargetValue(value: unknown): string | null {
+export function renderAllowedTargetValue(value: unknown): string | null {
 	if (typeof value === "string") {
 		const rendered = oneLine(sanitizeForDisplay(redactSecretString(value), true, true));
 		return rendered.length > 0 ? rendered : null;

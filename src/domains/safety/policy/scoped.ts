@@ -2,15 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createPathWalkMemo, type PathWalkMemo } from "../../../core/path-canonical.js";
 import { ToolNames } from "../../../core/tool-names.js";
+import { OTHER_COMPUTER_RULE_ID } from "../../../core/views/approval-words.js";
 import { effectiveScratchRoots } from "../../../lib/scratch-roots/scratch-roots.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { classify, normalizeCallPaths } from "../action-classifier.js";
 import { declaredWrapperReadings } from "../check-prefix.js";
-import {
-	OTHER_COMPUTER_RULE_ID,
-	SCRATCH_DISPOSABLE_REASON_CODE,
-	SNAPSHOT_RECOVERABLE_REASON_CODE,
-} from "../containment.js";
+import { SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import { pathPolicyTargets } from "../policy-bash-paths.js";
 import { commandArg } from "../policy-call-args.js";

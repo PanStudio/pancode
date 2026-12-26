@@ -12,6 +12,7 @@ import {
 	dispatchPlanAct,
 	dispatchPlanHeadline,
 	MCP_SKILL_APPROVAL_RULE_ID,
+	OTHER_COMPUTER_RULE_ID,
 	reversibilityWords,
 	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
@@ -495,11 +496,15 @@ export function islandParts(
 	const callRows = islandCallRows(theme, view, inner, invocation);
 	// The agent's own account quoted directly in its voice; PanCode's net reason when the agent gave none.
 	const hasEscapeReason = view.escapeReason !== undefined && view.escapeReason.length > 0;
-	const reasonLine = hasEscapeReason
-		? theme.style("annotation", wordCut(view.escapeReason ?? "", inner, true), { italic: true })
-		: view.netReason !== undefined && view.netReason.length > 0
-			? theme.style("annotation", wordCut(view.netReason, inner))
-			: "";
+	const netReason = view.netReason ?? "";
+	const reasonRows = hasEscapeReason
+		? [theme.style("annotation", wordCut(view.escapeReason ?? "", inner, true), { italic: true })]
+		: netReason.length === 0
+			? []
+			: view.axis.kind === "net" && view.axis.ruleId === OTHER_COMPUTER_RULE_ID
+				? // The computer's name comes last and is what the card is about, so it is never the part cut.
+					wrapTextWithAnsi(theme.style("annotation", netReason), inner)
+				: [theme.style("annotation", wordCut(netReason, inner))];
 	const facts: Fact[] = [];
 	if (view.escapeScope !== undefined) {
 		facts.push({ label: "session", value: escapeScopeWords(view.escapeScope.label) });
@@ -558,7 +563,7 @@ export function islandParts(
 	// The one line no part of the harness acted on, dimmed and last.
 	if (advisory.length > 0) facts.push({ label: "advisory", value: advisory, tone: "muted" });
 	const details = [
-		...(reasonLine.length > 0 ? [reasonLine] : []),
+		...reasonRows,
 		...alignedFacts(theme, facts, inner),
 		...(plan === null ? [] : planTaskRows(theme, plan, scope?.routesDiffer === true, inner)),
 		...(view.artifact !== undefined && plan === null

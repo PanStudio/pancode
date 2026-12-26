@@ -29,6 +29,28 @@ export const SHELL_EGRESS_RULE_ID = "shell-egress";
  */
 export const TERMINAL_SURFACE_RULE_ID = "terminal-surface";
 
+/**
+ * Rule of a call that names a path on another computer at default. The operator is asked on every such call, by name or
+ * through a link; the safety judge and the main agent never answer it, and no answer is kept.
+ */
+export const OTHER_COMPUTER_RULE_ID = "other-computer-confirm";
+
+/** A name without its middle: how it ends tells a file or a computer apart as much as how it starts. */
+function cutMiddle(name: string, max: number): string {
+	const chars = Array.from(name);
+	const head = Math.floor(max / 4);
+	return chars.length <= max ? name : [...chars.slice(0, head), "…", ...chars.slice(head + 1 - max)].join("");
+}
+
+/**
+ * Why that rule asks, short enough for two rows of a narrow card. `link` is the path the call names when a link on its
+ * way leads there; the card shows it whole as the call's target. `computer` is null when it cannot be said which one.
+ */
+export function otherComputerText(computer: string | null, link: string | null): string {
+	const where = link === null ? "this path is on" : `${cutMiddle(link, 20)} leads to`;
+	return `${where} another computer, ${computer === null ? "and PanCode cannot tell which one" : cutMiddle(computer, 48)}`;
+}
+
 /** What a terminal ask does, where a card or parked row names the effect of the call. */
 export const TERMINAL_SURFACE_EFFECT_TEXT = "acts on your terminal tabs";
 

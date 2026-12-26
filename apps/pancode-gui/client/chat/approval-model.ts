@@ -26,6 +26,7 @@ import {
 	BROWSER_PROVISION_RULE_ID,
 	decisionTierLabel,
 	MCP_SKILL_APPROVAL_RULE_ID,
+	OTHER_COMPUTER_RULE_ID,
 	reversibilityWords,
 	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_EFFECT_TEXT,
@@ -279,7 +280,11 @@ export function decisionChips(
 function askedBecause(decision: PermissionDecisionFacts, plan: DispatchPlanFacts | undefined): string {
 	const axis = decision.axis;
 	if (axis === undefined) return "";
-	if (axis.kind === "safety-net") return axis.ruleId.length > 0 ? safetyNetRailText(axis.ruleId) : "";
+	if (axis.kind === "safety-net") {
+		// The agent words this rail's consequence from the call: which other computer it leads to.
+		if (axis.ruleId === OTHER_COMPUTER_RULE_ID && decision.tier === "safety-net") return decision.consequenceCopy;
+		return axis.ruleId.length > 0 ? safetyNetRailText(axis.ruleId) : "";
+	}
 	if (axis.kind === "autonomy" && axis.level.length > 0)
 		return `${axis.level} autonomy asks before a call that ${actionClassWords(decision.actionClass, approvedWorkers(plan))}`;
 	return "";
@@ -307,7 +312,8 @@ export function decisionRows(
 		if (value.length > 0) rows.push({ term, value });
 	};
 	push("Authorization", decision.authorizationCopy);
-	push("Consequence", decision.consequenceCopy);
+	const why = askedBecause(decision, plan);
+	if (decision.consequenceCopy !== why) push("Consequence", decision.consequenceCopy);
 	// The sentences the agent wrote from the whole command sit directly under the generic
 	// consequence, so an operator reads what this command does before the reversibility.
 	const effects = decision.consequenceLines ?? [];
@@ -317,7 +323,7 @@ export function decisionRows(
 		"Reversibility",
 		decision.reversibilityCopy.length > 0 ? decision.reversibilityCopy : reversibilityWords(decision.reversibility),
 	);
-	push("Asked because", askedBecause(decision, plan));
+	push("Asked because", why);
 	const mutation = decision.mutation;
 	if (mutation !== undefined) {
 		const shape =
