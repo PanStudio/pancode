@@ -10,7 +10,7 @@ import { performance } from "node:perf_hooks";
 import { StringDecoder } from "node:string_decoder";
 import { holdUnresolvedUserinfo, isSecretArgKey } from "../lib/secrets/redaction.js";
 import { AI_AGENT_NAME } from "./agent-environment.js";
-import { bashShellEnvironment, bashShellPath } from "./bash-shell.js";
+import { bashShellEnvironment, bashShellPath, missingBashOrGit } from "./bash-shell.js";
 import {
 	gitCommitAttributionEnabled,
 	pathEnvKey,
@@ -892,11 +892,7 @@ function withWindowsUtf8Console(command: string): string {
 export async function runBashCommand(command: string, options: RunBashCommandOptions = {}): Promise<BashCommandResult> {
 	const shell = bashShellPath();
 	if (shell === null) {
-		return notSpawnedResult(
-			process.platform === "win32"
-				? "no bash was found on this host; install Git for Windows (Git Bash) or put its bash.exe on PATH (#421)"
-				: "no bash was found on this host; install bash or put it on PATH",
-		);
+		return notSpawnedResult(missingBashOrGit() ?? "this computer has no bash");
 	}
 	const plan = await bashSpawnPlan();
 	const cwd = options.cwd ?? process.cwd();

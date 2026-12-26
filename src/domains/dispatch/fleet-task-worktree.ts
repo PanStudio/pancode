@@ -10,6 +10,7 @@
  */
 
 import { existsSync } from "node:fs";
+import { noRepository } from "../../core/internal-git-run.js";
 import {
 	applyTaskWorktree,
 	createTaskWorktree,
@@ -46,7 +47,7 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 	const root = await gitCheckoutRootAsync(input.workspaceRoot);
 	if (root === null) {
 		throw new Error(
-			`fleet ${input.fleetRootId}: a playbook with scope 'worktree' runs in a task worktree, and ${input.workspaceRoot} is not a git checkout`,
+			`fleet ${input.fleetRootId}: a playbook with scope 'worktree' runs in a task worktree, and ${noRepository(input.workspaceRoot)}`,
 		);
 	}
 	const setting = input.worktreeRootSetting ?? "disk";

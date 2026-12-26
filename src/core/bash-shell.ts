@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
+import { gitInstalled } from "./internal-git-run.js";
 
 /** The default bash path on POSIX hosts. */
 export const POSIX_BASH = "/bin/bash";
@@ -157,4 +158,18 @@ let resolved: string | null | undefined;
 export function bashShellPath(): string | null {
 	if (resolved === undefined) resolved = resolveBashShell();
 	return resolved;
+}
+
+/** What this computer lacks of bash and git, what PanCode cannot do without it and how to get it; null with both. */
+export function missingBashOrGit(): string | null {
+	const missing = [
+		...(bashShellPath() === null ? ["no bash (no bash tool, no shell commands)"] : []),
+		...(gitInstalled() ? [] : ["no git (no rewind, no worktrees, no typed git)"]),
+	];
+	if (missing.length === 0) return null;
+	const cure =
+		process.platform === "win32"
+			? "install Git for Windows, which brings both (`winget install --id Git.Git -e`)"
+			: "install it with the system's package manager";
+	return `this computer has ${missing.join(" and ")}; ${cure}, then start PanCode again`;
 }
