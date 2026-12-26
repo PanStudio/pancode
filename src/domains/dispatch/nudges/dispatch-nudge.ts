@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { canonicalizeRawPath } from "../../../core/path-canonical.js";
+import { canonicalizeRawPath, judgeByText } from "../../../core/path-canonical.js";
 import { relativeWithin } from "../../../core/path-containment.js";
 import { dispatchTargetsScout, isReadOnlyCall } from "../../../core/read-only-calls.js";
 import { renderCalls } from "../../../core/telemetry/render.js";
@@ -91,12 +91,14 @@ export function workspaceRelativeTarget(input: MiddlewareHookInput, workspaceRoo
 	const raw = input.toolArgs?.path ?? ".";
 	const cwd = input.toolArgs?.cwd ?? workspaceRoot;
 	if (typeof raw !== "string" || typeof cwd !== "string") return null;
-	const root = canonicalizeRawPath(workspaceRoot, process.cwd());
-	const base = canonicalizeRawPath(expandPath(cwd), workspaceRoot);
-	if (root === null || base === null) return null;
-	const target = canonicalizeRawPath(expandPath(raw), base);
-	if (target === null) return null;
-	return relativeWithin(target, root);
+	// A refused call is counted too, so its path on another computer is taken by its text.
+	return judgeByText(() => {
+		const root = canonicalizeRawPath(workspaceRoot, process.cwd());
+		const base = canonicalizeRawPath(expandPath(cwd), workspaceRoot);
+		if (root === null || base === null) return null;
+		const target = canonicalizeRawPath(expandPath(raw), base);
+		return target === null ? null : relativeWithin(target, root);
+	});
 }
 
 /** A succeeded typed change inside the workspace: the same signals the read-only exploration advisory resets on. */
