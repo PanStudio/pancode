@@ -18,7 +18,7 @@ export const green = (text: string): string => theme.fg("success", text);
 export const yellow = (text: string): string => theme.fg("warning", text);
 export const informational = (text: string): string => theme.fg("info", text);
 export const guidance = (text: string): string => theme.fg("guidance", text);
-export const shellMark = (text: string): string => verbText(theme, "shell", text);
+export const shellMark = (text: string): string => verbText(theme, true, text);
 
 // The transcript is a two-cell gutter plus a content column. The action row
 // puts `▸` in the gutter; its body nests under it with the rail in the content
@@ -53,8 +53,8 @@ export interface ToolExecutionStart {
 	actionClass?: string | undefined;
 	/** Local `!!` bash output is visible to the operator but excluded from model context. */
 	excludeFromContext?: boolean | undefined;
-	/** Who started this process: the operator directly, or the harness for a model's request. */
-	actor?: "operator" | "harness" | undefined;
+	/** The operator started this process with `!` or a local command. */
+	actor?: "operator" | undefined;
 	/** The model that asked the harness to run this call. */
 	requestedBy?: string | undefined;
 	/** A stop went out and the process has not exited yet, so the header says `stopping` rather than `running`. */
@@ -79,7 +79,7 @@ export interface ToolExecutionFinished {
 	durationMs?: number | undefined;
 	parkedMs?: number | undefined;
 	hookMs?: number | undefined;
-	actor?: "operator" | "harness" | undefined;
+	actor?: "operator" | undefined;
 	requestedBy?: string | undefined;
 	/** Persisted summary (bytes, truncated, offloadPath, observation counts). */
 	resultSummary?: Record<string, unknown> | undefined;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { canOpenBrowser, isSshSession, openableUrl, openBrowser } from "../core/open-browser.js";
-import { extractAnsiCode, leadingCopyMark, stripTerminalSequences, visibleWidth } from "../engine/tui.js";
+import { copiedPart, extractAnsiCode, leadingCopyMark, stripTerminalSequences, visibleWidth } from "../engine/tui.js";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal controls and table borders end a printed URL.
@@ -42,7 +42,8 @@ function oscTarget(line: string, offset: number): string | null {
 	return null;
 }
 
-function renderedRow(line: string) {
+function renderedRow(row: string) {
+	const line = copiedPart(row);
 	// Hanging prose can put a gutter before the mark as well as decoration after it (#453).
 	const at = line.indexOf("\x1b_pancode:");
 	const mark = at < 0 ? undefined : leadingCopyMark(line.slice(at));

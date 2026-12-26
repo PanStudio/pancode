@@ -109,6 +109,8 @@ export type TextSegment = {
 	kind: "text";
 	/** Changed only through `appendSegmentText` and `replaceSegmentText`, which keep `unprojected` and `scan` honest. */
 	readonly text: string;
+	/** When its first words arrived: the event's time live, the ledger's on replay. */
+	at?: number | undefined;
 	finalized: boolean;
 	/**
 	 * Text appended since the last projection, so the next frame projects only
@@ -137,10 +139,11 @@ export type TextSegment = {
 		lastPartsKey?: string;
 	};
 	/** The last rows hung under the gutter, so an unchanged row keeps its hung string (#428). */
-	hung?: { input: string[]; prefix: string; marks: boolean; output: string[] };
+	hung?: { input: string[]; prefix: string; at: number | undefined; marks: boolean; output: string[] };
 	/** Hung immutable settled chunks cached by raw chunk identity while a segment streams (#428). */
 	hungChunks?: {
 		prefix: string;
+		at: number | undefined;
 		marks: boolean;
 		first?: { input: readonly string[]; output: readonly string[] };
 		rest: WeakMap<readonly string[], readonly string[]>;
@@ -747,7 +750,7 @@ export function skillSuggestionSplit(seg: TextSegment): { suggestion: string; an
 	if (answerText.trim().length === 0) return null;
 	const split = seg.suggestionSplit ?? {
 		suggestion: "",
-		answer: { kind: "text", text: answerText, finalized: seg.finalized } as TextSegment,
+		answer: { kind: "text", text: answerText, at: seg.at, finalized: seg.finalized } as TextSegment,
 	};
 	seg.suggestionSplit = split;
 	split.suggestion = seg.text.slice(found.start, found.end).replace(/\r$/, "");

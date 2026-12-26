@@ -181,7 +181,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 			appendSegmentText(tail, delta);
 			return;
 		}
-		entry.segments.push({ kind: "text", text: delta, finalized: false });
+		entry.segments.push({ kind: "text", text: delta, at: stamp(), finalized: false });
 	};
 
 	/**
@@ -223,6 +223,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 		entry.segments.push({
 			kind: "text",
 			text,
+			at: stamp(),
 			finalized: false,
 			diffusion: { progress, settled: progress >= 1 ? text.length : 0 },
 		});
@@ -244,7 +245,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 			last--;
 		}
 		if (last < start) {
-			if (text) segments.push({ kind: "text", text: display(text), finalized: true });
+			if (text) segments.push({ kind: "text", text: display(text), at: stamp(), finalized: true });
 			return;
 		}
 		// Preserve text separated by reasoning or tool calls up to the first

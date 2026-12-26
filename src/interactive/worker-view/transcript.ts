@@ -33,13 +33,12 @@ import {
 	PROSE_GUTTER_WIDTH,
 } from "../chat-ink.js";
 import { isBlankRow, renderTextSegmentLines } from "../chat-markdown.js";
-import { REASON_RAIL, renderSettledThinkingMarker } from "../chat-thinking-rail.js";
+import { REASON_RAIL } from "../chat-thinking-rail.js";
 import type { TextSegment } from "../chat-transcript-model.js";
 import { fitHintEntries } from "../overlay-frame.js";
 import { confirmOnceRail } from "../overlays/confirm-once.js";
 import { renderNoticeRow } from "../renderers/notice.js";
 import { renderMutationDiffBlock, renderResultBlock } from "../renderers/tool-result-text.js";
-import { UNMEASURED_REASONING } from "../status/index.js";
 import { assistantMarkerGlyph, GLYPH, pancodeTheme, RAIL_MARKS, rule } from "../theme/index.js";
 
 const COMPACT_HEIGHT_THRESHOLD = 20;
@@ -154,10 +153,8 @@ function renderProseSegment(seg: WorkerProseSegment, width: number): string[] {
 }
 
 function renderThinkingSegment(seg: WorkerThinkingSegment, width: number): string[] {
-	if (seg.settled) {
-		return [renderSettledThinkingMarker(UNMEASURED_REASONING, width)];
-	}
-	return [`${REASON_RAIL()}${dimLine(`Thinking${GLYPH.ellipsis}`, Math.max(1, width - PROSE_GUTTER_WIDTH))}`];
+	const label = seg.settled ? "Thinking" : `Thinking${GLYPH.ellipsis}`;
+	return [`${REASON_RAIL()}${dimLine(label, Math.max(1, width - PROSE_GUTTER_WIDTH))}`];
 }
 
 function renderToolSegment(seg: WorkerToolSegment, width: number): string[] {

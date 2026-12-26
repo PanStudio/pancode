@@ -113,8 +113,10 @@ export function renderTurnUsageLine(
 			...[callsNotRun, commandsLeft].filter((fact): fact is string => fact !== null),
 			...(receipt === "summary" && usage.promptRecall === true ? [PROMPT_RECALL_FACT] : []),
 		];
-		const facts = [label, ...receiptDuration(usage), ...notes];
-		if ((usage.humanWaitMs ?? 0) < 1000 || visibleWidth(joinFacts([...facts, ...endedFact])) <= room) return facts;
+		// Compact states the work alone.
+		const duration = receiptDuration(usage).slice(0, receipt === "outcome" ? 1 : undefined);
+		const facts = [label, ...duration, ...notes];
+		if (duration.length < 2 || visibleWidth(joinFacts([...facts, ...endedFact])) <= room) return facts;
 		return [label, ...receiptDuration(usage, true), ...notes];
 	};
 	const spend = usage.spend;

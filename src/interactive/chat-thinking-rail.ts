@@ -1,21 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-/** The reasoning rail: settled thinking markers and the live thinking stream. */
+/** The reasoning rail: settled excerpts and the live thinking stream. */
 import { AssistantProseProjection, sanitizeAssistantProse } from "../core/assistant-prose.js";
-import { formatCount } from "../core/format-time.js";
 import { escapeTerminalControls } from "../core/terminal-controls.js";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
+import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { redactStreamingSecretString } from "../lib/secrets/redaction.js";
-import { dimLine, PROSE_GUTTER_WIDTH, REASON_INK, RESET } from "./chat-ink.js";
+import { PROSE_GUTTER_WIDTH, REASON_INK, RESET } from "./chat-ink.js";
 import { previewRows } from "./renderers/preview.js";
-import type { ReasoningUsageView } from "./status/index.js";
 import { GLYPH, pancodeTheme, SGR_ITALIC } from "./theme/index.js";
 
-/**
- * Static marker used when thinking is folded. Drops `/views` so thinking has one clean style across states.
- */
-const THINKING_HIDDEN_LABEL = "Thinking";
 /** Replayed reasoning the connection's history dropped: `/views` has nothing to open, so the row offers nothing. */
 export const THINKING_NOT_RETAINED_LABEL = `Thinking ${GLYPH.sep} streamed live, not kept`;
 /** Reasoning the provider redacted: it sent no text, so `/views` has nothing to open either. */
@@ -24,30 +18,11 @@ export const THINKING_PROVIDER_HIDDEN_LABEL = `Thinking ${GLYPH.sep} hidden by p
 export const THINKING_PROVIDER_SUMMARIZED_LABEL = `Thinking ${GLYPH.sep} summarized by provider`;
 
 /**
- * Supplied reasoning owns a quiet structural rail in the gutter, in every style: a
- * folded marker and an excerpt wear the same mark, and no other block uses a
- * gutter rail, so reasoning never reads as tool output. Readable secondary
+ * Supplied reasoning owns a quiet structural rail in the gutter, and no other block
+ * uses a gutter rail, so reasoning never reads as tool output. Readable secondary
  * text and italics distinguish the excerpt from the answer.
  */
 export const REASON_RAIL = () => `${REASON_INK()}${GLYPH.rail}${RESET} `;
-
-/**
- * A closed thinking stretch's folded marker, in place in the segment order. The
- * turn's count chip rides on the last marker of a settled turn (`view` is
- * unmeasured everywhere else), and comes from the settled usage, never from
- * measuring the excerpt the panel happens to be holding.
- */
-export function renderSettledThinkingMarker(view: ReasoningUsageView, width: number): string {
-	// The count says how much reasoning the fold holds, `≈` when PanCode estimated it.
-	const count =
-		view.provenance === "unmeasured" || view.tokens <= 0
-			? null
-			: `${view.provenance === "provider" ? "" : GLYPH.estimate}${formatCount(view.tokens)} tokens`;
-	return `${REASON_RAIL()}${dimLine(
-		count === null ? THINKING_HIDDEN_LABEL : `${THINKING_HIDDEN_LABEL} ${GLYPH.sep} ${count}`,
-		Math.max(1, width - PROSE_GUTTER_WIDTH),
-	)}`;
-}
 
 /**
  * Reasoning is markdown (`**Outlining parsing assumptions**` headings), but the
@@ -82,7 +57,7 @@ function settledExcerptLimit(rows: ReadonlyArray<string>, text: string, limit: n
 	return limit;
 }
 
-// Capitalized like the folded marker it replaces and the footer's phase label, so a turn never shows both forms.
+// Capitalized like the footer's phase label, so a turn never shows both forms.
 const THINKING_LEAD = `Thinking ${GLYPH.sep} `;
 /** A cut excerpt hides the row that opened with the lead, so its hint row carries the lead instead (bt-11 i). */
 const THINKING_HINT_PREFIX = () => `${REASON_RAIL()}${pancodeTheme().fg("annotation", THINKING_LEAD)}`;
@@ -114,13 +89,6 @@ function renderProseThinkingRail(
 		"",
 	);
 	if (text.length === 0) return [];
-	// One row before an action costs what the bare marker did, so it carries the last paragraph's opening, where
-	// reasoning says the step it takes next.
-	if (!unbounded && limit === 1) {
-		const last = (text.split(/\n\s*\n/u).at(-1) ?? text).replace(/\s+/gu, " ").trim();
-		const row = truncateToWidth(`${THINKING_LEAD}${last}`, Math.max(1, width - PROSE_GUTTER_WIDTH), GLYPH.ellipsis);
-		return [styleThinkingRow(row, 0)];
-	}
 	// A bounded excerpt spends no rows on paragraph breaks; /views keeps them. The excerpt opens with the word
 	// that says what it is, because the rail alone is the same mark a tool's output wears.
 	const wrapped = wrapTextWithAnsi(`${THINKING_LEAD}${text}`, Math.max(1, width - PROSE_GUTTER_WIDTH));

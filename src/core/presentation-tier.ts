@@ -29,10 +29,8 @@ export interface TierPolicy {
 	evidence: boolean;
 	/** Whether a surface adds provenance and telemetry: routes, ids, accounting, trust records (section 3, detailed). */
 	provenance: boolean;
-	/** Rows of reasoning shown before PanCode's words and while reasoning streams; 0 folds it to a marker. */
+	/** Rows of one stretch of reasoning, streaming or settled; 0 shows none of it. */
 	reasoningRows: number;
-	/** Rows of reasoning shown before an action; 0 folds it to a marker, 1 keeps one line of its last paragraph. */
-	reasoningBeforeActionRows: number;
 	invocationRows: number;
 	resultRows: number;
 	liveResultRows: number;
@@ -94,7 +92,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		evidence: false,
 		provenance: false,
 		reasoningRows: 0,
-		reasoningBeforeActionRows: 0,
 		invocationRows: 4,
 		resultRows: 0,
 		liveResultRows: 0,
@@ -132,7 +129,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		evidence: true,
 		provenance: false,
 		reasoningRows: 3,
-		reasoningBeforeActionRows: 1,
 		invocationRows: 8,
 		resultRows: 0,
 		liveResultRows: 6,
@@ -170,7 +166,6 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		evidence: true,
 		provenance: true,
 		reasoningRows: 12,
-		reasoningBeforeActionRows: 12,
 		invocationRows: 18,
 		resultRows: 8,
 		liveResultRows: 16,

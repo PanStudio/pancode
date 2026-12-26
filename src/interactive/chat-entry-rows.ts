@@ -7,9 +7,11 @@ import { AssistantProseProjection } from "../core/assistant-prose.js";
  * One transcript entry as rows: operator prompts, error segments, and the turn layout that joins thinking, tool, text
  * and receipt blocks under the prose gutter.
  */
+import { clockLocal } from "../core/format-time.js";
 import { UNICODE_GLYPH } from "../core/glyphs.js";
 import { selfSentHeading, WORKER_RESULT_ORIGIN } from "../core/turn-origin.js";
 import {
+	COPY_END_MARK,
 	COPY_TIGHT_MARK,
 	copyMark,
 	extractAnsiCode,
@@ -38,7 +40,6 @@ import {
 import { continuationMark, isBlankRow, renderTextSegmentLines, renderTextSegmentParts } from "./chat-markdown.js";
 import {
 	REASON_RAIL,
-	renderSettledThinkingMarker,
 	renderThinkingRail,
 	streamThinkingRail,
 	THINKING_NOT_RETAINED_LABEL,
@@ -60,7 +61,6 @@ import {
 	findSkillSuggestionLine,
 	hasVisibleOutput,
 	isStraySegment,
-	reasoningFromTurnUsage,
 	skillSuggestionSplit,
 	type TextSegment,
 	type TextSegmentParts,
@@ -86,7 +86,6 @@ import { RAIL_NORMAL } from "./renderers/tool-call-model.js";
 import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from "./renderers/tool-fold.js";
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
-import { UNMEASURED_REASONING } from "./status/index.js";
 import { GLYPH, type PancodeTheme, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
@@ -151,6 +150,34 @@ const USER_PENDING_TAIL = ` ${GLYPH.sep} sending`;
 const USER_REFUSED_RESTORED_TAIL = ` ${GLYPH.sep} not sent ${GLYPH.sep} back in the composer: edit it or press Enter`;
 const USER_REFUSED_TAIL = ` ${GLYPH.sep} not sent ${GLYPH.sep} copy it from this row to send it again`;
 
+/** The cells of the time column at a row's right end: two of room, and a clock of up to eight. */
+const TIME_COLUMN = 10;
+/** A narrower transcript has no time column; its rows keep those cells. */
+const TIME_COLUMN_FROM = 99;
+
+/** A step's first row, `width` wide at most, with the moment it began in the time column, which a copy leaves out. */
+function stampRow(row: string, at: number, width: number, marks: boolean): string {
+	const clock = clockLocal(at).replace(/^0/u, "");
+	const room = " ".repeat(Math.max(1, width + TIME_COLUMN - visibleWidth(row) - clock.length));
+	return `${row}${marks ? COPY_END_MARK : ""}${room}${pancodeTheme().fg("metadata", clock)}`;
+}
+
+/** The width an entry's rows take beside Detailed's time column, and what stamps a step's rows; an export has none. */
+function timeColumn(
+	fullWidth: number,
+	detail: TranscriptDetailPolicy,
+	unboundedToolBodies: boolean,
+	marks: boolean,
+): { timed: boolean; width: number; stamped: (lines: string[], at: number) => string[] } {
+	const timed = detail.provenance && !unboundedToolBodies && fullWidth >= TIME_COLUMN_FROM;
+	const width = timed ? fullWidth - TIME_COLUMN : fullWidth;
+	const stamped = (lines: string[], at: number): string[] => {
+		const first = lines[0];
+		return timed && first !== undefined ? [stampRow(first, at, width, marks), ...lines.slice(1)] : lines;
+	};
+	return { timed, width, stamped };
+}
+
 /**
  * A text segment's rows under the gutter, keeping the hung row of every row
  * that has not changed since the last frame (#428). A streaming answer's rows
@@ -167,24 +194,35 @@ function hangRow(line: string, prefix: string, marks: boolean): string {
 		: `${copyMark(mark.kind, mark.cells + PROSE_GUTTER_WIDTH)}${prefix}${line.slice(mark.length)}`;
 }
 
-/** `rows[0, end)` hung: the first under `firstPrefix`, every later row under the prose gutter. */
-function hangRows(rows: readonly string[], firstPrefix: string, marks: boolean, end = rows.length): string[] {
+/** What a prose block's first row opens with, and the moment its time column states when it has one. */
+interface ProseLead {
+	prefix: string;
+	at: number | undefined;
+	width: number;
+}
+
+/** `rows[0, end)` hung: the first under `lead`, every later row under the prose gutter. */
+function hangRows(rows: readonly string[], lead: ProseLead | null, marks: boolean, end = rows.length): string[] {
 	const output: string[] = [];
-	for (let index = 0; index < end; index += 1)
-		output.push(hangRow(rows[index] ?? "", index === 0 ? firstPrefix : PROSE_GUTTER, marks));
+	for (let index = 0; index < end; index += 1) {
+		const opens = index === 0 ? lead : null;
+		const row = hangRow(rows[index] ?? "", opens?.prefix ?? PROSE_GUTTER, marks);
+		output.push(opens?.at === undefined ? row : stampRow(row, opens.at, opens.width, marks));
+	}
 	return output;
 }
 
-function hangSegmentLines(seg: TextSegment, lines: string[], firstPrefix: string, marks: boolean): string[] {
+function hangSegmentLines(seg: TextSegment, lines: string[], lead: ProseLead, marks: boolean): string[] {
 	const memo = seg.hung;
-	if (memo?.input === lines && memo.prefix === firstPrefix && memo.marks === marks) return memo.output;
+	const kept = memo?.prefix === lead.prefix && memo.at === lead.at && memo.marks === marks;
+	if (kept && memo.input === lines) return memo.output;
 	// The unchanged rows lead: find where they end, copy their hung rows in one native slice, and hang the rest.
 	let same = 0;
-	if (memo?.prefix === firstPrefix && memo.marks === marks) {
+	if (kept) {
 		const limit = Math.min(lines.length, memo.input.length);
 		while (same < limit && memo.input[same] === lines[same]) same += 1;
 	}
-	const hung = (index: number): string => hangRow(lines[index] ?? "", index === 0 ? firstPrefix : PROSE_GUTTER, marks);
+	const hung = (index: number): string => hangRow(lines[index] ?? "", PROSE_GUTTER, marks);
 	let output: string[];
 	if (same > 0 && memo !== undefined) {
 		// One exact-size copy: a reply's rows are a large array, and a slice grown by a push allocated it twice.
@@ -197,10 +235,10 @@ function hangSegmentLines(seg: TextSegment, lines: string[], firstPrefix: string
 		}
 		for (let index = same; index < Math.min(lines.length, base.length); index += 1) output[index] = hung(index);
 	} else {
-		output = hangRows(lines, firstPrefix, marks);
+		output = hangRows(lines, lead, marks);
 	}
 	if (memo !== undefined) keepRows(output, memo.output, same);
-	seg.hung = { input: lines, prefix: firstPrefix, marks, output };
+	seg.hung = { input: lines, prefix: lead.prefix, at: lead.at, marks, output };
 	return output;
 }
 
@@ -211,25 +249,25 @@ function hangSegmentLines(seg: TextSegment, lines: string[], firstPrefix: string
 function hangSegmentParts(
 	seg: TextSegment,
 	parts: TextSegmentParts,
-	firstPrefix: string,
+	lead: ProseLead,
 	marks: boolean,
 ): { chunks: readonly (readonly string[])[]; tail: string[] } {
 	let cache = seg.hungChunks;
-	if (cache?.prefix !== firstPrefix || cache.marks !== marks) {
-		cache = { prefix: firstPrefix, marks, rest: new WeakMap() };
+	if (cache?.prefix !== lead.prefix || cache.at !== lead.at || cache.marks !== marks) {
+		cache = { prefix: lead.prefix, at: lead.at, marks, rest: new WeakMap() };
 		seg.hungChunks = cache;
 	}
 	const hungChunks: (readonly string[])[] = [];
 	for (let chunkIndex = 0; chunkIndex < parts.chunks.length; chunkIndex += 1) {
 		const chunk = parts.chunks[chunkIndex] as readonly string[];
 		if (chunkIndex === 0) {
-			if (cache.first?.input !== chunk) cache.first = { input: chunk, output: hangRows(chunk, firstPrefix, marks) };
+			if (cache.first?.input !== chunk) cache.first = { input: chunk, output: hangRows(chunk, lead, marks) };
 			hungChunks.push(cache.first.output);
 			continue;
 		}
 		let hung = cache.rest.get(chunk);
 		if (hung === undefined) {
-			hung = hangRows(chunk, PROSE_GUTTER, marks);
+			hung = hangRows(chunk, null, marks);
 			cache.rest.set(chunk, hung);
 		}
 		hungChunks.push(hung);
@@ -240,7 +278,7 @@ function hangSegmentParts(
 	} else {
 		let end = parts.tail.length;
 		while (end > 0 && isBlankRow(parts.tail[end - 1] ?? "")) end -= 1;
-		tail = hangRows(parts.tail, PROSE_GUTTER, marks, end);
+		tail = hangRows(parts.tail, null, marks, end);
 		cache.tail = { input: parts.tail, output: tail };
 	}
 	return { chunks: hungChunks, tail };
@@ -294,10 +332,10 @@ function speakerHeaderRow(
 let panosHeaderChunkCache: { theme: PancodeTheme; key: string; chunk: readonly [string] } | null = null;
 
 /** Immutable one-row `■ Panos` speaker chunk reused across split-stream frames at matching width/marks/skin/context. */
-function panosHeaderChunk(width: number, copyMarks: boolean): readonly [string] {
+function panosHeaderChunk(width: number, copyMarks: boolean, at: number | undefined): readonly [string] {
 	const theme = pancodeTheme();
 	const { surface, mode } = theme.context;
-	const key = `${width}|${copyMarks ? 1 : 0}|${skinEpoch()}|${theme.depth}|${surface}|${mode}`;
+	const key = `${width}|${copyMarks ? 1 : 0}|${skinEpoch()}|${theme.depth}|${surface}|${mode}|${at}`;
 	if (panosHeaderChunkCache !== null && panosHeaderChunkCache.theme === theme && panosHeaderChunkCache.key === key) {
 		return panosHeaderChunkCache.chunk;
 	}
@@ -308,7 +346,7 @@ function panosHeaderChunk(width: number, copyMarks: boolean): readonly [string] 
 		width,
 		copyMarks,
 	);
-	const chunk = Object.freeze([row]) as readonly [string];
+	const chunk = Object.freeze([at === undefined ? row : stampRow(row, at, width, copyMarks)]) as readonly [string];
 	panosHeaderChunkCache = { theme, key, chunk };
 	return chunk;
 }
@@ -593,13 +631,13 @@ interface TurnBlock {
 	lines: string[];
 	/** Immutable settled chunks of a live prose block, each non-empty and ending on a non-blank row (#428). */
 	chunks?: readonly (readonly string[])[];
-	/** An action with nested rows under its action row. */
+	/** An action with nested rows under its action row, or a thought of more than one row. */
 	body?: boolean;
 }
 
 /**
  * Trim each block's blank edges, skip empty blocks, and insert `GAP_ROW` between
- * adjacent blocks except consecutive body-less tool rows. A chunked block
+ * adjacent blocks except consecutive body-less tool rows and a one-row thought over its act. A chunked block
  * contributes its settled chunks followed by its tail lines, so both flat joins
  * and the live split path share one implementation of spacing and edge trimming.
  */
@@ -638,7 +676,10 @@ function collectTurnBlockParts(
 			lastRow = lastSource >= firstSource ? (sources[lastSource] as readonly string[]).length : 0;
 		}
 		if (previous !== undefined) {
-			const stacked = previous.kind === "tool" && block.kind === "tool" && !previous.body && !block.body;
+			const stacked =
+				block.kind === "tool" &&
+				!previous.body &&
+				(previous.kind === "thinking" || (previous.kind === "tool" && !block.body));
 			if (!stacked) {
 				parts.push(GAP_ROW);
 				if (trackPieces) pieces.push({ rows: GAP_ROW, start: 0, end: 1 });
@@ -663,7 +704,7 @@ function collectTurnBlockParts(
  * Consecutive body-less actions stack as a single run, the way a list of reads
  * reads as one step, even when a narrow terminal wraps one of their rows; an
  * action with a body (arguments, output, a diff) opens a gap on both sides so
- * its body cannot be mistaken for its neighbor's.
+ * its body cannot be mistaken for its neighbor's. A one-row thought stands on the act it led to.
  */
 function joinTurnBlocks(
 	blocks: readonly TurnBlock[],
@@ -834,7 +875,7 @@ export function rowsBudget(detail: TranscriptDetailPolicy, terminalRows: number)
 
 export function renderEntryLines(
 	entry: TranscriptEntry,
-	width: number,
+	fullWidth: number,
 	nowMs: number,
 	unboundedToolBodies: boolean,
 	bareFences: boolean,
@@ -851,17 +892,20 @@ export function renderEntryLines(
 	queued?: QueuedRows,
 ): string[] {
 	if (split !== undefined) split.heads = undefined;
+	const { timed, width, stamped } = timeColumn(fullWidth, detail, unboundedToolBodies, copyMarks);
 	if (entry.role === "replayBlock") {
-		return entry.renderBlock(width, detail, unboundedToolBodies, terminalRows);
+		return stamped(entry.renderBlock(width, detail, unboundedToolBodies, terminalRows), entry.at);
 	}
 	if (entry.role === "user") {
-		return renderUserLines(entry.text, width, entry.status?.() ?? "committed", entry.origin, copyMarks);
+		const status = entry.status?.() ?? "committed";
+		return stamped(renderUserLines(entry.text, width, status, entry.origin, copyMarks), entry.at);
 	}
 	if (entry.role === "retryStatus") {
-		return renderRetryStatus(entry.status, readingWidth(width, copyMarks), detail, unboundedToolBodies, terminalRows);
+		const words = readingWidth(width, copyMarks);
+		return stamped(renderRetryStatus(entry.status, words, detail, unboundedToolBodies, terminalRows), entry.at);
 	}
 	if (entry.role === "worker") {
-		const rows = renderWorkerEntryLines(entry.state, width, {
+		const card = renderWorkerEntryLines(entry.state, width, {
 			...workerOptions,
 			detail,
 			terminalRows,
@@ -869,6 +913,7 @@ export function renderEntryLines(
 			nowMs,
 			group: workerGroupPosition(entry, previous),
 		});
+		const rows = stamped(card, entry.at);
 		const waiting = queued?.card(entry, width, detail) ?? [];
 		return waiting.length === 0 ? rows : [...rows, ...waiting];
 	}
@@ -898,21 +943,19 @@ export function renderEntryLines(
 	// One model answered the whole turn, so its shell rows need not each name it;
 	// after a failover the row says which of the turn's models asked for it.
 	const nameRequester = (entry.models?.length ?? 0) > 1;
-	const settledKey = settledLayoutKey(width, detail, terminalRows, unboundedToolBodies, nameRequester);
+	const settledKey = settledLayoutKey(fullWidth, detail, terminalRows, unboundedToolBodies, nameRequester);
 	// Reasoning stays between the prose and actions that surround it, one block
-	// per run of it: stretches that nothing visible separates read as one. A run
-	// is held until the block after it is known, because what follows decides
-	// its shape: Standard shows the bounded tail of the reasoning behind PanCode's
-	// words, and the marker for the reasoning behind an action.
+	// per run of it: stretches that nothing visible separates read as one, so a run
+	// is held until the block after it. Compact shows none; `/views` keeps it.
+	const showsReasoning = unboundedToolBodies || detail.reasoningRows > 0;
 	let reasoning = "";
+	let reasoningAt = 0;
 	let reasoningOpen = false;
 	let reasoningIndex = 0;
 	let panosHeaderEmitted = false;
-	let lastMarker: TurnBlock | undefined;
-	// Only a live turn keeps a head: a settled one renders once into the panel's entry cache, and its last
-	// reasoning marker is rewritten from the receipt below.
+	// Only a live turn keeps a head: a settled one renders once into the panel's entry cache.
 	const headKey = entry.pending
-		? `${settledKey}|${bareFences}|${copyMarks}|${detail.reasoningRows}|${detail.reasoningBeforeActionRows}|${detail.invocationRows}|${detail.errorRows}|${entry.models?.join("\u0000") ?? ""}|${entry.sameModelAsBefore === true}`
+		? `${settledKey}|${bareFences}|${copyMarks}|${detail.reasoningRows}|${detail.invocationRows}|${detail.errorRows}|${entry.models?.join("\u0000") ?? ""}|${entry.sameModelAsBefore === true}`
 		: undefined;
 	let start = 0;
 	const head = headKey === undefined ? undefined : settledHeadFor(entry, headKey);
@@ -930,86 +973,83 @@ export function renderEntryLines(
 	// Where a longer head could end: every segment before it settled, and a finalized text block last.
 	let headable = true;
 	let cut: { through: number; blocks: number; reasoningIndex: number; panosHeaderEmitted: boolean } | undefined;
-	const flushReasoning = (_next: "action" | "words"): void => {
+	const flushReasoning = (): void => {
 		const text = reasoning;
 		reasoning = "";
-		if (text.trim().length === 0) return;
+		if (!showsReasoning || text.trim().length === 0) return;
 		const index = reasoningIndex++;
-		// One unified thinking style across actions and prose (no separate 1-line truncated style vs multi-line excerpt).
-		const rows = detail.reasoningRows;
-		if (rows > 0 || unboundedToolBodies) {
-			// A running tool's clock must not re-filter or re-wrap earlier reasoning (#428).
-			entry.reasoningRenders ??= new Map();
-			let cached = entry.reasoningRenders.get(index);
-			if (cached?.source !== text || cached.open !== reasoningOpen || cached.epoch !== skinEpoch()) {
-				const stream = reasoningOpen ? cached?.stream : undefined;
-				cached = { source: text, open: reasoningOpen, epoch: skinEpoch(), layouts: new Map() };
-				if (stream !== undefined) cached.stream = stream;
-				entry.reasoningRenders.set(index, cached);
-			}
-			const limit = previewBudget(rows, terminalRows);
-			const key = `${width}|${limit}|${unboundedToolBodies}`;
-			let lines = cached.layouts.get(key);
-			if (lines === undefined) {
-				if (reasoningOpen && !unboundedToolBodies && limit > 1) {
-					cached.stream ??= {
-						prose: new AssistantProseProjection(),
-						layout: "",
-						head: "",
-						headRows: 0,
-						headTail: [],
-						retryAt: 0,
-					};
-					lines = streamThinkingRail(cached.stream, text, wordsWidth, limit);
-				} else lines = renderThinkingRail(text, wordsWidth, limit, unboundedToolBodies, reasoningOpen);
-				cached.layouts.set(key, lines);
-				if (cached.layouts.size > 3) {
-					const oldest = cached.layouts.keys().next().value;
-					if (oldest !== undefined) cached.layouts.delete(oldest);
-				}
-			}
-			blocks.push({ kind: "thinking", lines });
-			return;
+		// A running tool's clock must not re-filter or re-wrap earlier reasoning (#428).
+		entry.reasoningRenders ??= new Map();
+		let cached = entry.reasoningRenders.get(index);
+		if (cached?.source !== text || cached.open !== reasoningOpen || cached.epoch !== skinEpoch()) {
+			const stream = reasoningOpen ? cached?.stream : undefined;
+			cached = { source: text, open: reasoningOpen, epoch: skinEpoch(), layouts: new Map() };
+			if (stream !== undefined) cached.stream = stream;
+			entry.reasoningRenders.set(index, cached);
 		}
-		lastMarker = { kind: "thinking", lines: [renderSettledThinkingMarker(UNMEASURED_REASONING, width)] };
-		blocks.push(lastMarker);
+		const limit = previewBudget(detail.reasoningRows, terminalRows);
+		const key = `${width}|${limit}|${unboundedToolBodies}|${timed}`;
+		let lines = cached.layouts.get(key);
+		if (lines === undefined) {
+			if (reasoningOpen && !unboundedToolBodies) {
+				cached.stream ??= {
+					prose: new AssistantProseProjection(),
+					layout: "",
+					head: "",
+					headRows: 0,
+					headTail: [],
+					retryAt: 0,
+				};
+				lines = streamThinkingRail(cached.stream, text, wordsWidth, limit);
+			} else lines = renderThinkingRail(text, wordsWidth, limit, unboundedToolBodies, reasoningOpen);
+			lines = stamped(lines, reasoningAt);
+			cached.layouts.set(key, lines);
+			if (cached.layouts.size > 3) {
+				const oldest = cached.layouts.keys().next().value;
+				if (oldest !== undefined) cached.layouts.delete(oldest);
+			}
+		}
+		blocks.push({ kind: "thinking", lines, body: lines.length > 1 });
+	};
+	/** The block's speaker row when it is the turn's first prose, and what its own first row opens with. */
+	const leadProse = (at: number | undefined): { header?: readonly [string]; lead: ProseLead } => {
+		const time = timed ? at : undefined;
+		if (panosHeaderEmitted) return { lead: { prefix: PANCODE_PREFIX(), at: time, width } };
+		panosHeaderEmitted = true;
+		const header = panosHeaderChunk(width, copyMarks, time);
+		return { header, lead: { prefix: PROSE_GUTTER, at: undefined, width } };
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
 		if (split !== undefined && entry.pending && !target.finalized) {
 			const parts = renderTextSegmentParts(target, contentWidth, bareFences, copyMarks);
 			if (parts.chunks.length === 0 && (parts.tail.length === 0 || parts.tail.every(isBlankRow))) return null;
-			const firstProse = !panosHeaderEmitted;
-			panosHeaderEmitted = true;
-			const firstPrefix = firstProse ? PROSE_GUTTER : PANCODE_PREFIX();
+			const { header, lead } = leadProse(target.at);
 			if (parts.chunks.length === 0) {
-				const body = hangSegmentLines(target, parts.tail, firstPrefix, copyMarks);
-				return {
-					kind: "prose",
-					lines: firstProse ? [panosHeaderChunk(width, copyMarks)[0], ...trimLeadingBlanks(body)] : body,
-				};
+				const body = hangSegmentLines(target, parts.tail, lead, copyMarks);
+				return { kind: "prose", lines: header === undefined ? body : [header[0], ...trimLeadingBlanks(body)] };
 			}
-			const hung = hangSegmentParts(target, parts, firstPrefix, copyMarks);
+			const hung = hangSegmentParts(target, parts, lead, copyMarks);
 			return {
 				kind: "prose",
-				chunks: firstProse ? [panosHeaderChunk(width, copyMarks), ...hung.chunks] : hung.chunks,
+				chunks: header === undefined ? hung.chunks : [header, ...hung.chunks],
 				lines: hung.tail,
 			};
 		}
 		const rendered = renderTextSegmentLines(target, contentWidth, bareFences, copyMarks);
 		if (rendered.length === 0 || rendered.every(isBlankRow)) return null;
-		const firstProse = !panosHeaderEmitted;
-		panosHeaderEmitted = true;
-		const firstPrefix = firstProse ? PROSE_GUTTER : PANCODE_PREFIX();
-		const body = hangSegmentLines(target, rendered, firstPrefix, copyMarks);
-		return {
-			kind: "prose",
-			lines: firstProse ? [panosHeaderChunk(width, copyMarks)[0], ...trimLeadingBlanks(body)] : body,
-		};
+		const { header, lead } = leadProse(target.at);
+		const body = hangSegmentLines(target, rendered, lead, copyMarks);
+		return { kind: "prose", lines: header === undefined ? body : [header[0], ...trimLeadingBlanks(body)] };
+	};
+	const suggestionRows = (suggestion: string, at: number | undefined): string[] => {
+		const rows = markActionLead(renderSkillSuggestionRow(suggestion, width), copyMarks);
+		return at === undefined ? rows : stamped(rows, at);
 	};
 	const toolScope: ToolBlockScope = {
 		segments: entry.segments,
 		blocks,
 		width,
+		stamped,
 		nowMs,
 		unboundedToolBodies,
 		copyMarks,
@@ -1021,7 +1061,7 @@ export function renderEntryLines(
 		queued,
 		flushBeforeAction: (absorbed) => {
 			reasoning = joinReasoning(reasoning, absorbed);
-			flushReasoning("action");
+			flushReasoning();
 		},
 	};
 	for (let segIndex = start; segIndex < entry.segments.length; segIndex += 1) {
@@ -1030,8 +1070,9 @@ export function renderEntryLines(
 		segmentsWalked += 1;
 		if (headable && !segmentSettled(seg)) headable = false;
 		if (seg.kind === "thinking") {
+			if (!showsReasoning) continue;
 			if (seg.notRetained || seg.hiddenByProvider || seg.summarizedByProvider) {
-				flushReasoning("words");
+				flushReasoning();
 				const label = seg.hiddenByProvider
 					? THINKING_PROVIDER_HIDDEN_LABEL
 					: seg.summarizedByProvider
@@ -1039,10 +1080,11 @@ export function renderEntryLines(
 						: THINKING_NOT_RETAINED_LABEL;
 				blocks.push({
 					kind: "thinking",
-					lines: [`${REASON_RAIL()}${dimLine(label, Math.max(1, width - PROSE_GUTTER_WIDTH))}`],
+					lines: stamped([`${REASON_RAIL()}${dimLine(label, Math.max(1, width - PROSE_GUTTER_WIDTH))}`], seg.at),
 				});
 				continue;
 			}
+			if (reasoning.length === 0) reasoningAt = seg.at;
 			reasoning = joinReasoning(reasoning, seg.text);
 			reasoningOpen = !seg.finalized;
 			continue;
@@ -1077,10 +1119,10 @@ export function renderEntryLines(
 		// the model put it.
 		const skillSplit = seg.kind === "text" ? skillSuggestionSplit(seg) : null;
 		if (skillSplit) {
-			flushReasoning("words");
+			flushReasoning();
 			blocks.push({
 				kind: "tool",
-				lines: markActionLead(renderSkillSuggestionRow(skillSplit.suggestion, width), copyMarks),
+				lines: suggestionRows(skillSplit.suggestion, seg.at),
 				body: false,
 			});
 			const answerBlock = buildProseBlock(skillSplit.answer);
@@ -1090,13 +1132,10 @@ export function renderEntryLines(
 		}
 		const suggestionOnly = seg.kind === "text" ? findSkillSuggestionLine(seg) : null;
 		if (seg.kind === "text" && suggestionOnly !== null) {
-			flushReasoning("words");
+			flushReasoning();
 			blocks.push({
 				kind: "tool",
-				lines: markActionLead(
-					renderSkillSuggestionRow(seg.text.slice(suggestionOnly.start, suggestionOnly.end), width),
-					copyMarks,
-				),
+				lines: suggestionRows(seg.text.slice(suggestionOnly.start, suggestionOnly.end), seg.at),
 				body: false,
 			});
 			continue;
@@ -1104,7 +1143,7 @@ export function renderEntryLines(
 		if (seg.kind === "text") {
 			const block = buildProseBlock(seg);
 			if (block === null) continue;
-			flushReasoning("words");
+			flushReasoning();
 			blocks.push(block);
 		} else {
 			const errorWidth = Math.max(1, wordsWidth - PROSE_GUTTER_WIDTH);
@@ -1113,8 +1152,8 @@ export function renderEntryLines(
 				rendered = previewRows(rendered, previewBudget(detail.errorRows, terminalRows), errorWidth);
 			}
 			if (rendered.length === 0) continue;
-			flushReasoning("words");
-			blocks.push({ kind: "error", lines: hangProseLines(rendered, PANCODE_PREFIX_ERROR()) });
+			flushReasoning();
+			blocks.push({ kind: "error", lines: stamped(hangProseLines(rendered, PANCODE_PREFIX_ERROR()), seg.at) });
 		}
 		if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex, panosHeaderEmitted };
 	}
@@ -1139,11 +1178,7 @@ export function renderEntryLines(
 		}
 	}
 	// Reasoning at the tail is either still streaming or the turn's last word.
-	flushReasoning("words");
-	// A settled turn's last marker states how much reasoning its folds hold.
-	if (lastMarker !== undefined && !entry.pending && detail.reasoningRows === 0) {
-		lastMarker.lines = [renderSettledThinkingMarker(reasoningFromTurnUsage(entry.turnUsage), width)];
-	}
+	flushReasoning();
 	if (entry.turnUsage && !entry.pending) {
 		blocks.push({ kind: "receipt", lines: renderTurnUsageLine(entry.turnUsage, width, detail.receipt, nowMs) });
 	}
@@ -1190,7 +1225,7 @@ function settledLayoutKey(
  */
 export function renderCallsAhead(
 	entry: TranscriptEntry,
-	width: number,
+	fullWidth: number,
 	unboundedToolBodies: boolean,
 	copyMarks: boolean,
 	detail: TranscriptDetailPolicy,
@@ -1199,10 +1234,12 @@ export function renderCallsAhead(
 ): boolean {
 	if (entry.role !== "assistant") return true;
 	const nameRequester = (entry.models?.length ?? 0) > 1;
+	const { width, stamped } = timeColumn(fullWidth, detail, unboundedToolBodies, copyMarks);
 	const scope: ToolBlockScope = {
 		segments: entry.segments,
 		blocks: [],
 		width,
+		stamped,
 		nowMs: 0,
 		unboundedToolBodies,
 		copyMarks,
@@ -1210,7 +1247,7 @@ export function renderCallsAhead(
 		terminalRows,
 		stopRequestedAt: null,
 		nameRequester,
-		settledKey: settledLayoutKey(width, detail, terminalRows, unboundedToolBodies, nameRequester),
+		settledKey: settledLayoutKey(fullWidth, detail, terminalRows, unboundedToolBodies, nameRequester),
 		queued: undefined,
 		flushBeforeAction: () => {},
 	};
@@ -1229,6 +1266,8 @@ interface ToolBlockScope {
 	segments: readonly AssistantSegment[];
 	blocks: TurnBlock[];
 	width: number;
+	/** Rows with the moment in the time column of the first one, where the transcript has that column. */
+	stamped: (lines: string[], at: number) => string[];
 	nowMs: number;
 	unboundedToolBodies: boolean;
 	copyMarks: boolean;
@@ -1274,7 +1313,11 @@ function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number
 			const candidate = segments[next];
 			if (candidate?.kind === "thinking") {
 				// Preserve provider reasoning notices inside explore bursts without altering task/knowledge folds.
-				if (family === "explore" && (candidate.notRetained || candidate.hiddenByProvider || candidate.summarizedByProvider))
+				if (
+					family === "explore" &&
+					detail.reasoningRows > 0 &&
+					(candidate.notRetained || candidate.hiddenByProvider || candidate.summarizedByProvider)
+				)
 					break;
 				between = joinReasoning(between, candidate.text);
 				continue;
@@ -1325,7 +1368,7 @@ function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number
 			seg.finished ? null : scope.stopRequestedAt,
 			nameRequester,
 		);
-		rows = { lines: markActionLead(lines, copyMarks), body: hasToolBody(lines) };
+		rows = { lines: scope.stamped(markActionLead(lines, copyMarks), seg.at), body: hasToolBody(lines) };
 		if (seg.finished) seg.settledRows = keepLayout(seg.settledRows, settledKey, rows);
 	}
 	// A live dispatch lists every task from its first frame: the ones no worker has started read as queued.

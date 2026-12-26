@@ -12,7 +12,7 @@ import {
 	gatewayChainSteps,
 	type PlannedChainStep,
 } from "../../tools/gateway-display.js";
-import { resolveToolRow } from "../../tools/presentation.js";
+import { resolveToolRow, rowActs } from "../../tools/presentation.js";
 /** Gateway chain rendering: the planned and settled step rows, the chain output, preview and settled card. */
 import { cardHead, cardRows } from "../card.js";
 import { GLYPH, verbText } from "../theme/index.js";
@@ -51,7 +51,6 @@ import {
 	headerLine,
 	previewActionRows,
 	resolveRow,
-	rowCategory,
 	rowObject,
 	type StatusMeta,
 	settledStatus,
@@ -95,7 +94,7 @@ function stepObjectWidth(width: number): number {
 function settledStepLine(step: ToolExecutionFinished, width: number, unresolved = false): string {
 	const row = resolveRow(step);
 	const glyph = step.isError ? red(STATUS_ERROR_GLYPH) : green(STATUS_OK_GLYPH);
-	const name = verbText(theme, rowCategory(row), sanitizeCallTargetText(row.externalLabel ?? step.toolName));
+	const name = verbText(theme, rowActs(row), sanitizeCallTargetText(row.externalLabel ?? step.toolName));
 	const object = row.externalLabel === null ? rowObject(row, step, stepObjectWidth(width)) : "";
 	const scopeText = row.spec.scope?.(row.args, row.context) ?? null;
 	const scope = scopeText === null ? "" : ` in ${truncate(sanitizeCallTargetText(scopeText), ARG_PREVIEW_LIMIT)}`;

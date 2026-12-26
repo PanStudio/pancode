@@ -475,6 +475,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		const baseKey = `${width}|${rowsBudget(detail, terminalRows)}|${detail.style}|${day}`;
 		const heightKey = `${baseKey}|${terminalRows}`;
 		const valid = (run: EntryRun): boolean => run.key === baseKey || run.key === heightKey;
+		const layoutKeys = { key: baseKey, heightKey, width, terminalRows, detail };
 		// The one switch for a layout change: viewport-first while idle steps can catch the rest up, else every entry.
 		const deferring = deferRelayout && !unboundedToolBodies;
 		if (!deferring || (scope.relayout !== null && scope.relayout.key !== baseKey)) scope.relayout = null;
@@ -493,11 +494,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			);
 		const startRelayout = (cold: boolean, coldRun?: EntryRun): void => {
 			scope.relayout = {
-				key: baseKey,
-				heightKey,
-				width,
-				terminalRows,
-				detail,
+				...layoutKeys,
 				replacements: new Map(),
 				building: null,
 				ready: false,
@@ -512,6 +509,16 @@ export function createChatFrame(scope: ChatPanelScope) {
 			anchor = window.anchor;
 			freshFrom = window.lo;
 			freshTo = window.hi;
+			// The window is read off the old rows. Shorter new ones bring entries from outside it onto the screen, so it
+			// grows until the new rows cover two screens: down from the viewport's first entry, or up from the end.
+			const wanted = 2 * Math.max(viewport?.rows ?? 0, terminalRows);
+			const cover = (at: number, step: 1 | -1): number => {
+				const covered = coverRows(scope, layoutKeys, nowMs, at, step, wanted);
+				entriesRendered += covered.rendered;
+				return covered.edge;
+			};
+			if (freshTo < transcript.length) freshTo = Math.max(freshTo, cover(anchor?.entry ?? freshFrom, 1));
+			if (freshTo === transcript.length) freshFrom = Math.min(freshFrom, cover(freshTo, -1));
 			runs.splitAt(freshFrom);
 			runs.splitAt(freshTo);
 			startRelayout(false);
@@ -526,9 +533,11 @@ export function createChatFrame(scope: ChatPanelScope) {
 			(cachedRegions.rows === 0 || reenterCold)
 		) {
 			// A first layout (or resize before its idle steps finished): the screens at the end now, the history above them in idle steps.
-			const { tail, rendered } = coldTail(scope, width, nowMs, detail, terminalRows, baseKey, heightKey, viewport);
+			const wanted = viewport.fromEnd + 2 * Math.max(viewport.rows, terminalRows);
+			const { edge: tail, rendered } = coverRows(scope, layoutKeys, nowMs, transcript.length, -1, wanted);
 			entriesRendered += rendered;
-			if (tail > 0) {
+			// An entry above the window that is still changing lays out every entry now.
+			if (tail > 0 && transcript.slice(0, tail).every(entryIsStable)) {
 				const coldRun: EntryRun = {
 					from: 0,
 					to: tail,
@@ -899,34 +908,44 @@ function stageScrollbackRender(
 	scope.cache.rememberRender(entry, frame.baseKey, rows);
 }
 
+/** The layout a frame draws: the cache keys its entries are kept under, and what those keys are made of. */
+type FrameLayout = Pick<
+	NonNullable<ChatPanelScope["relayout"]>,
+	"key" | "heightKey" | "width" | "terminalRows" | "detail"
+>;
+
 /**
- * Where a first layout's window starts: walking back from the end, settled entries rendered into the cache (so the
- * frame reads them back) until two screens past the viewport are covered. 0 when that reaches the first entry or when
- * an entry above the window is still changing, either of which lays out every entry now.
+ * Where a window over the transcript ends that has `wanted` rows in `layout`: walking from the edge `at` down (`1`) or
+ * up (`-1`), settled entries rendered into the cache, so the frame reads them back.
  */
-function coldTail(
+function coverRows(
 	scope: ChatPanelScope,
-	width: number,
+	layout: FrameLayout,
 	nowMs: number,
-	detail: TranscriptDetailPolicy,
-	terminalRows: number,
-	baseKey: string,
-	heightKey: string,
-	viewport: TranscriptViewport,
-): { tail: number; rendered: number } {
+	at: number,
+	step: 1 | -1,
+	wanted: number,
+): { edge: number; rendered: number } {
 	const { options, transcript, entryRenderCache } = scope;
 	const { rememberRender } = scope.cache;
 	const { workerRenderOptions, queuedRows } = scope.workers;
-	const wanted = viewport.fromEnd + 2 * Math.max(viewport.rows, terminalRows);
+	const { width, terminalRows, detail } = layout;
+	const end = step < 0 ? 0 : transcript.length;
 	let rendered = 0;
 	let rows = 0;
-	let tail = transcript.length;
-	while (tail > 0 && rows < wanted) {
-		tail -= 1;
-		const entry = transcript[tail] as TranscriptEntry;
-		if (!entryIsStable(entry) || tail < transcript.length - ENTRY_RENDER_CACHE) continue;
-		const previous = previousVisibleEntry(transcript, tail);
-		const key = entry.role === "replayBlock" ? heightKey : baseKey;
+	let edge = at;
+	while (edge !== end && rows < wanted) {
+		const index = step < 0 ? edge - 1 : edge;
+		edge += step;
+		const entry = transcript[index] as TranscriptEntry;
+		if (!entryIsStable(entry)) continue;
+		if (index < transcript.length - ENTRY_RENDER_CACHE) {
+			// Too old to keep its rows, so it is not rendered twice: it counts for the least it takes, a row and its gap.
+			rows += 2;
+			continue;
+		}
+		const previous = previousVisibleEntry(transcript, index);
+		const key = entry.role === "replayBlock" ? layout.heightKey : layout.key;
 		let lines = entryRenderCache.get(entry)?.get(key);
 		if (lines === undefined) {
 			const split: LiveSplit = { heads: undefined };
@@ -952,7 +971,5 @@ function coldTail(
 			rows += lines.length + (previous !== undefined && !stacksUnder(entry, previous, detail) ? 1 : 0);
 		}
 	}
-	for (let index = 0; index < tail; index += 1)
-		if (!entryIsStable(transcript[index] as TranscriptEntry)) return { tail: 0, rendered };
-	return { tail, rendered };
+	return { edge, rendered };
 }
