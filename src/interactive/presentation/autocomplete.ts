@@ -73,7 +73,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 			}));
 	const autocomplete: AutocompleteProvider = factories.createAutocomplete({
 		isTurnInFlight: () => deps.chat.turnInFlight(),
-		commandCounts: () => peekHarnessProfile().profile.features,
+		commandCounts: () => peekHarnessProfile().features,
 		// Completion runs per keystroke and only names templates, so it reads the
 		// committed plugin snapshot with the same short memo as skills and playbooks;
 		// submitting one verifies its tree first.

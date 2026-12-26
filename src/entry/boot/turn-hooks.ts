@@ -15,7 +15,6 @@ import {
 	createClaimsDeliveryRegistrations,
 	createHypothesisCaptureRegistration,
 } from "../../domains/claims/index.js";
-import { PANCODE_KEYBINDINGS, type PancodeKeybinding } from "../../domains/config/keybindings.js";
 import { createScopedRuleReminderRegistration } from "../../domains/context/scoped-rule-reminder.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
@@ -51,10 +50,8 @@ import type { TelemetryContract } from "../../domains/telemetry/contract.js";
 import { activeUserTaskAcceptance } from "../../domains/user-tasks/active-acceptance.js";
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
 import type { callReadWidth, callRepeatsAsRead } from "../../engine/loop-guard.js";
-import type { actionKeyLabel } from "../../interactive/keybinding-manager.js";
 import type { createToolProseRegistration } from "../../interactive/tool-prose-registration.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
-import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop, createTurnControlRunner } from "../../session-control/chat-loop.js";
 import type { HostNoticeSink } from "../../session-control/notice-source.js";
 import type { createTurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
@@ -79,7 +76,6 @@ interface BootTurnHooksCells {
 /** What registerBootTurnHooks reads from the names bootOrchestrator built before it. */
 interface BootTurnHooksInput {
 	acpMode: boolean;
-	actionKeyLabel: typeof actionKeyLabel;
 	agents: AgentsContract | undefined;
 	autonomyWindow: AutonomyWindow;
 	backgroundWork: BackgroundWork;
@@ -120,7 +116,6 @@ interface BootTurnHooksInput {
 export function registerBootTurnHooks(input: BootTurnHooksInput) {
 	const {
 		acpMode,
-		actionKeyLabel,
 		agents,
 		autonomyWindow,
 		backgroundWork,
@@ -400,19 +395,13 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 			}),
 		);
 	}
-	if (!options.headless) {
-		// Operator-only capability tips after a turn on attended TUI, GUI and ACP sessions.
+	if (options.acp) {
+		// Operator-only capability tips after a turn, for the web app and other ACP clients; the terminal shows none.
 		// Everything it does, profile writes included, stops at Compact output detail.
 		middlewareRegistrar.registerHook(
 			createGuidanceRegistration({
 				enabled: () => getCurrentSettings().interface.outputDetail !== "compact",
 				autonomy: () => resolveEffectiveAutonomy(),
-				yoloConfinement: () => effectiveYoloConfinement(getCurrentSettings().safety),
-				// ACP and GUI sessions have no TUI keybindings, so key-only tips skip cleanly while command tips still fire.
-				keyFor: (actionId) =>
-					!options.acp && Object.hasOwn(PANCODE_KEYBINDINGS, actionId)
-						? actionKeyLabel(actionId as PancodeKeybinding)
-						: null,
 				hasProjectContext: () => existsSync(join(process.cwd(), "PANCODE.md")),
 				contextPressure: () => {
 					const ledger = cells.chat.contextLedger();

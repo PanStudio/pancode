@@ -22,19 +22,12 @@ export interface HarnessProfileLesson {
 	lastShownAt: string;
 }
 
-interface HarnessFeatureTiming {
-	firstUsedAt: string;
-	lastUsedAt: string;
-}
-
 export interface HarnessProfile {
 	version: 1;
 	/** Guidance lessons by id: how often each was shown and when last. */
 	lessons: Record<string, HarnessProfileLesson>;
 	/** Features the operator used themselves, such as "/views", "!" or "@". */
 	features: Record<string, number>;
-	/** First and last ISO timestamps per recorded feature; absent until a feature is first used. */
-	featureTimes?: Record<string, HarnessFeatureTiming>;
 	/** Harness topics the operator asked PanCode about, such as "settings" or "keys". */
 	topics: Record<string, number>;
 }
@@ -63,21 +56,6 @@ function counts(value: unknown): Record<string, number> {
 	return out;
 }
 
-function featureTimings(value: unknown): Record<string, HarnessFeatureTiming> | undefined {
-	if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
-	const out: Record<string, HarnessFeatureTiming> = {};
-	let count = 0;
-	for (const [key, entry] of Object.entries(value).slice(0, MAX_KEYS)) {
-		if (key.length === 0 || key.length > MAX_KEY_LENGTH || entry === null || typeof entry !== "object") continue;
-		const { firstUsedAt, lastUsedAt } = entry as Record<string, unknown>;
-		if (typeof firstUsedAt !== "string" || typeof lastUsedAt !== "string") continue;
-		if (firstUsedAt.length === 0 || lastUsedAt.length === 0) continue;
-		out[key] = { firstUsedAt, lastUsedAt };
-		count += 1;
-	}
-	return count > 0 ? out : undefined;
-}
-
 function parseProfile(raw: string): HarnessProfile {
 	const parsed: unknown = JSON.parse(raw);
 	const profile = emptyHarnessProfile();
@@ -93,16 +71,8 @@ function parseProfile(raw: string): HarnessProfile {
 		}
 	}
 	profile.features = counts(record.features);
-	const times = featureTimings(record.featureTimes);
-	if (times !== undefined) profile.featureTimes = times;
 	profile.topics = counts(record.topics);
 	return profile;
-}
-
-interface PendingFeatureDelta {
-	delta: number;
-	firstUsedAt: string;
-	lastUsedAt: string;
 }
 
 const EMPTY_PROFILE: HarnessProfile = Object.freeze({ version: 1, lessons: {}, features: {}, topics: {} });
@@ -111,43 +81,15 @@ let cache: HarnessProfile | null = null;
 let cachePath: string | null = null;
 let hydratedPath: string | null = null;
 let hydrateInFlight: { path: string; promise: Promise<HarnessProfile> } | null = null;
-let profileRevision = 0;
 let pendingPath: string | null = null;
-const pendingFeatures = new Map<string, PendingFeatureDelta>();
+const pendingFeatures = new Map<string, number>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
-const listeners = new Set<() => void>();
-
-function notifyListeners(): void {
-	for (const listener of [...listeners]) listener();
-}
-
-function minIso(a: string, b: string): string {
-	return a <= b ? a : b;
-}
-
-function maxIso(a: string, b: string): string {
-	return a >= b ? a : b;
-}
-
-function recordTiming(profile: HarnessProfile, key: string, firstUsedAt: string, lastUsedAt: string): void {
-	if (profile.featureTimes === undefined) profile.featureTimes = {};
-	const times = profile.featureTimes;
-	const existing = times[key];
-	times[key] =
-		existing === undefined
-			? { firstUsedAt, lastUsedAt }
-			: {
-					firstUsedAt: minIso(existing.firstUsedAt, firstUsedAt),
-					lastUsedAt: maxIso(existing.lastUsedAt, lastUsedAt),
-				};
-}
 
 function applyPending(profile: HarnessProfile, path: string): void {
 	if (pendingPath !== path || pendingFeatures.size === 0) return;
-	for (const [key, entry] of pendingFeatures) {
+	for (const [key, delta] of pendingFeatures) {
 		if (profile.features[key] === undefined && Object.keys(profile.features).length >= MAX_KEYS) continue;
-		profile.features[key] = (profile.features[key] ?? 0) + entry.delta;
-		recordTiming(profile, key, entry.firstUsedAt, entry.lastUsedAt);
+		profile.features[key] = (profile.features[key] ?? 0) + delta;
 	}
 }
 
@@ -170,28 +112,9 @@ function readFromDisk(path: string): HarnessProfile {
 	}
 }
 
-/**
- * Current profile without touching the filesystem. Returns the cached profile once
- * hydrated or written, or an empty profile with `hydrated: false` before first paint.
- */
-export function peekHarnessProfile(): {
-	readonly profile: HarnessProfile;
-	readonly revision: number;
-	readonly hydrated: boolean;
-} {
-	const path = harnessProfilePath();
-	if (cache !== null && cachePath === path) {
-		return { profile: cache, revision: profileRevision, hydrated: hydratedPath === path };
-	}
-	return { profile: EMPTY_PROFILE, revision: profileRevision, hydrated: false };
-}
-
-/** Subscribe to profile hydration and feature/lesson updates. */
-export function subscribeHarnessProfile(listener: () => void): () => void {
-	listeners.add(listener);
-	return () => {
-		listeners.delete(listener);
-	};
+/** Current profile without touching the filesystem; empty until it is hydrated or written. */
+export function peekHarnessProfile(): HarnessProfile {
+	return cache !== null && cachePath === harnessProfilePath() ? cache : EMPTY_PROFILE;
 }
 
 /**
@@ -218,8 +141,6 @@ export function hydrateHarnessProfile(): Promise<HarnessProfile> {
 			cache = disk;
 			cachePath = path;
 			hydratedPath = path;
-			profileRevision += 1;
-			notifyListeners();
 			return disk;
 		})
 		.finally(() => {
@@ -252,8 +173,6 @@ function update(mutate: (profile: HarnessProfile) => void): HarnessProfile {
 	cache = next;
 	cachePath = path;
 	hydratedPath = path;
-	profileRevision += 1;
-	notifyListeners();
 	if (stateRootRemoved()) return next;
 	try {
 		safeResourceWrite(path, `${JSON.stringify(next, null, "\t")}\n`, { encoding: "utf8", durable: false });
@@ -263,20 +182,17 @@ function update(mutate: (profile: HarnessProfile) => void): HarnessProfile {
 	return next;
 }
 
-function bump(record: Record<string, number>, key: string): string | null {
+function bump(record: Record<string, number>, key: string): void {
 	const trimmed = key.trim().slice(0, MAX_KEY_LENGTH);
-	if (trimmed.length === 0) return null;
-	if (record[trimmed] === undefined && Object.keys(record).length >= MAX_KEYS) return null;
+	if (trimmed.length === 0) return;
+	if (record[trimmed] === undefined && Object.keys(record).length >= MAX_KEYS) return;
 	record[trimmed] = (record[trimmed] ?? 0) + 1;
-	return trimmed;
 }
 
 /** The operator used `feature` themselves, so tips about it are no longer needed. */
-export function recordHarnessFeature(feature: string, now = new Date()): void {
-	const iso = now.toISOString();
+export function recordHarnessFeature(feature: string): void {
 	update((profile) => {
-		const key = bump(profile.features, feature);
-		if (key !== null) recordTiming(profile, key, iso, iso);
+		bump(profile.features, feature);
 	});
 }
 
@@ -284,39 +200,17 @@ export function recordHarnessFeature(feature: string, now = new Date()): void {
  * Record one feature use in memory immediately and debounce the disk write off
  * keystroke and delta paths. Call `flushHarnessProfile()` on teardown.
  */
-export function scheduleHarnessFeature(feature: string, now = new Date()): void {
+export function scheduleHarnessFeature(feature: string): void {
 	const trimmed = feature.trim().slice(0, MAX_KEY_LENGTH);
 	if (trimmed.length === 0) return;
-	const iso = now.toISOString();
 	const path = harnessProfilePath();
 	if (pendingPath !== null && pendingPath !== path) clearPending();
 	const base = cache !== null && cachePath === path ? cache : emptyHarnessProfile();
 	if (base.features[trimmed] === undefined && Object.keys(base.features).length >= MAX_KEYS) return;
-	const nextFeatures = { ...base.features, [trimmed]: (base.features[trimmed] ?? 0) + 1 };
-	const existingTime = base.featureTimes?.[trimmed];
-	const nextTimes: Record<string, HarnessFeatureTiming> = {
-		...base.featureTimes,
-		[trimmed]:
-			existingTime === undefined
-				? { firstUsedAt: iso, lastUsedAt: iso }
-				: { firstUsedAt: minIso(existingTime.firstUsedAt, iso), lastUsedAt: maxIso(existingTime.lastUsedAt, iso) },
-	};
-	cache = { ...base, features: nextFeatures, featureTimes: nextTimes };
+	cache = { ...base, features: { ...base.features, [trimmed]: (base.features[trimmed] ?? 0) + 1 } };
 	cachePath = path;
-	const pending = pendingFeatures.get(trimmed);
 	pendingPath = path;
-	pendingFeatures.set(
-		trimmed,
-		pending === undefined
-			? { delta: 1, firstUsedAt: iso, lastUsedAt: iso }
-			: {
-					delta: pending.delta + 1,
-					firstUsedAt: minIso(pending.firstUsedAt, iso),
-					lastUsedAt: maxIso(pending.lastUsedAt, iso),
-				},
-	);
-	profileRevision += 1;
-	notifyListeners();
+	pendingFeatures.set(trimmed, (pendingFeatures.get(trimmed) ?? 0) + 1);
 	if (flushTimer !== null) clearTimeout(flushTimer);
 	flushTimer = setTimeout(() => {
 		flushTimer = null;

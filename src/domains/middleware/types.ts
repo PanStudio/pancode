@@ -153,8 +153,7 @@ export type MiddlewareMetadata = Readonly<Record<string, MiddlewareMetadataValue
 /**
  * Cap for `MiddlewareHookInput.text`, in characters. The runtime truncates
  * longer payloads from the head when cloning inputs, so no registration ever
- * evaluates unbounded text. Producers report the true length out of band
- * (chat-loop sets `metadata.assistantTextChars` on turn_end).
+ * evaluates unbounded text.
  */
 export const MIDDLEWARE_HOOK_TEXT_MAX_CHARS = 16_000;
 

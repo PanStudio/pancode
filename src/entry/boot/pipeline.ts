@@ -58,11 +58,7 @@ import type {
 import type { cwdHash } from "../../engine/session.js";
 import type { wrapTextWithAnsi } from "../../engine/text-wrap.js";
 import type * as InteractiveIndexModule from "../../interactive/index.js";
-import type {
-	actionKeyLabel,
-	formatInvalidKeybindingNotice,
-	validateKeybindings,
-} from "../../interactive/keybinding-manager.js";
+import type { formatInvalidKeybindingNotice, validateKeybindings } from "../../interactive/keybinding-manager.js";
 import type { BootInteractivity } from "../../interactive/terminal-lease.js";
 import type { createToolProseRegistration } from "../../interactive/tool-prose-registration.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
@@ -100,7 +96,6 @@ import { registerBootTurnHooks } from "./turn-hooks.js";
  * stays the sole value importer of protected Stage 0 modules (rule6).
  */
 export interface BootPipelineSeams {
-	actionKeyLabel: typeof actionKeyLabel;
 	bindAcpHandoff: (deps: HandoffServiceDeps) => AcpHandoffControl;
 	buildBanner: () => string;
 	BUILTIN_SLASH_COMMANDS: typeof BUILTIN_SLASH_COMMANDS;
@@ -806,7 +801,6 @@ async function runBootRuntime(
 
 	const turnHooks = registerBootTurnHooks({
 		acpMode,
-		actionKeyLabel: seams.actionKeyLabel,
 		agents: sessionStart.agents,
 		autonomyWindow: autonomy.autonomyWindow,
 		backgroundWork: registry.backgroundWork,

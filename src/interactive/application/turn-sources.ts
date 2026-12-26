@@ -102,7 +102,6 @@ export function createAppTurnSources(scope: ApplicationScope) {
 		// screen by invalidating a cached render, not by rebuilding the entry.
 		applyWorkerState: (state) => chatRenderer.mutate(() => chatPanel.applyWorkerState(state)),
 		recordWorkerRun: (fields) => {
-			if (fields.origin === "agent" && !fields.helper) scope.appProjection.recordFeature("dispatch");
 			// A `/run` is an operator action that produced durable state, so it
 			// opens a session the same way a local `!bash` line does. Persistence
 			// is best effort: a failure here costs the block on the next resume,

@@ -71,7 +71,6 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			// edge. A busy steer or second prompt behind preparation leaves a detached
 			// reader where they scrolled.
 			if (!willQueue) deps.returnToLiveEdge?.();
-			if (streaming && !captured) deps.recordFeature?.("steer");
 			deps.refreshFooter();
 			// For an idle submit, paint the optimistic row as pending until the durable
 			// append at admission so a refused preflight never reads as committed (#251).
@@ -150,7 +149,6 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				onQueued: () => {
 					settled = "queued";
 					clearStaged();
-					if (!streaming && !captured) deps.recordFeature?.("steer");
 					if (!willQueue) rowStatus = "queued";
 					deps.requestRender();
 				},

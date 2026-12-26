@@ -44,7 +44,7 @@ export function createPresentationTickers(
 		unbindRunReaders,
 	} = scope.panelsStage;
 	const { backgroundCalls, unsubscribeStatusFacts } = scope.factsStage;
-	const { unsubscribeProfile, unsubscribeProjection, unsubscribeTelemetry } = scope.footerStage;
+	const { unsubscribeProjection, unsubscribeTelemetry } = scope.footerStage;
 	// Counters need only second resolution. The composer rail's spinner steps faster while the model, a tool or the
 	// harness is working; a wait on the operator holds a still mark, so it needs no frames at all.
 	const awaitingOperator = (): boolean =>
@@ -162,7 +162,6 @@ export function createPresentationTickers(
 		banner.dispose();
 		lastCheck.dispose();
 		scope.footer.dispose();
-		unsubscribeProfile();
 		unsubscribeProjection();
 		for (const off of unsubscribeTelemetry) off();
 		scope.autocompleteStage.dispose();

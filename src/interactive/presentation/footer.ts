@@ -6,7 +6,6 @@
  * subscriptions that repaint it.
  */
 
-import { subscribeHarnessProfile } from "../../core/harness-profile.js";
 import { dockTop, setDockFooterRows } from "../dock.js";
 import type { FooterDashboardDeps } from "../footer/dashboard.js";
 import { createDropAlerts } from "../telemetry-drops.js";
@@ -47,11 +46,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 		},
 	};
 	scope.footer = factories.buildFooter(footerDeps);
-	const unsubscribeProfile = subscribeHarnessProfile(() => {
-		harnessFacts.bump();
-		scope.footer.refresh();
-		requestRender();
-	});
 	const unsubscribeProjection = deps.telemetry.subscribe((snapshot) => {
 		scope.telemetrySnapshot = snapshot;
 		harnessFacts.bump();
@@ -136,7 +130,6 @@ export function createPresentationFooter(scope: PresentationScope) {
 		);
 	}
 	return {
-		unsubscribeProfile,
 		unsubscribeProjection,
 		unsubscribeTelemetry,
 	};

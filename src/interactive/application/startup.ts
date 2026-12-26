@@ -417,8 +417,6 @@ function startReportOffers(scope: ApplicationScope): void {
 					Date.now() - scope.lastOperatorInputAt < REPORT_OFFER_AWAY_MS,
 				show: (candidate) => {
 					const { notifications } = scope.appPresentation;
-					// An offer and a tip never stand after the same turn: the offer takes the tip's place.
-					for (const entry of notifications.list()) if (entry.key?.startsWith("guidance.")) notifications.dismiss(entry.id);
 					notifications.add({
 						level: "info",
 						text: candidate.text,

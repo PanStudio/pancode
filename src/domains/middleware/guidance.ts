@@ -7,7 +7,6 @@ import {
 	recordHarnessTopic,
 	recordLessonShown,
 } from "../../core/harness-profile.js";
-import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { MiddlewareHookEvaluationContext, MiddlewareHookRegistration } from "./runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
 
@@ -18,9 +17,9 @@ import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
  * (the prompt, the tools and shell commands it ran, how long the answer was)
  * and the operator's harness profile, scores a small catalog of lessons, and
  * shows at most one as an operator-only notice after the turn ends. Nothing
- * here reaches model context, costs a model call, or changes the prompt. Every
- * lesson names a command or key that exists; a key lesson whose binding is
- * unset is skipped rather than invented.
+ * here reaches model context, costs a model call, or changes the prompt. Only
+ * ACP sessions, the web app's included, register it, so a lesson names a
+ * command and never a terminal key.
  */
 
 const GUIDANCE_REGISTRATION_ID = "observer.guidance";
@@ -51,20 +50,13 @@ interface GuidanceTurn {
 	commands: string[];
 	/** Paths the turn read, listed, or searched. */
 	paths: string[];
-	assistantChars: number;
 	toolCalls: number;
-	/** Calls that ran only after the operator approved them. */
-	approvals: number;
 	/** Calls of tools that change files: write, edit, artifact. */
 	writes: number;
 }
 
 interface GuidanceContext {
 	autonomy: string;
-	/** Effective yolo confinement; absent reads as contained. */
-	yoloConfinement?: YoloConfinement;
-	/** The display label bound to a keybinding id, or null when unbound. */
-	keyFor(actionId: string): string | null;
 	/** Whether the project has a PANCODE.md. */
 	hasProjectContext: boolean;
 	/** Fraction of the context window in use, when known. */
@@ -80,8 +72,7 @@ interface GuidanceLesson {
 	feature: string;
 	/** 0 when the lesson does not apply; higher is more relevant. */
 	score(turn: GuidanceTurn, context: GuidanceContext): number;
-	/** The tip, or null when a key it names is unbound. */
-	text(context: GuidanceContext): string | null;
+	text(context: GuidanceContext): string;
 }
 
 const GIT_HISTORY = /\bgit\s+(?:commit|rebase|merge|cherry-pick|revert)\b/u;
@@ -133,11 +124,6 @@ function postTurnLessonsSeen(profile: HarnessProfile): number {
 
 function used(turn: GuidanceTurn, name: string): number {
 	return turn.tools.get(name) ?? 0;
-}
-
-function withKey(context: GuidanceContext, actionId: string, render: (key: string) => string): string | null {
-	const key = context.keyFor(actionId);
-	return key === null ? null : render(key);
 }
 
 const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
@@ -236,29 +222,6 @@ const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 			"Give each job its best model: /settings workers binds every agent, from context init and the wiki writer to coder and tester, to its own profile, so your local GPUs and subscriptions each take the work they do best.",
 	},
 	{
-		id: "output-style",
-		feature: "output-style",
-		score: (turn) => (turn.assistantChars >= 6_000 ? 1 : 0),
-		text: (context) =>
-			withKey(
-				context,
-				"pancode.output.cycle",
-				(key) =>
-					`${key} cycles output detail: compact folds tool trails; detailed shows bounded previews. /views opens full details.`,
-			),
-	},
-	{
-		id: "approvals",
-		feature: "key:pancode.autonomy.toggle",
-		score: (turn, context) => (context.autonomy === "default" && turn.approvals >= 2 ? 2 : 0),
-		text: (context) =>
-			withKey(context, "pancode.autonomy.toggle", (key) =>
-				context.yoloConfinement === "unconfined"
-					? `You approved those stops yourself. For a job you trust, ${key} switches this session to unconfined YOLO: nothing stops for approval and commands run unsandboxed. The same key switches back.`
-					: `You approved those stops yourself. For a job you trust, ${key} switches this session to contained YOLO: nothing stops for approval, the OS sandbox stays on, and anything the safety judge will not allow is refused. The same key switches back.`,
-			),
-	},
-	{
 		id: "usage",
 		feature: "/usage",
 		score: (turn) => (USAGE_QUESTION.test(turn.prompt) ? SPECIFIC_SCORE : 0),
@@ -274,8 +237,8 @@ const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 		id: "hub",
 		feature: "/hub",
 		score: (turn) => (HUB_INSTALL.test(turn.prompt) ? SPECIFIC_SCORE : 0),
-		text: (context) =>
-			`${context.keyFor("pancode.hub.toggle") ?? "/hub"} opens the hub: browse, install and update skills, agents and plugins, with a review before anything changes.`,
+		text: () =>
+			"/hub opens the hub: browse, install and update skills, agents and plugins, with a review before anything changes.",
 	},
 	{
 		id: "read-only",
@@ -293,10 +256,7 @@ const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 		id: "dispatch",
 		feature: "/run",
 		score: (turn) => (turn.toolCalls >= 15 && used(turn, "dispatch") === 0 ? WORKER_SCORE : 0),
-		text: (context) =>
-			`/run coder <task> hands a bounded task to a background worker while we keep talking${
-				context.keyFor("pancode.panel.agents") ? `; ${context.keyFor("pancode.panel.agents")} shows the workers` : ""
-			}.`,
+		text: () => "/run coder <task> hands a bounded task to a background worker while we keep talking.",
 	},
 	{
 		id: "welcome",
@@ -312,16 +272,14 @@ function pickGuidanceLesson(
 	context: GuidanceContext,
 	shownThisSession: ReadonlySet<string>,
 	lessons: ReadonlyArray<GuidanceLesson> = GUIDANCE_LESSONS,
-): { lesson: GuidanceLesson; score: number; text: string } | null {
-	let best: { lesson: GuidanceLesson; score: number; text: string } | null = null;
+): { lesson: GuidanceLesson; score: number } | null {
+	let best: { lesson: GuidanceLesson; score: number } | null = null;
 	for (const lesson of lessons) {
 		if (shownThisSession.has(lesson.id)) continue;
 		if ((context.profile.features[lesson.feature] ?? 0) > 0) continue;
 		if ((context.profile.lessons[lesson.id]?.shown ?? 0) >= LESSON_LIFETIME_SHOWS) continue;
 		const score = lesson.score(turn, context);
-		if (score <= 0 || (best !== null && score <= best.score)) continue;
-		const text = lesson.text(context);
-		if (text !== null) best = { lesson, score, text };
+		if (score > (best?.score ?? 0)) best = { lesson, score };
 	}
 	return best;
 }
@@ -330,8 +288,6 @@ export interface GuidanceDeps {
 	/** False at Compact output detail; read live so a settings change takes effect at once. */
 	enabled(): boolean;
 	autonomy(): string;
-	yoloConfinement?(): YoloConfinement;
-	keyFor(actionId: string): string | null;
 	hasProjectContext(): boolean;
 	contextPressure?(): number | null;
 	/** Profile I/O; defaults to the state-dir harness profile. */
@@ -381,7 +337,6 @@ export function createGuidanceRegistration(deps: GuidanceDeps): MiddlewareHookRe
 		current.tools.set(key, (current.tools.get(key) ?? 0) + 1);
 		if (capability === "pancode_docs") profile.feature("ask-pancode");
 		if (capability === "configure_pancode") profile.feature("configure");
-		if (input.metadata?.operatorApproved === true) current.approvals += 1;
 		if (name === "write" || name === "edit" || name === "artifact") current.writes += 1;
 		const command = name === "bash" ? stringArg(input.toolArgs, "command") : null;
 		if (command) current.commands.push(command);
@@ -396,7 +351,6 @@ export function createGuidanceRegistration(deps: GuidanceDeps): MiddlewareHookRe
 		const current = turn;
 		turn = null;
 		if (current === null) return [];
-		current.assistantChars = Number(input.metadata?.assistantTextChars ?? 0) || 0;
 		current.toolCalls = Number(input.metadata?.turnToolCalls ?? 0) || 0;
 		turnsSinceTip += 1;
 		const known = profile.read();
@@ -408,8 +362,6 @@ export function createGuidanceRegistration(deps: GuidanceDeps): MiddlewareHookRe
 			promptPathMatch?.[1] && !current.prompt.includes(`@${promptPathMatch[1]}`) ? promptPathMatch[1] : null;
 		const context: GuidanceContext = {
 			autonomy: deps.autonomy(),
-			...(deps.yoloConfinement !== undefined ? { yoloConfinement: deps.yoloConfinement() } : {}),
-			keyFor: deps.keyFor,
 			hasProjectContext: deps.hasProjectContext(),
 			contextPressure: deps.contextPressure?.() ?? null,
 			profile: known,
@@ -423,7 +375,7 @@ export function createGuidanceRegistration(deps: GuidanceDeps): MiddlewareHookRe
 		shown.add(pick.lesson.id);
 		turnsSinceTip = 0;
 		profile.lessonShown(pick.lesson.id);
-		const message = firstEver ? `[tip] ${pick.text} Tips retire as you learn.` : `[tip] ${pick.text}`;
+		const message = `tip: ${pick.lesson.text(context)}${firstEver ? " Tips retire as you learn." : ""}`;
 		evaluation?.evidence?.(`guidance:${pick.lesson.id}@turn`);
 		return [{ kind: "notify_operator", message, key: `guidance.${pick.lesson.id}` }];
 	};
@@ -447,9 +399,7 @@ export function createGuidanceRegistration(deps: GuidanceDeps): MiddlewareHookRe
 					tools: new Map(),
 					commands: [],
 					paths: [],
-					assistantChars: 0,
 					toolCalls: 0,
-					approvals: 0,
 					writes: 0,
 				};
 				return [];
