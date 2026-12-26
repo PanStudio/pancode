@@ -47,8 +47,10 @@ export function interactiveRestartBusyReason(deps: {
 	if (deps.shuttingDown) return "shutdown is already in progress";
 	if (deps.chat.turnPhase().kind !== "idle") return "a turn is running";
 	if (deps.dispatch.snapshot().running.length > 0) return "a dispatch is running";
-	// Scheduled jobs die with the process, so refuse while any job is still active or paused (#31).
-	const runningJobs = deps.jobs ? deps.jobs.list().filter((job) => job.state !== "terminal").length : 0;
+	// The end of the process pauses a scheduled job and stops its run, so refuse while one is active or runs (#31).
+	const runningJobs = deps.jobs
+		? deps.jobs.list().filter((job) => job.state === "active" || job.active !== null).length
+		: 0;
 	if (runningJobs > 0) {
 		return runningJobs === 1 ? "1 job is running; /loop shows it" : `${runningJobs} jobs are running; /loop shows them`;
 	}

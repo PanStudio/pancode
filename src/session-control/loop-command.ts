@@ -1025,8 +1025,9 @@ export function reportLoopChanges(
 		if (inFlight > 0) held.set(job.id, job);
 		else settle(job);
 	});
+	// A conversation opens by naming its paused loops: PanCode pauses them when it ends, and they do not go on by themselves.
 	const seed = (): void => {
-		for (const job of jobs.list()) reported.set(job.id, reportedOf(job));
+		for (const job of jobs.list()) settle(job);
 	};
 	try {
 		seed();
@@ -1075,11 +1076,9 @@ export function reportLoopChanges(
 		},
 		reset() {
 			if (disposed) return;
-			// Held changes are dropped, never flushed into a later session, but the baseline is re-seeded so the
-			// next change to a known job is compared against its current record, not treated as a first sight
-			// (which reports only a pause and would lose an end, persistence or delivery failure).
+			// Held changes are dropped, never flushed into a later session. What was reported stays, so a loop paused
+			// before is named once, and seeding makes every known job's current record what its next change is compared with.
 			held.clear();
-			reported.clear();
 			seed();
 		},
 		dispose() {

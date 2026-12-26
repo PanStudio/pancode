@@ -467,7 +467,8 @@ export function createJobController(options: JobControllerOptions): JobControlle
 			for (const job of records.values()) {
 				if (!owned(job) || jobIsComplete(job)) continue;
 				try {
-					terminal(job.id, "canceled");
+					// Paused as a crash leaves it, so the conversation can resume it. Only its owner cancels a job.
+					pauseForNavigation(job.id, "PanCode ended");
 				} catch (error) {
 					report(error);
 				}
