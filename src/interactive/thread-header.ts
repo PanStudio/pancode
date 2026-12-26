@@ -42,6 +42,8 @@ interface ThreadHeaderDeps {
 interface ThreadHeader {
 	/** The current thread's title as last read, also the terminal title PanTerm's thread tabs are found by. */
 	title(): string | null;
+	/** The issue or pull request the thread is linked to, as last read. */
+	link(): ThreadLinks["forge"] | null;
 	/** Read the thread again off the render path: its evidence changed without a bus event. */
 	refresh(): void;
 	/** The card with what this session is tied to; false while there is no thread or a card of it is already open. */
@@ -249,12 +251,14 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		await choices.get(pick?.option ?? "")?.();
 	};
 
+	const current = (): GoalEntry | null => {
+		const key = sessionKey(deps.current());
+		if (key !== readFor) schedule();
+		return key === readFor ? entry : null;
+	};
 	return {
-		title() {
-			const key = sessionKey(deps.current());
-			if (key !== readFor) schedule();
-			return key === readFor ? (entry?.row.title ?? null) : null;
-		},
+		title: () => current()?.row.title ?? null,
+		link: () => current()?.thread.links?.forge ?? null,
 		refresh: () => schedule(false),
 		openCard() {
 			if (disposed || busy || entry === null) return false;

@@ -4,6 +4,7 @@
 /** The presentation's tickers stage: the footer and workspace refresh tickers, the silence row, and teardown. */
 
 import { performance } from "node:perf_hooks";
+import { presentationTier } from "../../core/presentation-tier.js";
 import { mainRoute } from "../../core/route-layers.js";
 import { dockTop } from "../dock.js";
 import { continuousMotionAllowed, continuousStepMs, motionClockFor } from "../motion.js";
@@ -37,6 +38,7 @@ export function createPresentationTickers(
 		chatPanel,
 		contextActivityStore,
 		dispatchBoardStore,
+		lastCheck,
 		quotaSummary,
 		statusController,
 		unbindRunReaders,
@@ -123,6 +125,8 @@ export function createPresentationTickers(
 		if (second !== lastActivitySecond) {
 			lastActivitySecond = second;
 			silenceRow.observe(statusController.current(), Date.now());
+			// The header tells ages in minutes there.
+			if (second % 60 === 0 && presentationTier() === "detailed") needsRender = true;
 			const statusActive =
 				!["idle", "ended"].includes(statusController.current().phase) ||
 				scope.localBashStartedAt !== null ||
@@ -156,6 +160,7 @@ export function createPresentationTickers(
 		motionClockFor(deps.tui).dispose();
 		quotaSummary.dispose();
 		banner.dispose();
+		lastCheck.dispose();
 		scope.footer.dispose();
 		unsubscribeProfile();
 		unsubscribeProjection();

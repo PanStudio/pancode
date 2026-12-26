@@ -83,7 +83,7 @@ export function createPresentationLayout(
 			editor,
 			footer: scope.footer.view,
 			...(deps.transcriptSide ? { transcriptSide: deps.transcriptSide } : {}),
-			threadHeader: mode === "fullscreen" ? banner : banner.line,
+			threadHeader: mode === "fullscreen" ? banner : { ...banner.line, transcriptMoved: banner.transcriptMoved },
 		},
 		{
 			mode,

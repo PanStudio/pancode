@@ -294,6 +294,13 @@ export function standingChecksFrom(
 	return foldStanding(entries.slice(start), workspaceRoot, scratchRoots, declared, cache, pathStartedAt(entries)).checks;
 }
 
+/** The last check a stretch of the session path settled, whatever changed after it: for a surface that says when it ran. */
+export function lastCheckIn(entries: ReadonlyArray<unknown>, workspaceRoot: string): ObservedCheck | null {
+	const declared = declaredVerifierCommands(workspaceRoot, []);
+	// Which programs git runs only decides what a git command may change, and this reads no change.
+	return foldStanding(entries, workspaceRoot, [], declared, undefined, undefined, false).last;
+}
+
 /** When the path's first timestamped entry was written: an untracked check log born before it is not the session's. */
 function pathStartedAt(entries: ReadonlyArray<unknown>): number | undefined {
 	for (const entry of entries) {
@@ -395,6 +402,7 @@ function foldStanding(
 	freshRed: Set<string>;
 	dispatchRuns: Set<string>;
 	retired: { checks: string[]; change: string } | null;
+	last: ObservedCheck | null;
 } {
 	const root = path.resolve(workspaceRoot);
 	const helpers = cache?.gitHelpers ?? gitHelpers ?? gitRunsConfiguredHelpers(root);
@@ -418,6 +426,7 @@ function foldStanding(
 	const identities = new Map<string, string>();
 	const dispatchRuns = new Set<string>();
 	let retired: { checks: string[]; change: string } | null = null;
+	let last: ObservedCheck | null = null;
 	let revision = 0;
 	const settle = (call: TrackedCall, failed: boolean, at: string, key: string, echoed = false): void => {
 		const settlement = settleCheckCall(call.reading, failed, failed ? "error" : "ok", call.revision === revision);
@@ -447,12 +456,13 @@ function foldStanding(
 		}
 		sealed.set(call.name, !failed);
 		standingCalls.set(call.name, key);
-		standing.set(call.name, {
+		last = {
 			name: call.name,
 			...(call.check ? { check: call.check } : {}),
 			passed: !failed,
 			observedAt: at,
-		});
+		};
+		standing.set(call.name, last);
 	};
 	for (const [index, entry] of capabilityEntries(entries).entries()) {
 		const item = record(entry);
@@ -560,7 +570,7 @@ function foldStanding(
 			return key === undefined ? [] : [[key, item] as const];
 		}),
 	);
-	return { checks, passCalls, sealed, freshRed, dispatchRuns, retired };
+	return { checks, passCalls, sealed, freshRed, dispatchRuns, retired, last };
 }
 
 /** A change as the operator would name it: its command, or the tool and the first path it changed. */

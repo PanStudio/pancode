@@ -33,10 +33,14 @@ interface LayoutParts {
 	banner: Component;
 	chat: TranscriptComponent;
 	/**
-	 * What says where you are (`welcome-dashboard.ts`): above the transcript on the fullscreen screen, whose place it fills
-	 * while it is the welcome, and the footer's first row on the regular screen, whose top is the terminal's scrollback.
+	 * The header (`welcome-dashboard.ts`): above the transcript on the fullscreen screen, whose place it fills while it is
+	 * the welcome, and the footer's first row on the regular screen, whose top is the terminal's scrollback.
 	 */
-	threadHeader?: Component & { isLaunchpadVisible?(): boolean };
+	threadHeader?: Component & {
+		isLaunchpadVisible?(): boolean;
+		/** Told where the transcript stands; true when the header now says something else and needs a frame. */
+		transcriptMoved?(view: TranscriptViewport): boolean;
+	};
 	/** A panel the fullscreen transcript shares its rows with on the right while it is shown. */
 	transcriptSide?: TranscriptSide;
 	/** An extension workspace's board band; empty unless a workspace places one there. */
@@ -309,6 +313,8 @@ class TranscriptScrollView extends ScrollView {
 	requestContentRender: (() => void) | undefined;
 	/** Rows at the view's lower end the composer draws over, once the content has this many. */
 	coveredRows: (contentHeight: number) => number = () => 0;
+	/** Whether the header has other words for the rows now in view; it is drawn before they are placed. */
+	headerMoved: (view: TranscriptViewport) => boolean = () => false;
 	private covered = 0;
 	/** The operator scrolled, so nothing lies over the content until the composer is back at rest. */
 	private reached = false;
@@ -326,6 +332,11 @@ class TranscriptScrollView extends ScrollView {
 		// The document closes on one blank row after the transcript.
 		const fromEnd = this.isFollowingEnd ? 0 : this.laidHeight - this.scrollTop - this.viewportHeight - 1;
 		return { fromEnd: Math.max(0, fromEnd), rows: this.viewportHeight };
+	}
+
+	private headerChanged(): boolean {
+		const { viewportHeight: rows } = this;
+		return rows > 0 && this.headerMoved({ fromEnd: this.laidHeight - this.scrollTop - rows - 1, rows });
 	}
 
 	/** The document re-laid out its content around this view: the rows it showed moved by `shift`. */
@@ -395,11 +406,12 @@ class TranscriptScrollView extends ScrollView {
 			this.laidHeight > 0 &&
 			top > 0;
 		const laidHeight = this.laidHeight;
-		// Scroll frames reuse the dock. Only crossing the live edge changes the composer rail,
-		// so promote that same frame to a content render before the viewport reuses its rows.
+		// Scroll frames reuse the dock and the header. Only crossing the live edge changes the composer rail and only another
+		// turn the header, so promote that same frame to a content render before the viewport reuses its rows.
 		// The covered rows count as neither content nor viewport, so the top row is the one it would be at rest.
 		this.requestRender = () => {
-			if (this.isFollowingEnd !== wasFollowing && this.requestContentRender) this.requestContentRender();
+			const stale = this.isFollowingEnd !== wasFollowing || this.headerChanged();
+			if (stale && this.requestContentRender) this.requestContentRender();
 			else requestRender();
 		};
 		super.updateLayout(Math.max(0, contentHeight - this.covered), viewportHeight, this.requestRender);
@@ -409,6 +421,7 @@ class TranscriptScrollView extends ScrollView {
 		if (reflowed) super.scrollTo(Math.round((top * contentHeight) / laidHeight), { disableFollow: true });
 		// The clamp above re-engaged following; hold the reader where the clamp left them, at the end but detached.
 		if (!wasFollowing && this.isFollowingEnd) super.scrollTo(this.scrollTop, { disableFollow: true });
+		if (this.headerChanged()) this.requestContentRender?.();
 	}
 }
 
@@ -426,6 +439,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	});
 	transcript.requestContentRender = options.requestContentRender;
 	transcript.coveredRows = (rows) => (parts.editor as DockAwareEditor).coveredRows?.(rows) ?? 0;
+	transcript.headerMoved = (view) => parts.threadHeader?.transcriptMoved?.(view) === true;
 	options.onTranscript?.(transcript);
 	const slots = aboveEditorSlots(parts);
 	const manager = bottomRegionManagerOf(parts, options, true);
@@ -617,6 +631,9 @@ class RegularRoot implements Component {
 			this.under = { at: row, rows: out.slice(row, row + covered) };
 		}
 		const bottomStart = row;
+		// The blank row after the chat is the first below it; what covers the chat takes that one first.
+		const seen = { fromEnd: covered - 1, rows: (terminalRows ?? 0) - currentBottomRows };
+		if (seen.rows > 0 && this.parts.threadHeader?.transcriptMoved?.(seen)) this.options.requestContentRender?.();
 		if (!this.dockReleased) {
 			for (const lines of aboveLines) write(lines);
 			write(editorRows);

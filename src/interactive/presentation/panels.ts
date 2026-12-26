@@ -16,6 +16,7 @@ import { dockTop } from "../dock.js";
 import { primeDurableFleetPlans, readDurableFleetPlans } from "../fleet-plan-history.js";
 import { readDurableWorkerRuns, recordedRunUsage } from "../fleet-run-history.js";
 import { getActiveRenderTrace } from "../interactive-shell.js";
+import { createLastCheck } from "../last-check.js";
 import { motionClockFor } from "../motion.js";
 import { humanWaitTotalMs } from "../status/index.js";
 import { GLYPH } from "../theme/index.js";
@@ -67,10 +68,22 @@ export function createPresentationPanels(scope: PresentationScope) {
 			ttlMs: 8_000,
 		});
 	};
+	const lastCheck = createLastCheck({
+		sessionId: () => deps.session?.current()?.id ?? null,
+		readEntries: () => deps.session?.readEntries() ?? [],
+		subscribe: deps.chat.onEvent,
+		onRead: requestRender,
+	});
 	const banner = factories.createBanner({
 		providers: deps.providers,
 		getTerminalRows: () => (deps.tui as Partial<Pick<TUI, "terminal">>).terminal?.rows,
 		getWorkspaceSnapshot: getLiveWorkspaceSnapshot,
+		getDetails: () => ({
+			link: deps.getThreadLink?.() ?? null,
+			check: lastCheck.current(),
+			since: deps.session?.current()?.createdAt ?? null,
+		}),
+		getAsked: (view) => chatPanel.askedAbove(view),
 		hasTranscript: () => chatPanel.renderRegions(deps.terminal.columns).rows > 0,
 		isPlaceTaken: () => deps.transcriptSide?.shown() === true || (deps.workspaceSurfaces?.active() ?? null) !== null,
 		scrollsAway: settings.interface.mode !== "fullscreen",
@@ -217,6 +230,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 	};
 	return {
 		banner,
+		lastCheck,
 		chatPanel,
 		contextActivityStore,
 		dispatchBoardStore,

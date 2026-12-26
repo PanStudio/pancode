@@ -11,6 +11,7 @@ import type { HubContract } from "../domains/hub/index.js";
 import type { McpSubmitReader } from "../domains/hub/submit-expansion.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
 import type { SessionContract, TaskBoardSnapshot } from "../domains/session/index.js";
+import type { ThreadLinks } from "../domains/session/thread-contract.js";
 import type { TelemetryContract, TelemetryRunReaderBinder } from "../domains/telemetry/index.js";
 import type { UserTasksStore } from "../domains/user-tasks/store.js";
 import type { UserTasksInboxWatcher } from "../domains/user-tasks/watch.js";
@@ -95,6 +96,7 @@ export interface InteractivePresentationDeps {
 	transcriptSide?: TranscriptSide;
 	/** The current thread's title, which names the terminal tab in place of the session's own title. */
 	getThreadTitle?: () => string | null;
+	getThreadLink?: () => ThreadLinks["forge"] | null;
 	getLifecycleHint?: () => string | null;
 	bus: TelemetryHub;
 	providers: ProvidersContract;
@@ -121,7 +123,7 @@ export interface InteractivePresentationDeps {
 	/** MCP prompts as slash rows, `@<id>:` resource completion and prompt argument values. */
 	mcpSubmit?: McpSubmitReader;
 	agents?: Pick<AgentsContract, "listSpecs">;
-	session?: Pick<SessionContract, "current">;
+	session?: Pick<SessionContract, "current" | "readEntries">;
 	recordTurnTiming?: (fields: TurnTimingRecord) => void;
 	jobs?: Pick<JobOperations, "list" | "subscribe">;
 	/** Running calls a press can send back, and the background commands the deck lists (#58). */
@@ -354,6 +356,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		root,
 		setLocalBashRunning(running, _command, settled) {
 			scope.lastShell = running ? null : (settled ?? null);
+			if (!running) scope.panelsStage.lastCheck.changed();
 			scope.localBashStartedAt = running ? Date.now() : null;
 			scope.localBashCancelledAt = null;
 			syncMotion();
