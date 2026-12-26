@@ -79,13 +79,13 @@ export function registerAcpServerBoard(scope: AcpServerScope): void {
 	});
 
 	// Compile a named playbook for review. Nothing is dispatched, reserved or written.
-	options.transport.onRequest(ACP_FLEET_PREVIEW_METHOD, (params) => {
+	options.transport.onRequest(ACP_FLEET_PREVIEW_METHOD, async (params) => {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "name", "vars", "resume"]));
 		const control = requireFleet(options);
 		scope.guards.getSession(request);
 		return projectFleetPreview(
-			compileFleet(options, control, fleetName(request.name), fleetVars(request.vars), fleetResume(request.resume)),
+			await compileFleet(options, control, fleetName(request.name), fleetVars(request.vars), fleetResume(request.resume)),
 		);
 	});
 
@@ -116,7 +116,7 @@ export function registerAcpServerBoard(scope: AcpServerScope): void {
 				{ code: "ceiling_refused" },
 			);
 		}
-		const result = compileFleet(options, control, name, vars, fleetResume(request.resume));
+		const result = await compileFleet(options, control, name, vars, fleetResume(request.resume));
 		if (!result.ok) return projectFleetPreview(result);
 		if (result.preview.planHash !== request.planHash) {
 			return {
@@ -126,6 +126,8 @@ export function registerAcpServerBoard(scope: AcpServerScope): void {
 				reason: "the plan changed since it was previewed; review it again. Nothing was dispatched",
 			};
 		}
+		// A turn may have started while the plan was compiled.
+		scope.guards.requireIdle(bound, "start a fleet run");
 		let started: Awaited<ReturnType<AcpFleetControl["run"]>>;
 		try {
 			started = await control.run(result.preview, limits);

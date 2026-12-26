@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { type OwnerIdentity, type OwnerState, ownerIsThisProcess, ownerState } from "../../core/process-identity.js";
 import { yieldToEventLoop } from "../../core/timers.js";
 import { runRecordEnded } from "../../core/views/run-lifecycle.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { registeredLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import {
 	type AgentLedger,
@@ -183,6 +184,21 @@ function endSettledAttempts(ledger: AgentLedger, view: CollectiveView, runs: Run
 }
 
 /**
+ * Seal the journal of one fleet root whose owner is gone, once: a resume takes over a command only when this seal proves
+ * it. A PanCode that was already open when the owner died calls it before it plans the resume, since no start of its own
+ * comes in between. The rest of the root's end stays with the next start.
+ */
+export async function sealGoneFleetRootJournal(rootId: string, stateDir = pancodeStateDir()): Promise<void> {
+	const record = readFleetRootRecord(rootId);
+	if (record === null || fleetRootState(record, readFleetResult(rootId) !== null) !== "orphaned") return;
+	try {
+		await sealTerminalRunJournal(telemetryRunDirectory(stateDir, rootId), null);
+	} catch (error) {
+		reportDispatchDiagnostic(`seal the journal of the orphaned fleet root ${rootId}`, error);
+	}
+}
+
+/**
  * Seal every fleet root whose owner died before its verdict: its collective closes failed, saying so, its journal gets
  * its seal, and its root record seals with the owner-gone result `fleet wait` prints. Nothing else would, since only
  * the owner seals a root. A root with a run still open, or on a session another live process holds, is left alone.
@@ -224,13 +240,8 @@ export async function sealOrphanedFleetRoots(runs: RunRegistry, stateDir: string
 			}
 		}
 		if (deferred) continue;
-		try {
-			// Before the result, which ends the root: no later start looks at it again. A resume takes over a command only
-			// when this journal's seal proves it.
-			await sealTerminalRunJournal(telemetryRunDirectory(stateDir, record.rootId), null);
-		} catch (error) {
-			reportDispatchDiagnostic(`seal the journal of the orphaned fleet root ${record.rootId}`, error);
-		}
+		// Before the result, which ends the root: no later start looks at it again.
+		await sealGoneFleetRootJournal(record.rootId, stateDir);
 		try {
 			writeFleetResult(record.rootId, ownerGoneFleetDocument(record));
 			sealed += 1;

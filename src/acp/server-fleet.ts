@@ -46,7 +46,7 @@ export const fleetVars = (value: unknown): Record<string, string> => {
 export const fleetResume = (value: unknown): string | undefined =>
 	value === undefined ? undefined : requireFleetIdentifier(value, "resume");
 
-export const compileFleet = (
+export const compileFleet = async (
 	options: PancodeAcpServerOptions,
 	control: AcpFleetControl,
 	name: string,
@@ -54,7 +54,7 @@ export const compileFleet = (
 	resume?: string,
 ) => {
 	try {
-		return control.preview(name, vars, resume);
+		return await control.preview(name, vars, resume);
 	} catch (error) {
 		options.diagnostics?.(`fleet preview failed: ${acpErrorMessage(error)}`);
 		throw new AcpRequestError(-32603, "fleet preview failed", { code: "internal_error" });
