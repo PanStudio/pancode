@@ -132,8 +132,9 @@ export function settleOrphanedRunJournal(directory: string, settlement: RunSettl
 /**
  * Seal a terminal run whose journal is not sealed. A journal holding run.settled keeps it: its host died between the
  * settlement and the seal. One without run.settled gets `settlement`, the correcting record the run's terminal row
- * states, so the journal no longer reads as a run that never ended; with none it is left alone. A journal whose writer
- * another live process holds is left to that owner, which seals it itself (#434).
+ * states, so the journal no longer reads as a run that never ended; with none it is left alone. A fleet root never
+ * settles, so its journal is sealed as it stands: the seal proves the command results in it and says nothing about how
+ * the root ended. A journal whose writer another live process holds is left to that owner, which seals it itself (#434).
  */
 export function sealTerminalRunJournal(directory: string, settlement: RunSettlement | null): Promise<void> {
 	return completeRunJournal(directory, settlement, true);
@@ -173,8 +174,10 @@ async function completeRunJournal(
 			return;
 		}
 	}
-	if (settledRecords.length === 0 && settlement === null) return;
-	const context = read.records.map(({ record }) => record.ctx).find(isRunOwnerTelemetryContext);
+	const contexts = read.records.map(({ record }) => record.ctx);
+	const owner = contexts.find(isRunOwnerTelemetryContext);
+	if (owner !== undefined && settledRecords.length === 0 && settlement === null) return;
+	const context = owner ?? contexts.find(({ agent, runId }) => agent.role === "coordinator" && agent.id === runId);
 	if (!context) return;
 	// The run's owner is gone, so this one record gets a writer of its own rather than the run's owned journal.
 	let writer: CallJournal;
@@ -209,8 +212,8 @@ async function completeRunJournal(
 		}
 	}
 	// A host that died after run.settled left no assessment; recovery assesses what the journal holds (#434).
-	if (!records.some(({ record }) => record.k === "evidence.assessed"))
-		await journalAssessment(writer, directory, context, settlement?.assessment ?? null);
+	if (owner !== undefined && !records.some(({ record }) => record.k === "evidence.assessed"))
+		await journalAssessment(writer, directory, owner, settlement?.assessment ?? null);
 	// The recovered terminal is the run's terminal, so it seals the run scope (#434).
 	await sealAndClose(writer);
 }
