@@ -10,6 +10,7 @@
  */
 
 import { isAbsolute, posix, relative, resolve } from "node:path";
+import { canonicalizeExistingPath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { compileGlobRegex, normalizeGlobInput } from "../../tools/ignore-policy.js";
@@ -179,8 +180,10 @@ function resolveWorkspaceRelativePath(rawPath: string, cwd: string): string | nu
 	if (rawPath.length === 0 || rawPath.length > MAX_PATH_CHARS) return null;
 	const expanded = expandPath(rawPath);
 	if (expanded.length === 0 || expanded.length > MAX_PATH_CHARS) return null;
-	const root = resolve(cwd);
-	const target = isAbsolute(expanded) ? resolve(expanded) : resolve(root, expanded);
+	// One file has many spellings on Windows (`SRC\a.ts`, `C:\REPO~1\src\a.ts`), so both sides are compared as on disk.
+	const onDisk = process.platform === "win32" ? canonicalizeRawPath(expanded, cwd) : null;
+	const root = onDisk === null ? resolve(cwd) : canonicalizeExistingPath(cwd);
+	const target = onDisk ?? (isAbsolute(expanded) ? resolve(expanded) : resolve(root, expanded));
 	const rel = relative(root, target);
 	if (rel.length === 0 || relativePathEscapes(rel)) return null;
 	const posixRel = rel.replace(/\\/g, "/");

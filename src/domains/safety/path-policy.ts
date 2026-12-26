@@ -6,6 +6,8 @@ import {
 	canonicalizeExistingPath,
 	canonicalizeRawPath,
 	createPathWalkMemo,
+	judgeByText,
+	knowHostsOf,
 	type PathWalkMemo,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendantResolved } from "../../core/path-containment.js";
@@ -45,10 +47,17 @@ export type PathPolicyDecision =
 
 const ORDERED_KINDS: readonly PathPolicyKind[] = ["zeroAccessPaths", "readOnlyPaths", "noWritePaths", "noDeletePaths"];
 
-function normalizePolicyEntry(rawPath: string, root: string, memo: PathWalkMemo): string {
+/**
+ * The path a rule holds. A link in the workspace is the repository's word and not the author's, so where one leads to
+ * another computer the rule goes by the link's text. The computer a rule outside the workspace lies on joins `places`.
+ */
+function normalizePolicyEntry(rawPath: string, root: string, memo: PathWalkMemo, places: string[]): string {
 	const expanded = expandHome(rawPath.trim());
 	const resolved = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(root, expanded);
-	return canonicalizeExistingPath(resolved, memo);
+	if (isSameOrDescendantResolved(resolved, root)) return judgeByText(() => canonicalizeExistingPath(resolved, memo));
+	const canonical = canonicalizeExistingPath(resolved, memo);
+	places.push(canonical);
+	return canonical;
 }
 
 function blocksOperation(kind: PathPolicyKind, operation: PathPolicyOperation): boolean {
@@ -124,6 +133,8 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 	// The entries share most of their folders. The memo ends with this call, so a later compile reads the disk again.
 	const memo = createPathWalkMemo();
 	const resolvedRoot = canonicalizeExistingPath(path.resolve(root), memo);
+	knowHostsOf([resolvedRoot]);
+	const places: string[] = [];
 	const entries: PathPolicyEntry[] = [];
 	const diagnostics: string[] = [];
 	for (const kind of ORDERED_KINDS) {
@@ -133,7 +144,11 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 				diagnostics.push(`${kind}: path must not be empty`);
 				continue;
 			}
-			const entry: PathPolicyEntry = { kind, path: normalizePolicyEntry(trimmed, resolvedRoot, memo), source: trimmed };
+			const entry: PathPolicyEntry = {
+				kind,
+				path: normalizePolicyEntry(trimmed, resolvedRoot, memo, places),
+				source: trimmed,
+			};
 			const pattern = compilePathPattern(trimmed, resolvedRoot);
 			if (pattern !== null) entry.pattern = pattern;
 			entries.push(entry);
@@ -145,6 +160,7 @@ export function compilePathPolicy(input: PathPolicyInput, root = process.cwd()):
 		diagnostics,
 	};
 	policyIndex(compiled);
+	knowHostsOf(places);
 	return compiled;
 }
 
@@ -160,8 +176,22 @@ export function evaluatePathPolicy(
 	// beside the link's target. An unresolvable path matches its lexical form;
 	// path policy only adds blocks, and the syscall fails on it anyway.
 	const lexicalTarget = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(cwd, expanded);
-	const resolvedTarget = canonicalizeRawPath(expanded, cwd, memo) ?? canonicalizeExistingPath(lexicalTarget, memo);
+	const physicalTarget = canonicalizeRawPath(expanded, cwd, memo);
+	const resolvedTarget = physicalTarget ?? canonicalizeExistingPath(lexicalTarget, memo);
 	const index = policyIndex(policy)[operation];
+	// A Windows path nobody can place still opens a file, so no rule could be held against it.
+	if (physicalTarget === null && process.platform === "win32") {
+		const entry = policy.entries.find((candidate) => blocksOperation(candidate.kind, operation));
+		if (entry !== undefined) {
+			return {
+				kind: "block",
+				reasonCode: `path-policy:${entry.kind}`,
+				reason: `${operation} denied: '${targetPath}' does not say which file it is; give its full path, from the drive letter on and without '..'`,
+				matchedPath: targetPath,
+				policyKind: entry.kind,
+			};
+		}
+	}
 	const literalHit = hasBlockingAncestor(resolvedTarget, index.literalPaths);
 	const target = `${resolvedTarget}\0${targetPath}`;
 	if (!literalHit && (index.patternEntries.length === 0 || index.unmatched.has(target))) return { kind: "allow" };
@@ -228,11 +258,12 @@ function compilePathPattern(rawPath: string, root: string): RegExp | null {
 	const relative = normalizeSeparators(expanded);
 	const relativePattern = segmentPattern(relative);
 	// A bare basename glob like `*.pem` already matches under `root` as a suffix of any path.
-	if (!relative.includes("/")) return new RegExp(relativePattern);
+	const flags = process.platform === "win32" ? "i" : "";
+	if (!relative.includes("/")) return new RegExp(relativePattern, flags);
 	const source = path.isAbsolute(expanded) ? expanded : path.join(root, expanded);
 	const normalized = normalizeSeparators(canonicalizePatternSource(source));
 	const absolutePattern = segmentPattern(normalized);
-	return new RegExp(`(?:${absolutePattern})|(?:${relativePattern})`);
+	return new RegExp(`(?:${absolutePattern})|(?:${relativePattern})`, flags);
 }
 
 function canonicalizePatternSource(patternPath: string): string {

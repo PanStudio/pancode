@@ -47,8 +47,11 @@ export interface ParkedCall {
 	hookDrift?: GitHookDriftReport;
 	/** Set when a before_tool hook's `request_approval` parked the call: what its hook stage decided. */
 	settledHookEffects?: ReadonlyArray<MiddlewareEffect>;
-	/** Physical path landing captured at admission so a symlink swap while parked cannot move the target (SAF-3). */
-	admittedLanding?: ToolCallLanding;
+	/**
+	 * Physical path landing captured at admission so a symlink swap while parked cannot move the target (SAF-3). A
+	 * place on another computer is captured by its text (`placeElsewhere`).
+	 */
+	admittedLanding?: ToolCallLanding | string;
 	/** Settles an operator-only ask once the operator approves it (a contained command's egress ask). */
 	approve?: (requestedBy: string | undefined) => void;
 	/** Settles an operator-only ask as unasked (not remembered as a denial) when its turn ends. */

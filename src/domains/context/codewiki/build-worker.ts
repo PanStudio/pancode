@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { parentPort, workerData } from "node:worker_threads";
 import { gunzip } from "node:zlib";
+import { leaveLinksUnread } from "../../../core/unread-links.js";
 import { buildProjectOrientation } from "../orientation.js";
 import { readWikiSnapshotSync } from "../wiki/reader-snapshot.js";
 import { codemapPath, codewikiArtifactSummary, parseCodewikiRaw, readCodewiki, writeCodewiki } from "./artifact.js";
@@ -25,6 +26,8 @@ import type { Codewiki } from "./schema.js";
 const port = parentPort;
 if (!port) throw new Error("codewiki build worker requires a worker_threads parent");
 const data = workerData as CodewikiBuildWorkerData;
+// A thread has file functions of its own.
+leaveLinksUnread(process.cwd());
 
 const NAV_CACHE_LIMIT = 4;
 const PANCODE_MAP_PATHS = [join("dist", "assets", "codemap.json.gz"), join("dist", "assets", "codemap.json")];

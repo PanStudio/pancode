@@ -13,6 +13,7 @@
 import { mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { guardWorkingFolder } from "../core/unread-links.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { guardControlLane } from "./control-lane-guard.js";
 
@@ -70,6 +71,7 @@ if (process.argv.includes("--sweep-spools")) {
 	// Best-effort startup expiry sweep alongside worker init (never blocks admission or throws).
 	void import("./detach-expiry.js").then((mod) => mod.sweepExpiredRemoteSpools()).catch(() => undefined);
 
+	guardWorkingFolder();
 	await import("./main.js").catch((err: unknown) => {
 		const msg = err instanceof Error ? err.message : String(err);
 		process.stderr.write(`[worker] fatal: ${msg}\n`);

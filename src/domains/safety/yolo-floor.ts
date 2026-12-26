@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, readSync } from "node:fs";
 import path from "node:path";
 import { braceExpand } from "minimatch";
-import { canonicalizePath } from "../../core/path-canonical.js";
+import { canonicalizePath, isOutOfSight } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { COMMAND_SEPARATORS, scanShellLike } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -20,6 +20,7 @@ import { readCommand } from "./command-reading.js";
 import { collectRedirectTargets } from "./command-write-targets.js";
 import type { DamageControlRule } from "./damage-control.js";
 import { isExecutableTrustTarget, withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { openSync, statSync } from "./judged-files.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
 import { staticCommandName } from "./shell-syntax.js";
 
@@ -415,7 +416,7 @@ export function writeEditTrustGrant(call: ClassifierCall, callCwd?: string): boo
 		(isEdit && readFileHead(targetOnDisk, 2) === "#!");
 	if (!executable) return false;
 	if (isEdit) {
-		const projected = projectEditedFileContent(targetOnDisk, replacements, filePath);
+		const projected = isOutOfSight(targetOnDisk) ? null : projectEditedFileContent(targetOnDisk, replacements, filePath);
 		if (projected !== null) return textGrantsTrust(projected);
 		// Fail closed on executable targets above the projection cap (item 223).
 		try {

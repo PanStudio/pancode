@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, readSync } from "node:fs";
 import path from "node:path";
 import { bashSearchPath } from "../../core/bash-exec.js";
+import { isOutOfSight, resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { expandPath } from "../../tools/path-utils.js";
 import type { RunScriptInterpreter } from "../../tools/run-script.js";
@@ -10,6 +11,7 @@ import { extractCommandWriteTargets } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
 import { downloadedFiles, unpackedTargets } from "./command-readings.js";
 import type { DamageControlMatch } from "./damage-control.js";
+import { openSync, readFileSync, statSync } from "./judged-files.js";
 import type { SafetyPolicyDecision, SafetyPolicySource } from "./policy-engine.js";
 import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID } from "./routing-settings.js";
 import type { ScriptLine, ScriptNames, ScriptReader, ScriptShell } from "./script-shell.js";
@@ -80,11 +82,14 @@ export function holdsAtYolo(decision: SafetyPolicyDecision): boolean {
 	);
 }
 
+/** What a shell replaces when the command runs. A `$` before a separator or at the end stays a `$`, as in `//localhost/C$/x.sh`. */
+const RUN_TIME_CHARACTER = /\$(?![\\/]|$)|[`*?[{]/u;
+
 /** A script operand as the shell resolves it; a name it expands at run time stays unplaceable. */
 export function scriptPath(operand: string, callCwd: string): string | null {
-	if (/[$`*?[{]/u.test(operand)) return null;
+	if (RUN_TIME_CHARACTER.test(operand)) return null;
 	const expanded = operand === "~" || operand.startsWith("~/") ? expandPath(operand) : operand;
-	return path.resolve(callCwd, expanded);
+	return resolveOperand(callCwd, expanded);
 }
 
 /** Most levels of `source`, `bash` or `exec` a scan follows below the script the command names. */
@@ -152,7 +157,7 @@ export function scriptUnplaceableReason(unplaced: ReadonlyArray<UnplacedChild>):
 /** True for an operand the shell names at run time: a variable, substitution, glob, process substitution or `~-`/`~user`. */
 function runTimeName(operand: string): boolean {
 	return (
-		/[$`*?[{]/u.test(operand) ||
+		RUN_TIME_CHARACTER.test(operand) ||
 		/^[<>]\(/u.test(operand) ||
 		(operand.startsWith("~") && operand !== "~" && !operand.startsWith("~/"))
 	);
@@ -304,7 +309,7 @@ export function scanCommandScript(
 export function commandWrittenPaths(command: string, cwds: ReadonlyArray<string>, into: WrittenPaths): WrittenPaths {
 	const place = (target: string): string[] => {
 		const expanded = target === "~" || target.startsWith("~/") ? expandPath(target) : target;
-		return (path.isAbsolute(expanded) ? ["/"] : cwds).map((cwd) => path.resolve(cwd, expanded));
+		return (path.isAbsolute(expanded) ? ["/"] : cwds).map((cwd) => resolveOperand(cwd, expanded));
 	};
 	if (command === "") return into;
 	for (const target of [...extractCommandWriteTargets(command), ...downloadedFiles(command)]) {
@@ -463,7 +468,7 @@ function scriptCandidates(
 ): Array<string | null> {
 	if (runTimeName(operand)) return [null];
 	if (operand === "~" || operand.startsWith("~/") || path.isAbsolute(operand)) return [scriptPath(operand, "/")];
-	const local = cwds === null ? [] : [...new Set(cwds.map((cwd) => path.resolve(cwd, operand)))];
+	const local = cwds === null ? [] : [...new Set(cwds.map((cwd) => resolveOperand(cwd, operand)))];
 	// A name under a directory the stat cannot enter is kept, so its scan records it as unreadable (row 215).
 	const exists = (candidate: string) => pathKind(candidate) !== "missing";
 	if (sourced && !operand.includes("/")) {
@@ -500,6 +505,7 @@ function regularFile(candidate: string): boolean {
 
 /** What a path is now: a regular file, something else, absent, or behind a directory the stat cannot enter. */
 function pathKind(candidate: string): "file" | "other" | "missing" | "unreachable" {
+	if (isOutOfSight(candidate)) return "unreachable";
 	try {
 		const info = statSync(candidate, { throwIfNoEntry: false });
 		return info === undefined ? "missing" : info.isFile() ? "file" : "other";

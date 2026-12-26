@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import type { Stats } from "node:fs";
+import { existsSync, type Stats } from "node:fs";
 import { type FileHandle, lstat, open, readlink, realpath, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { makeDirectory } from "../core/make-directory.js";
@@ -19,9 +19,34 @@ const fileMutationQueues = new Map<string, Promise<void>>();
 function physicalTarget(filePath: string): string {
 	const target = canonicalizeRawPath(filePath, process.cwd());
 	if (target === null) {
+		if (process.platform === "win32") {
+			throw new Error(
+				`Refusing ${filePath}: it does not say which file it is; give its full path, from the drive letter on and without '..'`,
+			);
+		}
 		throw new Error(`Refusing unresolvable target (a symbolic link loop or more than 40 links): ${filePath}`);
 	}
 	return target;
+}
+
+/** What Windows gives to a device, with any extension, and what it never puts in a name. */
+const WINDOWS_DEVICE_NAME = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[\d¹²³])(?:\.|$)/iu;
+const WINDOWS_FORBIDDEN = /[<>:"|?*]/u;
+
+/**
+ * Why Windows cannot hold a new file at target, or null. Node reaches past the name rules of Windows, so `nul` or
+ * `aux.c` became a real file no other program opens or deletes, and git could add nothing in that folder.
+ */
+function windowsNameRefusal(target: string): string | null {
+	if (process.platform !== "win32") return null;
+	for (let entry = target; !existsSync(entry) && dirname(entry) !== entry; entry = dirname(entry)) {
+		const name = basename(entry);
+		if (WINDOWS_DEVICE_NAME.test(name)) return `Windows keeps the name ${name} for a device; use another name`;
+		if (/[. ]$/u.test(name)) return `Windows allows no dot or space at the end of a name; use another name for '${name}'`;
+		const character = WINDOWS_FORBIDDEN.exec(name)?.[0];
+		if (character !== undefined) return `Windows allows no ${character} in a name; use another name for ${name}`;
+	}
+	return null;
 }
 
 /**
@@ -97,6 +122,8 @@ async function resolvePublishTarget(
 		if (!info.isFile()) throw new Error(`Refusing non-file target (including directories): ${filePath}`);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		const refusal = windowsNameRefusal(absolute);
+		if (refusal !== null) throw new Error(`Refusing ${filePath}: ${refusal}`);
 	}
 	await makeDirectory(dirname(absolute));
 	const target = join(await realpath(dirname(absolute)), basename(absolute));

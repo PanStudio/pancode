@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, statSync } from "node:fs";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
 import { expandHome } from "../../core/expand-home.js";
 import type { PathWalkMemo } from "../../core/path-canonical.js";
-import { createPathWalkMemo } from "../../core/path-canonical.js";
+import { canonicalizeRawPath, createPathWalkMemo, RAW_SEPARATORS } from "../../core/path-canonical.js";
 import { COMMAND_SEPARATORS, type ShellToken } from "../../core/shell-scan.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
@@ -17,6 +16,7 @@ import { readCommand } from "./command-reading.js";
 import { heredocDataText } from "./heredoc-data.js";
 import { scanCredentialHeredocTokens, withoutDataHeredocBodies } from "./heredoc-scan.js";
 import type { FlowSourceCall } from "./information-flow.js";
+import { lstatSync, statSync } from "./judged-files.js";
 import type { CompiledPathPolicy, PathPolicyDecision, PathPolicyOperation } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { commandArg, cwdArg, pathArg } from "./policy-call-args.js";
@@ -129,7 +129,7 @@ export function bashPathTokenCandidates(command: string): Array<{
 		// path through a directory with a space in its name (`"a b/../.env"`), so
 		// it is tested whole. Flags are not paths unless they embed one
 		// (--file=~/.aws/credentials).
-		if (/\s/.test(token) && !token.includes("/") && !scanned.unquotedBrace) continue;
+		if (/\s/.test(token) && !RAW_SEPARATORS.test(token) && !scanned.unquotedBrace) continue;
 		if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) continue;
 		const unquotedBrace = scanned.unquotedBrace === true;
 		const braceToken = scanned.braceSafeValue;
@@ -248,8 +248,11 @@ export function bashZeroAccessReason(hit: BashZeroAccessHit): string {
 }
 
 function pathExistsAt(target: string, cwd: string): boolean {
+	const named = expandHome(target);
+	// A name Node does not find as typed can still open there: `key.txt.` and `//localhost/C$/key.txt` are key.txt.
+	const windows = process.platform === "win32" ? canonicalizeRawPath(named, cwd) : null;
 	try {
-		lstatSync(path.resolve(cwd, expandHome(target)));
+		lstatSync(windows ?? path.resolve(cwd, named));
 		return true;
 	} catch {
 		return false;

@@ -68,6 +68,13 @@ export {
 } from "../../../../src/core/telemetry/render.js";
 export { terminalBackground } from "../../../../src/core/terminal-background.js";
 export { MAX_TIMER_DELAY_MS } from "../../../../src/core/timers.js";
+export {
+	followNamedLinks,
+	leaveLinksUnread,
+	leaveListedLinkUnread,
+	leavePlacesOpen,
+	unreadLinkError,
+} from "../../../../src/core/unread-links.js";
 export { qrTextRows } from "../../../../src/core/views/qr.js";
 export { readUserWindowSettings } from "../../../../src/core/window-settings.js";
 export { quoteWindowsArgument } from "../../../../src/core/windows-launcher.js";

@@ -4,7 +4,13 @@ import { constants } from "node:fs";
 import { type FileHandle, open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { FilePreview } from "../../contracts/sessions.js";
-import { isSecretPath, relativePathEscapes, WORKSPACE_SECRET_PATHS } from "../pancode/http-shims.js";
+import {
+	isSecretPath,
+	leaveListedLinkUnread,
+	relativePathEscapes,
+	unreadLinkError,
+	WORKSPACE_SECRET_PATHS,
+} from "../pancode/http-shims.js";
 
 /** The most a preview reads. A longer file shows its start and says it stopped. */
 export const PREVIEW_MAX_BYTES = 256 * 1024;
@@ -75,9 +81,13 @@ export async function resolveWorkspaceFile(
 	if (path === null) return { status: "outside", path: input, reason: "This path is outside the workspace." };
 	if (withheldPath(path)) return { status: "withheld", path, reason: WITHHELD };
 	const realRoot = await realpath(root);
+	const named = join(realRoot, ...path.split("/"));
+	leaveListedLinkUnread(named);
+	if (unreadLinkError(named) !== null)
+		return { status: "outside", path, reason: "This path is a link to another computer, so it was left unread." };
 	let real: string;
 	try {
-		real = await realpath(join(realRoot, ...path.split("/")));
+		real = await realpath(named);
 	} catch {
 		return { status: "missing", path, reason: "No file by this name exists in the workspace now." };
 	}

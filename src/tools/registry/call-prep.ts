@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import path from "node:path";
+import {
+	canonicalizePath,
+	freeComputers,
+	isOutOfSight,
+	judgeByText,
+	resolveOperand,
+	wayToAnother,
+} from "../../core/path-canonical.js";
 import { isHarnessExtensionToolName, ToolNames } from "../../core/tool-names.js";
 import type { ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
+import { expandPath } from "../path-utils.js";
 import type { ToolResultDisposition } from "../result-disposition.js";
 import { DEFAULT_TOOL_RESULT_MAX_BYTES } from "../result-shaping.js";
-import { pathToolLanding } from "../tool-landing.js";
+import { movedLanding, pathToolLanding } from "../tool-landing.js";
 import type { ToolSpec } from "../tool-spec.js";
 import type { OutboundFile } from "./contract.js";
 
@@ -88,6 +98,36 @@ export function admittedPathLanding(spec: ToolSpec | undefined, call: Classifier
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * Where the `path` of a call leads on another computer, or null when it stays
+ * on this one. Before the operator has answered, a landing there would contact
+ * that computer, so the place is taken by the text of the path and its links.
+ */
+export function placeElsewhere(call: ClassifierCall): string | null {
+	const named = call.args?.path;
+	if (process.platform !== "win32" || typeof named !== "string") return null;
+	const cwd = process.cwd();
+	return judgeByText(() => {
+		const target = resolveOperand(cwd, expandPath(named));
+		const way = wayToAnother(target, cwd, freeComputers(cwd));
+		if (typeof way?.at !== "string" || (way.computer === undefined && !isOutOfSight(target))) return null;
+		// A drive's letter can be given to another computer, so the place is named by the share behind it.
+		const { root } = path.parse(way.at);
+		return path.join(canonicalizePath(root) ?? root, way.at.slice(root.length));
+	});
+}
+
+/**
+ * Why an allowed call is refused after all, or null: a link on its way was
+ * swapped since the operator was asked about `judged`. This is found before
+ * anything is looked up at the new place, whose computer nobody has allowed.
+ */
+export function movedElsewhere(spec: ToolSpec, call: ClassifierCall, judged: string): string | null {
+	const now = placeElsewhere(call);
+	if (now === judged) return null;
+	return movedLanding(spec.name, now ?? admittedPathLanding(spec, call)?.path?.path ?? String(call.args?.path), judged);
 }
 
 export function prepareAdmissionCall(spec: ToolSpec | undefined, call: ClassifierCall): ClassifierCall {

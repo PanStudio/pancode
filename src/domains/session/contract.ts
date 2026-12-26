@@ -224,8 +224,8 @@ export interface SessionContract {
 	deleteSession(id: string): void;
 	/** List readable sessions for the current session's working directory, else the process cwd (most-recent first). */
 	history(): ReadonlyArray<SessionMeta>;
-	/** Readable and unreadable sessions for the current session's working directory, else the process cwd. */
-	listing?(): SessionListing;
+	/** Readable and unreadable sessions for the folder `history()` takes, on request with those started through a link to it. */
+	listing?(throughLinks?: boolean): SessionListing;
 	/**
 	 * Resolve a session id or unique id prefix for the current cwd from session metadata alone. An exact id wins,
 	 * no match returns the input, and an ambiguous prefix returns its matches most-recent first.

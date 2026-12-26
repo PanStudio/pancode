@@ -229,6 +229,32 @@ export const HOME_SECRET_RELATIVE_PATHS: ReadonlyArray<string> = [
 	".config/code-server",
 ];
 
+/** Where the same tools keep the same secrets on Windows, plus the system's own credential store and PowerShell's history. */
+const WINDOWS_SECRET_RELATIVE_PATHS: ReadonlyArray<string> = [
+	"_netrc",
+	"AppData/Roaming/GitHub CLI",
+	"AppData/Roaming/gcloud",
+	"AppData/Roaming/gnupg",
+	"AppData/Roaming/rclone",
+	"AppData/Roaming/sops",
+	"AppData/Roaming/doctl",
+	"AppData/Roaming/postgresql/pgpass.conf",
+	"AppData/Roaming/containers/auth.json",
+	"AppData/Roaming/jupyter/runtime",
+	"AppData/Roaming/Code/User/globalStorage",
+	"AppData/Roaming/Mozilla/Firefox",
+	"AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine",
+	"AppData/Roaming/Microsoft/Credentials",
+	"AppData/Roaming/Microsoft/Protect",
+	"AppData/Local/Microsoft/Credentials",
+	"AppData/Local/Microsoft/Edge/User Data",
+	"AppData/Local/Google/Chrome/User Data",
+	"AppData/Local/Chromium/User Data",
+	"AppData/Local/BraveSoftware/Brave-Browser/User Data",
+	"AppData/Local/github-copilot",
+	"AppData/Local/Syncthing/config.xml",
+];
+
 /**
  * Other agents' logins, tool token stores and shell histories under the home
  * directory. The sandbox masks them and the typed tools refuse them as
@@ -296,6 +322,7 @@ export const HOME_AGENT_SECRET_RELATIVE_PATHS: ReadonlyArray<string> = [
 	// The API key of syncthing's loopback GUI, and the key ollama signs registry pushes with.
 	".config/syncthing/config.xml",
 	".ollama/id_ed25519",
+	...(process.platform === "win32" ? WINDOWS_SECRET_RELATIVE_PATHS : []),
 ];
 
 /**

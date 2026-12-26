@@ -5,6 +5,7 @@ import { type FileHandle, open } from "node:fs/promises";
 import path from "node:path";
 import { quotedFileArg } from "../core/quoted-file-arg.js";
 import { expandConfigPath } from "../core/resolve-config-value.js";
+import { followNamedLinks } from "../core/unread-links.js";
 import type { ImageContent } from "../engine/types.js";
 import { formatDimensionNote, resizeImage } from "../lib/image/image-resize.js";
 import type { DocumentKind } from "./read-documents/index.js";
@@ -259,9 +260,21 @@ export async function prepareBoundedImage(bytes: Buffer, maxBytes: number): Prom
 	return Buffer.byteLength(original.data) <= maxBytes ? original : null;
 }
 
-async function readFileReferenceAsync(fileArg: string, options: FileReferenceOptions): Promise<FileReferenceResult> {
-	options.signal?.throwIfAborted();
+/** A file the user names is one the user wants read, on another computer too. */
+function readFileReferenceAsync(fileArg: string, options: FileReferenceOptions): Promise<FileReferenceResult> {
 	const filePath = expandConfigPath(fileArg, options.cwd === undefined ? undefined : { cwd: options.cwd });
+	return followNamedLinks(
+		() => [filePath],
+		() => readReferencedFile(fileArg, filePath, options),
+	);
+}
+
+async function readReferencedFile(
+	fileArg: string,
+	filePath: string,
+	options: FileReferenceOptions,
+): Promise<FileReferenceResult> {
+	options.signal?.throwIfAborted();
 	const errorText = options.missing === "leave" ? `@${fileArg}` : "";
 	let handle: FileHandle;
 	try {

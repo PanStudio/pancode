@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { parentPort } from "node:worker_threads";
+import { followNamedLinks, leaveLinksUnread } from "../pancode/http-shims.js";
 import { AppProblem, problemOf } from "../services/problem.js";
 import type { Call, Methods, Ready, Reply } from "./protocol.js";
 
@@ -22,7 +23,15 @@ export function serveWorker(
 		const send = (reply: Reply) => port.postMessage(reply);
 		try {
 			if (Date.now() >= call.deadlineMs) throw new AppProblem("unavailable", "Call expired before execution.");
-			const result = await handle(call, (progress) => send({ id: call.id, progress }));
+			const folders = "cwd" in call.params && call.params.cwd ? [call.params.cwd] : [];
+			// The job names its folder, so a link of another project that leads there closes nothing in it.
+			const result = await followNamedLinks(
+				() => folders,
+				() => {
+					for (const folder of folders) leaveLinksUnread(folder);
+					return handle(call, (progress) => send({ id: call.id, progress }));
+				},
+			);
 			send({ id: call.id, ok: true, result });
 		} catch (error) {
 			send({ id: call.id, ok: false, problem: problemOf(error) });

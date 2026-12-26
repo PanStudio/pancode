@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Dirent } from "node:fs";
-import { lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { scanShellLike } from "../../core/shell-scan.js";
+import { lstatSync, readdirSync, statSync } from "./judged-files.js";
 import type { ReadScopeInputs } from "./policy-read-only-inspectors.js";
 import {
 	expandOperandGlob,

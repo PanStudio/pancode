@@ -5,7 +5,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import type { DelegationToolGovernance } from "../core/defaults.js";
 import { expandHome } from "../core/expand-home.js";
-import { canonicalizeExistingPath } from "../core/path-canonical.js";
+import { canonicalizeRawPath, judgeByText } from "../core/path-canonical.js";
 import { shellJoin } from "../core/shell-quote.js";
 import { ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
@@ -246,8 +246,9 @@ function canonicalMutationPath(value: unknown, cwd: string): { path?: string; er
 			return { error: "file URL is malformed" };
 		}
 	}
-	const absolute = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(cwd, expanded);
-	return { path: canonicalizeExistingPath(absolute) };
+	const absolute = path.isAbsolute(expanded) ? expanded : `${cwd}${path.sep}${expanded}`;
+	// A path that does not say which file it is goes to the policy as it came, `link/..` included.
+	return { path: judgeByText(() => canonicalizeRawPath(absolute, cwd)) ?? absolute };
 }
 
 function appendUnique(target: string[], value: string): void {

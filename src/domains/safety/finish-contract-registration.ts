@@ -18,6 +18,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import { sha256Hex } from "../../core/hash.js";
+import { isOnAnotherComputer } from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { type TurnConstraints, turnAllowsContinuation, turnAllowsTool } from "../../core/turn-constraints.js";
@@ -162,6 +163,8 @@ export function createFinishContractRegistration(
 		const base = resolve(process.cwd(), cwd);
 		for (const raw of mutationPathsForTool(toolName, args)) {
 			const abs = resolveTarget(raw, base);
+			// This also runs for a call the user refused. Without a baseline the plain rule holds.
+			if (isOnAnotherComputer(abs)) continue;
 			const seen = before.get(raw);
 			if (seen === undefined) before.set(raw, { abs, state: pathState(abs), ambiguous: false });
 			else if (seen.abs !== abs) seen.ambiguous = true;

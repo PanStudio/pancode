@@ -2,7 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import { resolvePathBoundary } from "../../core/path-boundary.js";
-import { canonicalizeExistingPath, canonicalizeRawPath, createPathWalkMemo } from "../../core/path-canonical.js";
+import {
+	canonicalizeExistingPath,
+	canonicalizeRawPath,
+	createPathWalkMemo,
+	judgeByText,
+	knowHostsOf,
+} from "../../core/path-canonical.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { ActionClass, Classification, ClassifierCall } from "./action-classifier.js";
 import { classify } from "./action-classifier.js";
@@ -301,6 +307,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		...readScopeExemptRoots(cwd),
 		...(options.readExemptRoots ?? []).map((root) => ({ path: root, operatorOwned: false })),
 	];
+	knowHostsOf([cwd, writeRootCwd, ...writeRoots, ...ownedTrees.roots, ...readExemptRoots.map((root) => root.path)]);
 	const baseRules = getCachedBaseRuleset();
 	const projectPolicy = options.projectPolicy ?? gateProjectSafetyPolicy(cwd, loadProjectSafetyPolicy(cwd));
 	const projectPolicyRoot =
@@ -409,7 +416,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 	const engine: SafetyPolicyEngine = {
 		evaluate(rawCall, posture, scope) {
 			try {
-				return evaluateUnguarded(rawCall, posture, scope);
+				return judgeByText(() => evaluateUnguarded(rawCall, posture, scope));
 			} catch (error) {
 				const detail = error instanceof Error ? error.message : String(error);
 				const key = `${rawCall.tool}:${detail}`;
@@ -452,7 +459,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 			// Runs on every tool call. With no rules there is nothing to label, and the
 			// cwd canonicalization below is a filesystem walk the call must not pay for.
 			if (informationFlow.rules.length === 0) return null;
-			return flowRestrictionsForCall(informationFlow, flowSourceCallFor(rawCall, cwd));
+			return judgeByText(() => flowRestrictionsForCall(informationFlow, flowSourceCallFor(rawCall, cwd)));
 		},
 		metadata() {
 			return {

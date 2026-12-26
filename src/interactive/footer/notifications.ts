@@ -102,7 +102,9 @@ export function classifyNoticeLevel(text: string): NotificationLevel {
 	if (/malformed|\bfailed\b|\berror\b/i.test(text)) return "error";
 	// An untrusted project layer is ignored until the operator acts, so its
 	// notice must stay until read rather than fade with advisory hints.
-	if (/keybinding|may not fire|invalid|differs|changed|no fingerprint|stale|untrusted|not trusted/i.test(text))
+	if (
+		/keybinding|may not fire|invalid|differs|changed|no fingerprint|stale|untrusted|not trusted|left unread/i.test(text)
+	)
 		return "warning";
 	return "info";
 }
