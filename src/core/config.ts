@@ -23,7 +23,7 @@ import {
 	targetWithDefaultModel,
 } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
-import { setAtPath, settingPathKeys } from "./session-routing.js";
+import { settingPathKeys } from "./session-routing.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import { writeUserSettings } from "./settings-file-write.js";
 import {
@@ -371,18 +371,19 @@ export function pinSettingsLeaf(saved: unknown, settings: unknown, path: string)
 	const keys = settingPathKeys(path);
 	let value: unknown = settings;
 	for (const key of keys) value = isRecord(value) ? value[key] : undefined;
-	if (value === undefined) {
-		if (isRecord(saved)) setAtPath(saved as unknown as PancodeSettings, path, undefined);
-		return saved;
-	}
 	const out: Record<string, unknown> = isRecord(saved) ? saved : {};
 	let cursor = out;
 	for (const key of keys.slice(0, -1)) {
 		const next = cursor[key];
-		if (!isRecord(next)) cursor[key] = {};
-		cursor = cursor[key] as Record<string, unknown>;
+		if (value === undefined && !isRecord(next)) return saved;
+		// Settings a YAML alias joins are one object here; the copy keeps the change out of the others.
+		const own = isRecord(next) ? { ...next } : {};
+		cursor[key] = own;
+		cursor = own;
 	}
-	cursor[keys.at(-1) as string] = structuredClone(value);
+	const leaf = keys.at(-1) as string;
+	if (value === undefined) delete cursor[leaf];
+	else cursor[leaf] = structuredClone(value);
 	return out;
 }
 
