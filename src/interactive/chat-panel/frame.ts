@@ -29,8 +29,8 @@ import {
 	entryRows,
 	joinRows,
 	type PlacedPiece,
+	rowShift,
 	type TranscriptViewport,
-	viewportWindow,
 } from "../transcript-runs.js";
 import { dropLayouts, ENTRY_RENDER_CACHE } from "./cache.js";
 import { EMPTY_TAIL_ROWS } from "./queue-tail.js";
@@ -204,23 +204,16 @@ function createIdleLayout(scope: ChatPanelScope) {
 	const copyMarks = options.copyMarks === true && !bareFences;
 	let prerenderScheduled = false;
 
-	/**
-	 * One idle step of a viewport-first re-layout: lay the runs still showing an earlier key out again at the job's,
-	 * a few milliseconds at a time, and ask for the frame that swaps them in once every one has its replacement.
-	 */
-	const relayoutStep = (): boolean => {
-		syncSkin();
-		refreshReceipts();
-		const job = scope.relayout;
-		if (job === null) return false;
+	/** Lay those of `list` still showing an earlier key out again at the job's, a few milliseconds at a time; whether all are. */
+	const layRuns = (job: NonNullable<ChatPanelScope["relayout"]>, list: readonly EntryRun[]): boolean => {
 		const deadline = performance.now() + PRERENDER_STEP_MS;
 		const stale = (run: EntryRun): boolean => run.key !== job.key && run.key !== job.heightKey;
-		for (const run of runs.list) {
+		for (const run of list) {
 			if (!stale(run) || job.replacements.has(run)) continue;
 			if (job.building?.run !== run) job.building = { run, next: run.from, parts: [], starts: [], rows: 0, key: job.key };
 			const building = job.building;
 			for (; building.next < run.to; building.next += 1) {
-				if (performance.now() >= deadline) return true;
+				if (performance.now() >= deadline) return false;
 				const index = building.next;
 				const entry = transcript[index] as TranscriptEntry;
 				const previous = previousVisibleEntry(transcript, index);
@@ -228,7 +221,7 @@ function createIdleLayout(scope: ChatPanelScope) {
 				let rows = entryRenderCache.get(entry)?.get(key);
 				if (rows === undefined) {
 					if (!renderCallsAhead(entry, job.width, unboundedToolBodies, copyMarks, job.detail, job.terminalRows, deadline))
-						return true;
+						return false;
 					rows = renderEntryLines(
 						entry,
 						job.width,
@@ -263,11 +256,46 @@ function createIdleLayout(scope: ChatPanelScope) {
 			});
 			job.building = null;
 		}
+		return true;
+	};
+	/** One idle step of a viewport-first re-layout: every run, then the frame that swaps the last ones in. */
+	const relayoutStep = (): boolean => {
+		syncSkin();
+		refreshReceipts();
+		const job = scope.relayout;
+		if (job === null) return false;
+		if (!layRuns(job, runs.list)) return true;
 		job.ready = true;
 		job.scheduled = false;
 		scope.dirty = true;
 		options.requestRender?.();
 		return false;
+	};
+	/** The same for the entries around the viewport alone, between the frames of a running turn too. */
+	const nearStep = (): boolean => {
+		syncSkin();
+		const job = scope.relayout;
+		const near = job?.near;
+		if (!job || !near) return false;
+		if (
+			!layRuns(
+				job,
+				runs.list.filter((run) => run.from < near.to && run.to > near.from),
+			)
+		)
+			return true;
+		job.near = null;
+		scope.dirty = true;
+		options.requestRender?.();
+		return false;
+	};
+	const scheduleNear = (from: number, to: number): void => {
+		const job = scope.relayout;
+		if (job === null || options.scheduleIdle === undefined) return;
+		runs.splitAt(from);
+		runs.splitAt(to);
+		if (job.near === null) options.scheduleIdle(nearStep, true);
+		job.near = { from, to };
 	};
 	const scheduleRelayout = (): void => {
 		if (scope.relayout === null || scope.relayout.scheduled || options.scheduleIdle === undefined) return;
@@ -348,7 +376,7 @@ function createIdleLayout(scope: ChatPanelScope) {
 			schedulePrerender(scope.prerender.width, scope.prerender.terminalRows, scope.prerender.style);
 	};
 
-	return { scheduleRelayout, schedulePrerender, resumePrerender };
+	return { scheduleRelayout, scheduleNear, schedulePrerender, resumePrerender };
 }
 
 export function createChatFrame(scope: ChatPanelScope) {
@@ -385,7 +413,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 	const askedAbove = (view: TranscriptViewport): string | null => {
 		const last = frameLayout.at(-1);
 		if (last === undefined) return null;
-		const total = last.start + last.rows;
+		const total = last.start + last.rows.length;
 		const bottom = Math.min(total, total - view.fromEnd);
 		const from = entryAtRow(frameLayout, bottom - 1)?.entry ?? -1;
 		// A walk stops where the one before it began, so a long turn is not walked again for every row it grows.
@@ -401,7 +429,33 @@ export function createChatFrame(scope: ChatPanelScope) {
 		if (entry?.role !== "user" || rows === null) return null;
 		return rows.end <= total - view.fromEnd - view.rows ? entry.text : null;
 	};
-	const { scheduleRelayout, schedulePrerender, resumePrerender } = createIdleLayout(scope);
+	/** Whether rows of an earlier layout lie within `ahead` rows of the viewport. */
+	const rowsLag = (view: TranscriptViewport, ahead = 0): boolean => {
+		const job = scope.relayout;
+		if (job === null) return false;
+		const bottom = cachedRegions.rows - view.fromEnd;
+		return frameLayout.some(
+			({ start, rows, run }) =>
+				run !== undefined &&
+				run.key !== job.key &&
+				run.key !== job.heightKey &&
+				start < bottom + ahead &&
+				start + rows.length > bottom - view.rows - ahead,
+		);
+	};
+	const { scheduleRelayout, scheduleNear, schedulePrerender, resumePrerender } = createIdleLayout(scope);
+	/** The rows of the last frame the operator saw, which hold their place when the next one lays out others. */
+	let seen = { top: 0, bottom: 0 };
+	/** The operator sees `view` and scrolls on from there: two screens around it are laid out before they get there. */
+	const layAhead = (view: TranscriptViewport): void => {
+		const ahead = 2 * view.rows;
+		const bottom = cachedRegions.rows - view.fromEnd;
+		seen = { top: bottom - view.rows, bottom };
+		if (!rowsLag(view, ahead)) return;
+		const from = entryAtRow(frameLayout, Math.max(0, bottom - view.rows - ahead))?.entry ?? 0;
+		const last = entryAtRow(frameLayout, bottom + ahead)?.entry ?? transcript.length - 1;
+		scheduleNear(from, last + 1);
+	};
 	const deferRelayout = options.deferRelayout === true && options.scheduleIdle !== undefined;
 	const unboundedToolBodies = options.unboundedToolBodies === true;
 	const bareFences = options.bareCodeFences === true;
@@ -460,7 +514,8 @@ export function createChatFrame(scope: ChatPanelScope) {
 			holdViewport = !reenterCold;
 		}
 		const tailBudget = computeTailBudget(terminalRows, viewport, belowRows, previewBudget, unboundedToolBodies);
-		if (!scope.dirty && !layoutChanged && cachedTick === tick && cachedReceiptTick === receiptTick) {
+		const lagging = viewport !== undefined && !layoutChanged && rowsLag(viewport);
+		if (!scope.dirty && !layoutChanged && !lagging && cachedTick === tick && cachedReceiptTick === receiptTick) {
 			const preTail = scope.queueTail.render(width, tailBudget, cachedHistoryRows > 0, copyMarks);
 			const tailChanged = preTail.rows !== cachedTailRows || preTail.gap !== cachedTailGap;
 			if (!tailChanged) {
@@ -504,21 +559,26 @@ export function createChatFrame(scope: ChatPanelScope) {
 		// The entries a re-layout renders in this frame; outside them, a run laid out at an earlier key stays.
 		let freshFrom = 0;
 		let freshTo = 0;
-		let anchor: { entry: number; offset: number; top: number } | null = null;
-		const around = (): ReturnType<typeof viewportWindow> =>
-			viewportWindow(
-				frameLayout,
-				cachedRegions.rows,
-				transcript.length,
-				viewport !== undefined
-					? { fromEnd: viewport.fromEnd, rows: viewport.rows > 0 ? viewport.rows : terminalRows }
-					: { fromEnd: 0, rows: terminalRows },
-			);
+		const screen = Math.max(viewport?.rows ?? 0, terminalRows);
+		const bottom = Math.max(0, cachedRegions.rows - (viewport?.fromEnd ?? 0));
+		const top = Math.max(0, bottom - (viewport?.rows || terminalRows));
+		// The row the viewport stays on: the first it shows that was on screen before and has this layout, else its top one.
+		const overlap = Math.max(top, seen.top) < Math.min(bottom, seen.bottom);
+		const from = overlap ? Math.max(top, seen.top) : top;
+		const until = overlap ? Math.min(bottom, seen.bottom) : bottom;
+		const known = layoutChanged
+			? undefined
+			: frameLayout.find(
+					({ start, rows, run }) => start < until && start + rows.length > from && (run === undefined || valid(run)),
+				);
+		const kept = Math.max(from, known?.start ?? 0);
+		let anchored = scope.relayout !== null || holdViewport;
 		const startRelayout = (cold: boolean, coldRun?: EntryRun): void => {
 			scope.relayout = {
 				...layoutKeys,
 				replacements: new Map(),
 				building: null,
+				near: null,
 				ready: false,
 				scheduled: false,
 				cold,
@@ -526,38 +586,61 @@ export function createChatFrame(scope: ChatPanelScope) {
 			};
 		};
 		let entriesRendered = 0;
-		if (deferring && scope.relayout === null && runs.list.some((run) => !valid(run))) {
-			const window = around();
-			anchor = window.anchor;
-			freshFrom = window.lo;
-			freshTo = window.hi;
-			// The window is read off the old rows. Shorter new ones bring entries from outside it onto the screen, so it
-			// grows until the new rows cover two screens: down from the viewport's first entry, or up from the end.
-			const wanted = 2 * Math.max(viewport?.rows ?? 0, terminalRows);
-			const cover = (at: number, step: 1 | -1): number => {
-				const covered = coverRows(scope, layoutKeys, nowMs, at, step, wanted);
-				entriesRendered += covered.rendered;
-				return covered.edge;
-			};
-			if (freshTo < transcript.length) freshTo = Math.max(freshTo, cover(anchor?.entry ?? freshFrom, 1));
-			if (freshTo === transcript.length) freshFrom = Math.min(freshFrom, cover(freshTo, -1));
-			runs.splitAt(freshFrom);
-			runs.splitAt(freshTo);
-			startRelayout(false);
-		} else if (scope.relayout?.ready === true || holdViewport) {
-			// The swap: every row above the viewport takes its new layout at once.
-			anchor = around().anchor;
+		const draw = (index: number, split?: LiveSplit): string[] => {
+			const entry = transcript[index] as TranscriptEntry;
+			entriesRendered += 1;
+			return renderEntryLines(
+				entry,
+				width,
+				nowMs,
+				unboundedToolBodies,
+				bareFences,
+				copyMarks,
+				detail,
+				terminalRows,
+				previousVisibleEntry(transcript, index),
+				workerRenderOptions(entry),
+				options.getStopRequestedAt?.() ?? null,
+				split,
+				queuedRows,
+			);
+		};
+		/** Entries drawn to measure the window, for the walk below to take. */
+		const drawn = new Map<TranscriptEntry, string[]>();
+		const cover = (at: number, step: 1 | -1, wanted: number): number =>
+			coverRows(scope, layoutKeys, draw, drawn, at, step, wanted);
+		// What the idle steps have finished goes in. A first layout has no rows for the operator to see until all of it is.
+		const job = scope.relayout;
+		if (job !== null && (job.ready || !job.cold)) {
+			runs.replace(
+				runs.list.map((run) => {
+					const replacement = job.replacements.get(run);
+					return replacement !== undefined && valid(replacement) ? replacement : run;
+				}),
+			);
+		}
+		if (deferring && !job?.cold && runs.list.some((run) => !valid(run))) {
+			anchored = true;
+			const at = entryAtRow(frameLayout, kept) ?? { entry: transcript.length, start: kept };
+			// The rows the screen shows, measured as they are drawn: a shorter layout brings entries from outside it. A new
+			// layout can put the row the viewport stays on anywhere on the screen, so it needs a screen above.
+			const last = entryAtRow(frameLayout, bottom - 1)?.entry ?? transcript.length - 1;
+			freshTo = Math.max(last + 1, cover(at.entry, 1, screen + top - at.start));
+			freshFrom = cover(at.entry, -1, layoutChanged ? screen : kept - top);
+			for (const edge of [freshFrom, freshTo]) {
+				const run = runs.covering(edge);
+				if (run !== undefined && !valid(run)) runs.splitAt(edge);
+			}
+			if (job === null) startRelayout(false);
 		} else if (
 			deferring &&
+			!anchored &&
 			viewport !== undefined &&
-			scope.relayout === null &&
 			runs.list.length === 0 &&
 			(cachedRegions.rows === 0 || reenterCold)
 		) {
 			// A first layout (or resize before its idle steps finished): the screens at the end now, the history above them in idle steps.
-			const wanted = viewport.fromEnd + 2 * Math.max(viewport.rows, terminalRows);
-			const { edge: tail, rendered } = coverRows(scope, layoutKeys, nowMs, transcript.length, -1, wanted);
-			entriesRendered += rendered;
+			const tail = cover(transcript.length, -1, viewport.fromEnd + 2 * screen);
 			// An entry above the window that is still changing lays out every entry now.
 			if (tail > 0 && transcript.slice(0, tail).every(entryIsStable)) {
 				const coldRun: EntryRun = {
@@ -578,9 +661,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		let total = 0;
 		const emit = (rows: readonly string[], from: number, run?: EntryRun): void => {
 			if (rows.length === 0) return;
-			layout.push(
-				run === undefined ? { start: total, rows: rows.length, from } : { start: total, rows: rows.length, from, run },
-			);
+			layout.push(run === undefined ? { start: total, rows, from } : { start: total, rows, from, run });
 			pieces.push(rows);
 			total += rows.length;
 		};
@@ -640,15 +721,10 @@ export function createChatFrame(scope: ChatPanelScope) {
 				continue;
 			}
 			if (run !== undefined && run.from === i && scope.relayout !== null && (run.to <= freshFrom || run.from >= freshTo)) {
-				const replacement = scope.relayout.ready ? scope.relayout.replacements.get(run) : undefined;
-				if (replacement !== undefined && valid(replacement)) {
-					reuse(replacement);
-				} else {
-					// Laid out at an earlier key, away from the viewport: shown as it was until the idle steps catch up.
-					closeStretch(i);
-					nextRuns.push(run);
-					emit(run.rows, run.from, run);
-				}
+				// Laid out at an earlier key, away from the viewport: kept until the idle steps or the operator get there.
+				closeStretch(i);
+				nextRuns.push(run);
+				emit(run.rows, run.from, run);
 				i = run.to;
 				continue;
 			}
@@ -696,22 +772,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			if (cacheable && cached !== undefined) {
 				rows = cached;
 			} else {
-				entriesRendered += 1;
-				rows = renderEntryLines(
-					entry,
-					width,
-					nowMs,
-					unboundedToolBodies,
-					bareFences,
-					copyMarks,
-					detail,
-					terminalRows,
-					previous,
-					workerRenderOptions(entry),
-					options.getStopRequestedAt?.() ?? null,
-					split,
-					queuedRows,
-				);
+				rows = drawn.get(entry) ?? draw(i, split);
 				if (cacheable) rememberRender(entry, renderKey, rows);
 				else if (!recent && entryIsStable(entry)) dropLayouts(entry);
 			}
@@ -760,11 +821,10 @@ export function createChatFrame(scope: ChatPanelScope) {
 		} else {
 			historyPieces = pieces;
 		}
-		let shift: number | undefined;
-		if (anchor !== null) {
-			const span = entryRows(layout, anchor.entry);
-			if (span !== null) shift = span.start + Math.min(anchor.offset, Math.max(0, span.end - span.start - 1)) - anchor.top;
-		}
+		// Any entry above the viewport can take the new layout until every row has it: a receipt read, the last swap. Rows
+		// the operator has not seen in this layout hold no text to stay on.
+		const text = layoutChanged || known !== undefined;
+		const shift = anchored ? rowShift(frameLayout, layout, kept, text ? bottom : kept) : undefined;
 		if (scope.relayout !== null) {
 			if (!nextRuns.some((run) => !valid(run))) scope.relayout = null;
 			else {
@@ -813,7 +873,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		return cachedLines;
 	};
 
-	return { renderFrame, render, resumePrerender, askedAbove, ...scrollback.api };
+	return { renderFrame, render, resumePrerender, askedAbove, rowsLag, layAhead, ...scrollback.api };
 }
 
 interface RegularScrollbackFrame {
@@ -937,61 +997,39 @@ type FrameLayout = Pick<
 >;
 
 /**
- * Where a window over the transcript ends that has `wanted` rows in `layout`: walking from the edge `at` down (`1`) or
- * up (`-1`), settled entries rendered into the cache, so the frame reads them back.
+ * Where a window over the transcript ends that has `wanted` rows in `layout`: walking from the edge `at` down (`1`) or up (`-1`). Runs in that layout count as they are;
+ * another settled entry is drawn, and kept in `drawn` for the frame.
  */
 function coverRows(
-	scope: ChatPanelScope,
-	layout: FrameLayout,
-	nowMs: number,
+	{ transcript, runs, entryRenderCache }: ChatPanelScope,
+	{ key, heightKey, detail }: FrameLayout,
+	draw: (index: number) => string[],
+	drawn: Map<TranscriptEntry, string[]>,
 	at: number,
 	step: 1 | -1,
 	wanted: number,
-): { edge: number; rendered: number } {
-	const { options, transcript, entryRenderCache } = scope;
-	const { rememberRender } = scope.cache;
-	const { workerRenderOptions, queuedRows } = scope.workers;
-	const { width, terminalRows, detail } = layout;
+): number {
 	const end = step < 0 ? 0 : transcript.length;
-	let rendered = 0;
 	let rows = 0;
 	let edge = at;
 	while (edge !== end && rows < wanted) {
 		const index = step < 0 ? edge - 1 : edge;
+		const run = runs.covering(index);
+		if (run?.key === key || run?.key === heightKey) {
+			const split = run.starts[edge - run.from] ?? run.rows.length;
+			rows += step < 0 ? split : run.rows.length - split;
+			edge = step < 0 ? run.from : run.to;
+			continue;
+		}
 		edge += step;
 		const entry = transcript[index] as TranscriptEntry;
 		if (!entryIsStable(entry)) continue;
-		if (index < transcript.length - ENTRY_RENDER_CACHE) {
-			// Too old to keep its rows, so it is not rendered twice: it counts for the least it takes, a row and its gap.
-			rows += 2;
-			continue;
-		}
+		const cached = entryRenderCache.get(entry)?.get(entry.role === "replayBlock" ? heightKey : key);
+		const lines = cached ?? drawn.get(entry) ?? draw(index);
+		if (cached === undefined) drawn.set(entry, lines);
 		const previous = previousVisibleEntry(transcript, index);
-		const key = entry.role === "replayBlock" ? layout.heightKey : layout.key;
-		let lines = entryRenderCache.get(entry)?.get(key);
-		if (lines === undefined) {
-			const split: LiveSplit = { heads: undefined };
-			lines = renderEntryLines(
-				entry,
-				width,
-				nowMs,
-				options.unboundedToolBodies === true,
-				options.bareCodeFences === true,
-				options.copyMarks === true && options.bareCodeFences !== true,
-				detail,
-				terminalRows,
-				previous,
-				workerRenderOptions(entry),
-				options.getStopRequestedAt?.() ?? null,
-				split,
-				queuedRows,
-			);
-			rendered += 1;
-			if (split.heads === undefined) rememberRender(entry, key, lines);
-		}
-		if (lines.length > 0) {
+		if (lines.length > 0)
 			rows += lines.length + (previous !== undefined && !stacksUnder(entry, previous, detail) ? 1 : 0);
-		}
 	}
-	return { edge, rendered };
+	return edge;
 }

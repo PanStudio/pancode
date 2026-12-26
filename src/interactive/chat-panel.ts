@@ -146,6 +146,10 @@ export interface ChatPanel extends Component {
 		belowRows?: number,
 		previewBudget?: number,
 	): ChatPanelRegions;
+	/** Whether `viewport` shows rows of an earlier layout, which `renderRegions` there replaces. */
+	rowsLag(viewport: TranscriptViewport): boolean;
+	/** Lay out what is around `viewport` between frames, so a scroll from there finds it ready. */
+	layAhead(viewport: TranscriptViewport): void;
 	/** Clears the visible transcript. /new uses this after rotating the session. */
 	reset(): void;
 }
@@ -206,13 +210,13 @@ export interface ChatPanelOptions {
 	 * returns true. The panel uses it to render settled entries in the two
 	 * output styles it is not showing, a few milliseconds at a time, so the
 	 * first Alt+O into a style is as cheap as a return to one. Omitted, nothing
-	 * is rendered ahead.
+	 * is rendered ahead. `soon` runs it between the frames of a running turn too.
 	 */
-	scheduleIdle?: (step: () => boolean) => void;
+	scheduleIdle?: (step: () => boolean, soon?: boolean) => void;
 	/**
-	 * Re-lay out history viewport-first when the width, height budget or output style changes: the entries within a
-	 * screen of the viewport render in that frame, every other settled row keeps its old layout, and idle steps
-	 * through `scheduleIdle` re-lay out the rest, swapped in together, with the viewport kept on its row. The first
+	 * Re-lay out history viewport-first when the width, height budget or output style changes: the entries the
+	 * viewport shows render in that frame, and in the frame of a scroll to others; every other settled row keeps its
+	 * old layout until idle steps through `scheduleIdle` re-lay it out, with the viewport kept on its row. The first
 	 * fullscreen layout of a transcript (a resume) goes the same way: the screens at its end render in that frame and
 	 * the history above them joins in idle steps, at once when the transcript changes or the viewport leaves the end.
 	 * Without it, or without `scheduleIdle`, a layout change renders every entry in its frame.
@@ -401,7 +405,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const runSettle = createChatRunSettle(scope);
 	const queueTail = createChatQueueTail(scope);
 	const frame = createChatFrame(scope);
-	const { render, renderFrame, askedAbove } = frame;
+	const { render, renderFrame, askedAbove, rowsLag, layAhead } = frame;
 	const events = createChatEvents(scope);
 	const { applyEvent } = events;
 
@@ -589,6 +593,8 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		applyEvent,
 		render,
 		renderRegions: renderFrame,
+		rowsLag,
+		layAhead,
 		askedAbove,
 		invalidate(): void {
 			markDirty();
