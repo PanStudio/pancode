@@ -55,7 +55,12 @@ import type {
 	FleetRunStepOutcome,
 } from "./fleet-run-types.js";
 import { fleetPlanWaveIndex, fleetStepIntent, type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
-import { keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
+import {
+	fleetStepStarts,
+	keepFleetTaskWorktree,
+	openFleetTaskWorktree,
+	stepEndedByItself,
+} from "./fleet-task-worktree.js";
 import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
 import { type FleetRootTelemetry, openFleetRootTelemetry } from "./run-telemetry.js";
@@ -189,7 +194,14 @@ export async function executeFleetRun(input: ExecuteFleetRunInput): Promise<Flee
 	const worktree = await openFleetTaskWorktree({
 		workspaceRoot: input.workspaceRoot,
 		fleetRootId: input.fleetRootId,
-		...(input.resume !== undefined ? { resumeWorktree: input.resume.record.worktree ?? input.resume.record.id } : {}),
+		...(input.resume !== undefined
+			? {
+					resume: {
+						worktree: input.resume.record.worktree ?? input.resume.record.id,
+						done: new Set(input.resume.replayed.keys()),
+					},
+				}
+			: {}),
 		...(input.settings?.fleet?.worktrees !== undefined
 			? { worktreeRootSetting: input.settings.fleet.worktrees.root }
 			: {}),
@@ -696,6 +708,10 @@ async function runFleetHoldingWorkspace(
 		worktreeSource: place.source,
 		writeManifest,
 	};
+	const starts =
+		place.taskWorktree !== undefined && place.source !== undefined
+			? fleetStepStarts({ root: place.source, path: place.root, runId: place.taskWorktree.runId }, notice)
+			: undefined;
 	try {
 		const adapter: ExecutionSchedulerAdapter = {
 			preflight(step) {
@@ -724,7 +740,14 @@ async function runFleetHoldingWorkspace(
 				if (ownerId === NO_WORKER_RESERVATION) return;
 				dispatch.reservations?.rollbackUnconsumed(ownerId);
 			},
-			onStepSettled: (step, stepResult) => onFleetStepSettled(fleet, step, stepResult),
+			beforeWriters: (stepIds) => starts?.begin(stepIds),
+			async onStepSettled(step, stepResult) {
+				const byItself =
+					stepResult.succeeded ||
+					(input.signal?.aborted !== true && stepEndedByItself(unrecordedSettles.get(step.id)?.outcome));
+				await onFleetStepSettled(fleet, step, stepResult);
+				starts?.settled(step.id, byItself);
+			},
 			spliceAfter: (currentPlan, step, stepResult) => spliceFleetPlan(fleet, currentPlan, step, stepResult),
 			replayed,
 		};

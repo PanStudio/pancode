@@ -180,6 +180,8 @@ export interface ExecutionSchedulerAdapter {
 	 * has not said whether the work passes, and the scheduler refuses to guess.
 	 */
 	decideLoop?(input: ExecutionLoopDecisionInput): Promise<ExecutionLoopDecision>;
+	/** The writing steps about to start side by side, before any of them does. */
+	beforeWriters?(stepIds: ReadonlyArray<string>): void;
 	/**
 	 * Record the workspace as it stands before a window's steps run. Required
 	 * only for plans whose steps declare a boundary; a plan that declares one
@@ -829,6 +831,8 @@ export async function executePlan(
 						(entry): entry is { step: ExecutionPlanCodeStep; handoffs: ExecutionHandoff[] } =>
 							entry.step.kind === "code" && !editedCancelledSteps.has(entry.step.id),
 					);
+					const writing = group.filter(({ step }) => isExecutionPlanWriter(step) && !editedCancelledSteps.has(step.id));
+					if (writing.length > 0) adapter.beforeWriters?.(writing.map(({ step }) => step.id));
 					const boundaryWindow = groupIndex === 0 ? `wave-${waveIndex}` : `wave-${waveIndex}-writer-${groupIndex + 1}`;
 					const enforced = openBoundary(
 						run,

@@ -34,7 +34,7 @@ import {
 } from "./worktree-git.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
-const WORKING_TREE_STATUS = ["status", "--porcelain", "--untracked-files=all"];
+export const WORKING_TREE_STATUS = ["status", "--porcelain", "--untracked-files=all"];
 
 export interface TaskClaim {
 	runId: string;
@@ -126,6 +126,25 @@ function claimedWorktree(root: string, claim: TaskClaim): TaskWorktree {
 	};
 }
 
+/** Where a playbook keeps the start of the steps at work in a task worktree, and what a resume put aside of them. */
+export function stepRefs(runId: string): string {
+	return `refs/pancode/steps/${runId}/`;
+}
+
+const putAsideList = (runId: string) => ["for-each-ref", "--format=%(refname)", `${stepRefs(runId)}aside-*`];
+
+/** The work of cut-off steps a resume put aside from this worktree, which goes with it. */
+export function putAsideRefs({ root, runId }: Pick<TaskWorktree, "root" | "runId">): string[] {
+	return git(root, putAsideList(runId)).split("\n").filter(Boolean);
+}
+
+function dropStepRefs(root: string, runId: string): void {
+	for (const ref of git(root, ["for-each-ref", "--format=%(refname)", stepRefs(runId)])
+		.split("\n")
+		.filter(Boolean))
+		git(root, ["update-ref", "-d", ref]);
+}
+
 /** A clean index says nothing about commits left on detached HEAD (#17). */
 function* removalHeadSteps(worktree: TaskWorktree, tip: string | null): GitSteps<void> {
 	const head = yield* taskWorktreeHeadSteps(worktree);
@@ -156,6 +175,8 @@ export function workHeldBy(claim: TaskWorktree, unrecorded = false): string | nu
 		const dirty = git(claim.path, WORKING_TREE_STATUS);
 		if (dirty.length > 0) return `${dirty.split("\n").length} uncommitted path(s)`;
 		runGitSteps(removalHeadSteps(claim, tip));
+		const aside = putAsideRefs(claim);
+		if (aside.length > 0) return `the work of a step that was cut off, put aside as ${aside.join(", ")}`;
 		const ignored = unrecorded ? ignoredAuthoredPaths(claim.path, null) : [];
 		if (ignored.length === 0) return null;
 		return `${ignored.length} path(s) Git ignores: ${ignored.slice(0, 10).join(", ")}${ignored.length > 10 ? ` and ${ignored.length - 10} more` : ""}`;
@@ -164,12 +185,16 @@ export function workHeldBy(claim: TaskWorktree, unrecorded = false): string | nu
 	}
 }
 
+/** `git -C <path>` for a person to paste. Double quotes are the ones cmd, PowerShell and Git Bash all take. */
+export function gitAt(path: string): string {
+	return `git -C ${process.platform === "win32" ? `"${path}"` : shellJoin([path])}`;
+}
+
 /** The command that shows what a kept worktree holds. `git log` shows none of the files a run left uncommitted. */
 export function inspectCommand(kept: Pick<TaskWorktree, "path" | "base" | "branch">): string {
 	try {
 		if (existsSync(kept.path)) {
-			// Double quotes are the ones cmd, PowerShell and Git Bash all take.
-			const status = `git -C ${process.platform === "win32" ? `"${kept.path}"` : shellJoin([kept.path])} status`;
+			const status = `${gitAt(kept.path)} status`;
 			if (git(kept.path, WORKING_TREE_STATUS).length > 0) return status;
 			if (git(kept.path, ["rev-parse", "HEAD"]) === kept.base) return `${status} --ignored`;
 		}
@@ -256,6 +281,7 @@ export function removeWorktreeFolder(
 		left = `the folder ${path} is no longer needed but could not be deleted (${code}), most likely because a program still uses it; PanCode deletes it ${later}`;
 	}
 	if (!dropped) git(root, ["worktree", "prune"]);
+	dropStepRefs(root, basename(path));
 	return left;
 }
 
@@ -311,6 +337,7 @@ export function clearStaleTaskClaim(root: string, entry: PreservedTaskWorktree):
 	}
 	const claim = readTaskClaims(canonical, [dirname(entry.path)]).find((candidate) => candidate.runId === entry.runId);
 	if (claim === undefined || claim.ownerPath !== entry.claimPath || !claimIsStale(canonical, claim)) return false;
+	dropStepRefs(canonical, claim.runId);
 	rmSync(claim.ownerPath, { force: true });
 	return true;
 }
@@ -370,6 +397,7 @@ function* mergedAndCleanSteps(canonical: string, claim: TaskClaim, tip: string |
 	if (marker.state !== "settled") return false;
 	// The landing kept this worktree for files the status below never lists, and said so.
 	if (claimAccounted(marker)?.ignored?.some((entry) => existsSync(join(claim.path, entry)))) return false;
+	if ((yield [canonical, putAsideList(claim.runId)]).length > 0) return false;
 	try {
 		if (tip !== null) yield [canonical, ["merge-base", "--is-ancestor", tip, "HEAD"]];
 	} catch (error) {
