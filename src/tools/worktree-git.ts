@@ -140,7 +140,13 @@ export function gitFailureReason(error: unknown, fallback: string): string {
 	if (stderr !== undefined) {
 		// Git names the paths it refuses over on tab-indented lines after the message.
 		const paths = lines.filter((line) => line.startsWith("\t")).map((line) => line.trim());
-		if (paths.length === 0) return stderr;
+		if (paths.length === 0) {
+			// "gpg failed to sign the data:" announces the program's own output, whose last line says why.
+			const said = stderr.endsWith(":")
+				? lines.filter((line) => line.trim() !== "" && !/^(?:fatal|error): /.test(line))
+				: [];
+			return said.at(-1)?.trim() ?? stderr;
+		}
 		return `${stderr} ${paths.slice(0, 10).join(", ")}${paths.length > 10 ? ` and ${paths.length - 10} more` : ""}`;
 	}
 	const code = error !== null && typeof error === "object" && "code" in error ? error.code : undefined;

@@ -22,6 +22,7 @@ import {
 } from "../../tools/task-worktree.js";
 import { loadKeptTaskWorktree, taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
+import { WORKTREE_COMMIT_REFUSED } from "../../tools/task-worktree-reasons.js";
 import {
 	allowedWorktreeParents,
 	prepareWorktreeRootAsync,
@@ -75,6 +76,8 @@ export interface FleetKeptWorktree {
 	branch: string;
 	/** The task branch tip holding the run's work; null when the settle commit could not be made. */
 	commit: string | null;
+	/** Set when Git refused that commit: why, where the work lies and what lands it once Git can commit. */
+	refused?: string;
 	/** `fleet land` previews it. */
 	preview: string;
 	/** `fleet land --yes` lands it on the checkout's branch. */
@@ -83,22 +86,25 @@ export interface FleetKeptWorktree {
 
 function keptWorktree(
 	{ path, branch }: Pick<TaskWorktree, "path" | "branch">,
-	commit: string | null,
+	{ commit, reason, detail }: Pick<NonNullable<RunResult["worktree"]>, "commit" | "reason" | "detail">,
 ): FleetKeptWorktree {
 	const preview = `pancode fleet land ${branch.replace("pancode/task/", "")}`;
-	return { path, branch, commit, preview, land: `${preview} --yes` };
+	const refused = reason === WORKTREE_COMMIT_REFUSED && detail !== undefined ? { refused: detail } : {};
+	return { path, branch, commit: commit ?? null, ...refused, preview, land: `${preview} --yes` };
 }
 
 /** The worktree a settled run left its work in, however it ended; null when the work landed or the tree is gone. */
 export function runKeptWorktree({ worktree }: Pick<RunResult, "worktree">): FleetKeptWorktree | null {
 	if (worktree === undefined || worktree.applied || !existsSync(worktree.path)) return null;
-	return keptWorktree(worktree, worktree.commit ?? null);
+	return keptWorktree(worktree, worktree);
 }
 
 /** Where that work is and what takes it, in one line: the answer above it names the changed files as if they were here. */
 export function runKeptWorktreeLine(kept: FleetKeptWorktree, { worktree }: Pick<RunResult, "worktree">): string {
 	if (worktree?.changedPaths?.length === 0)
 		return `Git lists no change in the worker's worktree ${kept.path}, which stays until you drop it: ${kept.preview} --discard`;
+	if (kept.refused !== undefined)
+		return `the worker's change is not in your checkout. ${kept.refused}; preview it: ${kept.preview}`;
 	const where = kept.commit === null ? `uncommitted in ${kept.path}` : `on branch ${kept.branch} in ${kept.path}`;
 	return `the worker's change is ${where}, not in your checkout; preview it: ${kept.preview}; land it: ${kept.land}`;
 }
@@ -119,7 +125,7 @@ export async function keepFleetTaskWorktree(
 ): Promise<FleetKeptWorktree | null> {
 	const { fleetRootId } = run;
 	try {
-		if (!taskWorktreeHoldsWork(worktree)) {
+		if (!taskWorktreeHoldsWork(worktree, true)) {
 			if (run.resumeRootId !== null) {
 				settleTaskWorktree(worktree);
 				onNotice?.(
@@ -136,7 +142,7 @@ export async function keepFleetTaskWorktree(
 			}
 		}
 		let accounted: TaskWorktreePreview | undefined;
-		let commit: string | null = null;
+		let settled: Partial<NonNullable<RunResult["worktree"]>> = {};
 		try {
 			// The fleet keeps no per-file write record across steps and code steps, so every untracked file is taken,
 			// exactly what `fleet land --yes` commits for a worktree it finds uncommitted.
@@ -150,7 +156,7 @@ export async function keepFleetTaskWorktree(
 					accounted = value;
 				},
 			});
-			commit = receipt.reason === undefined ? (receipt.commit ?? null) : null;
+			settled = receipt;
 			if (receipt.reason !== undefined) {
 				onNotice?.(
 					`fleet ${fleetRootId} could not commit its work onto ${worktree.branch}: ${receipt.detail ?? receipt.reason}`,
@@ -161,9 +167,13 @@ export async function keepFleetTaskWorktree(
 			onNotice?.(`fleet ${fleetRootId} could not commit its work onto ${worktree.branch}: ${message}`);
 		}
 		settleTaskWorktree(worktree, accounted);
-		const kept = keptWorktree(worktree, commit);
+		const kept = keptWorktree(worktree, settled);
+		const { commit } = kept;
+		const unlisted = settled.changedPaths?.length === 0 ? settled.leftUncommitted?.paths : undefined;
 		onNotice?.(
-			`fleet ${fleetRootId} kept its work on ${worktree.branch}${commit !== null ? ` at ${commit.slice(0, 12)}` : ""} in ${worktree.path}; the checkout is unchanged. Preview: ${kept.preview}; land: ${kept.land}; drop: ${kept.preview} --discard`,
+			unlisted !== undefined
+				? `fleet ${fleetRootId} changed nothing a landing takes, but left files Git ignores (${unlisted.join(", ")}) in ${worktree.path}, which stays until you drop it: ${kept.preview} --discard`
+				: `fleet ${fleetRootId} kept its work on ${worktree.branch}${commit !== null ? ` at ${commit.slice(0, 12)}` : ""} in ${worktree.path}; the checkout is unchanged. Preview: ${kept.preview}; land: ${kept.land}; drop: ${kept.preview} --discard`,
 			"progress",
 		);
 		return kept;

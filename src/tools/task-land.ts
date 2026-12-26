@@ -56,7 +56,13 @@ import {
 	taskWorktreeChangedSincePreview,
 } from "./task-worktree-preview.js";
 import { protectedPathsChangedBetween, protectedPathsChangedByWorktreeBranch } from "./worktree-branch-diff.js";
-import { COMMIT_IDENTITY, commitWorktreePath, hostCommitIdentity, ignoredAuthoredPaths } from "./worktree-commit.js";
+import {
+	COMMIT_IDENTITY,
+	commitRefusalText,
+	commitWorktreePath,
+	hostCommitIdentity,
+	ignoredAuthoredPaths,
+} from "./worktree-commit.js";
 import { gitOperationInProgress, landingReceipt, undoHalfMerge } from "./worktree-merge.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
@@ -210,11 +216,10 @@ export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray
 /** What a kept worktree holds that its branch does not: `TaskLandPlan` says what becomes of each. */
 function workBesideCommits(
 	path: string,
-	tip: string,
 	accounted: TaskWorktreePreview | undefined,
 ): Pick<TaskLandPlan, "uncommitted" | "leftOut" | "ignored"> {
 	const status = git(path, ["status", "--porcelain", "--untracked-files=all"]);
-	const leftOut = leftOutOfLanding(path, tip, accounted);
+	const leftOut = leftOutOfLanding(path, accounted);
 	return {
 		uncommitted: (status.length > 0 ? status.split("\n").length : 0) - leftOut.size,
 		leftOut,
@@ -276,7 +281,7 @@ export function planTaskLand(input: {
 			offBranch = `the kept worktree ${worktree.path} is on ${head || "a detached HEAD"}, not ${branch}; move its work onto ${branch} first`;
 			refusals.push(offBranch);
 		} else {
-			({ uncommitted, leftOut, ignored } = workBesideCommits(worktree.path, tip, loaded?.accounted));
+			({ uncommitted, leftOut, ignored } = workBesideCommits(worktree.path, loaded?.accounted));
 			if (uncommitted > 0) sourceTree = snapshotTree(worktree.path, tip, landedUntrackedPaths(worktree.path, leftOut));
 		}
 	}
@@ -405,13 +410,17 @@ export async function executeTaskLand(
 	if (tipNow !== plan.tip) throw new Error(`${plan.branch} moved since it was planned; plan again`);
 	let source = plan.tip;
 	if (plan.uncommitted > 0 && plan.worktree !== null) {
-		await commitWorktreePath(plan.worktree.path, COMMIT_IDENTITY, `PanCode task ${plan.runId}`, {
+		const { refused } = await commitWorktreePath(plan.worktree.path, COMMIT_IDENTITY, `PanCode task ${plan.runId}`, {
 			// Only what the run's commit left out stays out. The run journal keeps tool
 			// outcomes without their paths, so a run that never reached that commit has
 			// no record of what it wrote and every untracked file lands.
 			authoredPaths: landedUntrackedPaths(plan.worktree.path, plan.leftOut),
 			...(options.agentId !== undefined ? { agentId: options.agentId } : {}),
 		});
+		if (refused !== null)
+			throw new Error(
+				`nothing landed on ${plan.destination}: ${commitRefusalText(plan.worktree.path, refused, plan.branch)}`,
+			);
 		source = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
 		recordTaskWorktreeAccounted(plan.worktree, { commit: source, untracked: plan.leftOut, ignored: plan.ignored });
 		if (git(plan.root, ["rev-parse", `${source}^{tree}`]) !== plan.sourceTree)
@@ -752,7 +761,7 @@ export function listLandableTasks(root: string, allowedParents?: ReadonlyArray<s
 		try {
 			const loaded = loadKeptTaskWorktree(top, entry.runId, allowedParents);
 			const accounted = loaded?.kind === "kept" ? loaded.accounted : undefined;
-			const { uncommitted, ignored } = workBesideCommits(entry.path, `refs/heads/${entry.branch}`, accounted);
+			const { uncommitted, ignored } = workBesideCommits(entry.path, accounted);
 			return { uncommitted, ignored };
 		} catch {
 			// The preview of the one task says what is wrong with its worktree.

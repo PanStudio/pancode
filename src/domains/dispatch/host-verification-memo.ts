@@ -6,6 +6,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { DERIVED_CACHE } from "../../core/workspace-files.js";
 import { snapshotTree } from "../../tools/task-land.js";
 import { PLAYBOOK_COMMAND_BASE_ENV, type PlaybookCommand } from "../agents/playbook-commands.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
@@ -128,10 +129,6 @@ export function storeMemoEntry(stateDir: string, entry: MemoEntry): void {
 		writeMemo(stateDir, memo);
 	});
 }
-
-/** Caches a check leaves behind that hold no source: Python bytecode, test and linter caches, coverage data. */
-const DERIVED_CACHE =
-	/(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.cache)\/|(?:^|\/)(?:\.coverage(?:\.[^/]*)?|\.eslintcache)$/u;
 
 /** The repository-relative paths inside `root` that the argv names as a `--flag=path` value. */
 function argvOutputPaths(argv: ReadonlyArray<string>, cwd: string, root: string): Set<string> {

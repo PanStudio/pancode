@@ -22,6 +22,7 @@ import {
 	taskWorktreeHeadSteps,
 } from "./task-worktree-ownership.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
+import { ignoredAuthoredPaths } from "./worktree-commit.js";
 import type { GitSteps } from "./worktree-git.js";
 import {
 	git,
@@ -136,9 +137,11 @@ function* removalHeadSteps(worktree: TaskWorktree, tip: string | null): GitSteps
 /**
  * Why a dead owner's worktree must be kept, or null when it holds nothing: no
  * commit beyond its base and no modified, staged, or untracked file. Any git
- * failure is a reason to keep it.
+ * failure is a reason to keep it. `unrecorded` says that nobody noted what was
+ * written there (a crash, a playbook), so a file Git ignores counts too, as it
+ * does for a landing: a removal would delete it without a word.
  */
-export function workHeldBy(claim: TaskWorktree): string | null {
+export function workHeldBy(claim: TaskWorktree, unrecorded = false): string | null {
 	try {
 		const tip = git(claim.root, ["rev-parse", "--verify", `refs/heads/${claim.branch}`]);
 		const commits = Number.parseInt(git(claim.root, ["rev-list", "--count", `${claim.base}..${tip}`]), 10);
@@ -153,7 +156,9 @@ export function workHeldBy(claim: TaskWorktree): string | null {
 		const dirty = git(claim.path, WORKING_TREE_STATUS);
 		if (dirty.length > 0) return `${dirty.split("\n").length} uncommitted path(s)`;
 		runGitSteps(removalHeadSteps(claim, tip));
-		return null;
+		const ignored = unrecorded ? ignoredAuthoredPaths(claim.path, null) : [];
+		if (ignored.length === 0) return null;
+		return `${ignored.length} path(s) Git ignores: ${ignored.slice(0, 10).join(", ")}${ignored.length > 10 ? ` and ${ignored.length - 10} more` : ""}`;
 	} catch (error) {
 		return gitFailureReason(error, error instanceof Error ? error.message : String(error));
 	}
@@ -177,9 +182,10 @@ export function inspectCommand(kept: Pick<TaskWorktree, "path" | "base" | "branc
 /**
  * Whether a finished run's worktree holds anything to land: a commit beyond its base, or any modified, staged
  * or untracked file. Fails toward true, so an unreadable tree keeps every gate that would have applied to it.
+ * `unrecorded` as in `workHeldBy`, for a caller that removes what holds nothing.
  */
-export function taskWorktreeHoldsWork(worktree: TaskWorktree): boolean {
-	return workHeldBy(worktree) !== null;
+export function taskWorktreeHoldsWork(worktree: TaskWorktree, unrecorded = false): boolean {
+	return workHeldBy(worktree, unrecorded) !== null;
 }
 
 function preservedView(
@@ -313,8 +319,8 @@ export function clearStaleTaskClaim(root: string, entry: PreservedTaskWorktree):
  * Restart recovery for `worktree: true` dispatch. A crash used to leave the
  * worktree, its branch, and its claim under `.pancode/worktrees/` forever.
  * Only an `active` claim whose owner is provably gone is acted on: one that
- * holds no work is removed with its branch, and one that holds commits or
- * uncommitted files becomes `abandoned` and is returned for the startup
+ * holds no work is removed with its branch, and one that holds commits,
+ * uncommitted files or files Git ignores becomes `abandoned` and is returned for the startup
  * report. It is never merged and never deleted. A live owner, an owner on
  * another host, a claim without a lease, and a settled or already abandoned
  * claim are left exactly as they are.
@@ -339,7 +345,7 @@ export function recoverTaskWorktrees(
 			const worktree = claimedWorktree(canonical, claim);
 			const head = Array.isArray(claim.marker.overlay) && existsSync(claim.path) ? checkTaskWorktreeHead(worktree) : null;
 			if (head?.ok !== false) restoreRecordedOverlay(claim);
-			const held = head?.ok === false ? head.detail : workHeldBy(worktree);
+			const held = head?.ok === false ? head.detail : workHeldBy(worktree, true);
 			if (held !== null) {
 				replaceMarker(claim.ownerPath, { ...claim.marker, state: "abandoned" satisfies TaskWorktreeState });
 				result.preserved.push(preservedView(claim, "abandoned", held, canonical));

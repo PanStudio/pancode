@@ -514,7 +514,7 @@ export function createCandidateWorktree(
  * `committed` is false when the builder changed nothing (an empty candidate is
  * a legitimate ranking fact), and `leftUncommitted` names the files kept out.
  */
-export function commitCandidateWork(
+export async function commitCandidateWork(
 	worktree: CandidateWorktree,
 	message: string,
 	authoredPaths: Iterable<string> | null,
@@ -524,12 +524,19 @@ export function commitCandidateWork(
 	// Context reads refresh these runtime files even in a read-only worker.
 	// The caller's pending .gitignore update is not part of the candidate base;
 	// exclude the exact files, while keeping operator-owned project assets.
-	return commitWorktreePath(worktree.path, COMPETE_COMMIT_IDENTITY, message, {
+	const work = await commitWorktreePath(worktree.path, COMPETE_COMMIT_IDENTITY, message, {
 		authoredPaths,
 		...(mergeRoots !== undefined && mergeRoots.length > 0 ? { mergeRoots } : {}),
 		...(agentId !== undefined ? { agentId } : {}),
 		excludedPaths: [".pancode/codemap.json", ".pancode/state.json"],
 	});
+	if (work.refused === null) return work;
+	// A judge compares commits, so the round ends here, and its cleanup archives every candidate's files under such a ref.
+	const tag = competeCandidateTag(worktree.index, worktree.member);
+	const ref = workspaceCheckpointRef("compete", `${parseCompeteBranch(worktree.branch)?.group}:${tag}`);
+	throw new Error(
+		`Git refused to commit the work of candidate ${tag}: ${work.refused}; the round ended without a judge, and each candidate's files are archived under refs/pancode/compete. \`git merge --squash ${ref}\` puts this candidate's change into your checkout, uncommitted; once Git can commit, start the round again`,
+	);
 }
 
 /** The given absolute paths under `root` that git ignores there; exit 1 means none is. */

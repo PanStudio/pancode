@@ -8,6 +8,7 @@ import { spendSumsOf } from "../../core/telemetry/pricing.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
 import { applyTaskWorktree, settleTaskWorktree, withWorktreeLandingOutcome } from "../../tools/task-worktree.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
+import { WORKTREE_COMMIT_REFUSED } from "../../tools/task-worktree-reasons.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import type { RunningDelegation } from "./acp-attempt-state.js";
 import { moveActiveRun, stopEvidence } from "./active-run-state.js";
@@ -418,7 +419,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				}
 				gradeFacts.landing = {
 					failure:
-						worktreeReceipt.reason === undefined
+						worktreeReceipt.reason === undefined || worktreeReceipt.reason === WORKTREE_COMMIT_REFUSED
 							? null
 							: { code: null, detail: worktreeReceipt.detail ?? worktreeReceipt.reason },
 				};
@@ -427,6 +428,8 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				finalDetail = graded.detail;
 				delegation.outcomeCode = graded.outcomeCode;
 				if (graded.messageChanged && graded.detail !== null) delegation.failureMessage = graded.detail;
+				if (worktreeReceipt.reason === WORKTREE_COMMIT_REFUSED)
+					finalDetail = [finalDetail, worktreeReceipt.detail].filter(Boolean).join("; ");
 			}
 			if (req.taskWorktree !== undefined && worktreeReceipt === undefined) {
 				worktreeReceipt = snapshotUnappliedTaskWorktree(req.taskWorktree, req.apply ?? "merge");
