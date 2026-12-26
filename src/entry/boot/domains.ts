@@ -204,7 +204,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				? createConfigDomainModule(options.startupSettings, {
 						holdReloads: bootPhaseBoundary !== undefined,
 						...(options.startupSettingsSources !== undefined ? { initialSources: options.startupSettingsSources } : {}),
-						...(options.startupProjectWarning !== undefined ? { initialProjectWarning: options.startupProjectWarning } : {}),
+						...(options.startupProjectLines !== undefined ? { initialProjectLines: options.startupProjectLines } : {}),
 					})
 				: ConfigDomainModule,
 			SafetyDomainModule,

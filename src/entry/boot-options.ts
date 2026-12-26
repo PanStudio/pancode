@@ -8,6 +8,7 @@ import type { HeadlessSamplingOverrides } from "../cli/modes/headless-run-types.
 import type { ScriptedAnswers } from "../cli/run-answers.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { CallRouteFlags } from "../core/route-layers.js";
+import type { SettingsLayerLine } from "../core/settings-layer-diagnostics.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
@@ -56,8 +57,8 @@ export interface BootOptions {
 	startupSettings?: Readonly<PancodeSettings>;
 	/** Per-leaf layer origins matching `startupSettings`, handed straight to the config domain. */
 	startupSettingsSources?: Record<string, SettingsOrigin>;
-	/** Precomputed project-layer warning for `startupSettings`, which the config domain says once; `null` means none. */
-	startupProjectWarning?: string | null;
+	/** Precomputed project-layer lines for `startupSettings`, which the config domain says once. */
+	startupProjectLines?: ReadonlyArray<SettingsLayerLine>;
 	/** Set when the launch trust card ran: these notices replace the per-file trust notices (S-76). */
 	trustCardNotices?: ReadonlyArray<string>;
 	/** One-shot startup notice supplied by a desktop launcher (e.g. vanished recent folder fallback). */

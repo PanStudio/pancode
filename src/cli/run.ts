@@ -14,7 +14,7 @@ import { applyCallRoutes, routeOf } from "../core/route-layers.js";
 import { agentRole, explainRoute, parseRouteTarget } from "../core/routes.js";
 import { requirePricedRefusal, withRunOverrides } from "../core/run-overrides.js";
 import { SESSION_COST_CEILING_EXIT_CODE } from "../core/session-cost-ceiling.js";
-import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
+import { settingsLayerLines } from "../core/settings-layer-diagnostics.js";
 import { type LayeredSettings, readStrictLayeredSettings } from "../core/settings-layers.js";
 import { telemetryHub } from "../core/telemetry/hub.js";
 import { getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../core/termination.js";
@@ -678,7 +678,7 @@ async function executeRunCommand(
 								: startupLayered !== undefined
 									? { startupSettings: startupLayered.settings, startupSettingsSources: startupLayered.sources }
 									: {}),
-							...(startupLayered !== undefined ? { startupProjectWarning: formatSettingsLayerWarning(startupLayered) } : {}),
+							...(startupLayered !== undefined ? { startupProjectLines: settingsLayerLines(startupLayered) } : {}),
 							headless: {
 								// SPEC 6.8 step 1: the schema and one line ride the task text; no tool or system fragment varies.
 								prompt:

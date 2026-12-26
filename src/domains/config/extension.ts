@@ -20,7 +20,7 @@ import {
 	routeLayersOf,
 } from "../../core/route-layers.js";
 import { pinRunSettings } from "../../core/run-overrides.js";
-import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
+import { type SettingsLayerLine, settingsLayerLines } from "../../core/settings-layer-diagnostics.js";
 import {
 	readLayeredSettings,
 	readStrictLayeredSettings,
@@ -54,8 +54,8 @@ export interface ConfigBundleOptions {
 	holdReloads?: boolean;
 	/** Effective layer sources matching `initialSettings`, avoiding a second layered read on first `sources()`. */
 	initialSources?: Record<string, SettingsOrigin>;
-	/** Precomputed project-layer warning matching `initialSettings`, said once on start; `null` means none. */
-	initialProjectWarning?: string | null;
+	/** Precomputed project-layer lines matching `initialSettings`, said once on start. */
+	initialProjectLines?: ReadonlyArray<SettingsLayerLine>;
 	/** The routes this command's flags name. They hold for every snapshot, a reload's and a save's too, and are never saved. */
 	callRoutes?: CallRouteFlags;
 }
@@ -70,7 +70,7 @@ export function createConfigBundle(
 	let snapshot: PancodeSettings | null = null;
 	let routeBaseline: SnapshotRouteBaseline | null = null;
 	let reloadFailure: string | null = null;
-	let projectWarning: string | null = null;
+	let projectLines: ReadonlyArray<SettingsLayerLine> = [];
 	/** Unknown-agent routes a sync already named; a reload finds them again, now with their line, and stays silent. */
 	const toldRoutes = new Set<string>();
 	let reloadsHeld = options.holdReloads === true;
@@ -201,9 +201,10 @@ export function createConfigBundle(
 			const noticed = new Set(layered.issues.flatMap((issue) => (issue.notice === true ? [issue.path] : [])));
 			for (const path of toldRoutes) if (!noticed.has(path)) toldRoutes.delete(path);
 			const untold = layered.issues.filter((issue) => issue.notice !== true || !toldRoutes.has(issue.path));
-			const warning = formatSettingsLayerWarning({ ...layered, issues: untold });
-			if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
-			projectWarning = warning;
+			const lines = settingsLayerLines({ ...layered, issues: untold });
+			// After an edit even a notice is news, so on a reload it is said as a warning too.
+			for (const { text } of lines) if (!projectLines.some((line) => line.text === text)) writeDiagnostic(text);
+			projectLines = lines;
 			next = layered.settings;
 			nextSources = layered.sources;
 		} catch (err) {
@@ -254,19 +255,19 @@ export function createConfigBundle(
 				keepConnectionOrigins(initialSettings.connections, owned.connections);
 				keepRouteLayers(initialSettings, owned);
 				let sources = options.initialSources !== undefined ? { ...options.initialSources } : undefined;
-				if (options.initialProjectWarning !== undefined) {
-					projectWarning = options.initialProjectWarning;
-					if (projectWarning !== null) writeDiagnostic(projectWarning);
+				if (options.initialProjectLines !== undefined) {
+					projectLines = options.initialProjectLines;
+					for (const { text, level } of projectLines) writeDiagnostic(text, level);
 				} else {
 					const layered = readLayeredSettings(process.cwd());
-					projectWarning = formatSettingsLayerWarning(layered);
+					projectLines = settingsLayerLines(layered);
 					sources ??= layered.sources;
 				}
 				snapshot = settle(owned, sources ?? readLayeredSettings(process.cwd()).sources);
 			} else {
 				const layered = readStrictLayeredSettings(process.cwd());
-				projectWarning = formatSettingsLayerWarning(layered);
-				if (projectWarning !== null) writeDiagnostic(projectWarning);
+				projectLines = settingsLayerLines(layered);
+				for (const { text, level } of projectLines) writeDiagnostic(text, level);
 				snapshot = settle(layered.settings, layered.sources);
 			}
 			routeBaseline = captureRouteBaseline(snapshot);

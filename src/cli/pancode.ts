@@ -12,7 +12,7 @@ import { hasPendingRestartIntent } from "../core/restart-intent.js";
 import { applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
-import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
+import { type SettingsLayerLine, settingsLayerLines } from "../core/settings-layer-diagnostics.js";
 import { readLayeredSettings, readStrictLayeredSettings, type SettingsOrigin } from "../core/settings-layers.js";
 import {
 	consumeLauncherWindowMarker,
@@ -585,10 +585,10 @@ export async function runPancodeCommand(
 		lastKeptRouteNotice: null,
 	};
 	// Said by the config domain once the shell takes diagnostics; printed here, the first full frame scrolled it away.
-	let projectWarning: string | null | undefined;
+	let projectLines: SettingsLayerLine[] | undefined;
 	const readStartupSettings = (): PancodeSettings => {
 		const layered = readStrictLayeredSettings(process.cwd());
-		projectWarning = formatSettingsLayerWarning(layered);
+		projectLines = settingsLayerLines(layered);
 		routeState.startupSettings = layered.settings;
 		routeState.startupSettingsSources = layered.sources;
 		return layered.settings;
@@ -839,7 +839,7 @@ export async function runPancodeCommand(
 					...(routeState.startupSettingsSources !== undefined
 						? { startupSettingsSources: routeState.startupSettingsSources }
 						: {}),
-					...(projectWarning !== undefined ? { startupProjectWarning: projectWarning } : {}),
+					...(projectLines !== undefined ? { startupProjectLines: projectLines } : {}),
 					...(trustCardNotices !== undefined ? { trustCardNotices } : {}),
 					...(pendingLauncherNotice !== null ? { launcherNotice: pendingLauncherNotice } : {}),
 					...(terminalLease ? { terminalLease } : {}),
