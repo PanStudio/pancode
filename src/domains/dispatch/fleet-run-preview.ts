@@ -158,8 +158,6 @@ export interface FleetRunPreviewInput {
 	load?: (workspaceRoot: string, name: string) => { playbook: Playbook; commands: PlaybookCommandRegistry | null };
 	/** A prior root to resume. Every surface validates it here, the way `fleet run --resume` does. */
 	resume?: string;
-	/** Durable fleet ledger lookup, overridable so tests resume a fixture record. */
-	readRun?: (runId: string) => FleetRunRecord | null;
 }
 
 function defaultLoad(
@@ -260,8 +258,8 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 		return fail();
 	}
 	const ledger = hasConcurrentAgentSteps(plan) ? { id: "fleet-preview", collective: "c1", task: "t1" } : undefined;
-	const record = input.resume === undefined ? null : (input.readRun ?? readFleetRunToResume)(input.resume);
-	const intent = input.intent ?? record?.intent;
+	const record = input.resume === undefined ? null : readFleetRunToResume(input.resume);
+	const intent = input.intent ?? (typeof record === "string" ? undefined : record?.intent);
 	const routes = new Map<string, FleetRunPreviewRoute>();
 	if (input.resolveRoute !== undefined) {
 		for (const step of plan.steps) {
@@ -301,18 +299,10 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 	// Resume is validated against the plan just compiled, so an operator
 	// approves the exact prefix that will be replayed, on every surface.
 	let resume: FleetRunPreview["resume"];
-	if (input.resume !== undefined) {
-		if (record === null) {
-			diagnostics.push(`resume run '${input.resume}' was not found in the durable fleet ledger`);
-		} else {
-			const planned = planFleetResume(
-				record,
-				plan,
-				playbook,
-				input.vars,
-				input.workspaceRoot,
-				input.readRun === undefined ? { verifySealed: true } : undefined,
-			);
+	if (record !== null) {
+		if (typeof record === "string") diagnostics.push(record);
+		else {
+			const planned = planFleetResume(record, plan, playbook, input.vars, input.workspaceRoot, { verifySealed: true });
 			if (planned.ok) resume = { fromRunId: record.id, record, replayed: planned.replayed };
 			else if (planned.reason === "fleet-name") {
 				diagnostics.push(

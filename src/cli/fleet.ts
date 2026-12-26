@@ -558,9 +558,7 @@ async function runFleetTracked(
 	let resume: ExecuteFleetRunInput["resume"];
 	if (resumeId !== undefined) {
 		const record = readFleetRunToResume(resumeId);
-		if (record === null) {
-			return exitWith(refuse(`resume run '${resumeId}' was not found in the durable fleet ledger`));
-		}
+		if (typeof record === "string") return exitWith(refuse(record));
 		// The start of this process leaves a root alone while one of its runs is open on another computer.
 		await sealGoneFleetRootJournal(record.id);
 		const planned = planFleetResume(record, plan, playbook, vars, process.cwd(), { verifySealed: true });
