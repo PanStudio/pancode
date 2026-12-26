@@ -18,6 +18,12 @@ export interface FooterTelemetry {
 	readonly cached: string | null;
 }
 
+/** Every call behind it reported it. */
+const isKnown = ({ fact }: Quantity): boolean =>
+	"kind" in fact
+		? fact.kind === "measured" || fact.kind === "estimated"
+		: fact.unknownCount === 0 && fact.coverage.measured + fact.coverage.estimated > 0;
+
 const UNKNOWN: FooterTelemetry = { cost: null, calls: null, tokens: null, cached: null };
 const spends = new WeakMap<TelemetryView, FooterTelemetry>();
 
@@ -46,7 +52,7 @@ export function footerTelemetry(view: TelemetryView | null | undefined): FooterT
 		cost: contributed(usd) && usd.display !== COST_NOT_MEASURED ? usd.display : null,
 		calls: figure(sessionTokenQuantity(view, "calls")),
 		tokens: figure(tokens),
-		cached: share && contributed(share) && /\d/u.test(share.display) ? share.display : null,
+		cached: share && isKnown(share) ? share.display.replace(/[\d.]+/u, (n) => `${Math.round(Number(n))}`) : null,
 	};
 	spends.set(view, spend);
 	return spend;

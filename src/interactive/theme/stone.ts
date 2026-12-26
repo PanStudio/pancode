@@ -362,19 +362,21 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	};
 	const each = (form: (model: string) => Run[]): Run[][] => facts.model.map(form);
 	/** Every name in full, then the last one cut, as long as `least` cells of it stay. */
-	const named = (tail: string, least: number): Run[][] => {
-		const short = cut(name, span - visibleWidth(tail));
-		return [...facts.model, ...(visibleWidth(short) >= least ? [short] : [])].map((model) => [
+	const names = (room: number, least: number): string[] => {
+		const short = cut(name, room);
+		return [...facts.model, ...(visibleWidth(short) >= least ? [short] : [])];
+	};
+	const named = (tail: string, least: number): Run[][] =>
+		names(span - visibleWidth(tail), least).map((model) => [
 			[model, k.ink, true],
 			[tail, k.mid],
 		]);
-	};
 	const warned = warns.map((text) => `, ${text}`).join("");
 	const forms: Run[][] = yolo
 		? [
 				...(warned || small || ask !== null ? [] : each((model) => loud(`${model} acts without asking`))),
-				...each((model) => loud(model + warned)),
-				...(warned ? [loud(warns.join(", "))] : [loud(cut(name, span - 6)), loud("")]),
+				...names(span - 6 - visibleWidth(warned), warned ? 4 : 1).map((model) => loud(model + warned)),
+				loud(warns.join(", ")),
 			]
 		: ask !== null
 			? small
