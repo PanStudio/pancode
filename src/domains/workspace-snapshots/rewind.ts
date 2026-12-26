@@ -164,7 +164,7 @@ export async function planRewind(
 	target: WorkspaceSnapshotRecord,
 	current: string,
 	deadline: number,
-): Promise<Omit<RewindPlan, "refs"> & { converted: ReadonlySet<string> }> {
+): Promise<Omit<RewindPlan, "refs" | "outside"> & { converted: ReadonlySet<string> }> {
 	const raw = parseRawDiff(
 		(
 			await runGit(

@@ -6,8 +6,14 @@ import { performance } from "node:perf_hooks";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { errorText } from "../../core/type-guards.js";
-import { recordedSessionIds, sessionRecorded } from "../../engine/session.js";
+import {
+	readSessionFileEntries,
+	recordedSessionIds,
+	sessionCurrentPath,
+	sessionRecorded,
+} from "../../engine/session.js";
 import { GITLINK_MODE, type GitCall, parseRawDiff, runGit, SnapshotUnavailableError } from "./git.js";
+import { changedOutsideCalls } from "./outside-changes.js";
 import {
 	pinIdentity,
 	type RefState,
@@ -167,6 +173,8 @@ export interface WorkspaceSnapshotRecord {
 	skipped: SnapshotSkip[];
 	/** Refs this snapshot keeps reachable. */
 	pins: SnapshotPin[];
+	/** ISO time the rewind this snapshot was taken for had written its files. */
+	rewoundAt?: string;
 }
 
 export interface WorkspaceSnapshotRequest {
@@ -206,6 +214,8 @@ export interface RewindPlan {
 	remove: string[];
 	/** Differences a rewind leaves alone, with the reason. */
 	kept: RewindKept[];
+	/** Those of `restore` and `remove` that were changed while no tool call ran: by the person or another program. */
+	outside: string[];
 	/** The snapshot's ref pins against the refs as they stand; only a before-the-land rewind moves HEAD. */
 	refs: RewindRef[];
 }
@@ -667,6 +677,30 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			return outcome;
 		} catch (error) {
 			return { kind: "failed", reason: errorText(error), preRewind: pre };
+		} finally {
+			const log = readLog(dir);
+			const own = log?.snapshots.find((record) => record.n === pre.n);
+			if (log && own) {
+				own.rewoundAt = new Date().toISOString();
+				try {
+					writeLog(dir, log);
+				} catch {
+					// A full disk: the next preview then takes the files this rewind wrote for changes from outside.
+				}
+			}
+		}
+	};
+
+	/** See {@link changedOutsideCalls}; none where the session keeps no file to tell by. */
+	const outsideChanges = (root: string, target: WorkspaceSnapshotRecord, paths: string[]): string[] => {
+		try {
+			const rewinds = (readLog(dir)?.snapshots ?? []).flatMap(({ at, rewoundAt }) =>
+				rewoundAt === undefined ? [] : [{ from: Date.parse(at), to: Date.parse(rewoundAt) }],
+			);
+			const entries = readSessionFileEntries(sessionCurrentPath(sessionId), { onWarning: () => {} });
+			return changedOutsideCalls({ root, cwd, paths }, Date.parse(target.at), entries, rewinds);
+		} catch {
+			return [];
 		}
 	};
 
@@ -760,7 +794,8 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 					const repo = await resolveRepository(cwd, deadline);
 					const current = (await stage(repo, deadline)).tree;
 					const { converted: _, ...plan } = await planRewind(staging, repo, target, current, deadline);
-					return { kind: "plan" as const, plan: { ...plan, refs: await placePins(repo, target, deadline) } };
+					const outside = outsideChanges(repo.root, target, [...plan.restore, ...plan.remove]);
+					return { kind: "plan" as const, plan: { ...plan, outside, refs: await placePins(repo, target, deadline) } };
 				});
 			} catch (error) {
 				return { kind: "unavailable", reason: errorText(error) };

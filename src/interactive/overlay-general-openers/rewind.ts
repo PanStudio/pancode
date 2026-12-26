@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { isDeepStrictEqual } from "node:util";
 import { GLYPH } from "../../core/glyphs.js";
 import { repositoryRoot } from "../../core/project-root.js";
 import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
-import { createWorkspaceSnapshots, type WorkspaceSnapshots } from "../../domains/workspace-snapshots/index.js";
+import {
+	createWorkspaceSnapshots,
+	type RewindPlan,
+	type WorkspaceSnapshots,
+} from "../../domains/workspace-snapshots/index.js";
+import type { OverlayHandle } from "../../engine/tui.js";
 import { backgroundShellLabel } from "../../tools/background-work.js";
 import {
 	formatRewindOutcome,
 	openRewindConfirmOverlay,
 	openRewindListOverlay,
-	type RewindListHandle,
 	rewindRefusal,
 } from "../overlays/rewind.js";
 import type { OverlayGeneralOpenersDeps } from "./types.js";
@@ -57,24 +62,58 @@ export function createRewindOpener(
 		return true;
 	};
 
+	const restoreFiles = (snapshots: WorkspaceSnapshots, n: number): void => {
+		deps.closeOverlay();
+		if (turnBlocksRewind()) return;
+		deps.notify("info", `restoring files from snapshot #${n}${GLYPH.ellipsis}`, "rewind:outcome");
+		void snapshots.restore(n).then(
+			(outcome) => {
+				// A restore changes the work tree, so the record goes in the transcript;
+				// a footer notice can sit behind another one and then scroll away for good.
+				deps.dismissNotification?.("rewind:outcome");
+				const notice = formatRewindOutcome(outcome);
+				const transcript = deps.getSlashNotice?.();
+				if (transcript)
+					transcript(notice.level === "warning" ? "warn" : notice.level === "error" ? "error" : "info", notice.text);
+				else deps.notify(notice.level, notice.text, "rewind:outcome");
+				deps.refreshFooter();
+				deps.requestRender();
+			},
+			(error: unknown) => {
+				deps.dismissNotification?.("rewind:outcome");
+				const message = `/rewind: ${error instanceof Error ? error.message : String(error)}`;
+				const transcript = deps.getSlashNotice?.();
+				if (transcript) transcript("error", message);
+				else deps.notify("error", message, "rewind:outcome");
+				deps.refreshFooter();
+				deps.requestRender();
+			},
+		);
+	};
+
 	let rewindPreviewing = false;
-	const previewRewind = (snapshots: WorkspaceSnapshots, n: number, list: RewindListHandle): void => {
+	/** `seen` is the plan on screen at Enter: carried out if it still stands, and shown once more if a file changed since. */
+	const previewRewind = (snapshots: WorkspaceSnapshots, n: number, from: OverlayHandle, seen?: RewindPlan): void => {
 		// The list's status row says why while a turn runs and its rail offers no Enter; a footer notice would outlive the turn.
-		if (rewindPreviewing || deps.isTurnInFlight?.()) return;
-		const record = snapshots.list().find((candidate) => candidate.n === n);
-		if (record === undefined) return;
+		const record = deps.isTurnInFlight?.() ? undefined : snapshots.list().find((candidate) => candidate.n === n);
+		if (record === undefined && seen !== undefined) restoreFiles(snapshots, n);
+		if (record === undefined || rewindPreviewing) return;
 		rewindPreviewing = true;
 		void snapshots
 			.preview(n)
 			.then(
 				(preview) => {
-					if (deps.transitions.handle !== list) return;
+					if (deps.transitions.handle !== from) return;
+					if (seen !== undefined && (preview.kind !== "plan" || isDeepStrictEqual(preview.plan, seen))) {
+						restoreFiles(snapshots, n);
+						return;
+					}
 					if (preview.kind === "unavailable") {
 						deps.notify("error", `/rewind: ${preview.reason}`, "rewind:preview");
 						return;
 					}
-					list.hide();
-					deps.transitions.handle = openRewindConfirmOverlay(deps.tui, {
+					from.hide();
+					const confirm = openRewindConfirmOverlay(deps.tui, {
 						record,
 						plan: preview.plan,
 						stillWriting,
@@ -83,35 +122,12 @@ export function createRewindOpener(
 							deps.closeOverlay();
 							openRewind();
 						},
-						onConfirm: () => {
-							deps.closeOverlay();
-							if (turnBlocksRewind()) return;
-							deps.notify("info", `restoring files from snapshot #${n}${GLYPH.ellipsis}`, "rewind:outcome");
-							void snapshots.restore(n).then(
-								(outcome) => {
-									// A restore changes the work tree, so the record goes in the transcript;
-									// a footer notice can sit behind another one and then scroll away for good.
-									deps.dismissNotification?.("rewind:outcome");
-									const notice = formatRewindOutcome(outcome);
-									const transcript = deps.getSlashNotice?.();
-									if (transcript)
-										transcript(notice.level === "warning" ? "warn" : notice.level === "error" ? "error" : "info", notice.text);
-									else deps.notify(notice.level, notice.text, "rewind:outcome");
-									deps.refreshFooter();
-									deps.requestRender();
-								},
-								(error: unknown) => {
-									deps.dismissNotification?.("rewind:outcome");
-									const message = `/rewind: ${error instanceof Error ? error.message : String(error)}`;
-									const transcript = deps.getSlashNotice?.();
-									if (transcript) transcript("error", message);
-									else deps.notify("error", message, "rewind:outcome");
-									deps.refreshFooter();
-									deps.requestRender();
-								},
-							);
-						},
+						// A file saved while the preview was open is not named in it yet. One look again: a program that keeps
+						// making files would move every plan.
+						onConfirm: () =>
+							seen === undefined ? previewRewind(snapshots, n, confirm, preview.plan) : restoreFiles(snapshots, n),
 					});
+					deps.transitions.handle = confirm;
 					deps.requestRender();
 				},
 				(error: unknown) => {

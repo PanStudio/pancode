@@ -294,6 +294,9 @@ function rewindIslandEdges(
 		...islandVerdict(theme, theme.style("heading", rewindVerdictText(record, plan), { bold: true }), risk, inner),
 		...warned(namesLine("Gone and not in this snapshot, so their files do not come back", gone)),
 		...(actionable ? warned(writers) : []),
+		...warned(
+			namesLine("Changed by you or another program while no tool ran; the pre-rewind snapshot keeps them", plan.outside),
+		),
 		...wrapTextWithAnsi(theme.fg("annotation", when), inner),
 		...wrapTextWithAnsi(theme.fg("info", promise), inner),
 	];
@@ -310,6 +313,7 @@ function rewindEvidence(rawPlan: RewindPlan, width: number): string[] {
 	const plan = displaySafe(rawPlan);
 	const inner = Math.max(8, Math.floor(width));
 	const headResets = resetsHead(plan);
+	const outside = new Set(plan.outside);
 	const body: string[] = [];
 	const pushWrapped = (token: Parameters<typeof theme.fg>[0], text: string): void => {
 		body.push(...wrapTextWithAnsi(theme.fg(token, text), inner));
@@ -317,7 +321,9 @@ function rewindEvidence(rawPlan: RewindPlan, width: number): string[] {
 	const group = (heading: string, paths: ReadonlyArray<string>): void => {
 		if (paths.length === 0) return;
 		body.push(sectionRule(theme, inner, heading, { meta: String(paths.length) }));
-		for (const rel of paths) pushWrapped("menuDescription", `  ${rel}`);
+		const [first, rest] = [paths.filter((rel) => outside.has(rel)), paths.filter((rel) => !outside.has(rel))];
+		for (const rel of first) pushWrapped("warning", `${GLYPH.warn} ${rel}`);
+		for (const rel of rest) pushWrapped("menuDescription", `  ${rel}`);
 	};
 	group("Restore", plan.restore);
 	group("Remove", plan.remove);
