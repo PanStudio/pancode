@@ -85,15 +85,31 @@ export function untrackedPaths(path: string): string[] {
 	return nullDelimitedPaths(gitBytes(path, ["ls-files", "--others", "--exclude-standard", "-z"]));
 }
 
+/** A cache a check leaves, or a generated tree PanCode lets nobody write into by hand and links into worktrees itself. */
+function derivedPath(entry: string): boolean {
+	return DERIVED_CACHE.test(entry) || BUILD_OUTPUT_PATHS.some((tree) => `/${entry}`.includes(`/${tree}`));
+}
+
+/** The files Git ignores in the worktree at `path` that are no cache and no build tree; a folder of many by its name. */
+function ignoredPaths(path: string): string[] {
+	const list = (...args: string[]) =>
+		nullDelimitedPaths(gitBytes(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", ...args])).filter(
+			(entry) => !derivedPath(entry),
+		);
+	const entries = list("--directory");
+	if (entries.length === 0 || entries.length > LEFT_UNCOMMITTED_LIST_LIMIT) return entries;
+	const files = list("--", ...entries.map((entry) => `:(top,literal)${entry}`));
+	return files.length > LEFT_UNCOMMITTED_LIST_LIMIT ? entries : files;
+}
+
 /**
- * Files a run authored that git never lists, so no host commit takes them: the
+ * Files of a run that git never lists, so no host commit takes them: the
  * repository ignores them, or they sit in a submodule's folder. They are never
  * forced into history and never copied into the checkout, so they live only in
- * the worktree, which must outlive the landing. With no write record, every
- * ignored path counts (collapsed per directory) but the generated trees PanCode
- * lets nobody write into by hand and the caches a check leaves: PanCode links
- * `node_modules` and `.venv` into a worktree itself, so counting those would keep
- * every worktree of a project that has them.
+ * the worktree, which must outlive the landing. Every file Git ignores counts,
+ * because a shell command leaves no write record, except in the caches and build
+ * trees that would keep every worktree of a project that has them; a file the
+ * run wrote there by a mutation call (`authoredPaths`) counts as well.
  */
 export function ignoredAuthoredPaths(
 	path: string,
@@ -101,19 +117,10 @@ export function ignoredAuthoredPaths(
 	excludedPaths: ReadonlyArray<string> = [],
 ): string[] {
 	const excluded = new Set(excludedPaths);
-	if (authoredPaths === null) {
-		return nullDelimitedPaths(
-			gitBytes(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--directory"]),
-		)
-			.filter(
-				(entry) => !DERIVED_CACHE.test(entry) && !BUILD_OUTPUT_PATHS.some((tree) => `/${entry}`.includes(`/${tree}`)),
-			)
-			.map((entry) => entry.replace(/\/$/u, ""))
-			.filter((entry) => !excluded.has(entry))
-			.sort();
-	}
-	const authored = [...worktreeRelativePaths(path, authoredPaths)].filter(
-		(entry) => !excluded.has(entry) && lstatSync(join(path, entry), { throwIfNoEntry: false })?.isDirectory() === false,
+	const ignored = ignoredPaths(path);
+	const named = (entry: string) => ignored.some((dir) => entry === dir || (dir.endsWith("/") && entry.startsWith(dir)));
+	const authored = [...worktreeRelativePaths(path, authoredPaths ?? [])].filter(
+		(entry) => !named(entry) && lstatSync(join(path, entry), { throwIfNoEntry: false })?.isDirectory() === false,
 	);
 	const listed = new Set<string>();
 	for (let index = 0; index < authored.length; index += GIT_PATHSPEC_BATCH) {
@@ -131,7 +138,9 @@ export function ignoredAuthoredPaths(
 		))
 			listed.add(entry);
 	}
-	return authored.filter((entry) => !listed.has(entry)).sort();
+	return [...ignored.map((entry) => entry.replace(/\/$/u, "")), ...authored.filter((entry) => !listed.has(entry))]
+		.filter((entry) => !excluded.has(entry))
+		.sort();
 }
 
 /** Top-relative POSIX spellings of the absolute `paths` that sit inside the worktree at `path`. */
