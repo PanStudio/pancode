@@ -35,13 +35,6 @@ export function footerState(): FooterDashboardRenderState {
 		contextWindow: 262144,
 	};
 	return {
-		workspace: {
-			cwd: "~/pancode",
-			branch: "v050",
-			dirty: false,
-			projectType: "typescript",
-			remote: "panmorphic/pancode",
-		},
 		session: {
 			connection: "gateway · node-b/local-27b-flash@q4_k_m",
 		},

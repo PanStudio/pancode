@@ -43,7 +43,7 @@ import {
 	renderFooterRows,
 	renderOpenFooterRows,
 } from "./status-line.js";
-import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot, WorkspaceFacts } from "./widgets.js";
+import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot } from "./widgets.js";
 
 /** Whether Alt+U has opened the dashboard; never a presentation tier. */
 type FooterDashboardMode = "closed" | "open";
@@ -107,8 +107,6 @@ export interface FooterDashboardDeps {
 	/** True while `/fleet` owns the dock, which hides the deck. */
 	isFleetBoardOpen?: () => boolean;
 	now?: () => number;
-	/** Nothing reads it; two footer contracts still pass it. */
-	resolveCurrentBranch?: (cwd: string) => Promise<string | null>;
 }
 
 export interface FooterDashboardRenderState {
@@ -129,8 +127,6 @@ export interface FooterDashboardRenderState {
 	/** The operator scrolled the transcript away from its newest text. */
 	scrolledAway?: boolean;
 
-	/** Nothing reads it since the header names the branch; the footer fixture still sets it. */
-	workspace?: WorkspaceFacts;
 	session: SessionFacts;
 	context: ContextEngineFacts;
 	agent: AgentWorkFacts;

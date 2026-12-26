@@ -16,19 +16,6 @@ export interface ToolTallySnapshot {
 	errors: number;
 }
 
-/** Live workspace facts. Owned by the footer; the welcome header does not repeat the branch. */
-export interface WorkspaceFacts {
-	cwd: string;
-	branch: string | null;
-	/** The first probe has not landed, so a missing branch means unknown rather than no Git. */
-	branchPending?: boolean;
-	/** HEAD names no branch: the abbreviated commit it sits on, which the footer names instead of `no Git branch`. */
-	detachedAt?: string;
-	dirty: boolean | null;
-	projectType: string | null;
-	remote: string | null;
-}
-
 export type VoicePhase = "idle" | "preparing" | "listening" | "stopping";
 
 /** Active voice capture state published to footer and Alt+U deck (never carries partial transcript words). */
