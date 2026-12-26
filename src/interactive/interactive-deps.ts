@@ -50,7 +50,7 @@ import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
 import type { ModelPick } from "./overlays/model-scope.js";
 import type { OpenTasksOverlayOptions } from "./tasks-overlay.js";
-import type { BootInteractivity, TerminalLease } from "./terminal-lease.js";
+import type { BootInteractivity, StartupNotice, TerminalLease } from "./terminal-lease.js";
 
 export interface InteractiveDeps {
 	/** MCP prompts and resource mentions in a submitted request; see `expandSubmitText`. */
@@ -86,7 +86,7 @@ export interface InteractiveDeps {
 	/** Fired after the first committed frame containing the hydrated Stage 1 root. */
 	onHydratedFrameCommit?: (frameId: number | null, interactivity: BootInteractivity) => void;
 	/** Startup notices collected before the TUI is ready; rendered in the transcript. */
-	initialNotices?: ReadonlyArray<string>;
+	initialNotices?: ReadonlyArray<StartupNotice>;
 	/** Why yolo cannot run here, read once at boot (root outside a container), or null (#407). */
 	yoloRefusal?: string | null;
 	/** The session was started at yolo and holds at default until the operator accepts it once (#407). */

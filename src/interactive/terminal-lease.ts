@@ -51,7 +51,12 @@ interface BootSubmission {
 interface BootDiagnostic {
 	readonly stream: "stdout" | "stderr";
 	readonly text: string;
+	/** What the writer said it is; absent for raw boot output. */
+	readonly level?: "warning" | "error";
 }
+
+/** A boot line for the first screen. One with no level has it read from its words. */
+export type StartupNotice = string | Pick<BootDiagnostic, "text" | "level">;
 
 type TuiInputDelegate = (data: string) => { consume?: boolean; data?: string } | undefined;
 
@@ -94,7 +99,7 @@ export interface TerminalLease {
 	readonly state: TerminalLeaseState;
 	readonly epoch: number;
 	readonly abortSignal: AbortSignal;
-	writeDiagnostic(stream: "stdout" | "stderr", text: string): void;
+	writeDiagnostic(stream: "stdout" | "stderr", text: string, level?: BootDiagnostic["level"]): void;
 	/** Trace-only output held until after terminal restoration. */
 	deferDiagnostic(stream: "stdout" | "stderr", text: string): void;
 	takeDiagnostics(): BootDiagnostic[];
@@ -476,14 +481,19 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const flushDiagnostics = (): void => {
 		for (const d of [...diagBuf.list.splice(0), ...deferredBuf.list.splice(0)]) write(d.stream, d.text);
 	};
-	const emitDiagnostic = (stream: "stdout" | "stderr", text: string, buf: typeof diagBuf): void => {
+	const emitDiagnostic = (
+		stream: "stdout" | "stderr",
+		text: string,
+		buf: typeof diagBuf,
+		level?: BootDiagnostic["level"],
+	): void => {
 		if (state === "closed") {
 			write(stream, text);
 			return;
 		}
 		const bytes = Buffer.byteLength(text, "utf8");
 		if (buf.bytes + bytes <= DIAGNOSTIC_LIMIT_BYTES) {
-			buf.list.push(Object.freeze({ stream, text }));
+			buf.list.push(Object.freeze({ stream, text, ...(level ? { level } : {}) }));
 			buf.bytes += bytes;
 		} else if (!buf.truncated) {
 			buf.truncated = true;
@@ -507,8 +517,8 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		get abortSignal() {
 			return bootAbort.signal;
 		},
-		writeDiagnostic(stream, text): void {
-			emitDiagnostic(stream, text, diagBuf);
+		writeDiagnostic(stream, text, level): void {
+			emitDiagnostic(stream, text, diagBuf, level);
 		},
 		deferDiagnostic(stream, text): void {
 			emitDiagnostic(stream, text, deferredBuf);
@@ -636,7 +646,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 		},
 	};
 
-	removeDiagnosticSink = installDiagnosticSink((text) => lease.writeDiagnostic("stderr", text));
+	removeDiagnosticSink = installDiagnosticSink((text, level) => lease.writeDiagnostic("stderr", text, level));
 	termination.onDrain(() => lease.close({ recoverInput: state !== "adopted" }));
 	try {
 		shell.mount(host, editor);
