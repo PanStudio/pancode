@@ -89,7 +89,3 @@ export function rememberAllowedPermission(grant: PermissionHistoryGrant, at: num
 	});
 	if (allowed.length > HISTORY_LIMIT) allowed.shift();
 }
-
-export function allowedPermissions(sessionId: string): ReadonlyArray<AllowedPermission> {
-	return allowed.filter((entry) => entry.sessionId === sessionId).reverse();
-}

@@ -27,7 +27,7 @@ export {
 export { renderCodewikiDigest } from "./codewiki/digest.js";
 export { lazyCodeSkeleton } from "./codewiki/lazy-skeleton.js";
 export { renderEffectivePromptContext } from "./compiled-handbook.js";
-export type { ContextState, ProjectPromptContext } from "./contract.js";
+export type { ProjectPromptContext } from "./contract.js";
 export {
 	computeFingerprint,
 	isStale,

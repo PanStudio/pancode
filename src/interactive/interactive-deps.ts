@@ -14,7 +14,6 @@ import type { HostSettingOrigin } from "../core/terminal-host.js";
 import type { NoticeLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import type { AttachPagePort } from "../domains/attach/index.js";
-import type { ContextState } from "../domains/context/index.js";
 import type { DispatchContract, RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { FleetRunLauncher } from "../domains/dispatch/fleet-run-launcher.js";
 import type { ExtensionsContract } from "../domains/extensions/index.js";
@@ -54,7 +53,6 @@ import type { OpenTasksOverlayOptions } from "./tasks-overlay.js";
 import type { BootInteractivity, TerminalLease } from "./terminal-lease.js";
 
 export interface InteractiveDeps {
-	getConnections?: () => { mcp: string[]; plugins: string[] };
 	/** MCP prompts and resource mentions in a submitted request; see `expandSubmitText`. */
 	mcpSubmit?: McpSubmitReader;
 	bus: TelemetryHub;
@@ -79,7 +77,7 @@ export interface InteractiveDeps {
 	onFirstFrameCommit?: (frameId: number) => void;
 	/** See EditorSubmitDeps.labelOperatorCommand. */
 	labelOperatorCommand?: (command: string, cwd: string) => string | null;
-	/** Runs before an operator shell line reaches the ledger, so a ledger fact can precede it. */
+	/** Runs before an operator shell line or command reaches the ledger, so a ledger fact can precede it. */
 	beforeShellEntryRecorded?: () => void;
 	/** Existing Stage 0 owner to hydrate in place. */
 	terminalLease?: TerminalLease;
@@ -185,7 +183,6 @@ export interface InteractiveDeps {
 	/** Host-level warning sink (e.g. stale PanTerm workspace recovery updates) delivered into the live transcript. */
 	registerHostWarningSink?: (deliver: (text: string) => void) => () => void;
 	/** Live PANCODE.md and memory state for the footer Context quadrant. */
-	getContextState?: (cwd?: string) => ContextState;
 	/**
 	 * True when this process resumed an existing session at boot (`--continue`,
 	 * `--session <id>`). The welcome header opens collapsed so a conversation

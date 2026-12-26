@@ -13,20 +13,10 @@ import {
 interface WorkspaceFactsDeps {
 	cwd: string;
 	getSessionWorkspace: () => WorkspaceSnapshot | null;
-	extensions?:
-		| {
-				list(cwd?: string, options?: { all?: boolean }): ReadonlyArray<{ enabled: boolean; effective: boolean }>;
-		  }
-		| undefined;
 	now?: () => number;
 	probeWorkspace?: typeof probeWorkspaceAsync;
 	/** Called when an off-frame probe lands, so the layer that owns the frame can ask for one. */
 	onRefreshed?: () => void;
-}
-
-interface ExtensionStats {
-	active: number;
-	installed: number;
 }
 
 export interface WorkspaceFacts {
@@ -41,12 +31,9 @@ export interface WorkspaceFacts {
 	refreshLiveWorkspaceGit(force?: boolean): Promise<void>;
 	/** Resolves once the boot workspace probe has landed. */
 	ready(): Promise<void>;
-	getExtensionStats(): ExtensionStats;
 	/** Releases the `.git/HEAD` watcher and stops further refresh callbacks. */
 	dispose(): void;
 }
-
-const EXTENSION_STATS_TTL_MS = 5_000;
 
 /**
  * Resolves the active Git metadata directory for `cwd` (handling nested subdirectories and
@@ -208,29 +195,11 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 		return liveWorkspaceSnapshot;
 	};
 
-	// The welcome banner and footer share these counts. Active means enabled
-	// and effective after precedence; installed includes every discovery.
-	// Cached because both callers ask per frame and the answer costs a directory
-	// walk plus a manifest read per installed extension.
-	let cachedExtensionStats: { at: number; stats: ExtensionStats } | null = null;
-	const getExtensionStats = (): ExtensionStats => {
-		const at = now();
-		if (cachedExtensionStats && at - cachedExtensionStats.at < EXTENSION_STATS_TTL_MS) return cachedExtensionStats.stats;
-		const items = deps.extensions?.list(deps.cwd, { all: true }) ?? [];
-		const stats: ExtensionStats = {
-			active: items.filter((entry) => entry.enabled && entry.effective).length,
-			installed: items.length,
-		};
-		cachedExtensionStats = { at, stats };
-		return stats;
-	};
-
 	return {
 		getWorkspaceSnapshot,
 		getLiveWorkspaceSnapshot,
 		refreshLiveWorkspaceGit,
 		ready: () => bootReady,
-		getExtensionStats,
 		dispose() {
 			disposed = true;
 			stopHeadWatch();

@@ -16,15 +16,8 @@
  * emitted line is width-clamped.
  */
 
-import { formatElapsed } from "../../core/format-time.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
-import { visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
-import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { fitFooterText } from "../footer-panel.js";
-import { actionKeyLabel } from "../keybinding-manager.js";
 import type { TurnStopReason } from "../status/index.js";
-import type { PancodeTheme, PancodeToken } from "../theme/index.js";
-import { GLYPH, pancodeTheme, sectionRule } from "../theme/index.js";
 
 export interface NotificationInput {
 	level: NotificationLevel;
@@ -55,16 +48,12 @@ export interface NotificationCenter {
 	add(input: NotificationInput): string;
 	dismiss(idOrKey: string): boolean;
 	dismissAll(): void;
-	/** Drop expired warnings/errors retained from a prior session on /new or /resume. */
-	clearEnded?(): void;
 	/**
 	 * Later work has started, so a notice about earlier work stops reading as
 	 * current. One younger than the reading floor stays until it reaches the floor.
 	 */
 	supersede(scope: NoticeSupersedeScope): void;
 	list(now?: number): ReadonlyArray<Notification>;
-	/** Warnings and errors that ended without the operator dismissing them, newest first. */
-	ended(): ReadonlyArray<Notification>;
 	count(now?: number): number;
 	hasBlocking(now?: number): boolean;
 }
@@ -95,9 +84,6 @@ export function progressNoticeKeys(subject: string): string[] {
 	return [`dispatch-board:cancel:${subject}`, `dispatch-board:steer:${subject}`, `steer:${subject}`];
 }
 
-/** The ended warnings and errors the dashboard can still show. */
-const ENDED_NOTICE_LIMIT = 4;
-
 /** `helper` is background harness work, which ends only other helpers' notices. */
 export type NoticeSupersedeScope = "helper" | "work";
 
@@ -105,20 +91,6 @@ export type NoticeSupersedeScope = "helper" | "work";
 const WORK_NOTICE_KEY = /^(?:helper|run-failed|route-move|fleet-run):/u;
 
 const SEVERITY: Record<NotificationLevel, number> = { error: 4, warning: 3, success: 2, info: 1 };
-
-function notificationGlyph(level: NotificationLevel): string {
-	if (level === "error") return GLYPH.error;
-	if (level === "warning") return GLYPH.warn;
-	if (level === "success") return GLYPH.ok;
-	return GLYPH.info;
-}
-
-function notificationToken(level: NotificationLevel): PancodeToken {
-	if (level === "error") return "error";
-	if (level === "warning") return "warning";
-	if (level === "success") return "success";
-	return "info";
-}
 
 /**
  * Classify a plain notice string into a level. Boot hints arrive as plain
@@ -414,7 +386,7 @@ export interface NotificationCenterOptions {
 	onChange?: () => void;
 	/**
 	 * Whether what a notice states still holds, read on every look at the center. A notice that stops holding is gone
-	 * from that look on and is not kept as an ended one, because its cause ended rather than its time on screen.
+	 * from that look on.
 	 */
 	stillTrue?: (notice: Notification) => boolean;
 }
@@ -424,7 +396,6 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 	const onChange = options.onChange ?? (() => {});
 	const stillTrue = options.stillTrue ?? (() => true);
 	const entries: Notification[] = [];
-	const endedEntries: Notification[] = [];
 	let counter = 0;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -455,12 +426,6 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 		timer.unref?.();
 	};
 
-	const retire = (entry: Notification): void => {
-		if (entry.level !== "warning" && entry.level !== "error") return;
-		endedEntries.unshift(entry);
-		endedEntries.length = Math.min(endedEntries.length, ENDED_NOTICE_LIMIT);
-	};
-
 	const dropResolved = (): void => {
 		for (let i = entries.length - 1; i >= 0; i -= 1) {
 			const entry = entries[i];
@@ -471,15 +436,10 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 	const prune = (): void => {
 		dropResolved();
 		const current = now();
-		const expired: Notification[] = [];
 		for (let i = entries.length - 1; i >= 0; i -= 1) {
 			const entry = entries[i];
-			if (entry && !isLive(entry, current)) {
-				entries.splice(i, 1);
-				expired.push(entry);
-			}
+			if (entry && !isLive(entry, current)) entries.splice(i, 1);
 		}
-		for (const entry of expired.sort((a, b) => a.addedAt - b.addedAt)) retire(entry);
 	};
 
 	return {
@@ -501,9 +461,6 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			if (entry.key !== null) {
 				const existing = entries.findIndex((candidate) => candidate.key === entry.key);
 				if (existing >= 0) entries.splice(existing, 1);
-				// The fresh notice is this subject's current word; an ended one would contradict it.
-				const ended = endedEntries.findIndex((candidate) => candidate.key === entry.key);
-				if (ended >= 0) endedEntries.splice(ended, 1);
 			}
 			entries.push(entry);
 			scheduleExpiry();
@@ -524,15 +481,9 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			return removed;
 		},
 		dismissAll() {
-			if (entries.length === 0 && endedEntries.length === 0) return;
+			if (entries.length === 0) return;
 			entries.length = 0;
-			endedEntries.length = 0;
 			clearTimer();
-			onChange();
-		},
-		clearEnded() {
-			if (endedEntries.length === 0) return;
-			endedEntries.length = 0;
 			onChange();
 		},
 		supersede(scope) {
@@ -545,10 +496,7 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 				if (entry.expiresAt !== null && entry.expiresAt <= floor) continue;
 				changed = true;
 				if (current < floor) entry.expiresAt = floor;
-				else {
-					entries.splice(entries.indexOf(entry), 1);
-					retire(entry);
-				}
+				else entries.splice(entries.indexOf(entry), 1);
 			}
 			if (changed) {
 				scheduleExpiry();
@@ -559,10 +507,6 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			dropResolved();
 			const current = at ?? now();
 			return entries.filter((entry) => isLive(entry, current)).sort(bySeverityThenRecency);
-		},
-		ended() {
-			prune();
-			return [...endedEntries];
 		},
 		count(at) {
 			dropResolved();
@@ -575,73 +519,4 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 			return entries.some((entry) => isLive(entry, current) && entry.level !== "info");
 		},
 	};
-}
-
-/**
- * Expanded notices panel for the dashboard. The entry count is capped so a
- * noisy boot cannot take over the dashboard, but every included notice wraps
- * in full: this is the detail surface that the compact notice points toward.
- */
-export function formatNotificationPanel(
-	entries: ReadonlyArray<Notification>,
-	width: number,
-	options: {
-		maxRows?: number;
-		dismissKeyLabel?: string;
-		theme?: PancodeTheme;
-		/** Notices that already left the footer, listed under the live ones with their age. */
-		ended?: ReadonlyArray<Notification>;
-		now?: number;
-	} = {},
-): string[] {
-	const visibleEntries = entries.filter((entry) => !isSuppressedTuiNotice(entry));
-	const ended = options.ended ?? [];
-	if (visibleEntries.length === 0 && ended.length === 0) return [];
-	const theme = options.theme ?? pancodeTheme();
-	const sep = ` ${GLYPH.sep} `;
-	const maxRows = Math.max(1, options.maxRows ?? 4);
-	// The manager spells a disabled dismiss `unbound; see /help`: the panel then names no key rather than that phrase.
-	const dismiss =
-		options.dismissKeyLabel === undefined
-			? actionKeyLabel("pancode.notifications.dismiss")
-			: options.dismissKeyLabel.startsWith("unbound")
-				? null
-				: options.dismissKeyLabel;
-	const meta = [
-		visibleEntries.length > 0 ? `${visibleEntries.length} ${visibleEntries.length === 1 ? "notice" : "notices"}` : "",
-		ended.length > 0 ? `${ended.length} earlier` : "",
-	]
-		.filter(Boolean)
-		.join(sep);
-	const lines: string[] = [sectionRule(theme, width, "Notices", { meta })];
-	const row = (entry: Notification, token: PancodeToken, suffix: string): void => {
-		const glyph = theme.fg(notificationToken(entry.level), notificationGlyph(entry.level));
-		const prefix = `${glyph} `;
-		const prefixWidth = visibleWidth(prefix);
-		// Same redaction as the compact line; only the one-line flattening is skipped.
-		const wrapped = wrapTextWithAnsi(
-			theme.fg(token, `${redactSecretString(entry.text)}${suffix}`),
-			Math.max(1, width - prefixWidth),
-		);
-		lines.push(
-			...wrapped.map((line, index) => fitFooterText(`${index === 0 ? prefix : " ".repeat(prefixWidth)}${line}`, width)),
-		);
-	};
-	// Each live notice says when it ends, so a warning never reads as a permanent claim.
-	const lifetime = (entry: Notification): string => {
-		if (options.now === undefined) return "";
-		if (entry.expiresAt === null) return `${sep}stays until resolved`;
-		return `${sep}clears in ${formatElapsed(Math.ceil(Math.max(0, entry.expiresAt - options.now) / 1000) * 1000)}`;
-	};
-	for (const entry of visibleEntries.slice(0, maxRows)) row(entry, "notice", lifetime(entry));
-	for (const entry of ended) {
-		const age = options.now === undefined ? "" : `${sep}${formatElapsed(Math.max(0, options.now - entry.addedAt))} ago`;
-		row(entry, "annotation", age);
-	}
-	const overflow = visibleEntries.length - maxRows;
-	const hint = [overflow > 0 ? `+${overflow} more` : "", dismiss === null ? "" : `${dismiss} dismiss`]
-		.filter(Boolean)
-		.join(sep);
-	if (visibleEntries.length > 0 && hint) lines.push(fitFooterText(theme.fg("keyboardHint", hint), width));
-	return lines;
 }

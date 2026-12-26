@@ -29,14 +29,6 @@ export interface FooterRenderUiContext {
 	readonly workspaceLine?: string | null;
 }
 
-function formatPancodeMdState(value: HarnessFactsSnapshot["context"]["pancodeMdState"]): string | null {
-	return value ? `PANCODE.md ${value}` : null;
-}
-
-function formatMemoryState(count: number | null): string | null {
-	return typeof count === "number" && count > 0 ? `mem ${count}` : null;
-}
-
 function workspaceFactsFrom(snapshot: WorkspaceSnapshot | null, branchFallback: string | null): WorkspaceFacts {
 	if (snapshot) {
 		return {
@@ -116,7 +108,6 @@ export function projectFooterRenderState(
 			)
 		: null;
 	return {
-		outputStyle: snapshot.tier,
 		...(ui.extensionFacts && ui.extensionFacts.length > 0 ? { extensionFacts: ui.extensionFacts } : {}),
 		...(ui.workspaceLine ? { workspaceLine: ui.workspaceLine } : {}),
 		updateHint: snapshot.extensions.lifecycleHint,
@@ -129,10 +120,6 @@ export function projectFooterRenderState(
 					},
 				}
 			: {}),
-		...(workspace.connections
-			? { connections: { mcp: [...workspace.connections.mcp], plugins: [...workspace.connections.plugins] } }
-			: {}),
-		...(telemetry.costCeilingUsd !== undefined ? { costCeilingUsd: telemetry.costCeilingUsd } : {}),
 		workspace: workspaceFactsFrom(workspace.snapshot, workspace.branchFallback),
 		session: {
 			name: workspace.session.name,
@@ -140,56 +127,35 @@ export function projectFooterRenderState(
 			autonomy: autonomy.mode,
 			yoloConfinement: autonomy.yoloConfinement,
 			...(autonomy.window ? { autonomyWindow: autonomy.window } : {}),
-			connectionId: route.connectionId,
 			modelId: route.modelId,
 			...(routeDataClassWord !== undefined ? { dataClassWord: routeDataClassWord } : {}),
 			hasSessionRoute: route.hasSessionRoute,
 			leaderArmed: notices.leaderArmed,
 			shutdownArmed: notices.shutdownArmed,
 			...(notices.voice !== null ? { voice: notices.voice } : {}),
-			activeSkills: workspace.activeSkills,
 			duckBadge: workspace.duckBadge,
 		},
 		context: {
-			...(context.budget ? { budget: context.budget } : {}),
 			label: null,
 			used: context.used,
 			contextWindow: context.contextWindow,
-			toolSchemaTokens: context.toolSchemaTokens,
-			compactionThreshold: context.compactionThreshold,
-			compactionAuto: context.compactionAuto,
-			compactionActive: context.compactionActive,
-			pancodeMd: formatPancodeMdState(context.pancodeMdState),
-			memory: formatMemoryState(context.memoryCount),
-			extensions: context.extensions,
-			breakdown: context.breakdown ?? null,
 			ledger: context.ledger ?? null,
 		},
 		agent: {
 			statusText: null,
 			dispatchRows: work.liveRows,
 			contextActivity: activity.contextActivity,
-			lastTurn: activity.lastTurn,
 			taskBoard: work.taskBoard,
-			localCapacity: work.localCapacity,
 			...(work.operatorInboxWaiting ? { operatorInboxWaiting: work.operatorInboxWaiting } : {}),
 		},
 		silenceNotes,
-		background: activity.backgroundCalls,
 		notices: notices.live,
-		endedNotices: notices.ended,
-		...(notices.dismissKeyLabel ? { dismissKeyLabel: notices.dismissKeyLabel } : {}),
 		status: activity.status,
-		toolCounts: activity.toolCounts,
 		dispatchRows: work.liveRows,
-		settledWorkerRows: work.settledWorkerRows,
 		lastCleanTurnSettledAt: work.lastCleanTurnSettledAt,
-		semanticTitle: workspace.semanticTitle,
-		throughput: telemetry.throughput,
 		telemetry: spend,
 		tick: frame,
 		now: ui.now,
-		factsRevision: snapshot.revision,
 		thinking: projectThinkingRail(snapshot.thinking),
 		loops: snapshot.work.loops,
 		...(ui.readiness !== undefined ? { readiness: ui.readiness } : {}),

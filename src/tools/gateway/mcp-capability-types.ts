@@ -400,8 +400,6 @@ export interface McpCapabilitySource {
 	 * so a registry that admits no MCP server never loads it.
 	 */
 	readonly skillLoading: McpSkillLoading;
-	/** Ids of the servers that are up. */
-	connectedIds(): string[];
 	/**
 	 * Synchronous policy/authority check for an `mcp_event` job without
 	 * launching or reconnecting the server: declared, not client-scoped,

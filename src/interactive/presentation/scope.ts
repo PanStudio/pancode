@@ -11,9 +11,9 @@ import type { JobRecord } from "../../core/job-types.js";
 import type { TelemetryContract } from "../../domains/telemetry/index.js";
 import type { ScrollView } from "../../engine/tui.js";
 import type { FooterDashboardPanel } from "../footer/dashboard.js";
-import type { FleetBand } from "../footer/fleet-band.js";
+import type { FleetFailureReview } from "../footer/fleet-band.js";
 import type { NotificationCenter } from "../footer/notifications.js";
-import type { ShellSettlement, ToolTallySnapshot } from "../footer/widgets.js";
+import type { ShellSettlement } from "../footer/widgets.js";
 import type { InteractivePresentationDeps, InteractivePresentationFactories } from "../interactive-presentation.js";
 import type { PancodeEditor } from "../pancode-editor.js";
 import type { TurnSummary } from "../status/index.js";
@@ -34,13 +34,10 @@ export interface PresentationScope {
 
 	bumpFacts: (() => void) | undefined;
 	loopSnapshot: readonly JobRecord[];
-	fleetBandRef: FleetBand | undefined;
+	/** Bound with the facts; the chat panel asks once while it is built, before any run exists. */
+	failureReview: FleetFailureReview | undefined;
 	tickersStopped: boolean;
-	footerToolErrors: number;
-	footerToolTruncatedResults: number;
-	cachedToolCounts: ToolTallySnapshot | null;
 	lastTurnSummary: TurnSummary | null;
-	liveGeneration: boolean;
 	localBashStartedAt: number | null;
 	// The footer composes once before the editor exists; until then no list can be open.
 	composerEditor: PancodeEditor | null;
