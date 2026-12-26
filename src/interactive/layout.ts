@@ -27,6 +27,8 @@ interface TranscriptComponent extends Component {
 		belowRows?: number,
 		previewBudget?: number,
 	): ChatPanelRegions;
+	rowsLag?(viewport: TranscriptViewport): boolean;
+	layAhead?(viewport: TranscriptViewport): void;
 }
 
 interface LayoutParts {
@@ -194,7 +196,7 @@ interface DocumentSlot {
  * historical row into a new array, which at 24,000 rows was garbage enough for
  * a 12 to 15 ms p99. The last two arrays returned stay intact, which is what a
  * reader of the previous frame relies on: the current layout until the next one
- * replaces it, and `preserveTranscriptScroll` comparing before with after.
+ * replaces it.
  */
 function transcriptDocument(
 	banner: Component,
@@ -315,6 +317,8 @@ class TranscriptScrollView extends ScrollView {
 	coveredRows: (contentHeight: number) => number = () => 0;
 	/** Whether the header has other words for the rows now in view; it is drawn before they are placed. */
 	headerMoved: (view: TranscriptViewport) => boolean = () => false;
+	/** The transcript, which can have newer rows to lay out for the place this view is at. */
+	chat: TranscriptComponent | undefined;
 	private covered = 0;
 	/** The operator scrolled, so nothing lies over the content until the composer is back at rest. */
 	private reached = false;
@@ -334,18 +338,18 @@ class TranscriptScrollView extends ScrollView {
 		return { fromEnd: Math.max(0, fromEnd), rows: this.viewportHeight };
 	}
 
-	private headerChanged(): boolean {
+	private contentChanged(): boolean {
 		const { viewportHeight: rows } = this;
-		return rows > 0 && this.headerMoved({ fromEnd: this.laidHeight - this.scrollTop - rows - 1, rows });
+		if (rows === 0) return false;
+		return (
+			this.chat?.rowsLag?.(this.transcriptViewport()) === true ||
+			this.headerMoved({ fromEnd: this.laidHeight - this.scrollTop - rows - 1, rows })
+		);
 	}
 
 	/** The document re-laid out its content around this view: the rows it showed moved by `shift`. */
 	holdRows(shift: number): void {
 		this.heldShift = shift;
-	}
-
-	dropHeldRows(): void {
-		this.heldShift = undefined;
 	}
 
 	/** The rows under the composer are the operator's to scroll to, from the row in view on. */
@@ -406,11 +410,12 @@ class TranscriptScrollView extends ScrollView {
 			this.laidHeight > 0 &&
 			top > 0;
 		const laidHeight = this.laidHeight;
-		// Scroll frames reuse the dock and the header. Only crossing the live edge changes the composer rail and only another
-		// turn the header, so promote that same frame to a content render before the viewport reuses its rows.
+		// Scroll frames reuse the dock, the header and the rows. Only crossing the live edge changes the composer rail, only
+		// another turn the header, and only rows an earlier layout left the transcript, so promote that same frame to a
+		// content render before the viewport reuses them.
 		// The covered rows count as neither content nor viewport, so the top row is the one it would be at rest.
 		this.requestRender = () => {
-			const stale = this.isFollowingEnd !== wasFollowing || this.headerChanged();
+			const stale = this.isFollowingEnd !== wasFollowing || this.contentChanged();
 			if (stale && this.requestContentRender) this.requestContentRender();
 			else requestRender();
 		};
@@ -421,7 +426,8 @@ class TranscriptScrollView extends ScrollView {
 		if (reflowed) super.scrollTo(Math.round((top * contentHeight) / laidHeight), { disableFollow: true });
 		// The clamp above re-engaged following; hold the reader where the clamp left them, at the end but detached.
 		if (!wasFollowing && this.isFollowingEnd) super.scrollTo(this.scrollTop, { disableFollow: true });
-		if (this.headerChanged()) this.requestContentRender?.();
+		if (this.contentChanged()) this.requestContentRender?.();
+		this.chat?.layAhead?.(this.transcriptViewport());
 	}
 }
 
@@ -439,6 +445,7 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	});
 	transcript.requestContentRender = options.requestContentRender;
 	transcript.coveredRows = (rows) => (parts.editor as DockAwareEditor).coveredRows?.(rows) ?? 0;
+	transcript.chat = parts.chat;
 	transcript.headerMoved = (view) => parts.threadHeader?.transcriptMoved?.(view) === true;
 	options.onTranscript?.(transcript);
 	const slots = aboveEditorSlots(parts);
@@ -751,39 +758,4 @@ export function scrollTranscriptPage(tui: TUI, direction: -1 | 1): boolean {
 	if (!(tui instanceof TuiAltScreen)) return false;
 	tui.scrollBy(direction * Math.max(1, tui.terminal.rows - 3));
 	return true;
-}
-
-/** Keep the nearest surviving text at the viewport when a preset changes row counts. */
-export function preserveTranscriptScroll(view: ScrollView | undefined, width: number, mutation: () => void): void {
-	if (!view || view.isFollowingEnd) {
-		mutation();
-		return;
-	}
-	// This places the view itself; a shift the re-laid document reports would move it a second time.
-	try {
-		keepTextInView(view, width, mutation);
-	} finally {
-		if (view instanceof TranscriptScrollView) view.dropHeldRows();
-	}
-}
-
-function keepTextInView(view: ScrollView, width: number, mutation: () => void): void {
-	const top = view.scrollTop;
-	const before = view.render(width);
-	mutation();
-	const after = view.render(width);
-	for (let row = top; row < Math.min(before.length, top + view.viewportHeight); row++) {
-		const anchor = before[row];
-		if (!anchor?.trim()) continue;
-		let match = -1;
-		for (let index = 0; index < after.length; index++) {
-			if (after[index] === anchor && (match < 0 || Math.abs(index - row) < Math.abs(match - row))) match = index;
-		}
-		if (match >= 0) {
-			view.updateLayout(after.length, view.viewportHeight, () => {});
-			view.scrollTo(Math.max(0, match - (row - top)), { disableFollow: true });
-			return;
-		}
-	}
-	view.scrollTo(top, { disableFollow: true });
 }

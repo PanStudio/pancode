@@ -69,9 +69,9 @@ export interface ChatPanelScope {
 	readonly toolCallIds: Set<string>;
 	dirty: boolean;
 	/**
-	 * A viewport-first re-layout under way (`deferRelayout`): runs laid out at an earlier key stay on screen while
-	 * idle steps lay out each one again at `key`, into `replacements`; the frame after the last one swaps them all
-	 * in. A newer key starts over. `building` is the run part way through.
+	 * A viewport-first re-layout under way (`deferRelayout`): runs laid out at an earlier key stay while idle steps lay
+	 * out each one again at `key`, into `replacements`, which the next frame swaps in. A newer key starts over.
+	 * `building` is the run part way through, `near` the entries around the viewport, which do not wait for the turn.
 	 */
 	relayout: {
 		key: string;
@@ -88,6 +88,7 @@ export interface ChatPanelScope {
 			rows: number;
 			key: string;
 		} | null;
+		near: { from: number; to: number } | null;
 		ready: boolean;
 		scheduled: boolean;
 		/** A first layout: the history above the viewport has no rows yet, only a run standing in for them. */

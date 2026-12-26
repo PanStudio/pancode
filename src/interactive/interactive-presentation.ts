@@ -40,7 +40,7 @@ import type { ShellSettlement } from "./footer/widgets.js";
 import type { HarnessFactsSource } from "./harness-facts.js";
 import type { PancodeKeybindingManager } from "./keybinding-manager.js";
 import { createKeybindingManager } from "./keybinding-manager.js";
-import { buildLayout, preserveTranscriptScroll, type TranscriptSide } from "./layout.js";
+import { buildLayout, type TranscriptSide } from "./layout.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
 import { createPresentationAutocomplete } from "./presentation/autocomplete.js";
@@ -372,12 +372,10 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 			requestRender();
 		},
 		changeOutputStyle: (mutation) =>
-			chatRenderer.mutate(() =>
-				preserveTranscriptScroll(scope.transcriptView, deps.terminal.columns, () => {
-					mutation();
-					setPresentationTier(readSettingState().output);
-				}),
-			),
+			chatRenderer.mutate(() => {
+				mutation();
+				setPresentationTier(readSettingState().output);
+			}),
 		announceSettingChanges,
 		getQuotaSnapshots: () => {
 			quotaSummary.peekSnapshots();

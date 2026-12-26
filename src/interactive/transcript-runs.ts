@@ -71,6 +71,11 @@ export class EntryRuns {
 		return -1;
 	}
 
+	/** The run covering entry `index`. */
+	covering(index: number): EntryRun | undefined {
+		return this.runs[this.find(index)];
+	}
+
 	/** Entry `index` changed: its run gives up that entry's rows and keeps the entries on either side as two runs. */
 	release(index: number): void {
 		const at = this.find(index);
@@ -117,10 +122,10 @@ export class EntryRuns {
 	}
 }
 
-/** Where a piece of a frame sits: its first row, its row count and the first entry it holds rows of. */
+/** Where a piece of a frame sits: its first row, its rows and the first entry it holds rows of. */
 export interface PlacedPiece {
 	readonly start: number;
-	readonly rows: number;
+	readonly rows: readonly string[];
 	/** The entry the piece belongs to; a run's first entry. */
 	readonly from: number;
 	readonly run?: EntryRun;
@@ -134,7 +139,7 @@ export function entryAtRow(layout: readonly PlacedPiece[], row: number): { entry
 		const middle = (low + high) >> 1;
 		const piece = layout[middle] as PlacedPiece;
 		if (row < piece.start) high = middle - 1;
-		else if (row >= piece.start + piece.rows) low = middle + 1;
+		else if (row >= piece.start + piece.rows.length) low = middle + 1;
 		else if (piece.run !== undefined) {
 			const offset = row - piece.start;
 			let first = 0;
@@ -174,37 +179,72 @@ export function entryRows(layout: readonly PlacedPiece[], index: number): { star
 		const next = piece.run.starts[at + 1];
 		return {
 			start: piece.start + (piece.run.starts[at] as number),
-			end: piece.start + (next === undefined ? piece.rows : next),
+			end: piece.start + (next === undefined ? piece.rows.length : next),
 		};
 	}
 	if (piece.from !== index) return null;
 	let lead = found;
 	while (lead > 0 && layout[lead - 1]?.run === undefined && layout[lead - 1]?.from === index) lead -= 1;
-	return { start: (layout[lead] as PlacedPiece).start, end: piece.start + piece.rows };
+	return { start: (layout[lead] as PlacedPiece).start, end: piece.start + piece.rows.length };
+}
+
+/** The text of entry `index` in a frame, with the row it starts at. */
+function entryText(layout: readonly PlacedPiece[], index: number): { start: number; rows: readonly string[] } | null {
+	const span = entryRows(layout, index);
+	if (span === null) return null;
+	const rows = layout.flatMap(({ start, rows }) =>
+		start < span.end && start + rows.length > span.start
+			? rows.slice(Math.max(0, span.start - start), span.end - start)
+			: [],
+	);
+	return { start: span.start, rows };
+}
+
+/** The row of `after` that is row `at` of `before`, or -1: a text that repeats must repeat as often in both. */
+function sameRow(before: readonly string[], at: number, after: readonly string[]): number {
+	const text = before[at];
+	if (text === undefined || text.trim() === "") return -1;
+	const places = (rows: readonly string[]): number[] => rows.flatMap((row, index) => (row === text ? [index] : []));
+	const was = places(before);
+	const is = places(after);
+	return was.length === is.length ? (is[was.indexOf(at)] ?? -1) : -1;
+}
+
+/**
+ * How far row `top` of one frame moved in the next, told by the rows `[top, bottom)`: by the first piece there handed on
+ * as it was, else by the first row its entry still shows, else by how far into its entry the row was.
+ */
+export function rowShift(
+	before: readonly PlacedPiece[],
+	after: readonly PlacedPiece[],
+	top: number,
+	bottom: number,
+): number | undefined {
+	for (const { start, rows, from } of before) {
+		if (start + rows.length <= top || start >= bottom) continue;
+		const kept = after.find((piece) => piece.rows === rows && piece.from === from);
+		if (kept !== undefined) return kept.start - start;
+	}
+	for (let row = top; row < bottom; ) {
+		const entry = entryAtRow(before, row)?.entry ?? -1;
+		const was = entryText(before, entry);
+		if (was === null) break;
+		const is = entryText(after, entry);
+		const end = was.start + was.rows.length;
+		for (; is !== null && row < Math.min(bottom, end); row += 1) {
+			const found = sameRow(was.rows, row - was.start, is.rows);
+			if (found >= 0) return is.start + found - row;
+		}
+		row = end;
+	}
+	const at = entryAtRow(before, top);
+	const span = at === null ? null : entryRows(after, at.entry);
+	if (at === null || span === null) return undefined;
+	return Math.min(span.start + top - at.start, Math.max(span.start, span.end - 1)) - top;
 }
 
 /** Where the operator's viewport sits over the transcript, in transcript rows from its end; 0 or less follows the end. */
 export interface TranscriptViewport {
 	fromEnd: number;
 	rows: number;
-}
-
-/**
- * What a re-layout renders first, read off the frame before it: the entries `[lo, hi)` within a screen of the
- * viewport, and the entry its top row sits in, with how far into it, so the viewport can stay on that row.
- */
-export function viewportWindow(
-	layout: readonly PlacedPiece[],
-	total: number,
-	entries: number,
-	viewport: TranscriptViewport,
-): { lo: number; hi: number; anchor: { entry: number; offset: number; top: number } | null } {
-	if (total === 0) return { lo: 0, hi: entries, anchor: null };
-	const bottom = Math.max(0, total - Math.max(0, viewport.fromEnd));
-	const top = Math.max(0, bottom - viewport.rows);
-	const lo = entryAtRow(layout, Math.max(0, top - viewport.rows))?.entry ?? 0;
-	const below = bottom + viewport.rows;
-	const hi = below >= total ? entries : (entryAtRow(layout, below)?.entry ?? entries - 1) + 1;
-	const at = entryAtRow(layout, top);
-	return { lo, hi, anchor: at === null ? null : { entry: at.entry, offset: top - at.start, top } };
 }
