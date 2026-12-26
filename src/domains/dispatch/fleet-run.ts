@@ -354,7 +354,7 @@ async function runFleetHoldingWorkspace(
 	const replayed = new Map<string, ExecutionStepResult>();
 	const candidateReplayed = input.resume?.replayed ?? new Map<string, ExecutionStepResult>();
 	const resumedRoot = input.resume?.record.id ?? fleetRootId;
-	for (const [stepId, { result: taken, run }] of takenOverSteps(livePlan, candidateReplayed, resumedRoot)) {
+	for (const [stepId, { result: taken, run }] of takenOverSteps(livePlan, candidateReplayed, resumedRoot, false)) {
 		replayed.set(stepId, taken);
 		// A later resume of this run reads the verdict in this run's own journal.
 		await journalStepVerdict(rootTelemetry, stepId, taken);

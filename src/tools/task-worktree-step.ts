@@ -60,7 +60,7 @@ interface StepStart {
 }
 
 /** The starts kept in the worktree, oldest first. */
-function stepStarts({ path, runId }: StepWorktree): StepStart[] {
+export function stepStarts({ path, runId }: Pick<StepWorktree, "path" | "runId">): StepStart[] {
 	const starts: StepStart[] = [];
 	let commit: string | undefined = git(path, ["for-each-ref", "--format=%(objectname)", startRef(runId)]);
 	while (commit) {
