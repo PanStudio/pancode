@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ObservedProof } from "../../core/hoare.js";
 import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
-import { resolveOperand } from "../../core/path-canonical.js";
+import { judgeByText, resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { shellJoin } from "../../core/shell-quote.js";
@@ -277,9 +277,10 @@ function readToolTargetPath(toolName: string, args: Record<string, unknown> | un
 	return resolved;
 }
 
+/** Null for a file on another computer too: this is taken when the call starts, before the user was asked about it. */
 function pathStatFingerprint(target: string): string | null {
 	try {
-		const stats = statSync(target);
+		const stats = judgeByText(() => statSync(target));
 		return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
 	} catch {
 		return null;
