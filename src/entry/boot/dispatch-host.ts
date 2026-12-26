@@ -20,7 +20,6 @@ import { HubDomainModule } from "../../domains/hub/module.js";
 import { loadSkills } from "../../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../../domains/install/index.js";
 import { InteropDomainModule } from "../../domains/interop/module.js";
-import { memoryRecordCount } from "../../domains/memory/index.js";
 import { readServedPlugins } from "../../domains/plugins/index.js";
 import { PluginsDomainModule } from "../../domains/plugins/module.js";
 import { createPromptsDomainModule } from "../../domains/prompts/module.js";
@@ -113,7 +112,6 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 	};
 
 	const contextOptions: ContextBundleOptions = {
-		memoryCount: memoryRecordCount,
 		...(options.noContextFiles === true ? { noContextFiles: true } : {}),
 		...(options.startupHintHost !== undefined ? { startupHintHost: options.startupHintHost } : {}),
 	};

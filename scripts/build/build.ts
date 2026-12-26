@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { rmSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { stripVTControlCharacters } from "node:util";
 import { buildColor, buildVerbose } from "./build-output.js";
 
-// `pnpm run build`: the generated runtime-registration.mjs, tsup, then the
-// source pack, the code map and the preparsed YAML. Loading through tsx keeps
+// `pnpm run build`: the generated runtime-registration.mjs, then tsup beside the source pack, the code map and
+// the preparsed YAML, which read the source tree and never dist/. Loading through tsx keeps
 // tsup from writing a temporary bundled config into the checkout. Build and watch share the same entry and
 // asset policy; watch rebuilds the bundles only.
 if (process.argv.includes("--build-worker")) {
@@ -14,24 +16,36 @@ if (process.argv.includes("--build-worker")) {
 	await build({
 		...config,
 		config: false,
-		...(process.argv.includes("--clean") ? { clean: true } : {}),
 		...(process.argv.includes("--watch") ? { watch: true } : {}),
 	});
+} else if (process.argv.includes("--asset-worker")) {
+	// The source pack compresses on the thread pool while the code map parses on this thread.
+	await Promise.all([import("./build-source-pack.js"), import("./build-codewiki-asset.js")]);
+	await import("./build-preparsed-yaml.js");
 } else {
+	const watch = process.argv.includes("--watch");
+	// Cleaned here, before either child starts: tsup's own clean would delete what the asset steps already wrote.
+	if (process.argv.includes("--clean")) rmSync("dist", { recursive: true, force: true });
 	// The runtime child loads the generated module from src/, and the bundle imports it too.
 	(await import("./build-runtime-registration.js")).writeRuntimeRegistration();
-	const verbose = buildVerbose() || process.argv.includes("--watch");
+	const verbose = buildVerbose() || watch;
 	const color = buildColor();
 	// tsup's silent option also drops warnings. Capture its ordinary output in
 	// a child so failures can replay every diagnostic without replacing stdout.
-	const child = spawn(
-		process.execPath,
-		[...process.execArgv, import.meta.filename, ...process.argv.slice(2), "--build-worker"],
-		{
-			stdio: verbose ? "inherit" : ["inherit", "pipe", "pipe"],
-			env: { ...process.env, ...(!color ? { NO_COLOR: "1", FORCE_COLOR: "0" } : { FORCE_COLOR: "1" }) },
-		},
+	const start = (worker: string, stdio: "inherit" | ["inherit", "pipe", "pipe"], env: NodeJS.ProcessEnv) =>
+		spawn(process.execPath, [...process.execArgv, import.meta.filename, ...process.argv.slice(2), worker], {
+			stdio,
+			env: { ...process.env, ...env },
+		});
+	const child = start(
+		"--build-worker",
+		verbose ? "inherit" : ["inherit", "pipe", "pipe"],
+		color ? { FORCE_COLOR: "1" } : { NO_COLOR: "1", FORCE_COLOR: "0" },
 	);
+	// Every source file is compressed on libuv's pool, which has four threads unless a process starts with more.
+	const assets = watch
+		? null
+		: start("--asset-worker", "inherit", { UV_THREADPOOL_SIZE: String(Math.max(4, availableParallelism())) });
 	let transcript = "";
 	let pending = "";
 	const present = (text: string): string => (color ? text : stripVTControlCharacters(text));
@@ -60,27 +74,23 @@ if (process.argv.includes("--build-worker")) {
 		process.stderr.write(present(text));
 	});
 	const forwardInterrupt = (): void => {
-		child.kill("SIGINT");
+		for (const running of [child, assets]) running?.kill("SIGINT");
 	};
 	const forwardTermination = (): void => {
-		child.kill("SIGTERM");
+		for (const running of [child, assets]) running?.kill("SIGTERM");
 	};
 	process.on("SIGINT", forwardInterrupt);
 	process.on("SIGTERM", forwardTermination);
-	const code = await new Promise<number>((resolve, reject) => {
-		child.once("error", reject);
-		child.once("close", (exitCode, signal) => resolve(exitCode ?? (signal === "SIGINT" ? 130 : 1)));
-	}).finally(() => {
+	const ended = (running: ChildProcess): Promise<number> =>
+		new Promise((resolve, reject) => {
+			running.once("error", reject);
+			running.once("close", (exitCode, signal) => resolve(exitCode ?? (signal === "SIGINT" ? 130 : 1)));
+		});
+	const [code, assetCode] = await Promise.all([ended(child), assets ? ended(assets) : 0]).finally(() => {
 		process.off("SIGINT", forwardInterrupt);
 		process.off("SIGTERM", forwardTermination);
 	});
 	if (pending) emit(pending);
 	if (code !== 0 && !verbose && transcript) process.stderr.write(present(transcript));
-	process.exitCode = code;
-	// The code map indexes the final source pack, so the steps run in this order.
-	if (code === 0 && !process.argv.includes("--watch")) {
-		await import("./build-source-pack.js");
-		await import("./build-codewiki-asset.js");
-		await import("./build-preparsed-yaml.js");
-	}
+	process.exitCode = code || assetCode;
 }

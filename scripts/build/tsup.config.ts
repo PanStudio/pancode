@@ -273,7 +273,8 @@ const REQUIRE_BANNER =
 	'import { createRequire as __pancodeCreateRequire } from "node:module"; const require = __pancodeCreateRequire(import.meta.url);';
 
 function chunkReferencesRequire(code: string): boolean {
-	if (!code.includes("require")) return false;
+	// Parsing every chunk takes 3 s, and "required" alone sends most of them here.
+	if (!/(?<![\w$])require(?![\w$])/u.test(code)) return false;
 	const sourceFile = ts.createSourceFile("chunk.js", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
 	let found = false;
 	const visit = (node: ts.Node): void => {

@@ -221,12 +221,6 @@ export interface InteractiveInputRuntimeDeps {
 		isShowingAutocomplete?(): boolean;
 		dockRenderedHeight?(): number;
 	};
-	/** Exposes menu/help triggers so footer mouse chips invoke the same instances as keyboard triggers (#56). */
-	onChromeControlsReady?: (controls: {
-		readonly toggleLeaderMenu: () => void;
-		readonly openQuickHelp: () => void;
-		readonly closeNonCapturingDock: (markerId?: string) => boolean;
-	}) => void;
 	editorSubmit: {
 		openExternalEditorForInput(): void;
 		interruptFromEditor(): void;
@@ -611,42 +605,6 @@ function buildChromeLeaderTargets(
 	return rows;
 }
 
-/** Build the chrome control hooks that let footer mouse chips invoke leader menu and quick help (#56). */
-function buildChromeControls(
-	leaderKeys: ReturnType<typeof createLeaderKeyController>,
-	quickHelp: ReturnType<typeof createQuickHelp> | undefined,
-	deps: InteractiveInputRuntimeDeps,
-): Parameters<NonNullable<InteractiveInputRuntimeDeps["onChromeControlsReady"]>>[0] {
-	return {
-		toggleLeaderMenu: () => {
-			if (leaderKeys.isPending()) leaderKeys.reset();
-			else leaderKeys.route(LEADER_SYNTHETIC_TOGGLE);
-		},
-		openQuickHelp: () => {
-			if (!quickHelp) return;
-			if (quickHelp.isOpen()) {
-				quickHelp.close();
-				return;
-			}
-			deps.actions.recordFeature?.("?");
-			quickHelp.open();
-		},
-		closeNonCapturingDock: (markerId) => {
-			if (markerId === "keyboard-actions" || (markerId === undefined && leaderKeys.isPending())) {
-				if (!leaderKeys.isPending()) return false;
-				leaderKeys.reset();
-				return true;
-			}
-			if (markerId === "quick-help" || (markerId === undefined && quickHelp?.isOpen() === true)) {
-				if (!quickHelp?.isOpen()) return false;
-				quickHelp.close();
-				return true;
-			}
-			return false;
-		},
-	};
-}
-
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
@@ -851,7 +809,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			deps.requestRender();
 		},
 	});
-	deps.onChromeControlsReady?.(buildChromeControls(leaderKeys, quickHelp, deps));
 
 	const isBlockingModal = (): boolean => BLOCKING_MODAL_STATES.has(deps.overlay.getState());
 	const chromePointer = createChromePointerGate(

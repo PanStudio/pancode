@@ -110,7 +110,7 @@ async function composePlan(
 		createAgentsDomainModule({ loadSkills }),
 		createHubDomainModule({ skills: () => skills }),
 		createProvidersDomainModule({ assumeKeys: true }),
-		withoutStart(createContextDomainModule({ memoryCount: () => 0, noContextFiles: options.noContextFiles })),
+		withoutStart(createContextDomainModule({ noContextFiles: options.noContextFiles })),
 		createPromptsDomainModule({
 			fleetInventory: renderFleetInventory,
 			noContextFiles: options.noContextFiles,

@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { runBashCommand } from "../../core/bash-exec.js";
+import { bashShellPath } from "../../core/bash-shell.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { notOnPath } from "../../core/js-toolchain.js";
@@ -234,6 +235,7 @@ export async function runHeadlessVerifyChecks(
 			if (run.aborted) break;
 			outputs.set(check.id, `${run.stdout}\n${run.stderr}`);
 			const missing = missingProgram(check.command, run.exitCode, run.stderr);
+			const unavailable = bashShellPath() === null ? run.stderr : missing === null ? null : notOnPath(missing);
 			results.push({
 				id: check.id,
 				command: check.command,
@@ -241,7 +243,7 @@ export async function runHeadlessVerifyChecks(
 				passed: run.exitCode === 0 && run.error === null && !run.timedOut && !run.outputCapped,
 				durationMs: Math.round(performance.now() - started),
 				timedOut: run.timedOut,
-				...(missing !== null ? { unavailable: notOnPath(missing) } : {}),
+				...(unavailable !== null ? { unavailable } : {}),
 				ranAfterLastEdit: credited.has(check.id),
 				confinement: "host",
 			});

@@ -3316,13 +3316,20 @@ describe("prior-session-hint", () => {
 				{ parentSessionId: parent },
 			);
 		}
+		const answer = (id: string) =>
+			appendFileSync(
+				join(pancodeStateDir(), "sessions", cwdHash(cwd), id, "current.jsonl"),
+				`${JSON.stringify({ kind: "message", turnId: `${id}-answer`, parentTurnId: null, timestamp: at(20), role: "assistant", payload: { text: "done" } })}\n`,
+			);
+		for (const id of ["grandparent", "parent", "independent", "future-closed"]) answer(id);
 		strictEqual(
 			latestPriorSession(cwd, "", now)?.id,
 			"grandparent",
 			"a closed session is eligible without a ten-minute wait",
 		);
 		strictEqual(latestPriorSession(cwd, "current", now)?.id, "independent", "neither fork ancestor is prior");
-		strictEqual(latestPriorSession(cwd, "", now, 1)?.id, "one-turn", "the TUI's last here counts a one-question session");
+		answer("one-turn");
+		strictEqual(latestPriorSession(cwd, "", now)?.id, "one-turn", "one question counts once a model answered it");
 		const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
 		match(facts, new RegExp(at(1).replaceAll(".", "\\.")));
 		match(facts, /Answer "last time" from this record; git log is not session history/);
@@ -3409,7 +3416,10 @@ describe("prior-session-hint", () => {
 			const cwd = join(env.dir, "project");
 			const now = Date.now();
 			const at = new Date(now - 60_000).toISOString();
-			writePrior(cwd, id, at, at, buildRows(at));
+			writePrior(cwd, id, at, at, [
+				...buildRows(at),
+				{ kind: "message", turnId: "a1", parentTurnId: null, timestamp: at, role: "assistant", payload: { text: "done" } },
+			]);
 			const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
 			match(facts, expectMatch);
 			doesNotMatch(facts, expectOmit);
@@ -3442,7 +3452,7 @@ describe("prior-session-hint", () => {
 				turnId: `g-${i}`,
 				parentTurnId: null,
 				timestamp: older,
-				role: "user",
+				role: i === 0 ? "user" : "assistant",
 				payload: { text: `readable prompt ${i}` },
 			})),
 		);

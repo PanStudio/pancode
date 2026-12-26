@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { Type } from "typebox";
 import type { PancodeSettings } from "../core/config.js";
 import { checkGitFields, GIT_OPS, gitInspectArgv, isGitInspectOp } from "../core/git-inspect.js";
-import { gitVia } from "../core/internal-git-run.js";
+import { GIT_NOT_INSTALLED, gitInstalled, gitVia } from "../core/internal-git-run.js";
 import {
 	combineSafeOutput,
 	resolveSafeCwd,
@@ -282,8 +282,10 @@ async function runTypedGitMutation(
 	// resolved is pinned for this one command, so a configuration change after
 	// admission cannot swap in another hooks directory.
 	const hooks = resolveGitHooksDirectory(cwd);
-	if (hooks === null)
-		return { kind: "error", message: `git: cannot resolve the hooks directory for ${cwd}; nothing ran` };
+	if (hooks === null) {
+		const why = gitInstalled() ? `cannot resolve the hooks directory for ${cwd}` : GIT_NOT_INSTALLED;
+		return { kind: "error", message: `git: ${why}; nothing ran` };
+	}
 	const config: Array<readonly [string, string]> = [["core.hooksPath", hooks.hooks]];
 	if (op === "commit") {
 		// Signing runs the operator's helper only when the operator's own

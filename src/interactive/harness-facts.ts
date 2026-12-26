@@ -18,7 +18,6 @@ import { presentationTier } from "../core/presentation-tier.js";
 import { mainRoute } from "../core/route-layers.js";
 import { hasSessionOnlyRoute } from "../core/route-rows.js";
 import type { LiveBudgetView } from "../domains/context/budget/live-view.js";
-import type { ContextState } from "../domains/context/index.js";
 import { type Missing, missingFromConnectionStatus } from "../domains/install/setup-status.js";
 import type {
 	ConnectionHealthStatus,
@@ -33,13 +32,11 @@ import {
 } from "../domains/providers/index.js";
 import { type AutonomyModeReadout, yoloModeReadout } from "../domains/safety/autonomy-readout.js";
 import type { AutonomyStatus } from "../domains/safety/autonomy-window.js";
-import type { LocalCapacity } from "../domains/scheduling/local-capacity.js";
 import type { ContextUsageBreakdown, ContextUsageSnapshot } from "../domains/session/context-accounting.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { TaskBoardSnapshot } from "../domains/session/task-board.js";
 import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
-import type { TokenThroughputSnapshot } from "../domains/telemetry/index.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { normalizeRetrySettings } from "../session-control/chat-loop/policy.js";
 import type { AgentStatus, TurnSummary } from "../session-control/status-types.js";
@@ -48,7 +45,7 @@ import type { ContextActivitySnapshot } from "./context-activity.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { ContextOccupancyFacts } from "./footer/context-rail.js";
 import type { Notification } from "./footer/notifications.js";
-import type { CompactionRailFacts, ShellSettlement, ToolTallySnapshot, VoiceChromeState } from "./footer/widgets.js";
+import type { CompactionRailFacts, ShellSettlement, VoiceChromeState } from "./footer/widgets.js";
 import type { QuotaProviders } from "./quota-view.js";
 import { finishedTurn } from "./status/index.js";
 
@@ -61,7 +58,6 @@ const IDLE_AGENT_STATUS: AgentStatus = {
 	localRuntime: false,
 };
 
-const EMPTY_TOOL_COUNTS: ToolTallySnapshot = { tools: {}, errors: 0 };
 const EMPTY_LOOPS: ReadonlyArray<JobRecord> = [];
 const EMPTY_BACKGROUND: ReadonlyArray<BackgroundCall> = [];
 
@@ -120,7 +116,6 @@ interface HarnessActivityFacts {
 	readonly lastTurn: TurnSummary | null;
 	readonly lastShell: ShellSettlement | null;
 	readonly backgroundCalls: ReadonlyArray<BackgroundCall>;
-	readonly toolCounts: ToolTallySnapshot;
 }
 
 interface HarnessContextFacts {
@@ -132,50 +127,39 @@ interface HarnessContextFacts {
 	readonly ledger: ContextLedger | null;
 	/** Ledger exposed to occupancy consumers (null once a live budget revision owns the reading). */
 	readonly railLedger: ContextLedger | null;
-	readonly compactionThreshold: number | null;
-	readonly compactionAuto: boolean | null;
-	readonly compactionActive: boolean;
-	readonly pancodeMdState: ContextState["pancodeMd"] | null;
-	readonly memoryCount: number | null;
-	readonly extensions: { readonly active: number; readonly installed: number; readonly hooks?: number } | null;
 }
 
 interface HarnessWorkFacts {
 	readonly dispatchRows: ReadonlyArray<DispatchBoardRow>;
 	readonly liveRows: ReadonlyArray<DispatchBoardRow>;
+	/** Not drawn: a change here moves the revision the unread failure count is cached by. */
 	readonly settledWorkerRows: ReadonlyArray<DispatchBoardRow>;
 	readonly lastCleanTurnSettledAt: number | null;
 	readonly loops: ReadonlyArray<JobRecord>;
 	readonly taskBoard: TaskBoardSnapshot | null;
-	readonly localCapacity: LocalCapacity | null;
 	/** Operator inbox tasks waiting for this session: open, or handed here or to no session. */
 	readonly operatorInboxWaiting?: number;
 }
 
 interface HarnessTelemetryFacts {
 	readonly view: TelemetryView | null;
-	readonly throughput: TokenThroughputSnapshot | null;
 	readonly quota: QuotaProviders;
-	readonly costCeilingUsd: number | undefined;
 }
 
 interface HarnessWorkspaceFacts {
 	readonly snapshot: WorkspaceSnapshot | null;
 	readonly branchFallback: string | null;
 	readonly session: { readonly id: string | null; readonly name: string | null; readonly turns: number | null };
+	/** Not drawn: reading it keeps the terminal's title current. */
 	readonly semanticTitle: { readonly title: string; readonly state?: string } | null;
-	readonly activeSkills: ReadonlyArray<string>;
 	readonly duckBadge: boolean;
-	readonly connections: { readonly mcp: readonly string[]; readonly plugins: readonly string[] } | undefined;
 }
 
 interface HarnessNoticeFacts {
 	readonly live: ReadonlyArray<Notification>;
-	readonly ended: ReadonlyArray<Notification>;
 	readonly leaderArmed: boolean;
 	readonly shutdownArmed: boolean | string;
 	readonly voice: VoiceChromeState | null;
-	readonly dismissKeyLabel: string | undefined;
 }
 
 interface HarnessExtensionData {
@@ -237,7 +221,6 @@ function defaultLearnedFeatures(): HarnessLearnedFacts {
 
 export interface HarnessFactsSnapshot {
 	readonly revision: number;
-	readonly tier: OutputStyle;
 	readonly retrySettings: RetrySettings;
 	readonly route: HarnessRouteFacts;
 	readonly thinking: HarnessThinkingFacts;
@@ -260,36 +243,28 @@ export interface HarnessFactsProducers {
 		| (ContextUsageSnapshot & Partial<Pick<LiveBudgetView, "revision" | "historical" | "inputSource">>)
 		| undefined;
 	getContextLedger?: () => ContextLedger | null;
-	getContextState?: () => ContextState | null;
 	getContextActivity?: () => HarnessContextActivity;
 	getDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getLiveDispatchRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getSettledWorkerRows?: () => ReadonlyArray<DispatchBoardRow>;
 	getLoops?: () => ReadonlyArray<JobRecord>;
 	getTaskBoard?: () => TaskBoardSnapshot | null;
-	getLocalCapacity?: () => LocalCapacity | null;
 	/** How many operator inbox tasks wait for this session; read from the watcher's cache, never the file. */
 	getOperatorInboxWaiting?: () => number;
 	getTelemetry?: () => TelemetryView | null;
-	getTokenThroughput?: () => TokenThroughputSnapshot | null;
 	getQuotaSnapshots?: () => QuotaProviders;
-	getToolCounts?: () => ToolTallySnapshot;
 	getWorkspaceSnapshot?: () => WorkspaceSnapshot | null;
 	getSessionInfo?: () => { id: string | null; name: string | null; turns: number | null };
 	getSemanticTitle?: () => { readonly title: string; readonly state?: string } | null;
 	getLastTurnSummary?: () => TurnSummary | null;
 	getLastShell?: () => ShellSettlement | null;
-	getExtensionStats?: () => { active: number; installed: number; hooks?: number };
 	getLifecycleHint?: () => string | null;
-	getConnections?: () => { mcp: string[]; plugins: string[] };
 	getNotifications?: () => ReadonlyArray<Notification>;
-	getEndedNotifications?: () => ReadonlyArray<Notification>;
 	getBackgroundCalls?: () => ReadonlyArray<BackgroundCall>;
 	getLeaderArmed?: () => boolean;
 	getShutdownArmed?: () => boolean | string;
 	getVoiceState?: () => VoiceChromeState | null;
 	getActiveEggs?: () => readonly string[];
-	getActiveSkillSurface?: () => ReadonlyArray<string>;
 	getAutonomyStatus?: () => AutonomyStatus | null;
 	hasReasoningRoute?: (connectionId: string | null | undefined, modelId: string | null | undefined) => boolean;
 	hasDeliveredThinkingNote?: (
@@ -297,7 +272,6 @@ export interface HarnessFactsProducers {
 		modelId: string | null | undefined,
 		level: string,
 	) => boolean;
-	getDismissKeyLabel?: () => string | undefined;
 	getLearnedFeatures?: () => HarnessLearnedFacts;
 }
 
@@ -338,12 +312,8 @@ export interface HarnessFactsSource {
 	work(): HarnessWorkFacts;
 	telemetryView(): TelemetryView | null;
 	routeReadiness(): HarnessRouteReadinessData | null;
-	/**
-	 * Memoized immutable data snapshot; returns the same reference while `revision` is unchanged. With `deck` false
-	 * the facts only the open Alt+U deck paints stay null: the handbook state, memory and extension counts are read
-	 * from disk, and the token rate moves on every read.
-	 */
-	snapshot(branchFallback?: string | null, deck?: boolean): HarnessFactsSnapshot;
+	/** Memoized immutable data snapshot; returns the same reference while `revision` is unchanged. */
+	snapshot(branchFallback?: string | null): HarnessFactsSnapshot;
 }
 
 function routeTier(
@@ -373,19 +343,6 @@ function sameArray<T>(a: ReadonlyArray<T> | undefined, b: ReadonlyArray<T> | und
 	if (!a || !b || a.length !== b.length) return false;
 	for (let i = 0; i < a.length; i += 1) {
 		if (a[i] !== b[i]) return false;
-	}
-	return true;
-}
-
-function sameToolCounts(a: ToolTallySnapshot, b: ToolTallySnapshot): boolean {
-	if (a === b) return true;
-	if (a.errors !== b.errors || a.active !== b.active || a.truncatedResults !== b.truncatedResults) return false;
-	if (a.tools === b.tools) return true;
-	const aKeys = Object.keys(a.tools);
-	const bKeys = Object.keys(b.tools);
-	if (aKeys.length !== bKeys.length) return false;
-	for (const key of aKeys) {
-		if (a.tools[key] !== b.tools[key]) return false;
 	}
 	return true;
 }
@@ -510,7 +467,6 @@ function sameQuota(a: QuotaProviders, b: QuotaProviders): boolean {
 
 function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSnapshot, "revision">): boolean {
 	return (
-		prev.tier === next.tier &&
 		sameRecord(prev.retrySettings, next.retrySettings) &&
 		prev.route.connectionId === next.route.connectionId &&
 		prev.route.modelId === next.route.modelId &&
@@ -541,45 +497,30 @@ function sameSnapshotData(prev: HarnessFactsSnapshot, next: Omit<HarnessFactsSna
 		prev.activity.lastTurn === next.activity.lastTurn &&
 		prev.activity.lastShell === next.activity.lastShell &&
 		sameArray(prev.activity.backgroundCalls, next.activity.backgroundCalls) &&
-		sameToolCounts(prev.activity.toolCounts, next.activity.toolCounts) &&
 		sameRecord(prev.context.budget, next.context.budget) &&
 		prev.context.used === next.context.used &&
 		prev.context.contextWindow === next.context.contextWindow &&
 		prev.context.toolSchemaTokens === next.context.toolSchemaTokens &&
 		sameRecord(prev.context.breakdown, next.context.breakdown) &&
 		sameLedger(prev.context.ledger, next.context.ledger) &&
-		prev.context.compactionThreshold === next.context.compactionThreshold &&
-		prev.context.compactionAuto === next.context.compactionAuto &&
-		prev.context.compactionActive === next.context.compactionActive &&
-		prev.context.pancodeMdState === next.context.pancodeMdState &&
-		prev.context.memoryCount === next.context.memoryCount &&
-		sameRecord(prev.context.extensions, next.context.extensions) &&
 		sameArray(prev.work.dispatchRows, next.work.dispatchRows) &&
 		sameArray(prev.work.liveRows, next.work.liveRows) &&
 		sameArray(prev.work.settledWorkerRows, next.work.settledWorkerRows) &&
 		prev.work.lastCleanTurnSettledAt === next.work.lastCleanTurnSettledAt &&
 		sameArray(prev.work.loops, next.work.loops) &&
 		prev.work.taskBoard === next.work.taskBoard &&
-		sameRecord(prev.work.localCapacity, next.work.localCapacity) &&
 		prev.work.operatorInboxWaiting === next.work.operatorInboxWaiting &&
 		prev.telemetry.view === next.telemetry.view &&
-		sameRecord(prev.telemetry.throughput, next.telemetry.throughput) &&
 		sameQuota(prev.telemetry.quota, next.telemetry.quota) &&
-		prev.telemetry.costCeilingUsd === next.telemetry.costCeilingUsd &&
 		prev.workspace.snapshot === next.workspace.snapshot &&
 		prev.workspace.branchFallback === next.workspace.branchFallback &&
 		sameRecord(prev.workspace.session, next.workspace.session) &&
 		sameRecord(prev.workspace.semanticTitle, next.workspace.semanticTitle) &&
-		sameArray(prev.workspace.activeSkills, next.workspace.activeSkills) &&
 		prev.workspace.duckBadge === next.workspace.duckBadge &&
-		sameArray(prev.workspace.connections?.mcp, next.workspace.connections?.mcp) &&
-		sameArray(prev.workspace.connections?.plugins, next.workspace.connections?.plugins) &&
 		sameArray(prev.notices.live, next.notices.live) &&
-		sameArray(prev.notices.ended, next.notices.ended) &&
 		prev.notices.leaderArmed === next.notices.leaderArmed &&
 		prev.notices.shutdownArmed === next.notices.shutdownArmed &&
 		sameRecord(prev.notices.voice, next.notices.voice) &&
-		prev.notices.dismissKeyLabel === next.notices.dismissKeyLabel &&
 		prev.extensions.lifecycleHint === next.extensions.lifecycleHint &&
 		prev.learned.revision === next.learned.revision &&
 		prev.learned.hydrated === next.learned.hydrated &&
@@ -764,26 +705,16 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			lastTurn: producers.getLastTurnSummary?.() ?? null,
 			lastShell: producers.getLastShell?.() ?? null,
 			backgroundCalls: producers.getBackgroundCalls?.() ?? [],
-			toolCounts: producers.getToolCounts?.() ?? EMPTY_TOOL_COUNTS,
 		};
 	};
 
-	const context = (deck = true): HarnessContextFacts => {
-		const status = producers.getAgentStatus?.();
+	const context = (): HarnessContextFacts => {
 		const usage = producers.getContextUsage?.();
 		const ledger = producers.getContextLedger?.() ?? null;
-		const contextState = deck ? (producers.getContextState?.() ?? null) : null;
-		const compactionActive = status?.phase === "compacting" || (status?.activePhases?.has("compacting") ?? false);
 		return {
 			...contextUsageFields(usage),
 			ledger,
 			railLedger: usage?.revision ? null : ledger,
-			compactionThreshold: ledger?.compactionThreshold ?? null,
-			compactionAuto: ledger?.compactionAuto ?? null,
-			compactionActive,
-			pancodeMdState: contextState?.pancodeMd ?? null,
-			memoryCount: contextState?.memoryCount ?? null,
-			extensions: deck ? (producers.getExtensionStats?.() ?? null) : null,
 		};
 	};
 
@@ -828,7 +759,6 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 			lastCleanTurnSettledAt: syncCleanTurnSettledAt(),
 			loops: producers.getLoops?.() ?? [],
 			taskBoard: producers.getTaskBoard?.() ?? null,
-			localCapacity: dispatchRows.length > 0 ? (producers.getLocalCapacity?.() ?? null) : null,
 			operatorInboxWaiting: producers.getOperatorInboxWaiting?.() ?? 0,
 		};
 	};
@@ -861,40 +791,33 @@ export function createHarnessFactsSource(producers: HarnessFactsProducers): Harn
 		};
 	};
 
-	const snapshot = (branchFallback: string | null = null, deck = true): HarnessFactsSnapshot => {
+	const snapshot = (branchFallback: string | null = null): HarnessFactsSnapshot => {
 		const settings = producers.getSettings?.();
 		const routeFacts = route();
 		const data: Omit<HarnessFactsSnapshot, "revision"> = {
-			tier: tier(),
 			retrySettings: normalizeRetrySettings(settings?.chat?.retry),
 			route: routeFacts,
 			thinking: computeThinking(settings, routeFacts.connectionStatus),
 			autonomy: autonomy(),
 			activity: activity(),
-			context: context(deck),
+			context: context(),
 			work: work(),
 			telemetry: {
 				view: producers.getTelemetry?.() ?? null,
-				throughput: deck ? (producers.getTokenThroughput?.() ?? null) : null,
 				quota: producers.getQuotaSnapshots?.() ?? [],
-				costCeilingUsd: settings?.safety.limits.sessionCostUsd,
 			},
 			workspace: {
 				snapshot: producers.getWorkspaceSnapshot?.() ?? null,
 				branchFallback,
 				session: producers.getSessionInfo?.() ?? { id: null, name: null, turns: null },
 				semanticTitle: producers.getSemanticTitle?.() ?? null,
-				activeSkills: producers.getActiveSkillSurface?.() ?? [],
 				duckBadge: producers.getActiveEggs?.().includes("duck") ?? false,
-				connections: producers.getConnections?.(),
 			},
 			notices: {
 				live: producers.getNotifications?.() ?? [],
-				ended: producers.getEndedNotifications?.() ?? [],
 				leaderArmed: producers.getLeaderArmed?.() ?? false,
 				shutdownArmed: producers.getShutdownArmed?.() ?? false,
 				voice: producers.getVoiceState?.() ?? null,
-				dismissKeyLabel: producers.getDismissKeyLabel?.(),
 			},
 			extensions: {
 				lifecycleHint: producers.getLifecycleHint?.() ?? null,

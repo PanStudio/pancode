@@ -3,7 +3,7 @@
 import { access, constants, lstat, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { bashSecretValues } from "../core/bash-exec.js";
-import { bashShellEnvironment, bashShellPath } from "../core/bash-shell.js";
+import { bashShellEnvironment, bashShellPath, missingBashOrGit } from "../core/bash-shell.js";
 import { formatElapsed } from "../core/format-time.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
 import {
@@ -317,7 +317,10 @@ async function validateRequest(
 						: bash && path.join(path.dirname(bash), `${interpreter}.exe`);
 					return found === null ? null : { file: found, prefixArgs: [] };
 				})();
-	if (resolvedInterpreter === null) return invalid(`interpreter '${interpreter}' was not found on PATH`);
+	if (resolvedInterpreter === null) {
+		const why = /^(?:ba)?sh$/u.test(interpreter) ? missingBashOrGit() : null;
+		return invalid(`interpreter '${interpreter}' was not found on PATH${why === null ? "" : `: ${why}`}`);
+	}
 	const interpreterPath = resolvedInterpreter.file;
 
 	const scriptArg = typeof args.script === "string" ? args.script.trim() : "";

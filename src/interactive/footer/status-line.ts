@@ -11,12 +11,11 @@ import { COST_NOT_MEASURED } from "../../core/telemetry/render.js";
 import { terminalBackground } from "../../core/terminal-background.js";
 import { asciiOnly, colorDepth } from "../../core/terminal-preferences.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
-import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
+import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, stripTerminalSequences } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
-import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
 import { rowNeedsInput } from "../activity-marks.js";
 import { contextActivityWords } from "../context-activity.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
@@ -52,36 +51,19 @@ const clean = (value: string): string => {
 	return sanitized;
 };
 
-export function isMainBusy(status: AgentStatus): boolean {
+function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
 }
 
-export function contextOccupancyFrom(state: FooterDashboardRenderState): ContextOccupancyFacts {
+function contextOccupancyFrom(
+	state: FooterDashboardRenderState,
+): Pick<ContextOccupancyFacts, "used" | "contextWindow"> {
 	const ledger = state.context.ledger;
 	const hasLedgerTotal = ledger != null && (ledger.usedTokens > 0 || state.context.used !== null);
 	return {
-		...(state.context.budget ? { budget: state.context.budget } : {}),
 		used: hasLedgerTotal ? ledger.usedTokens : state.context.used,
 		contextWindow: ledger && ledger.contextWindow > 0 ? ledger.contextWindow : state.context.contextWindow,
-		toolSchemaTokens: state.context.toolSchemaTokens,
-		breakdown: state.context.breakdown ?? null,
-		ledger: ledger ?? null,
 	};
-}
-
-export function footerRateSpeed(state: FooterDashboardRenderState): string | null {
-	const newest = state.throughput ? null : state.telemetry.kind === "ready" ? state.telemetry.speed : null;
-	const settled =
-		newest !== null &&
-		state.context.budget?.historical !== true &&
-		newest.connectionId === (state.session.connectionId ?? newest.connectionId) &&
-		newest.modelId === (state.session.modelId ?? newest.modelId)
-			? newest
-			: null;
-	const rate = state.throughput ? state.throughput.tokensPerSecond : settled?.tokensPerSecond;
-	const estimated = state.throughput ? state.throughput.estimated === true : settled?.estimated === true;
-	if (typeof rate !== "number" || !Number.isFinite(rate) || rate <= 0) return null;
-	return `${tokensPerSecondText(rate, estimated)} tok/s`;
 }
 
 function newestFirst(notices: ReadonlyArray<Notification>): Notification[] {
@@ -341,6 +323,14 @@ function lastWords({ loops = [], workspace }: FooterDashboardRenderState): OpenS
 export function openFooterFacts(state: FooterDashboardRenderState, chosen?: FooterChoice): OpenStoneFacts {
 	const facts = footerFacts(state, true);
 	const { level } = facts;
+	const osSandbox = state.session.autonomyWindow?.osSandbox;
+	const { word, tone } = autonomyModeReadout({
+		confinement: state.session.yoloConfinement,
+		osSandbox,
+		narrow: true,
+		dot: "",
+	});
+	const unconfined = tone === "error";
 	const { contextWindow } = contextOccupancyFrom(state);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
 	const cost = state.telemetry.kind === "ready" ? state.telemetry.cost : null;
@@ -351,6 +341,7 @@ export function openFooterFacts(state: FooterDashboardRenderState, chosen?: Foot
 		chosen?.kind === "shell" ? ["x stops"] : [`${opens}, x stops`, `${GLYPH.enterKey} open, x stop`, "x stops"];
 	return {
 		...facts,
+		exposed: facts.yolo && (unconfined || osSandbox === false) ? { word, alarm: unconfined } : null,
 		...(loop >= 0 ? { notice: null, footChosen: true } : {}),
 		...(chosen?.kind === "tasks" ? { tasksKey: opens } : {}),
 		things: runningThings(state).map((thing) => (thing.id === chosen?.id ? { ...thing, keys } : thing)),

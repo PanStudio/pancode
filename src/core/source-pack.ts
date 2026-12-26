@@ -221,9 +221,3 @@ export function packedSourcePathsUnder(
 	}
 	return { files: files.sort(), directories: directories.sort(), mtimeMs: pack.mtimeMs };
 }
-
-/** Every packed member as a package-relative path (`src/...`, `packages/<name>/src/...`), sorted, whether or not the pack is serving. */
-export function listPackedSources(packageRoot: string = resolvePackageRoot()): string[] {
-	const pack = loadPack(packageRoot);
-	return pack ? [...pack.byPath.keys()] : [];
-}

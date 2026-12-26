@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { relative, resolve } from "node:path";
+import { noRepository } from "../../core/internal-git-run.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import { selectWorkerContext } from "../../domains/context/worker/select.js";
@@ -90,7 +91,7 @@ function worktreeRefusal(
 		return "worktree_compete_incompatible: compete gives every candidate its own worktree; drop worktree.";
 	const parentCheckout = gitCheckoutRoot(process.cwd());
 	if (parentCheckout === null)
-		return "worktree_non_git_checkout: the workspace is not a git checkout, so there is nothing to branch a worktree from; drop worktree.";
+		return `worktree_non_git_checkout: ${noRepository(process.cwd())}, so there is nothing to branch a worktree from; drop worktree.`;
 	if (gitHeadIsUnborn(parentCheckout)) return WORKTREE_UNBORN_HEAD_MESSAGE;
 	if (specs.find((candidate) => candidate.id === request.agentId)?.capabilityClass === "read-only")
 		return `worktree_read_only_agent: ${request.agentId} writes nothing, so it takes no worktree; drop worktree from this task.`;
