@@ -52,7 +52,7 @@ export interface PancodeSessionMeta {
 }
 ```
 
-`owner` names the process that last opened the ledger for writing, stamped on create and on every resume. With `endedAt` null it tells a session still open in another terminal from one whose process is gone. `resumeSessionState` checks the owner and publishes the new one under one cross-process lock on `meta.json`, so a resume of a session that is open in another process is refused with `session <id> is open in another process (pid <n> on <host>)`. An owner on another host cannot be probed and reads as live; the refusal then points at `pancode session terminate <id>`, with `--force` when its heartbeat is stale ([live-owner.ts](../../src/lib/heartbeat/live-owner.ts)).
+`owner` names the process that last opened the ledger for writing, stamped on create and on every resume. With `endedAt` null it tells a session still open in another terminal from one whose process is gone. `resumeSessionState` checks the owner and publishes the new one under one cross-process lock on `meta.json`, so a resume of a session that is open in another process is refused with `session <id> is open in another process (pid <n> on <host>)`. An owner on another host cannot be probed and reads as live; the refusal then points at `pancode session terminate <id>`, with `--force` when its heartbeat is stale or it keeps no readable live record ([live-owner.ts](../../src/lib/heartbeat/live-owner.ts)).
 
 The session domain extends the same file with `parentSessionId` and `parentTurnId` (set on forks), `lastCheckpointAt` and `lastCheckpointReason`, `pinnedLeafTurnId`, the workspace snapshot captured at session start, and the ordered `skillActivations`. A skill activation's own entry is appended to `current.jsonl` at once, while its copy in `skillActivations` is written to `meta.json` on the same 500 ms debounce as the ledger's append `fsync`, so a turn that loads several skills rewrites `meta.json` once; the writer also persists it on close ([extension.ts](../../src/domains/session/extension.ts)). The picker fields `name`, `labels`, `firstMessagePreview`, `messageCount`, `hasModelTurn` and `lastActivityAt` are derived from the ledger when sessions are listed ([history.ts](../../src/domains/session/history.ts)) and are not authoritative on disk. `listSessionListing` reads each session directory independently and returns readable `SessionMeta` rows apart from `UnreadableSession` records (`id`, `cwd`, `dir`, `path`, `reason`, `lastActivityAt`) so one unreadable ledger, malformed `meta.json` or unsupported format version never hides or fails the rest of the workspace; `listSessionsForCwd` returns only the readable list.
 
@@ -197,8 +197,8 @@ workspace-relative paths, through `filterEntriesToActivePath` so an abandoned
 `/tree` branch contributes nothing, exactly as the task board folds its own inputs.
 Every path the extraction round names is checked against that set and never against
 the filesystem. A file that exists on disk but that this session never opened is
-still an invention, so it is dropped and listed in the review document under
-`dropped (not in this session's read ledger)`.
+still an invention, so it leaves the file list and stands in the review document under
+`Unconfirmed files`, with a line that says to check that each path exists.
 
 The extraction returns decisions (at most 24), facts (32), files (48), commands (16) and open questions (16), each string cut at 512 bytes with a visible `…[truncated]` marker. A refused answer gets one repair round that quotes the parser's complaint. The round is capped at 4,096 output tokens.
 

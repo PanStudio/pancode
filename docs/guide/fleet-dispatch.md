@@ -549,8 +549,10 @@ laptop sleeping:
   `fdesetup authrestart` for planned remote restarts, or unlock at the console).
 - **Configure SSH keepalives on the laptop.** Setting `ServerAliveInterval` and
   `ServerAliveCountMax` in `~/.ssh/config` makes dead interactive SSH links close
-  promptly instead of hanging. PanCode's own SSH fleet worker transport sets
-  `ServerAliveInterval=15` and `ServerAliveCountMax=3` automatically. If you run
+  promptly instead of hanging. PanCode sets its own values for its
+  SSH fleet links. A worker's link that PanCode can reattach uses
+  `ServerAliveInterval=3` and `ServerAliveCountMax=2`, so a silent loss is noticed
+  after about 9 seconds, and other SSH calls use 15 and 3. If you run
   PanCode on the laptop and place workers on the workstation anyway, the
   heartbeat watchdog excludes host-suspend gaps where the monotonic clock counts
   through sleep. A worker whose SSH link drops keeps running on its host to its
@@ -764,10 +766,8 @@ capacity exceeded (3/1): memory-bound at 1 from cgroup headroom; set
 fleet.concurrency to pin it`. A numeric setting or the cap adds no such note.
 
 When a host input binds the limit, the `/settings` fleet row for `local` shows
-it after the busy count (`ready · 1/2 busy · memory-bound at 2`), and the
-Details page's workers line ends with `cap 2 · memory` (`cap 16 · built-in max`
-when only the built-in maximum binds). The footer chip shows
-only the live worker count. `pancode configure` shows what `auto` resolves to on
+it after the busy count (`ready · 1/2 busy · memory-bound at 2`). The footer shows
+only how many are running. `pancode configure` shows what `auto` resolves to on
 the current host, and `pancode doctor` reports it as the local worker capacity.
 
 Use `pancode fleet admission drain [--json]` before maintenance to close that shared
@@ -1649,7 +1649,7 @@ reports, the findings taken from their run records. The same text is on the resu
 
 Run records do not record ledger contributions.
 
-Non-isolated collectives that share a ledger also share coordination and result entries across collective boundaries unless `shareAcrossCollectives` is `false` ([audience.ts](../../src/domains/agentives/audience.ts)). Member readers see their own collective plus shared entry kinds (`collective.open`, `collective.close`, `member.join`, `finding`, `claim`, `release`, `message`, `review`, `attempt.end`, and `submission`) from sibling non-isolated collectives, subject to round barriers and information-flow restrictions.
+Non-isolated collectives that share a ledger also share coordination and result entries across collective boundaries ([audience.ts](../../src/domains/agentives/audience.ts)). Member readers see their own collective plus shared entry kinds (`collective.open`, `collective.close`, `member.join`, `finding`, `claim`, `release`, `message`, `review`, `attempt.end`, and `submission`) from sibling non-isolated collectives, subject to round barriers and information-flow restrictions.
 
 ### Cross-session agent mail, workspace sharing, and task watching
 
@@ -2465,7 +2465,7 @@ hard block.
   to a PanCode recipe or an external agent, `◆` for one the model started by calling a dispatch tool, and
   a quiet `·` on the board for internal helper runs (transcript helper
   rows use `↳`). A running `◇` on the board is therefore the operator's own work.
-  The footer shows the live worker count (`N workers`) and the Activity page's
+  The footer counts what runs (`N running`, background commands and loops included) and the Activity page's
   Workers rule a summary such as `2 active · 1 done`; neither splits by origin.
 - A `/run` reports its admission once. A run that never started, such as
   one naming an unknown agent or an unusable connection, reads as `<command> refused: <reason>`

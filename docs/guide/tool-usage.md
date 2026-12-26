@@ -1293,7 +1293,7 @@ Member readers on non-isolated collectives that share a ledger see their own
 collective plus shared coordination and result entry kinds (`collective.open`,
 `collective.close`, `member.join`, `finding`, `claim`, `release`, `message`,
 `review`, `attempt.end`, and `submission`) from sibling non-isolated
-collectives unless `shareAcrossCollectives` is `false`, subject to round
+collectives, subject to round
 barriers and information-flow restrictions
 ([audience.ts](../../src/domains/agentives/audience.ts),
 [view.ts](../../src/domains/agentives/view.ts)).
@@ -1391,7 +1391,7 @@ Sessions on registered fleet hosts are discovered, messaged, assigned, and watch
 - **Task and tool watching (`status`):** `action="status"` with `to="session:<id>@<hostId>"` (direct children only, verified via `computeWatchProof`) returns a `SessionView` containing the child's state, surface, active tool snapshot, and creator-assigned `TaskView` entries, chunked cleanly under the 256 KiB wire cap. Pass `timeoutSeconds: 0` (default) for a one-shot snapshot or `1` to `60` seconds for live watching; when the relay is reconnecting, a cached snapshot is labeled `stale (reconnecting)`.
 - **Remote child launch:** `terminal open host=<id> kind=panos cwd=<abs> task=...` stages the launch on that host and opens the tab; the new session claims it and becomes a direct child reachable via `agents send`, `assign`, and `status`. A host running an incompatible relay version refuses mail until `pancode fleet hosts install <id> --yes` updates it. If the host's `pc-<name>` session already runs, `open` with a `task` is refused; send the task with `agents assign`.
 - **Attach task watching:** The attach host ([host.ts](../../src/domains/attach/host.ts), [protocol.ts](../../src/domains/attach/protocol.ts)) merges a session's local `plan` and `operatorTasks` with its mail host's `assigned` and `held` tasks and `activeTool` snapshot into structured `AttachTasks` on initial `hello`, periodic status broadcasts when tasks change, and `:brief` snapshots, so attached observers and paired clients see live task and active-tool progress.
-- **Cross-collective ledger result sharing:** Alongside cross-session mail, member workers on non-isolated collectives sharing an agent ledger also exchange coordination and result entries across sibling non-isolated collectives unless `shareAcrossCollectives` is `false`, subject to round barriers and information-flow restrictions ([audience.ts](../../src/domains/agentives/audience.ts); see [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries)).
+- **Cross-collective ledger result sharing:** Alongside cross-session mail, member workers on non-isolated collectives sharing an agent ledger also exchange coordination and result entries across sibling non-isolated collectives, subject to round barriers and information-flow restrictions ([audience.ts](../../src/domains/agentives/audience.ts); see [`ledger`](#ledger-coordinate-peer-workers-through-typed-entries)).
 
 ```text
 gateway(op="call", capability="agents", args={action: "list"})

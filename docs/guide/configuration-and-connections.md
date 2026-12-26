@@ -823,7 +823,7 @@ PanCode's own catalog has two rows, both on `inception`: `mercury-3` at Inceptio
 Cost appears in these places, and every one renders the journaled facts through one renderer ([`render.ts`](../../src/core/telemetry/render.ts)). How a value keeps its kind from journal to display is described in [honest values](../architecture/telemetry.md#honest-values).
 
 - Each run's `run.settled` record carries its `usage` and `pricing` facts.
-- The footer shows the session total, and the Details page (Alt+U) shows the session ceiling beside it as `ceiling`, which reads `none` when `safety.limits.sessionCostUsd` is `0`.
+- The opened footer (Alt+U) shows the session total.
 - `/usage` shows a `cost` row for the session and for each model.
 - The dispatch board, `pancode fleet` output and the `monitor` tool show a cost per run.
 - The exit summary prints a `Session cost` row, and under `report` a cost per model in its `Models` section, in the same wording as the table below.
