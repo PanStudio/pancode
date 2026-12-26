@@ -26,6 +26,7 @@ import type {
 	UsageTab,
 } from "../../session-control/slash-command-types.js";
 import type { ArtifactProviderDeps } from "../../session-control/view-artifacts.js";
+import type { BackgroundWork } from "../../tools/background-work.js";
 import type { CommandNotice } from "../command-fallbacks.js";
 import type { OpenContextOverlayOptions, openContextOverlay } from "../context-overlay.js";
 import type { createDispatchBoardView } from "../dispatch-board.js";
@@ -78,6 +79,7 @@ export interface OverlayGeneralOpenersDeps {
 	/** Writes a command's record to the transcript. */
 	getSlashNotice?: () => CommandNotice;
 	dispatch: DispatchContract;
+	backgroundWork?: Pick<BackgroundWork, "list">;
 	/** The process's System One, whose engine breakers the Health tab shows; read when the overlay opens. */
 	systemOne?: () => SystemOne | undefined;
 	/** System One's status lines, shown above its breakers on the Health tab. */

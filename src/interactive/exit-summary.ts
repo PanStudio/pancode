@@ -434,6 +434,14 @@ interface Row {
 	value: string;
 }
 
+/** The loops the exit paused and how they go on; the resumed session names each with its own command. */
+function pausedLoopFacts(snapshot: Pick<ExitSummarySnapshot, "pausedLoops">): string[] | null {
+	const [first, ...others] = snapshot.pausedLoops ?? [];
+	if (first === undefined) return null;
+	const more = others.length > 0 ? ` and ${others.length} more` : "";
+	return [`${sanitizeCallTargetText(first)}${more}`, "resume shows how to go on"];
+}
+
 /**
  * The closing line for a visit with no conversation: a launch that sent nothing,
  * or one that only ran a fleet plan. There is no session a resume line could
@@ -464,7 +472,9 @@ export function renderExitSummary(
 	if (snapshot === null) return [];
 	const id = sanitizeCallTargetText(snapshot.sessionId);
 	const resumeCommand = `pancode --resume ${id}`;
-	if (preference === "off") return ["To resume:", resumeCommand];
+	const paused = pausedLoopFacts(snapshot);
+	if (preference === "off")
+		return [...(paused ? [`Paused: ${paused.join(DISPLAY_SEPARATOR)}`] : []), "To resume:", resumeCommand];
 	const tier = outputStyle;
 	const theme = tty ? pancodeTheme() : null;
 	const cells = Math.max(1, Math.floor(width));
@@ -502,7 +512,14 @@ export function renderExitSummary(
 	// The visit's own figures: a card too tight for them folds them into `glance` rather than dropping them.
 	const core: Section[] = [];
 	let glance: Section | null = null;
-	if (!tierPolicy(tier).evidence) {
+	// A session that holds a loop alone never made a call, so its totals would read as zeros and gaps.
+	const loopOnly =
+		snapshot.pausedLoops !== undefined &&
+		snapshot.workers.length === 0 &&
+		spend.kind === "ready" &&
+		!sessionWide &&
+		spend.visitCalls + spend.visitNeverSent === 0;
+	if (!tierPolicy(tier).evidence && !loopOnly) {
 		const model = models.at(-1);
 		routine.push({
 			label: "",
@@ -522,7 +539,7 @@ export function renderExitSummary(
 			],
 		});
 		core.push(...routine);
-	} else {
+	} else if (tierPolicy(tier).evidence) {
 		const hooks = gitHooksSummary(snapshot);
 		const git = internalGitSummary(snapshot);
 		// A hook runs outside the sandbox on the next git command, so these follow the disclosures.
@@ -606,9 +623,11 @@ export function renderExitSummary(
 			lines: [clean(spend.kind === "ready" ? whole(tokenRowFacts(spend.breakdown, tier)) : [SPEND_NOT_AVAILABLE])],
 		};
 		const cost: Section = { label: "cost", lines: [clean(whole(sessionCostFacts(spend, tier)))] };
-		routine.push(tokens, cost);
-		core.push(tokens, cost);
-		routine.push({ label: "verified", lines: [clean(whole(verifiedFacts(spend, tier)))] });
+		if (!loopOnly) {
+			routine.push(tokens, cost);
+			core.push(tokens, cost);
+			routine.push({ label: "verified", lines: [clean(whole(verifiedFacts(spend, tier)))] });
+		}
 		if (tierPolicy(tier).provenance && spend.kind === "ready" && spend.cache !== null) {
 			routine.push({
 				label: "cache",
@@ -810,6 +829,11 @@ export function renderExitSummary(
 		const rows = placed.get(section);
 		return rows ? [{ section, rows }] : [];
 	});
+	// Outside the height budget and no wider than the `resume` label, so it changes no other row.
+	if (paused) {
+		const section: Section = { label: "paused", lines: [paused] };
+		body.push({ section, rows: layout(section, paused.length, false) });
+	}
 	body.push({ section: resumeSection, rows: resumeRows });
 
 	const sessionText = `${narrow ? "" : "session "}${snapshot.sessionName ? `${sanitizeCallTargetText(snapshot.sessionName)} ${GLYPH.sep} ` : ""}${id}`;

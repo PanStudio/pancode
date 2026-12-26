@@ -264,6 +264,7 @@ function rewindVerdictText(record: WorkspaceSnapshotRecord, plan: RewindPlan): s
 function buildRewindIslandParts(
 	rawRecord: WorkspaceSnapshotRecord,
 	rawPlan: RewindPlan,
+	writers: string,
 	width: number,
 ): { verdict: string[]; body: string[]; buttons: string[] } {
 	const theme = pancodeTheme();
@@ -284,6 +285,7 @@ function buildRewindIslandParts(
 			: "A pre-rewind snapshot is taken first, so /rewind can undo this.";
 	const verdict = [
 		...islandVerdict(theme, theme.style("heading", rewindVerdictText(record, plan), { bold: true }), risk, inner),
+		...(actionable && writers ? wrapTextWithAnsi(theme.fg("warning", writers), inner) : []),
 		...wrapTextWithAnsi(theme.fg("annotation", when), inner),
 		...wrapTextWithAnsi(theme.fg("info", promise), inner),
 	];
@@ -344,20 +346,40 @@ function buildRewindIslandParts(
 export interface OpenRewindConfirmOptions {
 	record: WorkspaceSnapshotRecord;
 	plan: RewindPlan;
+	/** What runs now and can overwrite the restored files, each by name; read again for every frame and at Enter. */
+	stillWriting: () => string[];
 	/** Enter: restore. Never called when the plan changes nothing. */
 	onConfirm: () => void;
 	/** Esc: nothing is written. */
 	onCancel: () => void;
 }
 
+/** The writers a preview names before it counts the rest, so the buttons stay on a small screen. */
+const WRITERS_SHOWN = 3;
+
+function writersLine(writers: ReadonlyArray<string>): string {
+	if (writers.length === 0) return "";
+	const more = writers.length > WRITERS_SHOWN ? ` and ${writers.length - WRITERS_SHOWN} more` : "";
+	return displaySafe(
+		`${GLYPH.warn} Still running, can overwrite the restored files: ${writers.slice(0, WRITERS_SHOWN).join(", ")}${more}.`,
+	);
+}
+
 class RewindConfirmBody implements Component, RowBudgetedBody {
 	private rows = 0;
+	private writers = "";
 	private readonly window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: true };
 
 	constructor(
 		private readonly record: WorkspaceSnapshotRecord,
 		private readonly plan: RewindPlan,
+		private readonly stillWriting: () => string[],
 	) {}
+
+	/** Whether the last frame names what runs now: a writer can start between that frame and the Enter that reads it. */
+	writersShown(): boolean {
+		return this.writers === writersLine(this.stillWriting());
+	}
 
 	setBodyRows(rows: number): void {
 		this.rows = Math.max(0, Math.floor(rows));
@@ -373,14 +395,16 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 
 	render(width: number): string[] {
 		const theme = pancodeTheme();
-		return islandFace(theme, buildRewindIslandParts(this.record, this.plan, width), width, this.rows, this.window);
+		this.writers = writersLine(this.stillWriting());
+		const parts = buildRewindIslandParts(this.record, this.plan, this.writers, width);
+		return islandFace(theme, parts, width, this.rows, this.window);
 	}
 
 	invalidate(): void {}
 }
 
 export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOptions): OverlayHandle {
-	const body = new RewindConfirmBody(options.record, options.plan);
+	const body = new RewindConfirmBody(options.record, options.plan, options.stillWriting);
 	const actionable = options.plan.restore.length + options.plan.remove.length > 0 || resetsHead(options.plan);
 	let settled = false;
 	const focus = new FocusBox(body, {
@@ -398,6 +422,10 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 				return;
 			}
 			if (matchesKey(data, "enter") && actionable && body.buttonsShown()) {
+				if (!body.writersShown()) {
+					tui.requestRender();
+					return;
+				}
 				settled = true;
 				options.onConfirm();
 				return;

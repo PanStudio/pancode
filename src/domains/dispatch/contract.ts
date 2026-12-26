@@ -458,6 +458,8 @@ export interface DispatchSnapshot {
 		spend: RunUsageFacts;
 		/** Fleet host this run was placed on; null means the local host. */
 		host: RunHostIdentity | null;
+		/** The folder whose files the run can change; absent on another host, under a read-only permit and while queued. */
+		writesIn?: string;
 		/** Latest capacity dimension that kept a queued run waiting; absent once admitted or before any refusal. */
 		capacityWait?: CapacityRefusal;
 	}>;

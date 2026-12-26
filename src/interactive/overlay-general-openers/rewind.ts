@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { GLYPH } from "../../core/glyphs.js";
+import { repositoryRoot } from "../../core/project-root.js";
+import { shellCommandOnlyReads } from "../../core/read-only-calls.js";
 import { createWorkspaceSnapshots, type WorkspaceSnapshots } from "../../domains/workspace-snapshots/index.js";
+import { backgroundShellLabel } from "../../tools/background-work.js";
 import {
 	formatRewindOutcome,
 	openRewindConfirmOverlay,
@@ -26,8 +29,26 @@ export function createRewindOpener(
 		| "requestRender"
 		| "getSessionId"
 		| "stateDir"
+		| "dispatch"
+		| "backgroundWork"
 	>,
 ): () => void {
+	/** What still runs and can write in this work tree. A task worktree has its own root, also under `.pancode/`. */
+	const stillWriting = (): string[] => {
+		const root = repositoryRoot(process.cwd());
+		const here = (folder: string): boolean => repositoryRoot(folder) === root;
+		const shells = deps.backgroundWork?.list() ?? [];
+		return [
+			...shells
+				.filter((shell) => shell.state === "running" && !shellCommandOnlyReads(shell.command) && here(shell.cwd ?? "."))
+				.map((shell) => `${backgroundShellLabel(shell.command)} (${shell.id})`),
+			...deps.dispatch
+				.snapshot()
+				.running.filter((run) => run.writesIn !== undefined && here(run.writesIn))
+				.map((run) => `worker ${run.agentId} (${run.runId})`),
+		];
+	};
+
 	/** Files are only written while no turn runs: a turn in flight is about to change them again. */
 	const turnBlocksRewind = (): boolean => {
 		const inFlight = deps.isTurnInFlight?.();
@@ -56,6 +77,7 @@ export function createRewindOpener(
 					deps.transitions.handle = openRewindConfirmOverlay(deps.tui, {
 						record,
 						plan: preview.plan,
+						stillWriting,
 						// The preview is a layer over the snapshot list, so Esc goes back to the list with nothing changed.
 						onCancel: () => {
 							deps.closeOverlay();

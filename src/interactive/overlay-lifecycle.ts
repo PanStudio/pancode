@@ -31,6 +31,7 @@ import { reviewAutonomyRaise } from "./yolo-activation.js";
 type OverlayLifecycleApplicationDeps = Pick<
 	import("./interactive-deps.js").InteractiveDeps,
 	| "agents"
+	| "backgroundWork"
 	| "fleetRuns"
 	| "bus"
 	| "chat"
@@ -831,6 +832,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		dataDir: deps.app.dataDir,
 		notify,
 		dispatch: deps.app.dispatch,
+		...(deps.app.backgroundWork ? { backgroundWork: deps.app.backgroundWork } : {}),
 		stateDir: deps.app.stateDir,
 		getSessionMeta: () => deps.app.session?.current() ?? null,
 		...(deps.app.session ? { listSessions: () => deps.app.session?.history() ?? [] } : {}),
