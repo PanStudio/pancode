@@ -10,6 +10,7 @@
  * the block character and the two colours that fit it best: halves, quadrants and eighths only, because the
  * maintainer's font has no triangles.
  */
+import { GLYPH } from "../../core/glyphs.js";
 import { hexRgb } from "../../core/theme-sgr.js";
 import { contrastRatio, type Rgb, relativeLuminance } from "../../core/theme-token-hex.js";
 import { visibleWidth } from "../../engine/tui.js";
@@ -226,10 +227,10 @@ export function cut(text: string, room: number): string {
 	if (visibleWidth(text) <= room) return text;
 	let kept = "";
 	for (const { segment } of graphemes.segment(text)) {
-		if (visibleWidth(kept + segment) >= room) break;
+		if (visibleWidth(kept + segment + GLYPH.ellipsis) > room) break;
 		kept += segment;
 	}
-	return `${kept.trimEnd()}…`;
+	return `${kept.trimEnd()}${GLYPH.ellipsis}`;
 }
 
 // ---- letters ----
