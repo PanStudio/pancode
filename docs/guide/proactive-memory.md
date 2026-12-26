@@ -665,8 +665,7 @@ finish after the process exited. When triggers are pending there, the boundary
 records `silent` with reason `no_consumer` and starts no model call. The rules
 tier is unaffected.
 
-`/memory` shows `step running` in its header while a step is in flight, and the
-Details page's Memory bank row shows `updating`.
+`/memory` shows `step running` in its header while a step is in flight.
 
 ### Outcome semantics
 
