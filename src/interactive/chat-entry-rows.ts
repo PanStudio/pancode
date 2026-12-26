@@ -593,13 +593,13 @@ interface TurnBlock {
 	lines: string[];
 	/** Immutable settled chunks of a live prose block, each non-empty and ending on a non-blank row (#428). */
 	chunks?: readonly (readonly string[])[];
-	/** An action with nested rows under its action row. */
+	/** An action with nested rows under its action row, or a thought of more than one row. */
 	body?: boolean;
 }
 
 /**
  * Trim each block's blank edges, skip empty blocks, and insert `GAP_ROW` between
- * adjacent blocks except consecutive body-less tool rows. A chunked block
+ * adjacent blocks except consecutive body-less tool rows and a one-row thought over its act. A chunked block
  * contributes its settled chunks followed by its tail lines, so both flat joins
  * and the live split path share one implementation of spacing and edge trimming.
  */
@@ -638,7 +638,10 @@ function collectTurnBlockParts(
 			lastRow = lastSource >= firstSource ? (sources[lastSource] as readonly string[]).length : 0;
 		}
 		if (previous !== undefined) {
-			const stacked = previous.kind === "tool" && block.kind === "tool" && !previous.body && !block.body;
+			const stacked =
+				block.kind === "tool" &&
+				!previous.body &&
+				(previous.kind === "thinking" || (previous.kind === "tool" && !block.body));
 			if (!stacked) {
 				parts.push(GAP_ROW);
 				if (trackPieces) pieces.push({ rows: GAP_ROW, start: 0, end: 1 });
@@ -663,7 +666,7 @@ function collectTurnBlockParts(
  * Consecutive body-less actions stack as a single run, the way a list of reads
  * reads as one step, even when a narrow terminal wraps one of their rows; an
  * action with a body (arguments, output, a diff) opens a gap on both sides so
- * its body cannot be mistaken for its neighbor's.
+ * its body cannot be mistaken for its neighbor's. A one-row thought stands on the act it led to.
  */
 function joinTurnBlocks(
 	blocks: readonly TurnBlock[],
@@ -968,7 +971,7 @@ export function renderEntryLines(
 					if (oldest !== undefined) cached.layouts.delete(oldest);
 				}
 			}
-			blocks.push({ kind: "thinking", lines });
+			blocks.push({ kind: "thinking", lines, body: lines.length > 1 });
 			return;
 		}
 		lastMarker = { kind: "thinking", lines: [renderSettledThinkingMarker(UNMEASURED_REASONING, width)] };
