@@ -50,11 +50,11 @@ Every command enables Node's module compile cache under PanCode's cache director
 
 Output detail never overrides `interface.smoothStreaming` or terminal motion preferences.
 
-The ASCII glyph set (`PANCODE_ASCII=1`, `TERM=dumb`, `TERM=unknown`, or a bare `C` or `POSIX` locale) and screen-reader mode (`PANCODE_SCREEN_READER=1`) always get the identity header. `TERM=dumb` and `TERM=unknown` also disable color. The thinking meter uses ordinary filled and hollow dots. Screen-reader mode replaces the meter with exact effort text.
+The ASCII glyph set (`PANCODE_ASCII=1`, `TERM=dumb`, `TERM=unknown`, or a bare `C` or `POSIX` locale) and screen-reader mode (`PANCODE_SCREEN_READER=1`) always get the welcome and the header as plain rows. `TERM=dumb` and `TERM=unknown` also disable color.
 
-The Stage 0 welcome and the hydrated welcome share the tier policy. The Detailed deck drawer stays folded while a launchpad is visible. Layout details are in [Welcome launchpad and session header](tui-design.md#41-welcome-launchpad--session-header).
+Stage 0 and the hydrated application draw the welcome with the same component, which at Stage 0 knows only the folder. Layout details are in [Welcome launchpad and session header](tui-design.md#41-welcome-launchpad--session-header).
 
-The identity header is a presentation mode. It removes artwork and welcome-only reads, which lowers the bytes written before hydration, but it runs the same hydration as the launchpad. Treat it as a rendering and transport saving, and measure before claiming a startup speedup.
+The plain rows are a presentation mode. They leave out the picture, which lowers the bytes written before hydration, but the reads and the hydration stay the same. Treat them as a rendering and transport saving, and measure before claiming a startup speedup.
 
 ## Worker boundary
 
