@@ -5,7 +5,7 @@ import path from "node:path";
 import { canonicalizeRawPath } from "../../core/path-canonical.js";
 import { asRecord } from "../../core/type-guards.js";
 
-/** Epoch milliseconds between which PanCode itself may have written files. */
+/** Epoch milliseconds between which this session may have written files. */
 export interface WriteSpan {
 	from: number;
 	to: number;
@@ -33,19 +33,21 @@ function fileAt(target: string): Stats | null {
 const holds = (span: WriteSpan, at: number): boolean => at >= span.from - TICK_MS && at <= span.to + TICK_MS;
 
 /**
- * The files among `paths` that something other than this session's tool calls changed after `since`: the person's
- * editor or shell, a command left in the background, another session. Read from what the session file holds, the time
- * each call ran and the state each write and edit replaced and left, against the time of the file's last change, which
- * no program can set. So it is certain for a file it names, and silent on what these cannot show: a change made while a
- * call ran, one that a later command, unlike a later write or edit, wrote over, and one that a rewind put back.
+ * The files among `paths` that something other than this session changed after `since`: the person's editor or shell,
+ * another program, another session. Read from what the session file holds, the time each call and background command
+ * ran and the state each write and edit replaced and left, against the time of the file's last change, which no program
+ * can set. `others` are the times that file does not hold: rewinds, runs, playbooks and loop commands. So it is certain
+ * for a file it names, and silent on what these cannot show: a change made while any of them ran, one that a later
+ * command, unlike a later write or edit, wrote over, and one that a rewind put back.
  */
 export function changedOutsideCalls(
 	files: { root: string; cwd: string; paths: ReadonlyArray<string> },
 	since: number,
 	entries: ReadonlyArray<unknown>,
-	rewinds: ReadonlyArray<WriteSpan>,
+	others: ReadonlyArray<WriteSpan>,
 ): string[] {
-	const spans: WriteSpan[] = [...rewinds];
+	const spans: WriteSpan[] = [...others];
+	const background = new Map<string, WriteSpan>();
 	const running = new Map<unknown, WriteSpan & { path: unknown }>();
 	const left = new Map<string, FileState>();
 	const replaced = new Map<string, number[]>();
@@ -53,6 +55,13 @@ export function changedOutsideCalls(
 		const entry = asRecord(raw);
 		const payload = asRecord(entry?.payload);
 		const at = Date.parse(String(entry?.timestamp));
+		// The conversation is told when a background command ended, also when it ended with a process that closed.
+		const told = background.size > 0 ? JSON.stringify(raw) : "";
+		for (const [id, command] of background) {
+			if (!told.includes(`${id} finished: `)) continue;
+			command.to = at;
+			background.delete(id);
+		}
 		if (entry?.role === "tool_call") {
 			const call = { from: at, to: Number.POSITIVE_INFINITY, path: asRecord(payload?.args)?.path };
 			spans.push(call);
@@ -64,8 +73,14 @@ export function changedOutsideCalls(
 			const call = running.get(payload?.toolCallId);
 			if (call === undefined) continue;
 			running.delete(payload?.toolCallId);
+			const details = asRecord(asRecord(payload?.result)?.details);
+			if (details?.outcome === "backgrounded") {
+				call.to = Number.POSITIVE_INFINITY;
+				background.set(String(details.backgroundId), call);
+				continue;
+			}
 			call.to = at;
-			const file = asRecord(asRecord(asRecord(payload?.result)?.details)?.file);
+			const file = asRecord(details?.file);
 			if (!file?.after || typeof call.path !== "string") continue;
 			const [before, after] = [file.before as FileState | null, file.after as FileState];
 			// The files are on a disk with another clock, such as a file server's: no time on them tells anything.

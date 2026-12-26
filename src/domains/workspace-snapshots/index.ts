@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+export type { WriteSpan } from "./outside-changes.js";
 export type { RewindRef, SnapshotPin } from "./pins.js";
 export type {
 	RewindKept,

@@ -33,6 +33,7 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "agents"
 	| "backgroundWork"
 	| "fleetRuns"
+	| "jobs"
 	| "bus"
 	| "chat"
 	| "commitSetting"
@@ -833,6 +834,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		notify,
 		dispatch: deps.app.dispatch,
 		...(deps.app.backgroundWork ? { backgroundWork: deps.app.backgroundWork } : {}),
+		...(deps.app.jobs ? { jobs: deps.app.jobs } : {}),
 		stateDir: deps.app.stateDir,
 		getSessionMeta: () => deps.app.session?.current() ?? null,
 		...(deps.app.session ? { listSessions: () => deps.app.session?.history() ?? [] } : {}),
