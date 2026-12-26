@@ -674,20 +674,11 @@ async function executeRunCommand(
 							...(options.noMcp ? { noMcp: true } : {}),
 							...(skillPaths.length > 0 ? { skillPaths } : {}),
 							...(borrowed !== null
-								? {
-										startupSettings: borrowed.settings,
-										...(startupLayered !== undefined
-											? { startupProjectWarning: formatSettingsLayerWarning(startupLayered) }
-											: {}),
-									}
+								? { startupSettings: borrowed.settings }
 								: startupLayered !== undefined
-									? {
-											startupSettings: startupLayered.settings,
-											startupSettingsSources: startupLayered.sources,
-											startupProjectWarning: formatSettingsLayerWarning(startupLayered),
-											emitStartupProjectWarning: true,
-										}
+									? { startupSettings: startupLayered.settings, startupSettingsSources: startupLayered.sources }
 									: {}),
+							...(startupLayered !== undefined ? { startupProjectWarning: formatSettingsLayerWarning(startupLayered) } : {}),
 							headless: {
 								// SPEC 6.8 step 1: the schema and one line ride the task text; no tool or system fragment varies.
 								prompt:

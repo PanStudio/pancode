@@ -41,6 +41,7 @@ import type { SandboxMode } from "../core/sandbox/types.js";
 import { unixSocketHostState } from "../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath } from "../core/sandbox/worker-process.js";
 import { safetyKeyRemedy } from "../core/settings-issues.js";
+import { formatSettingsLayerIssue, skippedLayerIssues } from "../core/settings-layer-diagnostics.js";
 import {
 	type LayeredSettings,
 	layeredConfineList,
@@ -599,6 +600,24 @@ async function unsavedRouteHere(): ReturnType<typeof unsavedChatRoute> {
 	}
 }
 
+/** What an approved project settings file sets that PanCode cannot use. Its unknown keys and its version have own rows. */
+function projectSettingsFindings(workspaceRoot: string): DoctorFinding[] {
+	try {
+		const layered = readLayeredSettings(workspaceRoot);
+		return skippedLayerIssues(layered)
+			.filter((issue) => !issue.notice && issue.path !== "version" && !issue.message.startsWith("unknown key"))
+			.map((issue) => ({
+				ok: true,
+				level: "warn",
+				name: "project settings.yaml",
+				detail: `${formatSettingsLayerIssue(layered, issue)}. PanCode ignores it: fix it, then approve the file again with \`pancode config trust settings\``,
+			}));
+	} catch {
+		// Unreadable user settings have their own row.
+		return [];
+	}
+}
+
 const FIX_SCOPE =
 	"local state: dirs, permissions, YAML booleans, stores, sandbox cache, stale claims, GUI launchers, checkout build, fleet preflight recording, and confirmed unknown-key removals and model IDs";
 
@@ -867,6 +886,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		if (settingsRow >= 0) findings.splice(settingsRow + 1, 0, ...unknownKeyFindings);
 		else findings.push(...unknownKeyFindings);
 	}
+	findings.push(...projectSettingsFindings(workspaceRoot));
 	const userSettings = untouched ? null : readUserSettings();
 	const safety = userSettings?.safety ?? DEFAULT_SETTINGS.safety;
 	const hostFacts = observeHostCapacityFacts();
