@@ -148,9 +148,13 @@ function deleteLeaf(document: Record<string, unknown>, path: string): boolean {
 function deleteKeys(document: Record<string, unknown>, keys: readonly string[]): boolean {
 	const parents: Array<Record<string, unknown>> = [document];
 	for (const key of keys.slice(0, -1)) {
-		const next = (parents.at(-1) as Record<string, unknown>)[key];
+		const parent = parents.at(-1) as Record<string, unknown>;
+		const next = parent[key];
 		if (next === null || typeof next !== "object" || Array.isArray(next)) return false;
-		parents.push(next as Record<string, unknown>);
+		// Settings a YAML alias joins are one object here; the copy keeps the change out of the others.
+		const own = { ...next } as Record<string, unknown>;
+		parent[key] = own;
+		parents.push(own);
 	}
 	const leaf = keys.at(-1) as string;
 	const owner = parents.at(-1) as Record<string, unknown>;
