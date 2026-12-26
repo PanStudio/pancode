@@ -10,6 +10,7 @@ import { LONG_TOOL_DURATION_MS, tierPolicy } from "../../core/presentation-tier.
 import { renderCalls } from "../../core/telemetry/render.js";
 import { terminalBackground } from "../../core/terminal-background.js";
 import { asciiOnly, colorDepth, screenReaderMode } from "../../core/terminal-preferences.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
 import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
@@ -232,6 +233,21 @@ const activeWorkers = (state: FooterDashboardRenderState): DispatchBoardRow[] =>
 	state.dispatchRows.filter((row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status));
 const runningShells = (state: FooterDashboardRenderState) =>
 	(state.backgroundShells ?? []).filter((shell) => shell.state === "running");
+/**
+ * The command the turn itself runs; one that is over at once would only flicker. Of several it is the first, so a short
+ * one beside it moves no row. A dispatch stands there as its workers.
+ */
+function turnCommand({ now, status }: FooterDashboardRenderState) {
+	const { phase, resumePhase, activeTools = [], tool } = status;
+	// A command silent for minutes reads as stuck and still runs.
+	if ((phase === "stuck" ? resumePhase : phase) !== "tool_running") return [];
+	const call = [...activeTools, tool].find(
+		(at) =>
+			at && !at.judging && at.toolName !== ToolNames.Dispatch && now - (at.startedAt ?? now) >= LONG_TOOL_DURATION_MS,
+	);
+	return call ? [{ id: "", command: call.target, startedAt: call.startedAt ?? now }] : [];
+}
+
 /** How long the turn at work has run. */
 const turnMs = ({ now, status }: FooterDashboardRenderState): number => (status.since > 0 ? now - status.since : 0);
 
@@ -242,13 +258,9 @@ const windowSize = (state: FooterDashboardRenderState): string => {
 
 /** What Detailed adds to the closed footer; a fact nobody knows is left out. */
 function detailRows(state: FooterDashboardRenderState): StoneFacts["rows"] {
-	const { now, session, status, telemetry } = state;
+	const { session, status, telemetry } = state;
 	const { used } = contextOccupancyFrom(state);
-	const { tool, toolStartedAt } = status;
-	const ran = status.phase === "tool_running" && tool && !tool.judging && toolStartedAt ? now - toolStartedAt : 0;
-	// A call that is over at once would only flicker here.
-	const call = tool && ran >= LONG_TOOL_DURATION_MS ? { name: clean(tool.target), time: turnClock(ran) } : null;
-	const [first] = [...(call ? [call] : []), ...runningThings(state)];
+	const [first] = runningThings(state);
 	const [loops, every] = lastWords(state) ?? [isMainBusy(status) ? "Nothing else is running" : "Nothing is running", ""];
 	const said = (...words: Array<string | false | null>): string => words.filter(Boolean).join(", ");
 	const window = windowSize(state);
@@ -293,7 +305,7 @@ export interface FooterChoice {
 	readonly id: string;
 }
 
-/** Workers and shells: the one that waits for the operator first, then the newest. */
+/** The turn's own command, workers and shells: the one that waits for the operator first, then the newest. */
 function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts["things"][number] & FooterChoice> {
 	const { now } = state;
 	const things = [
@@ -306,7 +318,7 @@ function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts[
 			ms: row.status === "enqueued" ? 0 : row.startedAtMs === undefined ? row.elapsedMs : now - row.startedAtMs,
 			queued: row.status === "enqueued",
 		})),
-		...runningShells(state).map((shell) => ({
+		...[...turnCommand(state), ...runningShells(state)].map((shell) => ({
 			id: shell.id,
 			name: clean(shell.command),
 			does: "",
@@ -324,10 +336,11 @@ function runningThings(state: FooterDashboardRenderState): Array<OpenStoneFacts[
 	}));
 }
 
-/** The running things in the order they stand in, the tasks before them and the loops after them. */
+/** The running things in their order between the tasks and the loops. The turn's own command has no id: Esc stops it. */
 export function footerChoices(state: FooterDashboardRenderState): FooterChoice[] {
 	const tasks: FooterChoice[] = footerFacts(state, true).tasks === null ? [] : [{ kind: "tasks", id: "tasks" }];
-	return [...tasks, ...runningThings(state), ...(state.loops ?? []).map(({ id }) => ({ kind: "loop" as const, id }))];
+	const things = runningThings(state).filter(({ id }) => id !== "");
+	return [...tasks, ...things, ...(state.loops ?? []).map(({ id }) => ({ kind: "loop" as const, id }))];
 }
 
 /** `loop 1 of 2, every 5 min: check the build`. */
