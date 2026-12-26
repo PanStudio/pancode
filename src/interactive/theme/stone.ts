@@ -64,8 +64,8 @@ export interface StoneFacts {
 	readonly model: readonly string[];
 	readonly level: string;
 	readonly autonomy: string;
-	/** Set at yolo; `limit` names the cap that is nearly used up. */
-	readonly yolo: { readonly limit: string | null } | null;
+	/** Set at yolo; `limit` names the cap that is nearly used up, `exposed` is `no sandbox` or `UNCONFINED` there. */
+	readonly yolo: { readonly limit: string | null; readonly exposed: string | null } | null;
 	/** Share of the context window in use; null while nobody knows. */
 	readonly used: number | null;
 }
@@ -227,7 +227,7 @@ export function noticeRuns(
 export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours, glint = STILL): string[] {
 	const k = tonesOn(colours);
 	const sheet = new Sheet(cols, 3, colours);
-	const { ask, yolo, clock, tasks, notice } = facts;
+	const { ask, yolo, clock, tasks } = facts;
 	const name = facts.model.at(-1) ?? "";
 	const small = cols < WIDE;
 	const busy = clock !== null && ask === null;
@@ -244,17 +244,24 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 		: ask !== null
 			? [[clock ?? "", k.ink, true]]
 			: [["Your turn", k.amber, true]];
-	const percent = facts.used === null ? "" : `${Math.round(facts.used * 100)}%`;
+	let percent = facts.used === null ? "" : `${Math.round(facts.used * 100)}%`;
 
+	const gap = small && ask !== null ? " " : "  ";
 	let said: Run[] = [];
 	if (ask !== null) {
 		const keys = small
 			? ask.keys.map(({ key, short }) => `  ${key} ${short}`).join("")
 			: ` ${ask.keys.map(({ key, long }) => `   ${key} ${long}`).join("")}`;
 		// The point never reaches what stands beside it, so the words between the name and the keys give way.
-		const ends = Math.max(wide(beside), visibleWidth(percent + (small ? "" : name))) + 5;
-		const room = 2 * Math.floor(middle - ends - 5) - visibleWidth(keys);
-		const what = small ? ask.brief : ask.wants;
+		const roomBeside = (words: string): number =>
+			2 * Math.floor(middle - Math.max(wide(beside), visibleWidth(words)) - 10) - visibleWidth(keys);
+		const exposed = yolo?.exposed ? `YOLO${gap}${yolo.exposed}` : "YOLO";
+		const rights = yolo ? [`${exposed} ${percent}`, exposed, `YOLO ${percent}`, "YOLO"] : [];
+		const least = rights.find((words) => roomBeside(words) >= visibleWidth(ask.who));
+		if (least !== undefined && !least.endsWith(percent)) percent = "";
+		const room = roomBeside(least ?? percent + (small ? "" : name));
+		const terse = least !== undefined && room < visibleWidth(ask.who) + 2 + LEAST_ASKED;
+		const what = terse ? "" : small ? ask.brief : ask.wants;
 		const who = cut(ask.who, what === "" ? room : Math.floor(room / 2));
 		const link = what === "" ? "" : small ? ": " : " ";
 		const told = cut(what, room - visibleWidth(who + link));
@@ -303,6 +310,17 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 
 	const near = middle - open - 2;
 	const far = middle + open + 2;
+	const percentAt = right - 1.5 - visibleWidth(percent);
+	const span = Math.round(percentAt) - 1 - Math.round(far);
+	const loud = (text: string): Run[] => [
+		["YOLO", k.dark, true],
+		[text && gap + text, k.dark],
+	];
+	// A limit comes before what YOLO runs without; what has no room beside YOLO stands at the left end.
+	const warns = [yolo?.limit, yolo?.exposed].flatMap((text) => text || []);
+	const from = warns.findIndex((_, at) => wide(loud(warns.slice(at).join(", "))) <= span);
+	const beyond = warns.splice(0, from < 0 ? warns.length : from).join(", ");
+	const notice = facts.notice ?? (beyond ? { forms: [beyond], alarm: true } : null);
 	const counted: Run = [`${tasks?.done} of ${tasks?.total}`, k.ink, true];
 	const ends: Run[][] =
 		tasks !== null && ask === null ? [[counted, [small ? " done" : " tasks done", k.ink]], [counted]] : [];
@@ -314,8 +332,6 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 	word(notice ? noticeRuns(notice, room, k) : fitting(ends, room), 3);
 
 	const ink = yolo ? k.dark : k.ink;
-	const percentAt = right - 1.5 - visibleWidth(percent);
-	const span = Math.round(percentAt) - 1 - Math.round(far);
 	const rest = (...parts: string[]): string => {
 		const words = parts.filter(Boolean).join(", ");
 		return words === "" ? "" : ` ${words}`;
@@ -329,20 +345,12 @@ export function drawStone(facts: StoneFacts, cols: number, colours: StoneColours
 			[tail, k.mid],
 		]);
 	};
-	const loud = (text: string): Run[] => [
-		["YOLO", k.dark, true],
-		[text === "" ? "" : `  ${text}`, k.dark],
-	];
+	const warned = warns.map((text) => `, ${text}`).join("");
 	const forms: Run[][] = yolo
 		? [
-				...(yolo.limit !== null
-					? [...each((model) => loud(`${model}, ${yolo.limit}`)), loud(yolo.limit), [[yolo.limit, k.dark, true] as const]]
-					: small || ask !== null
-						? []
-						: each((model) => loud(`${model} acts without asking`))),
-				...each(loud),
-				loud(cut(name, span - 6)),
-				loud(""),
+				...(warned || small || ask !== null ? [] : each((model) => loud(`${model} acts without asking`))),
+				...each((model) => loud(model + warned)),
+				...(warned ? [loud(warns.join(", "))] : [loud(cut(name, span - 6)), loud("")]),
 			]
 		: ask !== null
 			? small

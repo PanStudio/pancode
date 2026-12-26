@@ -65,7 +65,8 @@ export interface TierPolicy {
 	hintRow: boolean;
 	/** Lowest notice level the footer notice row shows; alerts ignore it. */
 	noticeFloor: NoticeFloor;
-	dashboardRows: number;
+	/** Rows of the closed footer. */
+	footerRows: number;
 	/** Physical rows of the exit summary for a terminal this many rows tall. */
 	exitRows: (terminalRows: number) => number;
 	pickerDetail: PickerDetail;
@@ -114,7 +115,7 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		boardFacts: ["doing", "task"],
 		hintRow: false,
 		noticeFloor: "warning",
-		dashboardRows: 2,
+		footerRows: 1,
 		exitRows: () => 5,
 		pickerDetail: "status",
 		listDescriptions: "focused",
@@ -152,7 +153,7 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		boardFacts: ["doing", "task", "slots", "started"],
 		hintRow: true,
 		noticeFloor: "info",
-		dashboardRows: 4,
+		footerRows: 3,
 		exitRows: () => 12,
 		pickerDetail: "facts",
 		listDescriptions: "all",
@@ -190,7 +191,7 @@ const POLICIES: Readonly<Record<OutputStyle, TierPolicy>> = {
 		boardFacts: "all",
 		hintRow: true,
 		noticeFloor: "info",
-		dashboardRows: 6,
+		footerRows: 3,
 		exitRows: (terminalRows) => Math.max(1, Math.min(terminalRows - 2, 24)),
 		pickerDetail: "pane",
 		listDescriptions: "all",
