@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { stepStarts } from "../../tools/task-worktree-step.js";
 import type { Playbook } from "../agents/playbook.js";
 import { type ExecutionPlan, executionPlanAncestors, executionPlanIdentityHash } from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
@@ -98,12 +99,13 @@ interface TakenOverStep {
  * What a resume takes over: the proven steps in plan order up to the first that did not succeed. A loop that passed is
  * one unit, its red checks and repairs included, and the attempts it never needed have no result and end nothing. One
  * that ran out of tries or was cut off runs again from its first step that did not succeed, and ends nothing for the
- * steps beside it. A repair that failed does: the files go back to before it, and the steps after it with them.
+ * steps beside it. With `gapEnds` false `prior` holds only what may be taken over, so a step it lacks ends nothing.
  */
 export function takenOverSteps(
 	plan: ExecutionPlan,
 	prior: ReadonlyMap<string, ExecutionStepResult>,
 	sealedRoot: string | null,
+	gapEnds: boolean,
 ): Map<string, TakenOverStep> {
 	const proven = new Map<string, TakenOverStep>();
 	const verdictHolds = sealedRoot === null ? null : sealedStepVerdicts(sealedRoot);
@@ -142,11 +144,36 @@ export function takenOverSteps(
 		const loopPassed = step.loop !== undefined && passed.has(step.loop.loopId);
 		const line = [step.id, ...executionPlanAncestors(plan, step.id)];
 		if (!loopPassed && found?.result.succeeded !== true) {
-			if (!line.some((id) => open.has(id))) break;
-			again.add(step.id);
+			if (line.some((id) => open.has(id))) again.add(step.id);
+			else if (gapEnds || prior.has(step.id)) break;
 		} else if (found !== undefined && !line.some((id) => again.has(id))) taken.set(step.id, found);
 	}
 	return taken;
+}
+
+/**
+ * The results of a run that a resume may take over. After a repair that failed the files go back to before the first
+ * writing step that was not done, so what was recorded from there on is no longer in them; what was recorded before
+ * is, wherever the plan lists the step, and no gap ends the take-over.
+ */
+function standingResults(
+	record: FleetRunRecord,
+	plan: ExecutionPlan,
+): { prior: Map<string, ExecutionStepResult>; gapEnds: boolean } {
+	const prior = new Map(record.steps.map(({ stepId, result }) => [stepId, result]));
+	const failed = plan.steps.filter(({ id, loop }) => loop?.role !== "check" && prior.get(id)?.succeeded === false);
+	if (!failed.some(({ loop }) => loop?.role === "repair")) return { prior, gapEnds: true };
+	let started: string[] = [];
+	try {
+		if (plan.isolation === "worktree")
+			started = stepStarts({ path: record.cwd, runId: record.worktree ?? record.id }).flatMap(({ steps }) => steps);
+	} catch {
+		// The run opens the worktree next and says what Git refuses. The files never go back behind a step taken over.
+	}
+	const back = record.steps.findIndex(({ stepId }) => started.includes(stepId));
+	if (back >= 0) for (const { stepId } of record.steps.slice(back)) prior.delete(stepId);
+	for (const { id } of failed) prior.delete(id);
+	return { prior, gapEnds: false };
 }
 
 /** Validate a prior record and retain what {@link takenOverSteps} takes over from it. */
@@ -195,7 +222,7 @@ export function planFleetResume(
 		}
 		return { ok: false, reason: "plan-hash", priorHash, currentHash, diff };
 	}
-	const priorByStep = new Map(record.steps.map((entry) => [entry.stepId, entry.result]));
-	const taken = takenOverSteps(plan, priorByStep, options?.verifySealed === true ? record.id : null);
+	const { prior, gapEnds } = standingResults(record, plan);
+	const taken = takenOverSteps(plan, prior, options?.verifySealed === true ? record.id : null, gapEnds);
 	return { ok: true, replayed: new Map([...taken].map(([id, { result }]) => [id, result])) };
 }
