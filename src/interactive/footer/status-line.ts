@@ -11,7 +11,7 @@ import { COST_NOT_MEASURED } from "../../core/telemetry/render.js";
 import { terminalBackground } from "../../core/terminal-background.js";
 import { asciiOnly, colorDepth } from "../../core/terminal-preferences.js";
 import { describeMissing } from "../../domains/install/setup-status.js";
-import { autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
+import { autonomyModeReadout, autonomyWindowReadout } from "../../domains/safety/autonomy-readout.js";
 import { taskBoardCounts } from "../../domains/session/task-board.js";
 import { getKeybindings, stripTerminalSequences } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -323,6 +323,14 @@ function lastWords({ loops = [], workspace }: FooterDashboardRenderState): OpenS
 export function openFooterFacts(state: FooterDashboardRenderState, chosen?: FooterChoice): OpenStoneFacts {
 	const facts = footerFacts(state, true);
 	const { level } = facts;
+	const osSandbox = state.session.autonomyWindow?.osSandbox;
+	const { word, tone } = autonomyModeReadout({
+		confinement: state.session.yoloConfinement,
+		osSandbox,
+		narrow: true,
+		dot: "",
+	});
+	const unconfined = tone === "error";
 	const { contextWindow } = contextOccupancyFrom(state);
 	const weekly = state.quotaRoute ? routeWeeklyQuota(state.quotaRoute, state.quota ?? []) : null;
 	const cost = state.telemetry.kind === "ready" ? state.telemetry.cost : null;
@@ -333,6 +341,7 @@ export function openFooterFacts(state: FooterDashboardRenderState, chosen?: Foot
 		chosen?.kind === "shell" ? ["x stops"] : [`${opens}, x stops`, `${GLYPH.enterKey} open, x stop`, "x stops"];
 	return {
 		...facts,
+		exposed: facts.yolo && (unconfined || osSandbox === false) ? { word, alarm: unconfined } : null,
 		...(loop >= 0 ? { notice: null, footChosen: true } : {}),
 		...(chosen?.kind === "tasks" ? { tasksKey: opens } : {}),
 		things: runningThings(state).map((thing) => (thing.id === chosen?.id ? { ...thing, keys } : thing)),

@@ -51,6 +51,8 @@ export interface OpenStoneFacts extends StoneFacts {
 	/** The key of the chosen tasks, and whether the last row is the chosen one. */
 	readonly tasksKey?: string | undefined;
 	readonly footChosen?: boolean;
+	/** `no sandbox` or `UNCONFINED` where YOLO runs that way; null where it is sandboxed or nobody knows. */
+	readonly exposed: { readonly word: string; readonly alarm: boolean } | null;
 	/** `thinking high`, the level's long form. */
 	readonly thinking: string;
 	/** The size of the context window, `1M`. */
@@ -82,7 +84,7 @@ const FIGURES: Readonly<Record<string, string>> = {
 /** `rows` is what the screen can give; the stone takes what its form needs. */
 export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number, colours: StoneColours): string[] {
 	const k = tonesOn(colours);
-	const { ask, clock, tasks, things, yolo, notice, foot, used, week } = facts;
+	const { ask, clock, tasks, things, yolo, exposed, notice, foot, used, week } = facts;
 	const busy = clock !== null;
 	const small = cols < LARGE.cols || rows < LARGE.rows;
 	const height = Math.min(rows, small ? LEAST_OPEN_ROWS : busy ? 16 : 15);
@@ -260,7 +262,13 @@ export function drawOpenStone(facts: OpenStoneFacts, cols: number, rows: number,
 	}
 	const at = !busy ? 1 : small ? 2 : 4;
 	const level: Run[] = yolo ? [["YOLO", k.ink, true]] : [[facts.autonomy, k.ink]];
-	centred(at, yolo?.limit ? fitting([[...level, [`, ${yolo.limit}`, k.ink]], level], 2 * (height - at - 2)) : level);
+	// The point has no room for the limit as well, which the closed footer still names.
+	const beside: Run[] = exposed
+		? [[` ${exposed.word}`, exposed.alarm ? k.hot : k.amber, exposed.alarm]]
+		: yolo?.limit
+			? [[`, ${yolo.limit}`, k.ink]]
+			: [];
+	centred(at, fitting([[...level, ...beside], level], 2 * (height - at - 2)));
 	const wideAt = (line: number): number => 2 * (height - top - line) - 9;
 	const words = ask ? ask.who.split(" ") : busy ? [] : ["your", "turn"];
 	const whole = !ask?.wants && words.every((word, line) => visibleWidth(word) <= wideAt(line));

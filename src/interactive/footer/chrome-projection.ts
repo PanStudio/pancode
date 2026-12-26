@@ -125,6 +125,7 @@ export function projectFooterRenderState(
 			name: workspace.session.name,
 			connection,
 			autonomy: autonomy.mode,
+			yoloConfinement: autonomy.yoloConfinement,
 			...(autonomy.window ? { autonomyWindow: autonomy.window } : {}),
 			modelId: route.modelId,
 			...(routeDataClassWord !== undefined ? { dataClassWord: routeDataClassWord } : {}),

@@ -679,7 +679,8 @@ describe("autonomy window", () => {
 
 		for (const width of [60, 74, 80, 86, 96, 104, 160]) {
 			const deck = footerAt({ ...status, osSandbox: false }, width, "deck").split("\n");
-			match(deck.join("\n"), /YOLO/u, `${width} columns`);
+			match(deck.join("\n"), /YOLO no sandbox/u, `${width} columns`);
+			doesNotMatch(footerAt(status, width, "deck"), /sandbox|contained/u);
 			strictEqual(deck[2], footerAt(status, width, "deck").split("\n")[2]);
 			const statusRow = footerAt(status, width, "standard");
 			if (width >= 74) match(statusRow, /YOLO {2}Sonnet 4\.6/u);
