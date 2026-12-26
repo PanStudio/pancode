@@ -229,6 +229,16 @@ export function listFleetRuns(limit = MAX_FLEET_RUN_SCAN): FleetRunRecord[] {
 	return records.slice(0, Math.max(0, limit));
 }
 
+/**
+ * The run a resume of `runId` takes up: the last one that worked in its task worktree, because the files are as that one
+ * left them. Whoever repeats a resume that was killed names the run before it, whose results may be gone from the files.
+ */
+export function readFleetRunToResume(runId: string): FleetRunRecord | null {
+	const named = readFleetRun(runId);
+	if (named?.worktree === undefined) return named;
+	return listFleetRuns().find(({ worktree }) => worktree === named.worktree) ?? named;
+}
+
 /** The fleet step a run settled, as the newest fleet root that recorded it judged the step. */
 export interface FleetStepVerdict {
 	rootId: string;

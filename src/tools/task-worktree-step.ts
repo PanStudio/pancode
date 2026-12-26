@@ -4,9 +4,9 @@
  * What lets a resumed playbook start a step that failed or was cut off (a kill, a stop, a crash) from clean files. Before
  * writing steps start, every file Git takes in the task worktree is committed beside its branch, under a ref whose
  * message names the steps; the ref goes once they are done. A resume that still finds it puts what they had changed aside
- * under a second ref and takes the files back to that commit. When a plan goes on after a step that was not done, the
- * next start has the start of that step as its second parent, so a resume knows every step that ran since. Both refs sit
- * in the shared `refs/pancode/`, because `git gc` in the checkout deletes what only a worktree's own refs hold.
+ * under a second ref and takes the files back to that commit. When a plan goes on after a step that was not done, that
+ * start stays and names the later steps as well, because their change goes with the files. Both refs sit in the shared
+ * `refs/pancode/`, because `git gc` in the checkout deletes what only a worktree's own refs hold.
  */
 
 import { snapshotTree } from "./task-land.js";
@@ -24,25 +24,26 @@ function currentTree(path: string): string {
 	return snapshotTree(path, "HEAD", landedUntrackedPaths(path, new Map()));
 }
 
-function commitTree(path: string, tree: string, parents: string[], ...paragraphs: string[]): string {
+function commitTree(path: string, tree: string, parent: string, ...paragraphs: string[]): string {
 	return git(path, [
 		...["-c", `user.name=${COMMIT_IDENTITY}`, "-c", `user.email=${COMMIT_IDENTITY}@local`],
-		...["commit-tree", "--no-gpg-sign", tree, ...parents.flatMap((parent) => ["-p", parent])],
+		...["commit-tree", "--no-gpg-sign", tree, "-p", parent],
 		...paragraphs.flatMap((paragraph) => ["-m", paragraph]),
 	]);
 }
 
 /**
- * Keep the files as they stand before `stepIds` start; with `afterNotDone` the start of the step before them
- * that was not done stays behind it. Throws when Git cannot, and keeps no older start then.
+ * Keep the files as they stand before `stepIds` start; with `afterNotDone` the start kept for a step before them that was
+ * not done stays, and names them too. Throws when Git cannot, and keeps no start then.
  */
 export function keepStepStart(worktree: StepWorktree, stepIds: ReadonlyArray<string>, afterNotDone: boolean): void {
 	const { path, runId } = worktree;
-	const ref = startRef(runId);
-	const names = `The files before ${stepIds.join(", ")}`;
 	try {
-		const parents = afterNotDone ? ["HEAD", ref] : ["HEAD"];
-		git(path, ["update-ref", ref, commitTree(path, currentTree(path), parents, names, JSON.stringify(stepIds))]);
+		const kept = afterNotDone ? stepStart(worktree) : null;
+		const steps = [...new Set([...(kept?.steps ?? []), ...stepIds])];
+		const tree = kept === null ? currentTree(path) : `${kept.commit}^{tree}`;
+		const names = [`The files before ${steps.join(", ")}`, JSON.stringify(steps)];
+		git(path, ["update-ref", startRef(runId), commitTree(path, tree, kept?.base ?? "HEAD", ...names)]);
 	} catch (error) {
 		dropStepStart(worktree);
 		throw error;
@@ -59,17 +60,12 @@ interface StepStart {
 	steps: string[];
 }
 
-/** The starts kept in the worktree, oldest first. */
-export function stepStarts({ path, runId }: Pick<StepWorktree, "path" | "runId">): StepStart[] {
-	const starts: StepStart[] = [];
-	let commit: string | undefined = git(path, ["for-each-ref", "--format=%(objectname)", startRef(runId)]);
-	while (commit) {
-		const lines: string[] = git(path, ["show", "-s", "--format=%P%n%B", commit]).split("\n");
-		const [base = "", earlier] = (lines[0] ?? "").split(" ");
-		starts.unshift({ commit, base, steps: JSON.parse(lines.at(-1) ?? "") as string[] });
-		commit = earlier;
-	}
-	return starts;
+/** The start kept in the worktree; null when every step was done. */
+export function stepStart({ path, runId }: Pick<StepWorktree, "path" | "runId">): StepStart | null {
+	const commit = git(path, ["for-each-ref", "--format=%(objectname)", startRef(runId)]);
+	if (commit === "") return null;
+	const lines = git(path, ["show", "-s", "--format=%P%n%B", commit]).split("\n");
+	return { commit, base: lines[0] ?? "", steps: JSON.parse(lines.at(-1) ?? "") as string[] };
 }
 
 function namedSteps(ids: ReadonlyArray<string>): string {
@@ -82,32 +78,14 @@ function commandsFor(worktree: StepWorktree, ref: string): string {
 }
 
 /**
- * Take a kept worktree back to where the steps that were not done in it started, and answer what a person must know of
- * it, one entry a notice. `done` names the steps the resume does not run again: the files never go back behind one of
- * these, so a step before it or beside it runs again on top of what it had changed. Safe to run again after a kill.
+ * Put aside what the steps that were not done in a kept worktree, and those after them, had changed, take files and
+ * branch back to where they started, and answer what a person must know of it; null when nothing is to say. The start
+ * stays until the resume has a record of its own: one killed before that leaves the earlier record to go by.
  */
-export function restartSteps(worktree: TaskWorktree, done: ReadonlySet<string>): string[] {
-	const starts = stepStarts(worktree);
-	const behind = new Set<string>();
-	while (starts.some(({ steps }) => steps.some((id) => done.has(id))))
-		for (const id of starts.shift()?.steps ?? []) behind.add(id);
-	const onTop = [...behind].filter((id) => !done.has(id));
-	const said: string[] = [];
-	if (onTop.length > 0) {
-		const how = onTop.length === 1 ? "runs again, on top of what it" : "run again, on top of what they";
-		said.push(
-			`${namedSteps(onTop)} ${how} had already changed: the files cannot go back without the finished work of ${namedSteps([...behind].filter((id) => done.has(id)))}`,
-		);
-	}
-	const again = [...new Set(starts.flatMap(({ steps }) => steps))];
-	const restarted = starts[0] === undefined ? null : goBack(worktree, starts[0], again);
-	if (restarted !== null) said.push(restarted);
-	dropStepStart(worktree);
-	return said;
-}
-
-/** Put aside what `steps` had changed since `start` and take files and branch back to it; null when nothing is to say. */
-function goBack(worktree: TaskWorktree, start: StepStart, steps: string[]): string | null {
+export function restartSteps(worktree: TaskWorktree): string | null {
+	const start = stepStart(worktree);
+	if (start === null) return null;
+	const { steps } = start;
 	const { path, runId } = worktree;
 	const named = namedSteps(steps);
 	const head = checkTaskWorktreeHead(worktree);
@@ -122,11 +100,7 @@ function goBack(worktree: TaskWorktree, start: StepStart, steps: string[]): stri
 		let kept = earlier.find((name) => git(path, ["rev-parse", `${name}^{tree}`]) === tree);
 		if (kept === undefined) {
 			kept = `${stepRefs(runId)}aside-${earlier.length + 1}`;
-			git(path, [
-				"update-ref",
-				kept,
-				commitTree(path, tree, [start.commit], `What ${named} had changed before the resume`),
-			]);
+			git(path, ["update-ref", kept, commitTree(path, tree, start.commit, `What ${named} had changed before the resume`)]);
 		}
 		aside = `; what had been changed is put aside as ${commandsFor(worktree, kept)}`;
 		// The index names the new files first, so the reset deletes them too.

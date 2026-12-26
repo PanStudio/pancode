@@ -51,7 +51,7 @@ import { compileFleetExecutionPlan } from "./fleet-plan.js";
 import { describeFleetResumeDiff, planFleetResume } from "./fleet-resume.js";
 import { fleetStepIntent } from "./fleet-step-run.js";
 import type { DispatchIntent } from "./intent.js";
-import { type FleetRunRecord, readFleetRun } from "./state.js";
+import { type FleetRunRecord, readFleetRunToResume } from "./state.js";
 import { preflightWriteBoundaries } from "./write-boundary-enforcer.js";
 
 /** Where a step would run, as the dispatch domain resolves it today. */
@@ -260,7 +260,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 		return fail();
 	}
 	const ledger = hasConcurrentAgentSteps(plan) ? { id: "fleet-preview", collective: "c1", task: "t1" } : undefined;
-	const record = input.resume === undefined ? null : (input.readRun ?? readFleetRun)(input.resume);
+	const record = input.resume === undefined ? null : (input.readRun ?? readFleetRunToResume)(input.resume);
 	const intent = input.intent ?? record?.intent;
 	const routes = new Map<string, FleetRunPreviewRoute>();
 	if (input.resolveRoute !== undefined) {
@@ -313,7 +313,7 @@ export function compileFleetRunPreview(input: FleetRunPreviewInput): FleetRunPre
 				input.workspaceRoot,
 				input.readRun === undefined ? { verifySealed: true } : undefined,
 			);
-			if (planned.ok) resume = { fromRunId: input.resume, record, replayed: planned.replayed };
+			if (planned.ok) resume = { fromRunId: record.id, record, replayed: planned.replayed };
 			else if (planned.reason === "fleet-name") {
 				diagnostics.push(
 					`resume run '${input.resume}' belongs to fleet '${planned.priorFleet}', not '${planned.currentFleet}'`,
