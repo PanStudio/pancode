@@ -28,6 +28,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, posix, resolve } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { crc32, gunzipSync, inflateRawSync } from "node:zlib";
 
@@ -95,13 +96,13 @@ export function publishedWindows(version = readPantermLockVersion()) {
  * Downloads the published archives of this window into `out`, one directory per release beside its SHA256SUMS, and
  * returns the directories. release.mjs builds a changed window while the release builds, so this waits for it.
  */
-export async function fetchPublishedWindows(out, skip = []) {
+export async function fetchPublishedWindows(out, skip, signal) {
 	const deadline = Date.now() + 20 * 60_000;
 	let found = publishedWindows();
 	while (["linux-x64", "win-x64"].some((target) => !found[target] && !skip.includes(target))) {
 		if (Date.now() > deadline)
 			throw new Error(`no release holds window ${readPantermLockVersion()} for Linux and Windows`);
-		await new Promise((done) => setTimeout(done, 10_000));
+		await setTimeout(10_000, undefined, { signal });
 		found = publishedWindows();
 	}
 	const wanted = Object.entries(found).filter(([target]) => !skip.includes(target));

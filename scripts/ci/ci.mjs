@@ -6,6 +6,10 @@
  *
  *   pnpm run ci    check, build, test and install this checkout on this machine's Node
  *
+ * CI spreads the same steps over three machines: `--part checks`, `--part 1/2` and `--part 2/2`. Each half builds for
+ * itself and takes every second test file; the first also builds the website and installs the npm package, the second
+ * runs the install smoke.
+ *
  * It builds what scripts/release/build.mjs builds for a release, and the tests run against the dist/ inside that
  * npm tarball. release.mjs adds --wait-for-window, because it builds a changed window at the same time.
  */
@@ -18,7 +22,6 @@ import { parseArgs } from "node:util";
 import { buildRelease } from "../release/build.mjs";
 import { hostTarget } from "../release/bundle.mjs";
 import { publishedWindows } from "../release/panterm.mjs";
-import { checkPackedInstall } from "./check-packed-install.mjs";
 import { checkWindowGlyphs } from "./check-window-glyphs.mjs";
 import { runTests } from "./ci-tests.mjs";
 import { ensureSearchTools, withSearchTools } from "./ci-tools.mjs";
@@ -30,24 +33,34 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 // typecheck:compare runs authoritative tsc beside tsrs --fast in parallel.
 const CHECKS = ["typecheck:compare", "lint", "check:gui"];
 
-function pnpmScript(script) {
+/** Always a process of its own: the test runner's event loop starts the next test file, so nothing here may block it. */
+function run(label, command, args, cwd = root) {
 	return new Promise((done, fail) => {
-		const [command, args] = pnpmArgv(["run", script]);
-		const child = spawn(command, args, { cwd: root, stdio: "inherit" });
+		const child = spawn(command, args, { cwd, stdio: "inherit" });
 		child.once("error", fail);
-		child.once("close", (code) => (code === 0 ? done() : fail(new Error(`${script} failed (exit ${code})`))));
+		child.once("close", (code) => (code === 0 ? done() : fail(new Error(`${label} failed (exit ${code})`))));
 	});
 }
 
+const pnpmScript = (script) => run(script, ...pnpmArgv(["run", script]));
+
+/** tsx keeps one compiled copy per tsconfig, and it takes the tsconfig of the directory a process starts in. */
+const warmTsx = (directory) =>
+	run("warm-tsx", process.execPath, ["--import", "tsx", join(root, "scripts/ci/warm-tsx.mjs")], join(root, directory));
+
 /** The checks read src/, tests/, apps/ and hub/ and never dist/, so they run beside each other and beside a build. */
 async function check() {
-	const failed = (await Promise.allSettled([...CHECKS.map(pnpmScript), checkWindowGlyphs()])).filter(
-		(outcome) => outcome.status === "rejected",
-	);
+	await settled([...CHECKS.map(pnpmScript), checkWindowGlyphs()]);
+}
+
+const warm = () => settled([warmTsx(""), warmTsx("apps/pancode-gui")]);
+
+async function settled(steps) {
+	const failed = (await Promise.allSettled(steps)).filter((outcome) => outcome.status === "rejected");
 	if (failed.length) throw new Error(failed.map((outcome) => outcome.reason.message).join("\n"));
 }
 
-async function test(directory, { withSmoke }) {
+async function test(directory, { withSmoke, mine }) {
 	const release = JSON.parse(readFileSync(join(directory, "release.json"), "utf8"));
 	const tarball = join(directory, "assets", release.tarball);
 	rmSync(join(root, "dist"), { recursive: true, force: true });
@@ -57,51 +70,32 @@ async function test(directory, { withSmoke }) {
 	// The same rg and fd on every machine: a missing one skips the search contracts without failing.
 	const tools = await ensureSearchTools(join(tmpdir(), "pancode-search-tools"));
 	process.env.PATH = withSearchTools(process.env, tools).PATH;
-	const tiers = ["core", "gui", "package"];
-	const skipped = {};
 	const compileCache = process.env.NODE_COMPILE_CACHE
 		? null
 		: mkdtempSync(join(tmpdir(), "pancode-node-compile-cache-"));
 	if (compileCache) process.env.NODE_COMPILE_CACHE = compileCache;
-	const counts = {};
 	const failures = [];
-	const runTiers = async () => {
-		await Promise.all(
-			tiers.map(async (entry) => {
-				try {
-					counts[entry] = await runTests(entry, { skipped });
-				} catch (error) {
-					failures.push(error instanceof Error ? error.message : String(error));
-				}
-			}),
-		);
-	};
+	const runTiers = () =>
+		runTests(["core", "gui", "package"], mine).catch((error) => {
+			failures.push(error.message);
+		});
+	const runScript = (label, ...args) =>
+		run(label, process.execPath, args).catch((error) => {
+			failures.push(error.message);
+		});
 	const runInstall = async () => {
+		if (!mine(0)) return;
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
-		try {
-			const report = await checkPackedInstall({ tarball, prefix: join(scratch, "prefix") });
-			for (const line of report.lines) console.log(`check-packed-install: ${line}`);
-		} catch (error) {
-			failures.push(error instanceof Error ? error.message : String(error));
-		} finally {
-			rmSync(scratch, { recursive: true, force: true });
-		}
+		const args = ["--tarball", tarball, "--prefix", join(scratch, "prefix")];
+		await runScript("check-packed-install", "scripts/ci/check-packed-install.mjs", ...args);
+		rmSync(scratch, { recursive: true, force: true });
 	};
 	const runSmoke = async () => {
-		if (!withSmoke) return;
-		await new Promise((done, fail) => {
-			const child = spawn(process.execPath, [join(root, "scripts", "release", "smoke.mjs"), join(directory, "assets")], {
-				cwd: root,
-				stdio: "inherit",
-			});
-			child.once("error", fail);
-			child.once("close", (code) => (code === 0 ? done() : fail(new Error(`release smoke failed (exit ${code})`))));
-		}).catch((error) => {
-			failures.push(error instanceof Error ? error.message : String(error));
-		});
+		if (withSmoke && mine(1)) await runScript("release smoke", "scripts/release/smoke.mjs", join(directory, "assets"));
 	};
+	let results;
 	try {
-		await Promise.all([runTiers(), runInstall(), runSmoke()]);
+		[results] = await Promise.all([runTiers(), runInstall(), runSmoke()]);
 	} finally {
 		if (compileCache) {
 			delete process.env.NODE_COMPILE_CACHE;
@@ -111,7 +105,7 @@ async function test(directory, { withSmoke }) {
 	if (failures.length > 0) throw new Error(failures.join("; "));
 	// Skips are how an environment difference hides: compare this line between a local run and its CI job.
 	console.log(
-		`Tests: ${JSON.stringify(counts)}, skipped ${JSON.stringify(skipped)}, Node ${process.version}, rg ${tools.versions.rg}, fd ${tools.versions.fd} (${tools.source}), TZ ${process.env.TZ}`,
+		`Tests: ${JSON.stringify(results.counts)}, skipped ${JSON.stringify(results.skipped)}, Node ${process.version}, rg ${tools.versions.rg}, fd ${tools.versions.fd} (${tools.source}), TZ ${process.env.TZ}`,
 	);
 }
 
@@ -135,24 +129,26 @@ function windowPublished() {
 	}
 }
 
-async function all({ waitForWindow }) {
+async function all({ waitForWindow, part }) {
+	const [number, parts] = part ? part.split("/").map(Number) : [1, 1];
+	const mine = (index) => index % parts === number - 1;
 	const started = Date.now();
 	const out = mkdtempSync(join(tmpdir(), "pancode-ci-"));
 	try {
 		// The checks overlap the build; either failing fails the gate once both have ended.
-		const checking = check().then(
+		const checking = settled(part ? [warm()] : [check(), warm()]).then(
 			() => null,
 			(error) => error,
 		);
 		const installable = waitForWindow || windowPublished();
 		if (!installable) console.log("The install smoke is skipped: this commit's window is in no release yet.");
-		const release = await buildRelease({ out, targets: [hostTarget()], site: true, fetchWindows: installable });
+		const release = await buildRelease({ out, targets: [hostTarget()], site: mine(0), fetchWindows: installable });
 		// Only the window download needs it; the tests run without a token.
 		delete process.env.GH_TOKEN;
 		const checkFailure = await checking;
 		if (checkFailure) throw checkFailure;
-		await test(out, { withSmoke: installable });
-		if (installable && !release.dirty) recordPass(release.commit);
+		await test(out, { withSmoke: installable, mine });
+		if (installable && !release.dirty && !part) recordPass(release.commit);
 		console.log(
 			`PASSED ${release.commit.slice(0, 12)}${release.dirty ? " with uncommitted changes" : ""} on Node ${process.version} (${hostTarget()}) in ${Math.round((Date.now() - started) / 1000)} s`,
 		);
@@ -164,8 +160,13 @@ async function all({ waitForWindow }) {
 // Checks, tests and the install smoke all run under one zone and locale, here and in CI.
 pinGateEnv();
 try {
-	const { values } = parseArgs({ options: { "wait-for-window": { type: "boolean", default: false } } });
-	await all({ waitForWindow: values["wait-for-window"] });
+	const { values } = parseArgs({
+		options: { "wait-for-window": { type: "boolean", default: false }, part: { type: "string" } },
+	});
+	if (values.part !== undefined && !["checks", "1/2", "2/2"].includes(values.part))
+		throw new Error(`unknown part ${values.part}; known: checks, 1/2, 2/2`);
+	if (values.part === "checks") await check();
+	else await all({ waitForWindow: values["wait-for-window"], part: values.part });
 } catch (error) {
 	console.error(`ci: ${error.message.split("\n")[0]}`);
 	process.exitCode = 1;

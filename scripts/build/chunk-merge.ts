@@ -361,6 +361,9 @@ function planChunkGroups(outputs: Outputs, entries: ReadonlySet<string>): Map<st
 	// union of both, so a trial updates those sets instead of settling the graph again.
 	const loads = settle();
 	if (loads === undefined) throw new Error("chunk-merge: esbuild's chunks import each other in a cycle");
+	// Most trials fail, and the load that refused the last one tends to refuse the next: it is asked first. Every load
+	// has to agree either way, so the order never changes the grouping.
+	const asked = [...units];
 	const loadsOf = (id: number): ChunkSet => loads[id] ?? emptySet();
 	const fold = (small: number, host: number): boolean => {
 		const chunks = members.get(small) ?? [];
@@ -384,17 +387,19 @@ function planChunkGroups(outputs: Outputs, entries: ReadonlySet<string>): Map<st
 			include(widened, merged);
 			return widened;
 		};
-		const nodes = units.map((unit) => [node(unit.to), unit.from === -1 ? -1 : node(unit.from)] as const);
 		for (const chunk of chunks) group[chunk] = host;
-		const fits = units.every((unit, at) => {
-			const [to, from] = nodes[at] ?? [-1, -1];
+		const nodeBefore = (chunk: number): number => (chunks.includes(chunk) ? small : node(chunk));
+		const refused = asked.findIndex((unit) => {
+			const to = nodeBefore(unit.to);
+			const from = unit.from === -1 ? -1 : nodeBefore(unit.from);
 			const loaded = after(to);
 			const held = from === -1 ? undefined : after(from);
 			// A load neither file is part of costs what it did, which was inside its allowance.
-			if (loaded === loadsOf(to) && (from === -1 || held === loadsOf(from))) return true;
-			return excess(unit, loaded, held) === 0;
+			if (loaded === loadsOf(to) && (from === -1 || held === loadsOf(from))) return false;
+			return excess(unit, loaded, held) !== 0;
 		});
-		if (!fits) {
+		if (refused !== -1) {
+			asked.unshift(...asked.splice(refused, 1));
 			for (const chunk of chunks) group[chunk] = small;
 			return false;
 		}
@@ -410,7 +415,11 @@ function planChunkGroups(outputs: Outputs, entries: ReadonlySet<string>): Map<st
 	// pair's cost is the worst such share of an allowance. Ties fall to source paths, never to output order or hashes.
 	const sourceKey = names.map((name) => outputSourceKey(name, outputs[name]));
 	const byKey = (a: number, b: number): number => compareText(sourceKey[a] ?? "", sourceKey[b] ?? "");
-	const minus = (set: ChunkSet, other: ChunkSet): ChunkSet => set.map((word, at) => word & ~(other[at] ?? 0));
+	const minus = (set: ChunkSet, other: ChunkSet): ChunkSet => {
+		const rest = set.slice();
+		for (let word = 0; word < rest.length; word += 1) rest[word] = (rest[word] ?? 0) & ~(other[word] ?? 0);
+		return rest;
+	};
 	const needs = units.map((unit) => (unit.from === -1 ? closure(unit.to) : minus(closure(unit.to), closure(unit.from))));
 	const seen = units.map((unit) => {
 		const held = closure(unit.to).slice();
@@ -418,7 +427,11 @@ function planChunkGroups(outputs: Outputs, entries: ReadonlySet<string>): Map<st
 		return held;
 	});
 	const needers = names.map((_, chunk) => units.flatMap((_, at) => (holds(needs[at] ?? emptySet(), chunk) ? [at] : [])));
+	const drags = new Map<number, number>();
 	const drag = (chunk: number, at: number): number => {
+		const key = at * names.length + chunk;
+		const known = drags.get(key);
+		if (known !== undefined) return known;
 		const dragged = minus(closure(chunk), seen[at] ?? emptySet());
 		let bytes = 0;
 		for (let word = 0; word < dragged.length; word += 1) {
@@ -426,7 +439,9 @@ function planChunkGroups(outputs: Outputs, entries: ReadonlySet<string>): Map<st
 				bytes += size[word * 32 + 31 - Math.clz32(bits & -bits)] ?? 0;
 			}
 		}
-		return megabytes(bytes) / (units[at]?.allowance ?? 1);
+		const share = megabytes(bytes) / (units[at]?.allowance ?? 1);
+		drags.set(key, share);
+		return share;
 	};
 	const pairCost = (a: number, b: number): number => {
 		const forA = new Set(needers[a]);
