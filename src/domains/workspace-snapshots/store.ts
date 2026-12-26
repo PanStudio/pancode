@@ -19,7 +19,7 @@ import {
 	snapshotPins,
 	unpinnedRefs,
 } from "./pins.js";
-import { applyRewind, ignoredOccupied, leftOutPaths, placePins, planRewind } from "./rewind.js";
+import { applyRewind, goneSkips, ignoredOccupied, leftOutPaths, placePins, planRewind } from "./rewind.js";
 import {
 	compactPrivateObjects,
 	nameIndex,
@@ -194,6 +194,8 @@ export type WorkspaceSnapshotOutcome =
 export interface RewindKept {
 	path: string;
 	why: string;
+	/** Nothing is left at the path and the snapshot has no copy, so a rewind does not bring its files back. */
+	gone?: true;
 }
 
 export interface RewindPlan {
@@ -740,7 +742,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 						const own = entries.filter((entry) => entry.pair === pair);
 						const leftOut = await leftOutPaths(staging, repo, record, own, deadline);
 						const alone = own.filter((entry) => ignoredEntries.has(entry) || leftOut.has(entry.path)).length;
-						ignored.set(record.n, alone);
+						ignored.set(record.n, alone + goneSkips(repo.root, record).length);
 						counts.set(record.n, own.length - alone);
 					}
 					return { kind: "counts" as const, counts, ignored };

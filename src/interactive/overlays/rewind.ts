@@ -64,8 +64,8 @@ function differenceChip(n: number, counts: RewindCounts): string {
 	if (count === undefined) return statusChip(theme, "warning", "not counted");
 	const ignored = counts.ignored?.get(n) ?? 0;
 	if (count === 0 && ignored === 0) return statusChip(theme, "ok", "same as now");
-	if (count === 0) return statusChip(theme, "ok", `0 to restore ${GLYPH.sep} ${ignored} ignored`);
-	if (ignored > 0) return chip(theme, `${count} to restore ${GLYPH.sep} ${ignored} ignored`, "neutral");
+	if (count === 0) return statusChip(theme, "ok", `0 to restore ${GLYPH.sep} ${ignored} left alone`);
+	if (ignored > 0) return chip(theme, `${count} to restore ${GLYPH.sep} ${ignored} left alone`, "neutral");
 	return chip(theme, `${count} file${count === 1 ? "" : "s"} differ${count === 1 ? "s" : ""}`, "neutral");
 }
 
@@ -253,7 +253,8 @@ function rewindVerdictText(record: WorkspaceSnapshotRecord, plan: RewindPlan): s
 	const r = plan.restore.length;
 	const rm = plan.remove.length;
 	const headResets = resetsHead(plan);
-	if (r + rm === 0 && !headResets) return `Snapshot #${record.n}: 0 to restore, 0 to remove (already matches).`;
+	if (r + rm === 0 && !headResets)
+		return `Snapshot #${record.n}: 0 to restore, 0 to remove${plan.kept.some((kept) => kept.gone) ? "" : " (already matches)"}.`;
 	return `Rewind to snapshot #${record.n}: restore ${r}, remove ${rm}${headResets ? ", reset HEAD and index" : ""}.`;
 }
 
@@ -275,17 +276,20 @@ function buildRewindIslandParts(
 	const risk = rewindRisk(rawPlan);
 	const headResets = resetsHead(rawPlan);
 	const actionable = plan.restore.length + plan.remove.length > 0 || headResets;
+	const gone = plan.kept.filter((kept) => kept.gone).map((kept) => kept.path);
 
 	// Pinned: verdict with risk tag, snapshot reason and time, and the pre-rewind recovery promise.
 	const when = `${dateLocal(record.at)} ${clockLocal(record.at)} ${GLYPH.sep} ${snapshotWhat(record)}`;
 	const promise = !actionable
-		? "The workspace already matches this snapshot. Nothing would change."
+		? `${gone.length > 0 ? "Everything else" : "The workspace"} already matches this snapshot. Nothing would change.`
 		: headResets
 			? "A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command for HEAD."
 			: "A pre-rewind snapshot is taken first, so /rewind can undo this.";
+	const warned = (line: string): string[] => (line ? wrapTextWithAnsi(theme.fg("warning", line), inner) : []);
 	const verdict = [
 		...islandVerdict(theme, theme.style("heading", rewindVerdictText(record, plan), { bold: true }), risk, inner),
-		...(actionable && writers ? wrapTextWithAnsi(theme.fg("warning", writers), inner) : []),
+		...warned(namesLine("Gone and not in this snapshot, so their files do not come back", gone)),
+		...(actionable ? warned(writers) : []),
 		...wrapTextWithAnsi(theme.fg("annotation", when), inner),
 		...wrapTextWithAnsi(theme.fg("info", promise), inner),
 	];
@@ -354,16 +358,17 @@ export interface OpenRewindConfirmOptions {
 	onCancel: () => void;
 }
 
-/** The writers a preview names before it counts the rest, so the buttons stay on a small screen. */
-const WRITERS_SHOWN = 3;
+/** The names a pinned line shows before it counts the rest, so the buttons stay on a small screen. */
+const NAMES_SHOWN = 3;
 
-function writersLine(writers: ReadonlyArray<string>): string {
-	if (writers.length === 0) return "";
-	const more = writers.length > WRITERS_SHOWN ? ` and ${writers.length - WRITERS_SHOWN} more` : "";
-	return displaySafe(
-		`${GLYPH.warn} Still running, can overwrite the restored files: ${writers.slice(0, WRITERS_SHOWN).join(", ")}${more}.`,
-	);
+function namesLine(what: string, names: ReadonlyArray<string>): string {
+	if (names.length === 0) return "";
+	const more = names.length > NAMES_SHOWN ? ` and ${names.length - NAMES_SHOWN} more` : "";
+	return displaySafe(`${GLYPH.warn} ${what}: ${names.slice(0, NAMES_SHOWN).join(", ")}${more}.`);
 }
+
+const writersLine = (writers: ReadonlyArray<string>): string =>
+	namesLine("Still running, can overwrite the restored files", writers);
 
 class RewindConfirmBody implements Component, RowBudgetedBody {
 	private rows = 0;
@@ -472,7 +477,8 @@ export function formatRewindOutcome(outcome: RewindOutcome): {
 			level: "error",
 			text: `/rewind failed: ${outcome.reason}. Snapshot #${outcome.preRewind.n} holds the files from before the rewind.`,
 		};
-	const { kept, failed } = outcome;
+	const { failed } = outcome;
+	const kept = outcome.kept.filter((entry) => !entry.gone);
 	const named = failed.slice(0, DETAIL_LIST_SHOWN).map((entry) => `${entry.path}: ${entry.why}`);
 	if (failed.length > named.length) named.push(`and ${failed.length - named.length} more`);
 	const recover = outcome.refs.flatMap((ref) => (ref.recover !== null ? [`  ${ref.recover}`] : []));

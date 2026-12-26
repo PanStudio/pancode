@@ -130,6 +130,28 @@ export async function leftOutPaths(
 	return left;
 }
 
+/** Whether nothing is left at `rel`. A folder that holds nothing counts: its files are what a rewind would bring back. */
+function vacant(root: string, rel: string): boolean {
+	try {
+		return readdirSync(insideRoot(root, rel)).length === 0;
+	} catch {
+		return !occupied(root, rel);
+	}
+}
+
+const goneFor = (rel: string, what: string): RewindKept => ({
+	path: rel,
+	why: `${what}; it is gone and does not come back`,
+	gone: true,
+});
+
+/** What the snapshot left out and is gone now: a rewind brings none of it back, so its preview names each. */
+export function goneSkips(root: string, target: WorkspaceSnapshotRecord): RewindKept[] {
+	return target.skipped
+		.filter((skip) => vacant(root, skip.path))
+		.map((skip) => goneFor(skip.path, skip.why === "too-large" ? "untracked, over 16 MiB" : "nested repository"));
+}
+
 /**
  * What a rewind to `target` changes in a work tree whose current content is
  * `current`. A path in neither tree is something staging leaves out: an ignored
@@ -161,7 +183,8 @@ export async function planRewind(
 	for (const entry of diff) {
 		const left = leftOut.get(entry.path);
 		if (entry.fromMode === GITLINK_MODE || entry.toMode === GITLINK_MODE) {
-			kept.push({ path: entry.path, why: "nested repository" });
+			const gone = entry.fromMode === GITLINK_MODE && vacant(repo.root, entry.path);
+			kept.push(gone ? goneFor(entry.path, "nested repository") : { path: entry.path, why: "nested repository" });
 		} else if (left !== undefined) {
 			kept.push({ path: entry.path, why: left });
 		} else if (entry.status === "A" && !ignored.has(entry)) {
@@ -214,7 +237,7 @@ export async function planRewind(
 		n: target.n,
 		restore: restore.filter((rel) => !blocked.includes(rel)),
 		remove: remove.filter((rel) => !blocked.some((parent) => rel.startsWith(`${parent}/`))),
-		kept,
+		kept: [...goneSkips(repo.root, target), ...kept],
 		converted,
 	};
 }
