@@ -109,6 +109,19 @@ export type ToolClass =
 	| "interaction"
 	| "external";
 
+const LOOKING_CLASSES: ReadonlySet<ToolClass | undefined> = new Set([
+	"observe",
+	"search",
+	"knowledge",
+	"network",
+	"interaction",
+]);
+
+/** Whether a class of act changes or runs something. A call outside PanCode may do either, so it counts as acting. */
+export function classActs(toolClass: ToolClass | undefined): boolean {
+	return !LOOKING_CLASSES.has(toolClass);
+}
+
 /** A call's arguments as the row composer sees them: always an object. */
 type ToolRowArgs = Readonly<Record<string, unknown>>;
 
@@ -129,6 +142,8 @@ interface ToolRowSpec {
 		args: ToolRowArgs,
 		details: Readonly<Record<string, unknown>> | null,
 	) => readonly [running: string, settled: string] | null;
+	/** Whether this call changes or runs something, where its class alone does not say (see `rowActs`). */
+	acts?: (args: ToolRowArgs) => boolean;
 	/**
 	 * The row's object, from the arguments: a path, a command, a pattern, a
 	 * host and path. `code` renders in backticks; `url` is shortened to its host
@@ -386,6 +401,11 @@ const MONITOR_VERBS: Readonly<Record<string, readonly [string, string]>> = {
 	collect: ["collecting", "collected"],
 };
 
+const sendsRequest = (args: ToolRowArgs): boolean =>
+	!["GET", "HEAD"].includes(argText(args, "method")?.toUpperCase() ?? "GET");
+const readsAgents = (args: ToolRowArgs): boolean =>
+	args.action === "list" || args.action === "status" || args.action === "inbox";
+
 const url = (args: ToolRowArgs) => {
 	const value = argText(args, "url");
 	return value === null ? null : { text: value, style: "url" as const };
@@ -434,6 +454,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		class: "observe",
 		verbs: ["using store", "used store"],
 		verbsFor: (args) => STORE_VERBS[argText(args, "op") ?? ""] ?? null,
+		acts: (args) => ["create", "put", "note", "remove"].includes(argText(args, "op") ?? ""),
 		object: shared(ToolNames.Store, "code"),
 		consumes: ["op", "tag", "blob", "ref"],
 	},
@@ -446,6 +467,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.MemoryNote]: {
 		class: "observe",
 		verbs: ["noting", "noted"],
+		acts: () => true,
 		object: shared(ToolNames.MemoryNote),
 		consumes: ["note", "command", "path", "applies_when"],
 	},
@@ -460,6 +482,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 			if (op === "retire") return ["retiring scratchpad", "retired scratchpad"];
 			return null;
 		},
+		acts: (args) => args.op === "set" || args.op === "retire",
 		object: (args) => code(argText(args, "key") ?? argText(args, "id")),
 		consumes: ["op", "id", "key", "text", "expiresAt"],
 	},
@@ -536,6 +559,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.SelfCompact]: {
 		class: "knowledge",
 		verbs: ["compacting", "compacted"],
+		acts: () => true,
 		object: () => plain("context"),
 		// The note is the model's own reminder; /views keeps it.
 		consumes: ["note_to_self"],
@@ -592,6 +616,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		class: "execute",
 		verbs: ["checking", "checked"],
 		verbsFor: (args) => (argText(args, "check") === null ? ["listing", "listed"] : null),
+		acts: (args) => argText(args, "check") !== null,
 		object: shared(ToolNames.Verify),
 		consumes: ["check", "path"],
 	},
@@ -605,10 +630,8 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		class: "network",
 		verbs: CLASS_VERBS.network,
 		// A request that writes is sent, not fetched; its method rides the row.
-		verbsFor: (args) => {
-			const method = argText(args, "method")?.toUpperCase();
-			return method === undefined || method === "GET" || method === "HEAD" ? null : ["sending", "sent"];
-		},
+		verbsFor: (args) => (sendsRequest(args) ? ["sending", "sent"] : null),
+		acts: sendsRequest,
 		object: url,
 		consumes: ["url"],
 	},
@@ -634,6 +657,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 							: isRecord(args.from_scout)
 								? ["planning", "planned"]
 								: null,
+		acts: (args) => args.list !== true,
 		object: shared(ToolNames.Dispatch),
 		consumes: [
 			"agent",
@@ -654,6 +678,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		class: "delegate",
 		verbs: ["checking", "checked"],
 		verbsFor: (args) => MONITOR_VERBS[argText(args, "mode") ?? ""] ?? null,
+		acts: () => false,
 		object: shared(ToolNames.Monitor),
 		consumes: ["run_id", "mode", "batch_id", "run_ids"],
 	},
@@ -661,13 +686,14 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		class: "delegate",
 		verbs: ["messaging", "messaged"],
 		verbsFor: (args) =>
-			args.action === "list" || args.action === "status" || args.action === "inbox"
+			readsAgents(args)
 				? ["checking", "checked"]
 				: args.action === "assign"
 					? ["assigning", "assigned"]
 					: args.action === "withdraw"
 						? ["withdrawing", "withdrew"]
 						: null,
+		acts: (args) => !readsAgents(args),
 		object: shared(ToolNames.Agents),
 		consumes: ["action", "to"],
 	},
@@ -682,6 +708,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		class: "delegate",
 		verbs: ["updating", "updated"],
 		verbsFor: (args) => TASK_VERBS[argText(args, "action") ?? ""] ?? null,
+		acts: (args) => args.action !== "list",
 		// One task reads as `task t1`, a whole board as `task board "title"`, so a row never says `started tasks t1`.
 		object: shared(ToolNames.Tasks),
 		consumes: ["action", "title", "id"],
@@ -770,6 +797,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 				: args.action === "rollback"
 					? ["rolling back", "rolled back"]
 					: null,
+		acts: (args) => args.action !== "preview",
 		object: shared(ToolNames.ConfigurePancode),
 		consumes: ["action", "path", "value", "changes", "proposalId", "changeId"],
 		dropsUnknownArgs: true,
@@ -843,6 +871,11 @@ export interface ResolvedToolRow {
 	context: ToolRowContext;
 }
 
+/** Whether the row's call changed or ran something, or would have; every other call only looked. */
+export function rowActs({ spec, args }: ResolvedToolRow): boolean {
+	return spec.acts?.(args) ?? classActs(spec.class);
+}
+
 function rowArgs(value: unknown): ToolRowArgs {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as ToolRowArgs) : {};
 }
@@ -888,7 +921,7 @@ export function resolveToolRow(
 		if (op === "describe") {
 			const described = typeof envelope.capability === "string" ? envelope.capability : "";
 			return {
-				spec: { ...spec, verbs: ["describing", "described"] },
+				spec: { ...spec, verbs: ["describing", "described"], acts: () => false },
 				toolName,
 				args: record,
 				viaGateway: false,
@@ -898,7 +931,7 @@ export function resolveToolRow(
 		}
 		if (op === "find") {
 			return {
-				spec: { ...spec, verbs: ["searching", "searched"] },
+				spec: { ...spec, verbs: ["searching", "searched"], acts: () => false },
 				toolName,
 				args: record,
 				viaGateway: false,

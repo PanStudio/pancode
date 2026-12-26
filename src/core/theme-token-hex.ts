@@ -196,26 +196,11 @@ export const TERMINAL_PALETTE = {
 		["#b3a194", 144],
 		["#66574c", 95],
 	],
-	// Transcript verbs by category (product spec §6): observe blue, write orange, shell amber, dispatch violet,
-	// knowledge green, external pink. Teal stays for the live and current thing, so no category takes it.
-	verbObserve: [
-		["#1178c8", 32],
-		["#4aa8ff", 75],
-		["#0d5d9d", 25],
-	],
-	verbWrite: [
-		["#c4661a", 166],
-		["#ff9447", 209],
-		["#a34b06", 130],
-	],
-	verbShell: amber,
+	// A transcript verb that changed or ran something is amber; dispatch and context work keep violet and green. Teal stays
+	// for the live and current thing.
+	verbActs: amber,
 	verbDispatch: violet,
 	verbKnowledge: leaf,
-	verbExternal: [
-		["#b8508e", 132],
-		["#ff7ac6", 212],
-		["#a8306f", 125],
-	],
 	surface: [
 		["#0b0b0a", 232],
 		["#0b0b0a", 232],
@@ -289,14 +274,9 @@ export const ANSI16: Readonly<Record<PaletteColor, { readonly sgr: string; reado
 	meterMemory: GREEN,
 	meterConversation: INK,
 	meterResults: DIM,
-	// Sixteen slots hold fewer hues than six categories and the live teal: write and shell share yellow on a light
-	// ground, dispatch and external are magenta told apart only by brightness, and each class keeps its gutter mark.
-	verbObserve: BLUE,
-	verbWrite: { sgr: "33" },
-	verbShell: AMBER,
+	verbActs: AMBER,
 	verbDispatch: { sgr: "35" },
 	verbKnowledge: GREEN,
-	verbExternal: { sgr: "95" },
 	surface: INK,
 	selectionSurface: INK,
 	yoloSurface: INK,

@@ -3,8 +3,8 @@
 import { type Hex, type PaletteColor, paletteProjection, type ThemeBackground } from "./theme-token-hex.js";
 
 type TextIntensity = "subdued" | "supporting" | "reading" | "focal" | "strong";
-/** A verb category's own palette color, named as its role is. */
-type VerbInk = "verbObserve" | "verbWrite" | "verbShell" | "verbDispatch" | "verbKnowledge" | "verbExternal";
+/** A transcript act's own palette color, named as its role is. */
+type VerbInk = "verbActs" | "verbDispatch" | "verbKnowledge";
 type AccentIntent = "neutral" | "ivory" | "cyan" | "turquoise" | "action" | "success" | "warning" | "error" | VerbInk;
 type ThemeSurface = "application" | "composer" | "composerDock";
 export type RoleState = "normal" | "disabled" | "readOnly" | "selected" | "success" | "warning" | "error";
@@ -71,12 +71,9 @@ export const TEXT_ROLES = {
 	citation: text("supporting", "cyan"),
 	reasoningExcerpt: text("supporting"),
 	toolAction: text("focal", "action", { bold: true }),
-	verbObserve: text("focal", "verbObserve", { bold: true }),
-	verbWrite: text("focal", "verbWrite", { bold: true }),
-	verbShell: text("focal", "verbShell", { bold: true }),
+	verbActs: text("focal", "verbActs", { bold: true }),
 	verbDispatch: text("focal", "verbDispatch", { bold: true }),
 	verbKnowledge: text("focal", "verbKnowledge", { bold: true }),
-	verbExternal: text("focal", "verbExternal", { bold: true }),
 	artifactAction: text("reading", "action", { bold: true }),
 	harnessHeading: text("focal", "action", { bold: true }),
 	transcriptHeading: text("focal", "action", { bold: true }),
@@ -160,20 +157,6 @@ export const STRUCTURAL_ROLES = {
 	selectionBadge: "cyanFocal",
 	onSelection: "onAccent",
 } as const satisfies Record<string, PaletteColor>;
-
-/**
- * The transcript's verb categories (product spec §6), one role each. Categories encode structured acts, never a
- * keyword search over prose; `toolCategory` (interactive/theme/functions.ts) is the one map from a call to its category.
- */
-export const VERB_ROLES = {
-	observe: "verbObserve",
-	write: "verbWrite",
-	shell: "verbShell",
-	dispatch: "verbDispatch",
-	knowledge: "verbKnowledge",
-	external: "verbExternal",
-} as const satisfies Record<string, keyof typeof TEXT_ROLES>;
-export type VerbCategory = keyof typeof VERB_ROLES;
 
 export type SemanticRole = keyof typeof TEXT_ROLES | keyof typeof STRUCTURAL_ROLES;
 interface ResolvedRole {

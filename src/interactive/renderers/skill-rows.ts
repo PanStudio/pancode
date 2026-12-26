@@ -17,11 +17,11 @@ import { GLYPH, pancodeTheme, verbMark, verbText } from "../theme/index.js";
 
 const theme = pancodeTheme();
 const meta = (text: string): string => theme.fg("toolMetadata", text);
-const verb = (text: string): string => verbText(theme, "knowledge", text);
+const verb = (text: string): string => verbText(theme, false, text);
 const command = (text: string): string => theme.fg("guidance", text);
 const skillNames = (names: ReadonlyArray<string>): string =>
 	names.map((name) => theme.fg("skillIdentity", sanitizeCallTargetText(name))).join(meta(", "));
-const MARK = () => verbMark(theme, "knowledge", `${GLYPH.classKnowledge} `);
+const MARK = () => verbMark(theme, false, `${GLYPH.classKnowledge} `);
 
 /** A row too long for the terminal hangs its continuation in the content column. */
 function hanging(line: string, width: number): string[] {

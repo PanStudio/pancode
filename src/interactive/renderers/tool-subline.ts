@@ -13,24 +13,17 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactToolArgsOnce } from "../../lib/secrets/redaction.js";
 import { gatewayChainPending, gatewayChainPlan, gatewayChainSteps } from "../../tools/gateway-display.js";
 import {
+	classActs,
 	classifyResourceRead,
 	type ResolvedToolRow,
 	resolveToolRow,
+	rowActs,
 	type ToolClass,
 	type ToolRowPair,
 } from "../../tools/presentation.js";
 /** The tool action row: status glyph, class mark, verb, object, and the settled ledger tail, for single calls and chains. */
 import { cardHead } from "../card.js";
-import {
-	classCategory,
-	GLYPH,
-	joinFacts,
-	releaseSpaces,
-	toolCategory,
-	type VerbCategory,
-	verbMark,
-	verbText,
-} from "../theme/index.js";
+import { GLYPH, joinFacts, releaseSpaces, verbMark, verbText } from "../theme/index.js";
 import { fitMetricRow } from "./row-rail.js";
 import {
 	ARG_PREVIEW_LIMIT,
@@ -320,18 +313,18 @@ const CLASS_MARKS: Readonly<Record<ToolClass, string>> = {
 };
 
 /**
- * The class mark in the gutter with the space that separates it from the verb, in the verb's category ink; a failed
- * call's in the error role.
+ * The class mark in the gutter with the space that separates it from the verb, in the verb's ink; a failed call's in the
+ * error role.
  */
 export function classMark(
 	toolClass: ToolClass,
 	failed = false,
-	category = classCategory(toolClass),
+	acts = classActs(toolClass),
 	toolName?: string,
 ): string {
 	// A finish reports the model's claim. Only the receipt knows the assessed outcome.
 	const mark = `${toolName === ToolNames.Finish ? GLYPH.info : CLASS_MARKS[toolClass]} `;
-	return failed ? theme.fg("error", mark) : verbMark(theme, category, mark);
+	return failed ? theme.fg("error", mark) : verbMark(theme, acts, mark);
 }
 
 /**
@@ -341,22 +334,17 @@ export function classMark(
 function settledLeadMark(
 	toolClass: ToolClass,
 	status: HeaderStatus,
-	category = classCategory(toolClass),
+	acts = classActs(toolClass),
 	toolName?: string,
 	useOutcomeLead = true,
 ): string {
 	if (!useOutcomeLead || status === undefined || status === "forming" || status === "ready" || status === "running") {
-		return classMark(toolClass, status === "error", category, toolName);
+		return classMark(toolClass, status === "error", acts, toolName);
 	}
 	if (status === "ok") return `${green(STATUS_OK_GLYPH)} `;
 	if (status === "error") return `${red(STATUS_ERROR_GLYPH)} `;
 	if (status === "cancelled") return `${toolMeta(GLYPH.cancelled)} `;
 	return `${yellow(GLYPH.warn)} `;
-}
-
-/** The category a row's mark and verb read in: its class, unless the call is a skill read or names an outside tool. */
-export function rowCategory(row: ResolvedToolRow): VerbCategory {
-	return toolCategory(row.toolName, row.spec.class, classifyResourceRead(row.toolName, row.args));
 }
 
 /** The row a call reads as, from its redacted arguments and, once settled, its result. */
@@ -593,7 +581,7 @@ export function sublineParts(
 	}
 	if (refusal !== null) {
 		const useOutcomeLead = !preserveClassMark;
-		const lead = `${settledLeadMark("knowledge", status, "knowledge", row.toolName, useOutcomeLead)}${toolMeta("skill")} ${theme.fg("skillIdentity", sanitizeCallTargetText(refusal.name))} ${verbText(theme, "knowledge", "not loaded")}${toolMeta(SEP)}${refusalFact(refusal)}${refusalReason(status, meta)}`;
+		const lead = `${settledLeadMark("knowledge", status, false, row.toolName, useOutcomeLead)}${toolMeta("skill")} ${theme.fg("skillIdentity", sanitizeCallTargetText(refusal.name))} ${verbText(theme, false, "not loaded")}${toolMeta(SEP)}${refusalFact(refusal)}${refusalReason(status, meta)}`;
 		return { lead, tail: statusGlyph(status, meta, useOutcomeLead) };
 	}
 	const settled =
@@ -654,21 +642,19 @@ export function sublineParts(
 		resourceLabel !== null && !stripTerminalSequences(object).toLowerCase().includes(resourceLabel)
 			? toolMeta(`${SEP}${resourceLabel}`)
 			: "";
-	// A process states who started it, because the two read the same otherwise and only one was the model's doing.
-	const executed = call.actor !== undefined && !notRun && status !== "forming" && status !== "ready";
-	const actor = !executed
-		? ""
-		: `${toolMeta(call.actor === "operator" ? "you" : "Panos")} ${!settled ? toolMeta(call.actor === "operator" ? "are " : "is ") : ""}`;
+	// A process the operator started says so; every other row is Panos's and names nobody.
+	const executed = !notRun && status !== "forming" && status !== "ready";
+	const actor = executed && call.actor === "operator" ? toolMeta(settled ? "you " : "you are ") : "";
 	const requestedBy =
 		executed && call.requestedBy && !omitRequester
 			? toolMeta(` (requested by ${sanitizeCallTargetText(call.requestedBy)})`)
 			: "";
 	// Arguments the row does not consume never ride the header; detailed states them as the card's `args` row.
-	const category = rowCategory(row);
+	const acts = rowActs(row);
 	const useOutcomeLead =
 		!preserveClassMark &&
 		!(status === "ok" && (row.context.cardAttached === true || tallied || row.toolName === ToolNames.Finish));
-	const head = `${settledLeadMark(row.spec.class, status, category, row.toolName, useOutcomeLead)}${actor}${namedTwice ? "" : `${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, category, verb)}${object.length > 0 ? " " : ""}`}${object}${requestedBy}${scope}${answer}${resource}`;
+	const head = `${settledLeadMark(row.spec.class, status, acts, row.toolName, useOutcomeLead)}${actor}${namedTwice ? "" : `${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, acts, verb)}${object.length > 0 ? " " : ""}`}${object}${requestedBy}${scope}${answer}${resource}`;
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";
@@ -929,7 +915,7 @@ function chainSublineParts(
 	const factText =
 		facts.length > 0 ? toolMeta(joinFacts(["", ...facts.map((fact) => sanitizeCallTargetText(fact))])) : "";
 	return {
-		lead: `${settledLeadMark(CHAIN_ROW.class, status, classCategory(CHAIN_ROW.class), call.toolName, useOutcomeLead)}${verbText(theme, classCategory(CHAIN_ROW.class), verb)}${object}${factText}${refusalReason(status, meta)}`,
+		lead: `${settledLeadMark(CHAIN_ROW.class, status, true, call.toolName, useOutcomeLead)}${verbText(theme, true, verb)}${object}${factText}${refusalReason(status, meta)}`,
 		tail: statusGlyph(status, meta, useOutcomeLead),
 	};
 }

@@ -62,7 +62,7 @@ export function renderToolSegmentLines(
 		operatorGrant: seg.operatorGrant,
 		grantedBy: seg.grantedBy,
 		autoApproved: seg.autoApproved,
-		...shellActor(seg, nameRequester),
+		...shellRequester(seg, nameRequester),
 	};
 	const options = { unbounded, diffStyle: seg.replayed ? ("plain" as const) : ("color" as const) };
 	if (seg.finished) {
@@ -73,11 +73,10 @@ export function renderToolSegmentLines(
 	seg.live ??= new LiveToolView();
 	// A command the model asked for keeps running until its process exits, so a stop that went out is its own row.
 	const stopRow =
-		stopRequestedAt !== null && seg.executionStarted && shellActor(seg).actor !== undefined
+		stopRequestedAt !== null && seg.executionStarted && isShellCall(seg)
 			? [stopSentRow(Math.max(0, nowMs - stopRequestedAt), width)]
 			: [];
-	// A started process names who runs it while it runs, as its settled row does, so a stop reads `PanCode is stopping`.
-	const running = seg.executionStarted ? { ...call, ...shellActor(seg, nameRequester) } : call;
+	const running = seg.executionStarted ? { ...call, ...shellRequester(seg, nameRequester) } : call;
 	const rows = renderToolPreview(stopRow.length > 0 ? { ...running, stopping: true } : running, width, detail, {
 		...options,
 		terminalRows,
@@ -88,16 +87,13 @@ export function renderToolSegmentLines(
 	return [...rows, ...stopRow];
 }
 
-/**
- * Shell-class calls say who started the process. Anything else already reads as a named action.
- * The requesting model is named only where the turn's `Reply from` row does not already settle it.
- */
-function shellActor(seg: ToolSegment, nameRequester = true): { actor?: "harness"; requestedBy?: string } {
-	if (seg.name !== ToolNames.Bash && seg.name !== ToolNames.RunScript) return {};
-	return {
-		actor: "harness",
-		...(nameRequester && seg.requestedBy !== undefined ? { requestedBy: seg.requestedBy } : {}),
-	};
+function isShellCall(seg: ToolSegment): boolean {
+	return seg.name === ToolNames.Bash || seg.name === ToolNames.RunScript;
+}
+
+/** The model that asked for a process, named only where the turn's `Reply from` row does not already settle it. */
+function shellRequester(seg: ToolSegment, nameRequester: boolean): { requestedBy?: string } {
+	return nameRequester && isShellCall(seg) && seg.requestedBy !== undefined ? { requestedBy: seg.requestedBy } : {};
 }
 
 /** A finished call changes only when a late result upgrades it or a worker card attaches to it. */
@@ -166,7 +162,7 @@ export function finishedCall(seg: ToolSegment, nameRequester = true): ToolExecut
 		operatorGrant: seg.operatorGrant,
 		grantedBy: seg.grantedBy,
 		autoApproved: seg.autoApproved,
-		...shellActor(seg, nameRequester),
+		...shellRequester(seg, nameRequester),
 	};
 }
 

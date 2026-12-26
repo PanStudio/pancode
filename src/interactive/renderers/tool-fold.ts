@@ -6,10 +6,10 @@ import { isRecord } from "../../core/type-guards.js";
 import { argText } from "../../core/views/tool-words.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
-import { CLASS_NOUNS, type ToolClass } from "../../tools/presentation.js";
+import { CLASS_NOUNS, classActs, rowActs, type ToolClass } from "../../tools/presentation.js";
 /** Compact transcript grouping: which settled calls fold together, the folded group row, and the body test. */
 import { cardHead, cardRows } from "../card.js";
-import { classCategory, GLYPH, joinFacts, releaseSpaces, verbText } from "../theme/index.js";
+import { GLYPH, joinFacts, releaseSpaces, verbText } from "../theme/index.js";
 import { previewRows } from "./preview.js";
 import { fitMetricRow } from "./row-rail.js";
 import {
@@ -31,7 +31,7 @@ import {
 } from "./tool-call-model.js";
 import { boardCountFact, isTruncatedResult, ledgerTail, offloadPathOf, skillLoadFacts } from "./tool-facts.js";
 import { changeStat, resultDiffDoc } from "./tool-result-text.js";
-import { classMark, objectDisplay, resolveRow, rowCategory, rowObject } from "./tool-subline.js";
+import { classMark, objectDisplay, resolveRow, rowObject } from "./tool-subline.js";
 
 /**
  * Whether rendered action rows include a nested body (arguments, output, a
@@ -115,8 +115,8 @@ function renderTaskRun(calls: readonly ToolExecutionFinished[], width: number): 
 		boardCountFact(detailsOf(presentedCall(last).result)),
 	].filter((fact): fact is string => fact !== null);
 	const summary = theme.fg("toolSummary", joinFacts(facts, toolMeta));
-	const category = rowCategory(first);
-	const head = `${classMark(first.spec.class, false, category)}${verbText(theme, category, verb)} ${summary} ${green(STATUS_OK_GLYPH)}`;
+	const acts = rowActs(first);
+	const head = `${classMark(first.spec.class, false, acts)}${verbText(theme, acts, verb)} ${summary} ${green(STATUS_OK_GLYPH)}`;
 	return cardHead(head, "", width);
 }
 
@@ -218,7 +218,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const call = presentedCall(wire);
 	const row = resolveRow(call);
 	const verb = (row.spec.verbsFor?.(row.args, detailsOf(call.result) ?? null) ?? row.spec.verbs)[1];
-	const verbWords = verbText(theme, rowCategory(row), verb);
+	const verbWords = verbText(theme, rowActs(row), verb);
 	const scope = row.spec.scope?.(row.args, row.context) ?? null;
 	const cleanScope = scope === null ? null : sanitizeCallTargetText(scope);
 	const fullScopeText = cleanScope === null ? "" : ` in ${cleanScope}`;
@@ -336,7 +336,7 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 function renderExploreBurst(calls: readonly ToolExecutionFinished[], width: number, burstRows: number): string[] {
 	const ok = green(STATUS_OK_GLYPH);
 	const lead = releaseSpaces(
-		`${classMark("observe")}${verbText(theme, "observe", burstRows === 0 ? "explored" : "inspected")} ${theme.fg("toolSummary", countNouns(calls))}`,
+		`${classMark("observe")}${verbText(theme, false, burstRows === 0 ? "explored" : "inspected")} ${theme.fg("toolSummary", countNouns(calls))}`,
 	);
 	// The head is always one row, even where the rail does not fit: a cut lead keeps `✓` when there is room for it.
 	const head = [theme.base("toolSummary", fitMetricRow(lead, ok, width) ?? packWithStatus(lead, ok, width))];
@@ -402,7 +402,7 @@ export function renderFoldedGroup(
 	const toolClass: ToolClass = family === "explore" ? "observe" : family;
 	const verb = family === "explore" ? "explored" : family === "knowledge" ? "consulted" : "edited";
 	const totals = family === "mutate" && complete ? `${toolMeta(SEP)}${green(`+${added}`)} ${red(`-${removed}`)}` : "";
-	const head = `${classMark(toolClass)}${verbText(theme, classCategory(toolClass), verb)} ${theme.fg("toolSummary", countNouns(calls))}${totals} ${green(STATUS_OK_GLYPH)}`;
+	const head = `${classMark(toolClass)}${verbText(theme, classActs(toolClass), verb)} ${theme.fg("toolSummary", countNouns(calls))}${totals} ${green(STATUS_OK_GLYPH)}`;
 	const body = cardRows(joinFacts(targets, toolMeta), width, false);
 	return [
 		...cardHead(head, "", width),
