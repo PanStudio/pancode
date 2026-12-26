@@ -84,6 +84,10 @@
 						"path": { "type": "string" },
 						"branch": { "type": "string" },
 						"commit": { "type": ["string", "null"] },
+						"refused": {
+							"description": "Present when Git refused to commit the run's work, with `commit` null: why, where it lies and what lands it.",
+							"type": "string"
+						},
 						"preview": { "type": "string" },
 						"land": { "type": "string" }
 					}

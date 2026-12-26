@@ -10,6 +10,7 @@ import {
 	withStrayWrites,
 } from "../../tools/task-worktree.js";
 import { mergeDestination, previewTaskWorktree, type TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
+import { WORKTREE_COMMIT_REFUSED } from "../../tools/task-worktree-reasons.js";
 import { protectedPathsChangedByWorktreeBranch } from "../../tools/worktree-branch-diff.js";
 import { mutationReportFailures, resultContractAuthorship } from "../agents/result-contract-builder-report.js";
 import { activeRunAborted, moveActiveRun } from "./active-run-state.js";
@@ -150,7 +151,16 @@ export async function landAttemptWorktree(
 			onAccounted,
 		});
 		worktreeReceipt = withStrayWrites(worktreeReceipt, req.taskWorktree, observedRunEffects.mutatedPaths);
-		if (worktreeReceipt.reason !== undefined) {
+		if (worktreeReceipt.reason === WORKTREE_COMMIT_REFUSED) {
+			// Whole work is not failed because Git refused the commit; a run that failed for its own cause keeps that cause.
+			if (worktreeReceipt.detail !== undefined) detailNotes.push(worktreeReceipt.detail);
+			if (mergeWithheld)
+				landingFailure = {
+					code: "merge_withheld",
+					detail: `merge withheld: ${withheldVerdict?.reason ?? "its report"}; ${worktreeReceipt.detail}`,
+				};
+			else if (settling.finalOutcome !== "succeeded") attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
+		} else if (worktreeReceipt.reason !== undefined) {
 			landingFailure = {
 				code: null,
 				detail:

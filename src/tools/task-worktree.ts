@@ -48,6 +48,7 @@ import {
 } from "./task-worktree-preview.js";
 import {
 	WORKTREE_CHANGED_SINCE_PREVIEW,
+	WORKTREE_COMMIT_REFUSED,
 	WORKTREE_DESTINATION_MOVED,
 	WORKTREE_HEAD_MOVED,
 } from "./task-worktree-reasons.js";
@@ -58,6 +59,7 @@ import {
 } from "./worktree-branch-diff.js";
 import {
 	COMMIT_IDENTITY,
+	commitRefusalText,
 	commitWorktreePath,
 	GONE_STAMP,
 	ignoredAuthoredPaths,
@@ -367,15 +369,19 @@ function taskWorktreeDiffHash(worktree: Pick<TaskWorktree, "root" | "base">, com
 	return sha256Hex(bytes);
 }
 
-/** Preserve failure evidence without committing a peer's incomplete edits. */
-export function snapshotTaskWorktree(worktree: TaskWorktree, apply: TaskWorktreeApply): TaskWorktreeReceipt {
+/** Preserve failure evidence without committing a peer's incomplete edits; `leftOut` names files that are not the run's change. */
+export function snapshotTaskWorktree(
+	worktree: TaskWorktree,
+	apply: TaskWorktreeApply,
+	leftOut: ReadonlyArray<string> = [],
+): TaskWorktreeReceipt {
 	// A diff against a foreign HEAD would describe another branch's state (F5).
 	const head = checkTaskWorktreeHead(worktree);
 	if (!head.ok) return headMovedReceipt(worktree, apply, head.detail);
 	// Against the base, not HEAD: commits the worker made on its task branch
 	// (Phase C) are part of what it produced, alongside uncommitted edits.
 	const tracked = gitBytes(worktree.path, ["diff", "--binary", worktree.base]);
-	const untracked = nullDelimitedPaths(gitBytes(worktree.path, ["ls-files", "--others", "--exclude-standard", "-z"]));
+	const untracked = untrackedPaths(worktree.path).filter((entry) => !leftOut.includes(entry));
 	const changedPaths = [
 		...new Set([
 			...nullDelimitedPaths(gitBytes(worktree.path, ["diff", "--name-only", "-z", worktree.base])),
@@ -499,6 +505,7 @@ export async function applyTaskWorktree(input: {
 	let ignoredAuthored: string[];
 	let accounted: TaskWorktreePreview;
 	let outsideRoots: string[] = [];
+	let refused: string | null = null;
 	if (input.preview !== undefined) {
 		commit = input.preview.commit;
 		// Nothing is committed now, so every untracked file stays out of this merge.
@@ -533,6 +540,7 @@ export async function applyTaskWorktree(input: {
 				...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
 			},
 		);
+		refused = committed.refused;
 		leftUncommitted = committed.leftUncommitted;
 		outsideRoots = committed.outsideRoots;
 		ignoredAuthored = committed.ignoredAuthored;
@@ -547,17 +555,24 @@ export async function applyTaskWorktree(input: {
 	}
 	input.onAccounted?.(accounted);
 	const outsideReport = leftUncommittedReport(outsideRoots);
+	const refusal = refused === null ? null : commitRefusalText(worktree.path, refused, worktree.branch);
 	const receipt: TaskWorktreeReceipt = {
-		...committedReceipt(worktree, commit, input.apply),
+		...(refusal === null
+			? committedReceipt(worktree, commit, input.apply)
+			: {
+					...snapshotTaskWorktree(worktree, input.apply, leftUncommitted),
+					reason: WORKTREE_COMMIT_REFUSED,
+					detail: refusal,
+				}),
 		...leftUncommittedField([...new Set([...leftUncommitted, ...ignoredAuthored])].sort()),
 		...(outsideReport !== undefined
 			? {
 					outsideRoots: outsideReport,
-					detail: `changes outside the write roots stay uncommitted in worktree ${worktree.path}, which is kept: ${outsideReport.paths.join(", ")}${outsideReport.count > outsideReport.paths.length ? ` and ${outsideReport.count - outsideReport.paths.length} more` : ""}`,
+					detail: `${refusal === null ? "" : `${refusal}; `}changes outside the write roots stay uncommitted in worktree ${worktree.path}, which is kept: ${outsideReport.paths.join(", ")}${outsideReport.count > outsideReport.paths.length ? ` and ${outsideReport.count - outsideReport.paths.length} more` : ""}`,
 				}
 			: {}),
 	};
-	if (input.apply === "preserve") return receipt;
+	if (input.apply === "preserve" || refusal !== null) return receipt;
 	const protectedChanges = protectedPathsChangedByWorktreeBranch(worktree.root, commit, input.protectedPaths ?? []);
 	if (protectedChanges.length > 0) return { ...receipt, reason: "protected_artifact_changed" };
 	// Right before mutating the source checkout, the branch and HEAD must still
@@ -827,15 +842,12 @@ export function recordTaskWorktreeAccounted(worktree: TaskWorktree, accounted: T
  * The untracked files a landing leaves behind: those the run's own commit left
  * out and that have not changed since. Its stamps let the landing's cleanup
  * remove them with the worktree, and a file that arrived or changed later is
- * not here, so it lands.
+ * not here, so it lands. A commit made there by hand since does not change what
+ * was left out: read against the tip, it would make the landing commit those files.
  */
-export function leftOutOfLanding(
-	path: string,
-	head: string,
-	accounted: TaskWorktreePreview | undefined,
-): Map<string, string> {
+export function leftOutOfLanding(path: string, accounted: TaskWorktreePreview | undefined): Map<string, string> {
 	const leftOut = new Map<string, string>();
-	if (accounted === undefined || accounted.commit !== head) return leftOut;
+	if (accounted === undefined) return leftOut;
 	for (const [entry, stamp] of untrackedState(path).stamps) {
 		if (stamp !== GONE_STAMP && accounted.untracked.get(entry) === stamp) leftOut.set(entry, stamp);
 	}

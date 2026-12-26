@@ -58,6 +58,7 @@ import {
 import type { OperatorMailChannel } from "./registry/contract.js";
 import { configuredBranchBase, discardTaskLandResult, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, taskWorktreeRemote, withWorktreeLandingOutcome } from "./task-worktree.js";
+import { WORKTREE_COMMIT_REFUSED } from "./task-worktree-reasons.js";
 import { git } from "./worktree-git.js";
 
 export class PipelineHaltError extends Error {
@@ -174,10 +175,11 @@ export async function runSequential(
 			runs.push(completed);
 			if (mode === "sequential" && requests.length > 1) {
 				const receipt = completed.receipt;
-				if (isPipelineStepFailure(receipt)) {
+				const uncommitted = uncommittedStep(receipt);
+				if (isPipelineStepFailure(receipt) || uncommitted !== null) {
 					if (index + 1 < requests.length) {
 						const skipped = requests.length - (index + 1);
-						const reason = pipelineFailureReason(receipt);
+						const reason = uncommitted ?? pipelineFailureReason(receipt);
 						const keptBranch = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
 						if (collective !== null) {
 							try {
@@ -205,6 +207,11 @@ export async function runSequential(
 		if (collective !== null && !backgrounded)
 			await closeCollective(collective.ledger, collective.collective, signal?.aborted === true);
 	}
+}
+
+/** Why no later step can start from this one's work, though the step itself did it: Git refused the commit it would start from. */
+function uncommittedStep({ worktree }: CompletedRun["receipt"]): string | null {
+	return worktree?.reason === WORKTREE_COMMIT_REFUSED ? (worktree.detail ?? worktree.reason) : null;
 }
 
 const VERIFICATION_OR_REVIEW_AGENTS = new Set(["tester", "verifier", "reviewer"]);
@@ -303,12 +310,14 @@ export async function runPipeline(
 			// into a dependent step. Review/compete use failure to drive their
 			// own repair loops, so this condition belongs only to the pipeline.
 			const failedQuality = receipt.quality.resultContract?.quality === "fail";
-			if (isPipelineStepFailure(receipt) || failedQuality) {
+			const uncommitted = index + 1 < requests.length ? uncommittedStep(receipt) : null;
+			if (isPipelineStepFailure(receipt) || failedQuality || uncommitted !== null) {
 				const nextStep = requests[index + 1];
 				// A partial step with real changes handed to a tester/verifier/reviewer lets that stage
 				// judge the partial work instead of halting the pipeline prematurely.
 				if (
 					receipt.outcomeCode === "worker_partial_work" &&
+					uncommitted === null &&
 					receiptHasChanges(receipt) &&
 					nextStep !== undefined &&
 					isVerificationOrReviewStep(nextStep)
@@ -323,7 +332,8 @@ export async function runPipeline(
 					continue;
 				}
 				const skipped = requests.length - (index + 1);
-				const reason = isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail";
+				const reason =
+					uncommitted ?? (isPipelineStepFailure(receipt) ? pipelineFailureReason(receipt) : "result quality=fail");
 				const keptBranch = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
 				if (collective !== null) {
 					try {

@@ -6,7 +6,7 @@ import { landCommitAttribution } from "../core/git-commit-attribution.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import type { TaskWorktreePreview } from "./task-worktree-preview.js";
-import { configuredGitValue, git, gitAsync, gitBytes, gitBytesAsync } from "./worktree-git.js";
+import { configuredGitValue, git, gitAsync, gitBytes, gitBytesAsync, gitFailureReason } from "./worktree-git.js";
 
 /** Identity of commits the host makes on a task branch, and of worker commits when the repository names none. */
 export const COMMIT_IDENTITY = "pancode-task";
@@ -53,6 +53,12 @@ export function hostCommitIdents(cwd: string, identity: string): { author: GitId
 /** What a host commit of a worker's worktree took, and the new files it left out. */
 export interface WorktreeCommit {
 	committed: boolean;
+	/**
+	 * Why Git refused to stage or commit the work (a signing key it cannot use, a locked index), in Git's own words, or
+	 * null. The work then lies uncommitted in the worktree, and the rest of this record names what the commit would
+	 * have left out, so a later landing takes the same files.
+	 */
+	refused: string | null;
 	/** Files still untracked after the host commit, top-relative and sorted, excluding runtime state. */
 	leftUncommitted: string[];
 	/** Authored files the repository's ignore rules kept out of the commit; see `ignoredAuthoredPaths`. */
@@ -61,6 +67,11 @@ export interface WorktreeCommit {
 	accounted: TaskWorktreePreview;
 	/** With `mergeRoots`: what changed outside them and stays uncommitted, top-relative and sorted. */
 	outsideRoots: string[];
+}
+
+/** What a person reads when {@link WorktreeCommit.refused} is set: where the work lies and what lands it afterwards. */
+export function commitRefusalText(path: string, refused: string, branch: string): string {
+	return `Git refused to commit the work: ${refused}; it lies uncommitted in ${path}, and once Git can commit there (or you committed it there yourself), \`pancode fleet land ${branch} --yes\` lands it`;
 }
 
 /** How many left-out paths a receipt names; the count still covers all of them. */
@@ -147,6 +158,8 @@ function worktreeRelativePaths(path: string, paths: Iterable<string>): Set<strin
  * run, so it cannot tell an authored file from a byproduct and takes every
  * untracked file.
  *
+ * Git refusing is an answer, not a throw: `refused` carries it, and every caller says it and keeps the worktree.
+ *
  * The index and work tree writes run off the event loop (a fresh worktree's `git add -u` rehashes every file) but in
  * one awaited sequence: callers never run two of these against one worktree at once.
  */
@@ -170,51 +183,67 @@ export async function commitWorktreePath(
 	const roots = mergeRootSpecs(path, scope.mergeRoots);
 	const inRoots = (entry: string): boolean =>
 		roots === null || roots.some((root) => entry === root || entry.startsWith(`${root}/`));
-	// Runtime state can already be staged by a worker. Reset only these exact
-	// index entries, leaving their working files and every authored path intact.
-	if (excludedPaths.length > 0) {
-		await gitAsync(path, ["reset", "-q", "HEAD", "--", ...excludedPaths.map((entry) => `:(top,literal)${entry}`)]);
-	}
-	// A worker may have staged a path outside its roots; only the roots merge back, so it leaves the index.
-	if (roots !== null)
+	let committed = false;
+	let refused: string | null = null;
+	const unlessRefused = async (step: () => Promise<void>): Promise<void> => {
+		if (refused !== null) return;
+		try {
+			await step();
+		} catch (error) {
+			refused = gitFailureReason(error, error instanceof Error ? error.message : String(error));
+		}
+	};
+	await unlessRefused(async () => {
+		// Runtime state can already be staged by a worker. Reset only these exact
+		// index entries, leaving their working files and every authored path intact.
+		if (excludedPaths.length > 0) {
+			await gitAsync(path, ["reset", "-q", "HEAD", "--", ...excludedPaths.map((entry) => `:(top,literal)${entry}`)]);
+		}
+		// A worker may have staged a path outside its roots; only the roots merge back, so it leaves the index.
+		if (roots !== null)
+			await gitAsync(path, [
+				"reset",
+				"-q",
+				"HEAD",
+				"--",
+				":(top).",
+				...roots.map((root) => `:(top,exclude,literal)${root}`),
+			]);
+		const addSpecs = roots === null ? ["."] : roots.map((root) => `:(top,literal)${root}`);
 		await gitAsync(path, [
-			"reset",
-			"-q",
-			"HEAD",
+			"add",
+			"-u",
 			"--",
-			":(top).",
-			...roots.map((root) => `:(top,exclude,literal)${root}`),
+			...addSpecs,
+			...excludedPaths.map((entry) => `:(top,exclude,literal)${entry}`),
 		]);
-	const addSpecs = roots === null ? ["."] : roots.map((root) => `:(top,literal)${root}`);
-	await gitAsync(path, [
-		"add",
-		"-u",
-		"--",
-		...addSpecs,
-		...excludedPaths.map((entry) => `:(top,exclude,literal)${entry}`),
-	]);
+	});
 	const excluded = new Set(excludedPaths);
 	const untracked = untrackedPaths(path).filter((entry) => !excluded.has(entry));
 	const authored = scope.authoredPaths === null ? new Set(untracked) : worktreeRelativePaths(path, scope.authoredPaths);
 	const take = untracked.filter((entry) => authored.has(entry) && inRoots(entry));
-	for (let index = 0; index < take.length; index += GIT_PATHSPEC_BATCH) {
-		const batch = take.slice(index, index + GIT_PATHSPEC_BATCH);
-		await gitAsync(path, ["add", "--", ...batch.map((entry) => `:(top,literal)${entry}`)]);
-	}
-	const committed = (await gitAsync(path, ["diff", "--cached", "--name-only", "-z"])).length > 0;
-	if (committed) {
-		const { authorship, message: attributed } = landCommitAttribution(
-			path,
-			message,
-			scope.agentId === undefined ? {} : { agentId: scope.agentId },
-		);
-		await gitAsync(
-			path,
-			[...hostCommitIdentity(path, identity), "commit", "-m", attributed, "--no-verify"],
-			authorship === null ? {} : { env: { ...withoutRepositoryEnv(), ...authorship.env } },
-		);
-	}
-	const leftUncommitted = untrackedPaths(path).filter((entry) => !excluded.has(entry));
+	await unlessRefused(async () => {
+		for (let index = 0; index < take.length; index += GIT_PATHSPEC_BATCH) {
+			const batch = take.slice(index, index + GIT_PATHSPEC_BATCH);
+			await gitAsync(path, ["add", "--", ...batch.map((entry) => `:(top,literal)${entry}`)]);
+		}
+		if ((await gitAsync(path, ["diff", "--cached", "--name-only", "-z"])).length > 0) {
+			const { authorship, message: attributed } = landCommitAttribution(
+				path,
+				message,
+				scope.agentId === undefined ? {} : { agentId: scope.agentId },
+			);
+			await gitAsync(
+				path,
+				[...hostCommitIdentity(path, identity), "commit", "-m", attributed, "--no-verify"],
+				authorship === null ? {} : { env: { ...withoutRepositoryEnv(), ...authorship.env } },
+			);
+			committed = true;
+		}
+	});
+	// After a refusal a file the commit meant to take can still be untracked, or tracked and changed: it is not left out.
+	const taken = new Set(take);
+	const leftUncommitted = untrackedPaths(path).filter((entry) => !excluded.has(entry) && !taken.has(entry));
 	const ignoredAuthored = ignoredAuthoredPaths(path, scope.authoredPaths, excludedPaths);
 	// What the run meant to change outside its roots: tracked edits, and files it authored there. A byproduct
 	// (a cache, a build output) stays the leftUncommitted it always was.
@@ -223,7 +252,9 @@ export async function commitWorktreePath(
 			? []
 			: [
 					...new Set([
-						...nullDelimitedPaths(await gitBytesAsync(path, ["diff", "--name-only", "-z", "HEAD"])),
+						...nullDelimitedPaths(await gitBytesAsync(path, ["diff", "--name-only", "-z", "HEAD"])).filter(
+							(entry) => !inRoots(entry),
+						),
 						...leftUncommitted.filter((entry) => authored.has(entry) && !inRoots(entry)),
 					]),
 				].sort();
@@ -236,6 +267,7 @@ export async function commitWorktreePath(
 	);
 	return {
 		committed,
+		refused,
 		leftUncommitted: leftUncommitted.filter((entry) => !outside.has(entry)),
 		ignoredAuthored,
 		accounted: {

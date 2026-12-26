@@ -139,7 +139,7 @@ async function landOrList(
 			);
 		if (plan.leftOut.size > 0)
 			process.stdout.write(
-				`  ${plan.leftOut.size} file(s) the run's commit left out do not land and go with the worktree\n`,
+				`  ${plan.leftOut.size} file(s) the run's commit left out do not land and go with the worktree: ${sanitizeBounded([...plan.leftOut.keys()].join(", "), DETAIL_MAX_WIDTH)}\n`,
 			);
 		process.stdout.write(`  changes: ${plan.changed}\n`);
 		if (plan.refusal !== null) process.stdout.write(`  cannot land: ${sanitizeCallTargetText(plan.refusal)}\n`);
