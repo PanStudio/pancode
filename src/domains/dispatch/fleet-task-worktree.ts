@@ -23,14 +23,13 @@ import {
 import { loadKeptTaskWorktree, taskWorktreeHoldsWork } from "../../tools/task-worktree-claims.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { WORKTREE_COMMIT_REFUSED } from "../../tools/task-worktree-reasons.js";
-import { dropStepStart, keepStepStart, restartCutOffSteps } from "../../tools/task-worktree-step.js";
+import { dropStepStart, keepStepStart, restartSteps } from "../../tools/task-worktree-step.js";
 import { gitFailureReason } from "../../tools/worktree-git.js";
 import {
 	allowedWorktreeParents,
 	prepareWorktreeRootAsync,
 	type WorktreeRootSetting,
 } from "../../tools/worktree-root.js";
-import type { FleetRunStepOutcome } from "./fleet-run-types.js";
 import type { RunResult } from "./types.js";
 
 interface FleetTaskWorktreeInput {
@@ -67,13 +66,13 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 		}
 		reopenTaskWorktree(kept.worktree);
 		try {
-			for (const said of restartCutOffSteps(kept.worktree, input.resume.done))
+			for (const said of restartSteps(kept.worktree, input.resume.done))
 				input.onNotice?.(`fleet ${input.fleetRootId}: ${said}`);
 		} catch (error) {
 			settleTaskWorktree(kept.worktree);
 			const message = gitFailureReason(error, error instanceof Error ? error.message : String(error));
 			throw new Error(
-				`fleet ${input.fleetRootId}: a step of the resumed run was cut off, and its half work in ${kept.worktree.path} could not be put aside: ${message}; nothing ran`,
+				`fleet ${input.fleetRootId}: a step of the resumed run did not succeed, and what it had changed in ${kept.worktree.path} could not be put aside: ${message}; nothing ran`,
 			);
 		}
 		return kept.worktree;
@@ -84,34 +83,34 @@ export async function openFleetTaskWorktree(input: FleetTaskWorktreeInput): Prom
 }
 
 /**
- * Keeps the files as they stood before the writing steps at work until all of these ended by themselves, so a resume can
- * start one that was cut off from clean files. Once one was cut off, every later start stays too: only so can the resume
- * tell whether the files may go back to before that one.
+ * Keeps the files as they stood before the writing steps at work until all of these are done, so a resume can start one
+ * that failed or was cut off from clean files. Once one was not done, every later start stays too: only so can the
+ * resume tell whether the files may go back to before that one.
  */
 export function fleetStepStarts(
 	worktree: Pick<TaskWorktree, "root" | "path" | "runId">,
 	onNotice: (text: string) => void,
-): { begin(stepIds: ReadonlyArray<string>): void; settled(stepId: string, byItself: boolean): void } {
+): { begin(stepIds: ReadonlyArray<string>): void; settled(stepId: string, done: boolean): void } {
 	const open = new Set<string>();
-	let cutOff = false;
+	let notDone = false;
 	return {
 		begin(stepIds) {
 			open.clear();
 			try {
-				keepStepStart(worktree, stepIds, cutOff);
+				keepStepStart(worktree, stepIds, notDone);
 				for (const id of stepIds) open.add(id);
 			} catch (error) {
-				cutOff = false;
+				notDone = false;
 				const message = gitFailureReason(error, error instanceof Error ? error.message : String(error));
 				onNotice(
-					`the files before ${stepIds.join(", ")} could not be kept (${message}); a resume runs what is cut off by then on top of its half work`,
+					`the files before ${stepIds.join(", ")} could not be kept (${message}); a resume runs a step that did not succeed by then on top of what it had changed`,
 				);
 			}
 		},
-		settled(stepId, byItself) {
+		settled(stepId, done) {
 			if (!open.delete(stepId)) return;
-			cutOff ||= !byItself;
-			if (cutOff || open.size > 0) return;
+			notDone ||= !done;
+			if (notDone || open.size > 0) return;
 			try {
 				dropStepStart(worktree);
 			} catch {
@@ -119,20 +118,6 @@ export function fleetStepStarts(
 			}
 		},
 	};
-}
-
-/** How a worker's loop ends when the worker was through, whatever its result is worth. */
-const THROUGH: ReadonlySet<string> = new Set([
-	"completed",
-	"contract_exhausted_after_repair",
-	"final_output_missing_no_repair",
-] satisfies RunResult["terminalReason"][]);
-
-/** False for a step that a stop, a kill, a crash or a limit ended while its worker or command was still at work. */
-export function stepEndedByItself(outcome: FleetRunStepOutcome | undefined): boolean {
-	const command = outcome?.codeStep;
-	if (command !== undefined) return command.canceled !== true && !command.timedOut && command.signal === null;
-	return THROUGH.has(outcome?.run?.terminalReason ?? "completed");
 }
 
 /** The task worktree a run kept for `fleet land`, as the result document of a fleet or a `run --agent` names it. */

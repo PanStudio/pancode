@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What lets a resumed playbook start a step that was cut off (a kill, a stop, a crash) from clean files. Before writing
- * steps start, every file Git takes in the task worktree is committed beside its branch, under a ref whose message names
- * the steps; the ref goes once they ended by themselves. A resume that still finds it puts what they had changed aside
- * under a second ref and takes the files back to that commit. When a plan goes on after a step that was cut off, the next
- * start has the start of that step as its second parent, so a resume knows every step that ran since. Both refs sit in the
- * shared `refs/pancode/`, because `git gc` in the checkout deletes what only a worktree's own refs hold.
+ * What lets a resumed playbook start a step that failed or was cut off (a kill, a stop, a crash) from clean files. Before
+ * writing steps start, every file Git takes in the task worktree is committed beside its branch, under a ref whose
+ * message names the steps; the ref goes once they are done. A resume that still finds it puts what they had changed aside
+ * under a second ref and takes the files back to that commit. When a plan goes on after a step that was not done, the
+ * next start has the start of that step as its second parent, so a resume knows every step that ran since. Both refs sit
+ * in the shared `refs/pancode/`, because `git gc` in the checkout deletes what only a worktree's own refs hold.
  */
 
 import { snapshotTree } from "./task-land.js";
@@ -33,15 +33,15 @@ function commitTree(path: string, tree: string, parents: string[], ...paragraphs
 }
 
 /**
- * Keep the files as they stand before `stepIds` start; with `afterCutOff` the start of the step that was cut off before
- * them stays behind it. Throws when Git cannot, and keeps no older start then.
+ * Keep the files as they stand before `stepIds` start; with `afterNotDone` the start of the step before them
+ * that was not done stays behind it. Throws when Git cannot, and keeps no older start then.
  */
-export function keepStepStart(worktree: StepWorktree, stepIds: ReadonlyArray<string>, afterCutOff: boolean): void {
+export function keepStepStart(worktree: StepWorktree, stepIds: ReadonlyArray<string>, afterNotDone: boolean): void {
 	const { path, runId } = worktree;
 	const ref = startRef(runId);
 	const names = `The files before ${stepIds.join(", ")}`;
 	try {
-		const parents = afterCutOff ? ["HEAD", ref] : ["HEAD"];
+		const parents = afterNotDone ? ["HEAD", ref] : ["HEAD"];
 		git(path, ["update-ref", ref, commitTree(path, currentTree(path), parents, names, JSON.stringify(stepIds))]);
 	} catch (error) {
 		dropStepStart(worktree);
@@ -82,11 +82,11 @@ function commandsFor(worktree: StepWorktree, ref: string): string {
 }
 
 /**
- * Take a kept worktree back to where the steps that were cut off in it started, and answer what a person must know of
+ * Take a kept worktree back to where the steps that were not done in it started, and answer what a person must know of
  * it, one entry a notice. `done` names the steps the resume does not run again: the files never go back behind one of
- * these, so a step cut off before it or beside it runs again on top of its half work. Safe to run again after a kill.
+ * these, so a step before it or beside it runs again on top of what it had changed. Safe to run again after a kill.
  */
-export function restartCutOffSteps(worktree: TaskWorktree, done: ReadonlySet<string>): string[] {
+export function restartSteps(worktree: TaskWorktree, done: ReadonlySet<string>): string[] {
 	const starts = stepStarts(worktree);
 	const behind = new Set<string>();
 	while (starts.some(({ steps }) => steps.some((id) => done.has(id))))
@@ -143,7 +143,7 @@ function goBack(worktree: TaskWorktree, start: StepStart, steps: string[]): stri
 	if (aside === "" && stay === "") return null;
 	const again =
 		steps.length === 1
-			? "was cut off and starts again from the files as they were before it"
-			: "start again from the files as they were before them, because at least one was cut off";
+			? "did not succeed and starts again from the files as they were before it"
+			: "start again from the files as they were before them, because at least one did not succeed";
 	return `${named} ${again}${aside}${stay}`;
 }
