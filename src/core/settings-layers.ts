@@ -72,6 +72,7 @@ import {
 	readSettingsText,
 } from "./settings-document.js";
 import {
+	describe,
 	SettingsChangeError,
 	type SettingsIssue,
 	SettingsValidationError,
@@ -608,9 +609,12 @@ function stripProjectLimits(
 			issues.push({
 				origin,
 				path: `${block}.limits.${key}`,
-				message: AUTONOMOUS_CAP_KEYS.has(key)
-					? "a project may only tighten an autonomous cap from user settings; project value ignored"
-					: "a project may only tighten a limit from user settings; project value ignored",
+				message:
+					requested !== null && typeof requested !== "number"
+						? `expected a number, got ${describe(requested)}; project value ignored`
+						: AUTONOMOUS_CAP_KEYS.has(key)
+							? "a project may only tighten an autonomous cap from user settings; project value ignored"
+							: "a project may only tighten a limit from user settings; project value ignored",
 			});
 			delete limits[key];
 			stripped = true;
