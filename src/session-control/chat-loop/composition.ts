@@ -141,6 +141,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 			const meta = deps.session?.current();
 			return meta !== null && meta !== undefined && meta.hasModelTurn !== true && (meta.messageCount ?? 0) === 0;
 		},
+		readEntries: () => deps.session?.readEntries() ?? [],
 		api: () => loop.late.api,
 		isStreaming: () => state.phase.kind === "streaming",
 		isTurnActive: () => state.phase.kind === "streaming" || state.phase.kind === "preparing",

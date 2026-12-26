@@ -40,7 +40,7 @@ import { randomUUID } from "node:crypto";
 import { JobClockExpired } from "../core/job-types.js";
 import type { TeamRouting } from "../core/session-routing.js";
 import { MAIL_HOST_ORIGIN } from "../core/turn-origin.js";
-import { type MailDelivery, type MailHost, openMailHost } from "../domains/agentives/index.js";
+import { type MailDelivery, type MailHost, mailIdsIn, openMailHost } from "../domains/agentives/index.js";
 import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
 import { type TurnPhase, turnIsOver } from "./turn-state.js";
@@ -68,6 +68,8 @@ interface MailDeliveryDeps {
 	sessionCreatedAt(): string | null;
 	/** True when the current session has no prior model turns yet (excludes resumed transcripts). */
 	sessionFresh?(): boolean;
+	/** The current session's record. */
+	readEntries(): ReadonlyArray<unknown>;
 	/** Late-bound: the loop's API exists once composition returns. */
 	api(): ChatLoop;
 	isStreaming(): boolean;
@@ -575,6 +577,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 							? interruptTask(task, notice)
 							: Promise.resolve("the assignee session was switched away"),
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
+					readMail: () => new Set(deps.readEntries().flatMap((entry) => mailIdsIn(JSON.stringify(entry)))),
 					takeTeamRoutes: (team) =>
 						sessionId === current && deps.sessionId() === current && !disposed
 							? takeTeamRoutes(current, team)
