@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
+import { shellJoin } from "../core/shell-quote.js";
 import { evaluateWikiLandingOffer } from "../domains/context/index.js";
 import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
 import { unavailableHostChecks } from "../domains/dispatch/host-verification-note.js";
@@ -20,6 +21,7 @@ import {
 	withTaskLandLock,
 } from "../tools/task-land.js";
 import { taskWorktreeRemote } from "../tools/task-worktree.js";
+import { enclosingTaskWorktree, pastedPath } from "../tools/task-worktree-claims.js";
 import { allowedWorktreeParents } from "../tools/worktree-root.js";
 import { DETAIL_MAX_WIDTH, sanitizeBounded } from "./fleet-view-model.js";
 
@@ -72,6 +74,15 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		else positional.push(arg);
 	}
 	if (positional.length > 1) return usage("land takes one run id");
+	// The claim lies in the checkout that dispatched the run, so every answer given in here would be about the wrong branch.
+	const inside = enclosingTaskWorktree(process.cwd());
+	if (inside !== null) {
+		const command = shellJoin(["pancode", "fleet", "land", ...(args.length > 0 ? args : [inside.runId])]);
+		process.stderr.write(
+			`pancode fleet land: this folder is the worktree of run ${inside.runId}; land it from its checkout: ${sanitizeCallTargetText(`cd ${pastedPath(inside.checkout)} && ${command}`)}\n`,
+		);
+		return 1;
+	}
 	if (flags.has("--discard")) {
 		const landing = ["--squash", "--keep", "--json", "--message"].find((flag) => flags.has(flag) || values.has(flag));
 		if (landing !== undefined) return usage(`--discard does not take ${landing}`);

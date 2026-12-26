@@ -19,6 +19,7 @@ import { sha256Hex } from "../core/hash.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { shellJoin } from "../core/shell-quote.js";
 import { withStateFileLock } from "../core/state-file-lock.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
@@ -47,7 +48,13 @@ import {
 	type TaskWorktree,
 	type TaskWorktreeState,
 } from "./task-worktree.js";
-import { listPreservedTaskWorktrees, loadKeptTaskWorktree, pruneMergedTaskWorktrees } from "./task-worktree-claims.js";
+import {
+	gitAt,
+	listPreservedTaskWorktrees,
+	loadKeptTaskWorktree,
+	pastedPath,
+	pruneMergedTaskWorktrees,
+} from "./task-worktree-claims.js";
 import {
 	destinationRefusal,
 	keptTaskWorktreeDetail,
@@ -240,6 +247,29 @@ export function withTaskLandLock<T>(root: string, land: () => Promise<T>): Promi
 		: withStateFileLock(join(diskWorktreeParent(top), "land"), land, { timeoutMs: 60_000 });
 }
 
+/** The next command that settles a conflict with `onto`, from where the task's worktree stands. */
+function conflictAdvice(
+	{
+		root,
+		branch,
+		worktree,
+		uncommitted,
+		leftOut,
+	}: Pick<TaskLandPlan, "root" | "branch" | "worktree" | "uncommitted" | "leftOut">,
+	onto: string,
+): string {
+	const path = worktree?.path;
+	if (path === undefined || !existsSync(path))
+		return `run \`${gitAt(root)} merge ${shellJoin([branch])}\`, resolve it there and commit`;
+	if (gitOperationInProgress(git(path, ["rev-parse", "--absolute-git-dir"])) === "merge")
+		return `a merge is open in its worktree: once resolved, run \`${gitAt(path)} commit -a --no-edit\`, then land again`;
+	const merge = `merge ${shellJoin([onto])}`;
+	// A merge refuses to overwrite uncommitted changes, so they go first, without the files the run's commit left out.
+	const commit = leftOut.size > 0 ? "git commit -am wip" : "git add -A && git commit -m wip";
+	const command = uncommitted > 0 ? `cd ${pastedPath(path)} && ${commit} && git ${merge}` : `${gitAt(path)} ${merge}`;
+	return `run \`${command}\`, resolve it there and commit, then land again`;
+}
+
 export function planTaskLand(input: {
 	root: string;
 	ref: string;
@@ -312,9 +342,13 @@ export function planTaskLand(input: {
 		if (merged.status === 1) {
 			conflicted = true;
 			const files = lines.slice(1);
-			refusals.push(
-				`it conflicts with ${destination} in ${files.slice(0, 10).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}; resolve the conflict on ${branch} or merge it by hand`,
-			);
+			const conflict = `it conflicts with ${destination} in ${files.slice(0, 10).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}`;
+			// Another refusal comes first: on the wrong branch, the merge named here would be the wrong one.
+			if (refusals.length > 0) refusals.push(conflict);
+			else {
+				const onto = succeeds(root, ["symbolic-ref", "-q", "HEAD"]) ? destination : destinationHead.slice(0, 12);
+				refusals.push(`${conflict}; ${conflictAdvice({ root, branch, worktree, uncommitted, leftOut }, onto)}`);
+			}
 		} else if (merged.status !== 0 || lines[0] === undefined) {
 			throw new Error(
 				`git merge-tree --write-tree failed (Git 2.38 or newer is required): ${firstErrorLine(merged.stderr)}`,
