@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { canonicalizeRawPath } from "../../core/path-canonical.js";
+import { canonicalizeRawPath, resolveOperand } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import type { CommandReading } from "./command-reading.js";
 import { classifyBashGit, readGitArgv } from "./git-policy.js";
@@ -156,7 +156,7 @@ export function recognizeCommandChain(
 			if (targetWord !== undefined && hasUnquotedExpansion(command.slice(targetWord.start, targetWord.end))) return null;
 			const reached: string[] = [];
 			for (const from of cwds) {
-				const nextCwd = path.resolve(from, target);
+				const nextCwd = resolveOperand(from, target);
 				if (!isUnderOrSame(nextCwd, workspaceRoot)) return null;
 				// A shell `cd` is logical unless `-P` or `set -P` makes it physical;
 				// recognize it only when both readings stay inside.

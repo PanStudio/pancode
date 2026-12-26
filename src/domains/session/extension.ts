@@ -26,7 +26,7 @@ import type {
 	TurnInput,
 } from "./contract.js";
 import { hostSkillReceiptDigest, type SessionEntry, type SkillActivationEntry } from "./entries.js";
-import { listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
+import { listFolderSessions, listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
 import { userRowOrigin } from "./listing-scan.js";
 import {
 	downgradeLookbackForEntry,
@@ -900,8 +900,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		history(): ReadonlyArray<SessionMeta> {
 			return listSessionsForCwd(contract.current()?.cwd ?? process.cwd());
 		},
-		listing(): SessionListing {
-			return listSessionListing(contract.current()?.cwd ?? process.cwd());
+		listing(throughLinks = false): SessionListing {
+			return (throughLinks ? listFolderSessions : listSessionListing)(contract.current()?.cwd ?? process.cwd());
 		},
 		resolveId(idOrPrefix) {
 			return resolveSessionIdForCwd(contract.current()?.cwd ?? process.cwd(), idOrPrefix);

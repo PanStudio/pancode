@@ -6,6 +6,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join as joinPath, posix, win32 } from "node:path";
 import type { FileCompletion, PathCompletion } from "../../contracts/sessions.js";
+import { leaveListedLinkUnread } from "../pancode/http-shims.js";
 import { wslMountRoot } from "../process-policy.js";
 
 /**
@@ -143,6 +144,8 @@ export interface PathCompleteIo {
 const realIo: PathCompleteIo = {
 	readdir: (path) => readdir(path, { withFileTypes: true }),
 	isDirectory: async (path) => {
+		// Nobody has chosen this folder yet, so a link to another computer is not followed for it.
+		leaveListedLinkUnread(path);
 		try {
 			return (await stat(path)).isDirectory();
 		} catch {

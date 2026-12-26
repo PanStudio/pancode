@@ -6,6 +6,7 @@ import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { Type } from "typebox";
 import { packedSourceDirectory, packedSourcePathsUnder } from "../core/source-pack.js";
 import { ToolNames } from "../core/tool-names.js";
+import { leaveListedLinkUnread, unreadLinkError } from "../core/unread-links.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import {
@@ -123,8 +124,10 @@ async function selectListing(
 	let scanned = 0;
 	let screened = 0;
 	let withheld = 0;
+	const links = new Set<string>();
 	const screen = (name: string): boolean => {
 		screened++;
+		if (links.has(name)) leaveListedLinkUnread(path.join(root, name));
 		if (allows(path.join(root, name))) return true;
 		withheld++;
 		return false;
@@ -135,6 +138,7 @@ async function selectListing(
 		for await (const entry of await opendir(root)) {
 			if (++scanned % 128 === 0) await yieldToLoop();
 			if (signal?.aborted) return null;
+			if (entry.isSymbolicLink()) links.add(entry.name);
 			if (screenEvery && !screen(entry.name)) continue;
 			diskNames?.add(entry.name);
 			selection.add(entry.name);
@@ -259,6 +263,10 @@ export const lsTool: BuiltinToolSurface = {
 					const entryStat = await lstat(entryPath);
 					if (entryStat.isSymbolicLink()) {
 						const target = await readlink(entryPath);
+						if (unreadLinkError(entryPath) !== null) {
+							outputEntries.push(`${entry}@ -> ${target} (on another computer, left unread)`);
+							continue;
+						}
 						try {
 							await stat(entryPath);
 							outputEntries.push(`${entry}@ -> ${target}`);

@@ -8,6 +8,7 @@ import { Type } from "typebox";
 import { relativePathEscapes } from "../core/path-containment.js";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
 import { ToolNames } from "../core/tool-names.js";
+import { leaveListedLinkUnread } from "../core/unread-links.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { resolveRgBinary } from "./executables.js";
@@ -573,6 +574,7 @@ async function fallbackGrep(input: FallbackSearchInput): Promise<ToolResult> {
 		for (const entry of entries) {
 			if (limitHit || signal?.aborted) return;
 			const absPath = join(dir, entry.name);
+			if (entry.isSymbolicLink()) leaveListedLinkUnread(absPath);
 			if (!input.pathFilter.allows(absPath)) continue;
 			if (entry.isDirectory()) {
 				if (ignored.has(entry.name)) continue;

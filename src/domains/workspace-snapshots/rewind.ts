@@ -29,6 +29,7 @@ import {
 import {
 	bytesCall,
 	objectsCall,
+	occupied,
 	plumbingConfig,
 	type Repository,
 	readConverted,
@@ -36,16 +37,6 @@ import {
 	type StagingContext,
 } from "./staging.js";
 import type { RewindKept, RewindOutcome, RewindPlan, WorkspaceSnapshotRecord } from "./store.js";
-
-/** True when anything, of any type, is at `rel` under `root`. */
-function occupied(root: string, rel: string): boolean {
-	try {
-		lstatSync(path.join(root, rel));
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 /** A path Git reported, held to the work tree it came from. */
 function insideRoot(root: string, rel: string): string {

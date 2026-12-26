@@ -11,6 +11,7 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import type { ContextActivityPayload } from "../../core/telemetry/live-events.js";
+import { unreadLinksNotice } from "../../core/unread-links.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { describeValidationContract, loadValidationContract } from "../safety/index.js";
 import { createSemanticBackgroundRefresh } from "../semantic/background.js";
@@ -117,6 +118,8 @@ function collectStartupHints(
 ): StartupHint[] {
 	const { initCommand, suggest } = options.startupHintHost ?? { initCommand: "/context init", suggest: true };
 	const hints: StartupHint[] = [];
+	const unread = unreadLinksNotice(cwd);
+	if (unread !== null) hints.push({ level: "warning", text: unread });
 	// Runs at session start with the TUI mounting. Use a root-only hint; an
 	// indexed project answers from the type its state
 	// already records; only a never-indexed directory pays for detection.

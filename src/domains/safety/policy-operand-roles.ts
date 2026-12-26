@@ -2,11 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SpawnSyncReturns } from "node:child_process";
 import type { Dirent } from "node:fs";
-import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
-import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
+import { canonicalizePath, type PathWalkMemo, RAW_SEPARATORS, resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSkippedSecretScanDirectory, SECRET_SCAN_LIMITS } from "../../core/sandbox/secret-files.js";
 import type { ShellToken } from "../../core/shell-scan.js";
@@ -14,6 +13,7 @@ import { readCommand } from "./command-reading.js";
 import { readGitArgv } from "./git-policy.js";
 import { heredocDataText } from "./heredoc-data.js";
 import { withoutDataHeredocBodies } from "./heredoc-scan.js";
+import { readdirSync, statSync } from "./judged-files.js";
 import type { CompiledPathPolicy } from "./path-policy.js";
 import { evaluatePathPolicy } from "./path-policy.js";
 import { abbreviatesLongOption, noteListing, recursesDirectories } from "./policy-read-only-inspectors.js";
@@ -122,7 +122,7 @@ export function bashOperandRoles(command: string): BashOperandRoles {
 
 function pushReadCandidate(token: string, reads: string[], pathOperands: Set<string> | null): void {
 	if (token.length === 0) return;
-	if (/\s/.test(token) && !token.includes("/")) return;
+	if (/\s/.test(token) && !RAW_SEPARATORS.test(token)) return;
 	if (token.startsWith("-") && !token.includes("/") && !token.includes("=")) return;
 	reads.push(token);
 	pathOperands?.add(token);
@@ -822,7 +822,7 @@ export function recursiveSearchHit(
 	memo: PathWalkMemo,
 ): BashZeroAccessHit | null {
 	for (const raw of search.roots) {
-		const root = path.resolve(cwd, expandHome(raw));
+		const root = resolveOperand(cwd, expandHome(raw));
 		let isDirectory: boolean;
 		try {
 			isDirectory = statSync(root).isDirectory();

@@ -124,7 +124,7 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 
 	const workspaceListing = (): SessionListing => {
 		const raw = options.session?.listing
-			? options.session.listing()
+			? options.session.listing(true)
 			: { sessions: [...(options.session?.history() ?? [])], unreadable: [] };
 		return {
 			sessions: raw.sessions.filter((meta) => matchesWorkspace(meta.id, meta.cwd)),

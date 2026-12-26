@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ObservedProof } from "../../core/hoare.js";
 import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.js";
+import { judgeByText, resolveOperand } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.js";
 import { shellJoin } from "../../core/shell-quote.js";
@@ -28,6 +28,7 @@ import { finalListAfterPlainSteps, shellStatusMasked } from "./check-command-sha
 import { type CommandStepReading, readCommand, stepsOf } from "./command-reading.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
+import { statSync } from "./judged-files.js";
 import { detectAllValidationCommands, observedValidationCommand } from "./protected-artifacts.js";
 import { COMPOUND_COMMAND_WORDS } from "./shell-command-verdict.js";
 
@@ -276,9 +277,10 @@ function readToolTargetPath(toolName: string, args: Record<string, unknown> | un
 	return resolved;
 }
 
+/** Null for a file on another computer too: this is taken when the call starts, before the user was asked about it. */
 function pathStatFingerprint(target: string): string | null {
 	try {
-		const stats = statSync(target);
+		const stats = judgeByText(() => statSync(target));
 		return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
 	} catch {
 		return null;
@@ -449,7 +451,7 @@ export function checkOutputReader(
 		if (/\.log$/u.test(target)) return true;
 		const expanded = expand(target);
 		if (expanded === null) return false;
-		const resolved = path.resolve(base, expanded);
+		const resolved = resolveOperand(base, expanded);
 		if (!isSameOrDescendant(resolved, cwd) || inScratch(resolved)) return true;
 		if (gitIgnores(resolved)) return true;
 		return logs?.has(target) === true && !changedByRun.has(resolved) && untracked(resolved) && !predatesRun(resolved);
@@ -461,14 +463,14 @@ export function checkOutputReader(
 		outside(base: string) {
 			return (target: string) => {
 				const expanded = expand(target);
-				return expanded !== null && !isSameOrDescendant(path.resolve(base, expanded), cwd);
+				return expanded !== null && !isSameOrDescendant(resolveOperand(base, expanded), cwd);
 			};
 		},
 		outsideOrScratch(base: string, countExternal = false) {
 			return (target: string) => {
 				const expanded = expand(target);
 				if (expanded === null) return false;
-				const resolved = path.resolve(base, expanded);
+				const resolved = resolveOperand(base, expanded);
 				return (!countExternal && !isSameOrDescendant(resolved, cwd)) || inScratch(resolved);
 			};
 		},

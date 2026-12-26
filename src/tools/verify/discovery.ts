@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { resolveJsPackageManager } from "../../core/js-toolchain.js";
+import { isOutOfSight } from "../../core/path-canonical.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { declaredVerificationScripts } from "../../core/verification-scripts.js";
 import {
@@ -37,7 +38,7 @@ function packageCheckSource(
 	diagnostics: string[],
 ): DeclaredCheckSource | null {
 	const packagePath = path.join(packageRoot, "package.json");
-	if (!existsSync(packagePath)) return null;
+	if (isOutOfSight(packagePath) || !existsSync(packagePath)) return null;
 	const pkg = parsePackageJson(packagePath, containmentRoot);
 	if (!pkg.ok) {
 		if (pkg.reason !== PACKAGE_JSON_NO_SCRIPTS) {

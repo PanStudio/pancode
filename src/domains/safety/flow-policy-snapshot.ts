@@ -23,6 +23,7 @@ import { pancodeProjectRoot, projectLookupDirs } from "../../core/project-root.j
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
+import { unreadLinkError } from "../../core/unread-links.js";
 import {
 	hasProjectSurfaceTrust,
 	projectSurfaceTrust,
@@ -182,6 +183,7 @@ function clearStaleNestedSnapshots(start: string, root: string): string | null {
 	let firstError: string | null = null;
 	for (const dir of projectLookupDirs(start)) {
 		if (dir === root) break;
+		if (unreadLinkError(join(dir, ".pancode", "safety.yaml")) !== null) continue;
 		try {
 			lstatSync(join(dir, ".pancode", "safety.yaml"));
 			continue;

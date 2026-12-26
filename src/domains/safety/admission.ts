@@ -19,6 +19,7 @@ import { autonomyCallInputs } from "./autonomy-inputs.js";
 import {
 	GIT_CONTROL_FILE_RULE_ID,
 	gitControlFileReason,
+	OTHER_COMPUTER_RULE_ID,
 	SCRATCH_DISPOSABLE_REASON_CODE,
 	SNAPSHOT_RECOVERABLE_REASON_CODE,
 	STARTUP_PATH_RULE_ID,
@@ -543,10 +544,13 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			isAsk(candidate) &&
 			isSettingsConfirmationRule(candidate.confirmationRuleId ?? candidate.policy?.ruleId ?? candidate.match?.ruleId),
 	);
-	// Never let a judgeable ask on the capability wrapper shadow an operator-only sandbox escape or startup-path ask on an effect.
+	// Never let a judgeable ask on the capability wrapper shadow an operator-only sandbox escape, startup-path or other-computer ask on an effect.
 	const operatorNetAsk = allDecisions.find(
 		(candidate): candidate is Extract<SafetyDecision, { kind: "ask" }> =>
-			isAsk(candidate) && (asksToLeaveSandbox(candidate) || candidate.policy?.ruleId === STARTUP_PATH_RULE_ID),
+			isAsk(candidate) &&
+			(asksToLeaveSandbox(candidate) ||
+				candidate.policy?.ruleId === STARTUP_PATH_RULE_ID ||
+				candidate.policy?.ruleId === OTHER_COMPUTER_RULE_ID),
 	);
 	const rawNetAsk = settingsAsk ?? operatorNetAsk ?? allDecisions.find(isAsk);
 	const call = input.capability ?? input.effects[0] ?? { tool: "unknown" };

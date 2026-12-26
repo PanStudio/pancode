@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import path from "node:path";
+import { unreadLinkError } from "../../../core/unread-links.js";
 import { redactSecretString } from "../../../lib/secrets/redaction.js";
 import type { ApprovedFlowPolicy } from "../flow-policy-snapshot.js";
 import {
@@ -49,7 +51,9 @@ export function compileEngineInformationFlow(
 	// cannot be written or read, is a refusal, never a fallback.
 	let flowRefusal: string | null = null;
 	let approvedFlow: ApprovedFlowPolicy | null = null;
-	if (projectPolicy.path === null && projectPolicy.valid) {
+	const policyFile = path.join(projectPolicyRoot, ".pancode", "safety.yaml");
+	// Behind a link left unread the policy is not deleted, so what the user approved of it holds.
+	if (projectPolicy.path === null && projectPolicy.valid && unreadLinkError(policyFile) === null) {
 		// Deleting the policy disables future source labeling; carried labels stay in the session ledger.
 		flowRefusal = forgetApprovedFlowPolicy(cwd);
 	} else if (!projectPolicy.valid && projectPolicy.trustVerdict !== "untrusted") {

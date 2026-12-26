@@ -18,7 +18,7 @@ import type { McpAttestedSkill } from "../domains/hub/skills/mcp-source.js";
  */
 
 import { sha256Hex } from "../core/hash.js";
-import { canonicalizePath } from "../core/path-canonical.js";
+import { canonicalizePath, judgeByText } from "../core/path-canonical.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
 import { writeBoundariesNameDist } from "../core/sandbox/worker-policy.js";
 import {
@@ -150,7 +150,7 @@ export function createWorkerSafety(options: WorkerSafetyOptions = {}): SafetyCon
 	};
 	const requiredArtifact =
 		options.requiredArtifactPath === undefined ? undefined : { cwd: workerCwd, path: options.requiredArtifactPath };
-	return {
+	const safety: SafetyContract = {
 		classify: (call) => classifyAction(call),
 		evaluate(call, posture, scope) {
 			const protectedReason = protectedArtifactMutationBlockReason(protectedArtifactState, call.tool, call.args);
@@ -231,6 +231,11 @@ export function createWorkerSafety(options: WorkerSafetyOptions = {}): SafetyCon
 			allowsObservationPath: (path) => policyEngine.readablePath(path),
 		},
 		decisions: { recordToolCall: recordToolDecision },
+	};
+	return {
+		...safety,
+		// Another computer hears of a call after the user's yes, so all that judges it here takes a path by its text.
+		evaluate: (call, posture, scope) => judgeByText(() => safety.evaluate(call, posture, scope)),
 	};
 }
 

@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { createPathWalkMemo, type PathWalkMemo } from "../../../core/path-canonical.js";
+import { createPathWalkMemo, freeComputers, type PathWalkMemo, wayToAnother } from "../../../core/path-canonical.js";
 import { projectLookupDirs } from "../../../core/project-root.js";
 import { ToolNames } from "../../../core/tool-names.js";
+import { autonomyAskRejection } from "../../../lib/autonomy/autonomy.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { bashDeleteReasons, classify, normalizeCallPaths, resolveScratchDeleteOperands } from "../action-classifier.js";
+import { placesNamed } from "../call-consequence.js";
 import { readCommand } from "../command-reading.js";
 import {
 	GIT_CONTROL_FILE_RULE_ID,
 	gitControlFileReason,
+	OTHER_COMPUTER_RULE_ID,
 	SCRATCH_DISPOSABLE_REASON_CODE,
 	SNAPSHOT_RECOVERABLE_REASON_CODE,
 } from "../containment.js";
@@ -30,6 +33,7 @@ import {
 	LONE_DELETE,
 	LONE_GIT_DISCARD,
 	matchSourcedRule,
+	OPERATOR_ONLY_ASKS,
 	SCRATCH_DISPOSABLE_REASON,
 	SNAPSHOT_RECOVERABLE_REASON,
 } from "../policy-damage-resort.js";
@@ -47,7 +51,13 @@ import {
 	startupPathPolicyInput,
 } from "../policy-write-landing.js";
 import type { LoadedProjectSafetyPolicy } from "../project-policy.js";
-import { isReadScopeTool, type ReadScopeExemptRoot, readScopeEscape } from "../read-scope.js";
+import {
+	isReadScopeTool,
+	type ReadScopeExemptRoot,
+	readScopeEscape,
+	readScopeExemptRoots,
+	readScopeSpellings,
+} from "../read-scope.js";
 import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID, ROUTING_PIN_HINT } from "../routing-settings.js";
 import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
@@ -82,6 +92,47 @@ interface EngineNetDeps {
 	settleDefault: ReturnType<typeof createEngineResort>["settleDefault"];
 }
 
+/**
+ * Before another computer hears of a call, the user says yes, each time: Windows sends it the user's name. Free of that
+ * are the workspace, the rest of the computer it lies on and the roots given to the call.
+ */
+function otherComputerAsk({ cwd, writeRootCwd, writeRoots }: EngineNetDeps) {
+	const free = freeComputers(cwd);
+	const freeRoots = [
+		...readScopeExemptRoots(cwd),
+		...writeRoots.map((root) => ({ path: path.resolve(writeRootCwd, root), operatorOwned: false })),
+	];
+	return (
+		decision: SafetyPolicyDecision,
+		call: ClassifierCall,
+		base: DecisionBase,
+		posture: string | undefined,
+		memo: PathWalkMemo,
+	): SafetyPolicyDecision => {
+		if (process.platform !== "win32" || posture === "yolo" || posture === CONFIRMED_POSTURE) return decision;
+		if (decision.kind === "block" || (decision.kind === "ask" && OPERATOR_ONLY_ASKS.has(decision.ruleId ?? "")))
+			return decision;
+		const away = placesNamed(call, cwd).find(({ raw, base: from }) =>
+			readScopeSpellings(raw, from, memo).some(
+				(spelling) =>
+					wayToAnother(spelling, from, free)?.computer !== undefined &&
+					readScopeEscape(spelling, from, cwd, freeRoots, memo) !== null,
+			),
+		);
+		if (away === undefined) return decision;
+		return {
+			...gateDecision("ask", base, {
+				ruleId: OTHER_COMPUTER_RULE_ID,
+				reasonCode: OTHER_COMPUTER_RULE_ID,
+				reasons: [`read-path-outside-workspace: ${away.raw}`, ...decision.reasons],
+				policySource: "builtin-classifier",
+				readScope: "outside-workspace",
+			}),
+			rejection: autonomyAskRejection("default", call.tool, base.actionClass, "local", true),
+		};
+	};
+}
+
 export function createEngineNet(deps: EngineNetDeps) {
 	const {
 		cwd,
@@ -105,6 +156,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 	// Resolve project lookup directories once at engine construction so per-call
 	// admission keeps zero extra filesystem walks (admission-fs-ops).
 	const projectRoots = projectLookupRoots(cwd);
+	const askAboutOtherComputer = otherComputerAsk(deps);
 
 	/**
 	 * The net for one call. `resort` is the operator's own default (Phase 2c):
@@ -288,8 +340,9 @@ export function createEngineNet(deps: EngineNetDeps) {
 		// and takes the workspace snapshot at default, closing every alias-definition route in one rule.
 		const unknownGitAlias = command !== null && invokesUnknownGitSubcommand(command);
 		// Every decision below settles the operator's default when it applies.
-		const settle = (decision: SafetyPolicyDecision): SafetyPolicyDecision =>
-			resort === undefined
+		const settle = (judged: SafetyPolicyDecision): SafetyPolicyDecision => {
+			const decision = askAboutOtherComputer(judged, call, base, posture, walkMemo);
+			return resort === undefined
 				? decision
 				: settleDefault(
 						decision,
@@ -298,6 +351,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 						resort,
 						((sorted?.recoverable ?? null) !== null && !scratchOnly) || workspaceDeletes.length > 0 || unknownGitAlias,
 					);
+		};
 
 		if (!projectPolicy.valid && EXECUTION_TOOLS.has(call.tool)) {
 			return gateDecision("block", base, invalidProjectPolicyInput(projectPolicy));

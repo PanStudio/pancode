@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SpawnSyncReturns } from "node:child_process";
-import { type Dirent, existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, realpathSync } from "node:fs";
 import path from "node:path";
 import { gitSpawnSync } from "../../core/internal-git-run.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { existsSync, lstatSync, readdirSync, statSync } from "./judged-files.js";
 
 /** Variables that point git at another repository or index than the one the protected path sits in. */
 const REDIRECTING_GIT_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"] as const;

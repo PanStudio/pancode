@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { globSync, lstatSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { artifactDefaultPath } from "../../core/artifact-paths.js";
@@ -11,7 +10,9 @@ import {
 	canonicalizePath,
 	canonicalizeRawPath,
 	createPathWalkMemo,
+	judgeByText,
 	type PathWalkMemo,
+	resolveOperand,
 } from "../../core/path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant } from "../../core/path-containment.js";
 import { shellQuote } from "../../core/shell-quote.js";
@@ -30,6 +31,7 @@ import { extractCommandPathWalks } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
 import { outwardShellReason } from "./containment.js";
 import { classifyBashGit, gitDestructiveHit } from "./git-policy.js";
+import { globSync, lstatSync, statSync } from "./judged-files.js";
 import { matchesOnlyCommandText } from "./literal-exemption.js";
 import {
 	BASH_BUILTINS,
@@ -245,7 +247,7 @@ function resolveCandidate(p: string, baseCwd?: string): string | null {
  */
 function resolveCdCandidates(target: string, baseCwd?: string): Array<string | null> {
 	const base = candidateBase(baseCwd);
-	const logical = canonicalizePath(path.resolve(base, target));
+	const logical = canonicalizePath(resolveOperand(base, target));
 	const physical = canonicalizeRawPath(target, base);
 	return logical === physical ? [logical] : [logical, physical];
 }
@@ -926,7 +928,7 @@ function walkPathReasons(
 					? ["/"]
 					: (bases ?? [process.cwd()]).map((base) => candidateBase(base, memo));
 				for (const base of from) {
-					const abs = path.resolve(base, expandedWrite);
+					const abs = resolveOperand(base, expandedWrite);
 					if (gitDirs.some((git) => isUnderPrefix(abs, git))) writeReasons.add(`bash-write-target: git-metadata: ${abs}`);
 					if (event.literal && isDynamicShellPath(target)) {
 						const real = resolveCandidate(target, base);
@@ -1269,6 +1271,10 @@ function classifyScratchpad(args: Record<string, unknown> | undefined): Classifi
 }
 
 export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classification {
+	return judgeByText(() => classifyCall(rawCall, memo));
+}
+
+function classifyCall(rawCall: ClassifierCall, memo: PathWalkMemo | undefined): Classification {
 	const call = normalizeCallPaths(rawCall);
 	if (call.tool === ToolNames.Store) return classifyStore(call.args);
 	if (call.tool === ToolNames.Scratchpad) return classifyScratchpad(call.args);

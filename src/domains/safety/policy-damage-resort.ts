@@ -9,6 +9,7 @@ import { extractCommandPathWalks } from "./command-path-walks.js";
 import { findDeletesNotFollowing, removedAbsolutePaths } from "./command-readings.js";
 import {
 	cleansIgnoredFiles,
+	OTHER_COMPUTER_RULE_ID,
 	outwardShellReason,
 	SNAPSHOT_RECOVERABLE_GIT_RULE_IDS,
 	STARTUP_PATH_RULE_ID,
@@ -58,6 +59,7 @@ export const SCRATCH_DISPOSABLE_REASON =
 export const OPERATOR_ONLY_ASKS: ReadonlySet<string> = new Set([
 	PROJECT_SETTINGS_CONFIRM_RULE_ID,
 	HUB_CONFIRM_RULE_ID,
+	OTHER_COMPUTER_RULE_ID,
 	STARTUP_PATH_RULE_ID,
 ]);
 

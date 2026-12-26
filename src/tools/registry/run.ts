@@ -3,13 +3,16 @@
 
 import path from "node:path";
 import { goneProjectFolder } from "../../core/make-directory.js";
+import { judgeByText, resolveOperand } from "../../core/path-canonical.js";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
 import { workerOwnSecretRoots } from "../../core/sandbox/worker-process.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
+import { followNamedLinks } from "../../core/unread-links.js";
 import type { MiddlewareEffect, ToolCallLanding } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
+import { placesNamed } from "../../domains/safety/call-consequence.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { escapeScopeOptionConsequence, escapeScopeOptionLabel } from "../../domains/safety/escape-scope.js";
 import {
@@ -17,6 +20,7 @@ import {
 	isFlowRestrictionSet,
 	mergeFlowRestrictions,
 } from "../../domains/safety/information-flow.js";
+import { readScopeSpellings } from "../../domains/safety/read-scope.js";
 import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-settings.js";
 import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
@@ -38,6 +42,8 @@ import {
 	admittedPathLanding,
 	disposeAdmissionArgs,
 	hookLanding,
+	movedElsewhere,
+	placeElsewhere,
 	prepareAdmissionCall,
 	prepareToolArgs,
 	resolveToolResultDisposition,
@@ -60,6 +66,17 @@ import {
 	SNAPSHOT_REQUIRED_REASON_CODE,
 	withFlowRestrictions,
 } from "./verdicts.js";
+
+/** Do a part of an allowed call: it goes through the links the call names, and all parts find the same file (unread-links.ts). */
+function throughNamedLinks<T>(call: ClassifierCall, work: () => T): T {
+	return followNamedLinks(
+		() =>
+			placesNamed(call, process.cwd()).flatMap(({ raw, base }) =>
+				readScopeSpellings(raw, base).map((spelling) => resolveOperand(base, spelling)),
+			),
+		work,
+	);
+}
 
 /**
  * Whether a completed bash call may have created or moved a file in the workspace. Only a clean ok result whose
@@ -238,7 +255,7 @@ export function createRegistryRun(reg: RegistryScope) {
 		call: ClassifierCall,
 		decision: SafetyDecision,
 		options?: ToolInvokeOptions,
-		admittedLanding?: ToolCallLanding,
+		admittedLanding?: ToolCallLanding | string,
 		approvalNoteInput?: ApprovalNoteInput,
 	): Promise<RegistryVerdict> => {
 		let resultDisposition = spec.metadata?.resultDisposition;
@@ -255,7 +272,10 @@ export function createRegistryRun(reg: RegistryScope) {
 		// Resolved at admission for every path tool so a link swapped before the
 		// body or publish cannot move the target past admission (SAF-3). Non-path
 		// tools resolve their hook landing only when an awaited hook matches.
-		let landing: ToolCallLanding | null | undefined = admittedLanding ?? admittedPathLanding(spec, call) ?? undefined;
+		const moved = typeof admittedLanding === "string" ? movedElsewhere(spec, call, admittedLanding) : null;
+		let landing: ToolCallLanding | null | undefined;
+		if (typeof admittedLanding === "object") landing = admittedLanding;
+		else if (moved === null) landing = throughNamedLinks(call, () => admittedPathLanding(spec, call)) ?? undefined;
 		// A flow refusal records the decision it re-shapes, then settles as blocked.
 		const flowBlocked = (reason: string): RegistryVerdict => {
 			reg.recordRegistryDisposition(call, decision, "blocked", { reasonCode: FLOW_BLOCK_REASON_CODE });
@@ -296,6 +316,7 @@ export function createRegistryRun(reg: RegistryScope) {
 			return awaited.then((effects) => [...syncAfter, ...effects]);
 		};
 		try {
+			if (moved !== null) return reg.guardBlocked(call, decision, moved);
 			// Explicit information-flow violations are final at every autonomy
 			// level, including yolo, and are decided before any hook can run the
 			// body. Permitted here grants nothing: admission already ran. A policy
@@ -489,7 +510,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				bodyStartedAt = performance.now();
 				execution = { executionStarted: true };
 				notifyBodyStart(options);
-				const result = await spec.run(preparedArgs, executionOptions);
+				const result = await throughNamedLinks(call, () => spec.run(preparedArgs, executionOptions));
 				bodyResult = result;
 				if (
 					WORKSPACE_WRITING_TOOLS.has(spec.name) &&
@@ -647,14 +668,7 @@ export function createRegistryRun(reg: RegistryScope) {
 			return reg.observeBlockedAttempt(admissionCall, outcome.verdict, options) ?? outcome.verdict;
 		}
 		if (outcome.kind === "execute") {
-			const admittedLanding = admittedPathLanding(outcome.spec, admissionCall) ?? undefined;
-			return runSpec(
-				outcome.spec,
-				admissionCall,
-				outcome.decision,
-				withEscapeScopeOffer(admissionCall, options),
-				admittedLanding,
-			);
+			return runSpec(outcome.spec, admissionCall, outcome.decision, withEscapeScopeOffer(admissionCall, options));
 		}
 		if (outcome.kind === "judge_host_effects") return reg.judgeJobHostEffects(admissionCall, outcome, options);
 		if (deps.validateProjectMcpConfig !== undefined) {
@@ -681,7 +695,8 @@ export function createRegistryRun(reg: RegistryScope) {
 				}
 			}
 		}
-		const admittedLanding = admittedPathLanding(factSpec, admissionCall) ?? undefined;
+		const admittedLanding =
+			placeElsewhere(admissionCall) ?? judgeByText(() => admittedPathLanding(factSpec, admissionCall)) ?? undefined;
 		return reg.routeAsk(admissionCall, factCall, outcome, options, undefined, admittedLanding);
 	};
 	return { runSpec, invokeAdmitted };

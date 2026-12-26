@@ -51,6 +51,7 @@ import { type BuildStamp, readBuildStamp } from "../core/build-info.js";
 import { cwdHash } from "../core/cwd-hash.js";
 import { makeDirectory, makeDirectorySync } from "../core/make-directory.js";
 import { readPancodeVersion } from "../core/package-root.js";
+import { folderAsOnDisk, realpathOrNull } from "../core/path-canonical.js";
 import { processBirthToken } from "../core/process-identity.js";
 import { assertSafeId, isSafeId } from "../core/safe-id.js";
 import {
@@ -71,6 +72,8 @@ const fstatBigIntAsync = (fd: number): Promise<BigIntStats> =>
 export interface PancodeSessionMeta {
 	id: string;
 	cwd: string;
+	/** The folder behind `cwd` where that is a link. Windows starts a process under the link's own path. */
+	realCwd?: string;
 	cwdHash: string;
 	createdAt: string;
 	endedAt: string | null;
@@ -610,11 +613,17 @@ function withBuild(build: BuildStamp | undefined): { build?: BuildStamp } {
 	return build ? { build } : {};
 }
 
+function folderBehind(cwd: string): { realCwd?: string } {
+	const real = process.platform === "win32" ? realpathOrNull(cwd) : null;
+	return real !== null && real !== cwd ? { realCwd: folderAsOnDisk(real) } : {};
+}
+
 function buildMeta(input: { cwd: string; model?: string | null; connection?: string | null }): PancodeSessionMeta {
 	const resolvedCwd = resolve(input.cwd);
 	return {
 		id: newTurnId(),
 		cwd: resolvedCwd,
+		...folderBehind(resolvedCwd),
 		cwdHash: cwdHash(resolvedCwd),
 		createdAt: new Date().toISOString(),
 		endedAt: null,
@@ -1325,9 +1334,8 @@ export function resumeSession(
 	// on every resume, including a crashed session that never ended, so
 	// liveness names this process (#420).
 	const owner = currentOwner();
-	const reopened = { ...meta, endedAt: null, owner };
+	const reopened = { ...meta, ...folderBehind(meta.cwd), endedAt: null, owner };
 	safeResourceWrite(metaPath, JSON.stringify(reopened, null, 2), { mode: SESSION_FILE_MODE });
-	meta.endedAt = null;
-	meta.owner = owner;
+	Object.assign(meta, reopened);
 	return { meta, writer, tree: existingTree };
 }

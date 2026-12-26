@@ -64,6 +64,10 @@ const httpModules = new Map([
 	["src/core/duration.ts", new Set(["parseDuration"])],
 	["src/core/terminal-background.ts", new Set(["terminalBackground"])],
 	["src/core/timers.ts", new Set(["MAX_TIMER_DELAY_MS"])],
+	[
+		"src/core/unread-links.ts",
+		new Set(["followNamedLinks", "leaveLinksUnread", "leaveListedLinkUnread", "leavePlacesOpen", "unreadLinkError"]),
+	],
 	["src/core/qr.ts", new Set(["qrMatrix"])],
 	["src/core/views/qr.ts", new Set(["qrTextRows"])],
 	["src/core/package-root.ts", new Set(["readPantermVersion", "resolvePackageRoot"])],
