@@ -453,9 +453,9 @@ export function hideFileSecrets(
 }
 
 const ECHO = "\n\nReceived arguments:\n";
-/** The piece of broken arguments a refusal shows around the fault. */
+/** The piece of broken arguments a refusal shows around the fault, or the one the JSON parser quotes in its own message. */
 const EXCERPT_RE =
-	/( of the arguments:\n)[\s\S]*<<<HERE>>>[\s\S]*?(?=\n(?:A string value|The name just|How to send it:))/u;
+	/( of the arguments:\n|\nWhat failed: (?:Unexpected token '.', )?(?=(?:\.{3})?"))(?:.*<<<HERE>>>)?.*?(?=\n(?:A string value|The name just|How to send it:))/su;
 const GATEWAY_ECHO_RE = /( own arguments as args: )(\{.*\})(?=\. No capability was invoked)/gu;
 const EDIT_QUOTE_RE = /((?:First missing line|closest: line \d+): )("(?:[^"\\]|\\.)*")/gu;
 const EDITED_FILE_RE = / in (.+)\. The old ?[tT]ext must match/u;
