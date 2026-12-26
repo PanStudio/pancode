@@ -23,6 +23,9 @@ export const COPY_JOIN_MARK = `${MARK_PREFIX}s${MARK_END}`;
 /** A word broken across rows (a long URL): joins the row before it with no space. */
 export const COPY_TIGHT_MARK = `${MARK_PREFIX}w${MARK_END}`;
 
+/** Ends what a row copies: a step's time stands after it, in a column of its own. */
+export const COPY_END_MARK = `${MARK_PREFIX}e${MARK_END}`;
+
 type CopyMarkKind = "row" | "join" | "tight";
 
 const KIND_CODE: Readonly<Record<CopyMarkKind, string>> = { row: "r", join: "s", tight: "w" };
@@ -63,6 +66,12 @@ export function leadingCopyMark(line: string): CopyMark | undefined {
 	return line.startsWith(MARK_PREFIX) ? parseMark(line, 0) : undefined;
 }
 
+/** The row up to its {@link COPY_END_MARK}, or all of it. */
+export function copiedPart(line: string): string {
+	const end = line.indexOf(COPY_END_MARK);
+	return end < 0 ? line : line.slice(0, end);
+}
+
 export function hasCopyMark(line: string): boolean {
 	return line.includes(MARK_PREFIX);
 }
@@ -96,16 +105,17 @@ function cells(line: string, start: number, end: number): string {
 /**
  * The clipboard text of a selection. Unmarked rows copy exactly as stock pi-tui
  * copies them (each row's selected cells, end-trimmed, one row per line). A
- * marked row drops the decoration cells its mark names, and a continuation row joins the text
+ * marked row drops the decoration cells its mark names and all that follows its end mark, and a continuation row joins the text
  * before it instead of starting a line, so a wrapped paragraph or list item
  * copies as the one line it was written as.
  */
 export function selectedRowsText(rows: readonly SelectedRow[]): string {
 	let text = "";
 	rows.forEach((row, index) => {
-		const mark = findMark(row.line);
+		const line = copiedPart(row.line);
+		const mark = findMark(line);
 		if (!mark) {
-			text += `${index > 0 ? "\n" : ""}${cells(row.line, row.start, row.end).trimEnd()}`;
+			text += `${index > 0 ? "\n" : ""}${cells(line, row.start, row.end).trimEnd()}`;
 			return;
 		}
 		const gutterEnd = mark.col + mark.cells;
