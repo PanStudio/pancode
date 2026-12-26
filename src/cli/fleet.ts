@@ -726,7 +726,7 @@ async function runFleetTracked(
 						if (structured) return;
 						if (step.replayed === true && step.result !== undefined) {
 							reporter.stdout(
-								`step ${step.stepId}: replayed terminal-run=${step.result.terminalRunId} run-digest=${step.result.runDigest}\n`,
+								`step ${step.stepId}: replayed${step.succeeded ? "" : " (failed)"} terminal-run=${step.result.terminalRunId} run-digest=${step.result.runDigest}\n`,
 							);
 							return;
 						}

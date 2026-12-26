@@ -6,7 +6,8 @@ import type { Playbook } from "../agents/playbook.js";
 import { type ExecutionPlan, executionPlanIdentityHash } from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { liveFleetRoot } from "./fleet-root-record.js";
-import { verifyReplayedStep } from "./fleet-step-run.js";
+import { type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
+import { parseReviewGateResult } from "./gate-decisions.js";
 import type { FleetRunRecord } from "./state.js";
 
 interface FleetResumeStepDiff {
@@ -87,7 +88,52 @@ function canonicalPath(path: string): string {
 	}
 }
 
-/** Validate a prior record and retain its longest ordered successful prefix. */
+interface TakenOverStep {
+	result: ExecutionStepResult;
+	/** Null for a command, and for a step taken unverified. */
+	run: StepRun | null;
+}
+
+/**
+ * What a resume takes over: the proven steps in plan order up to the first that did not succeed. A loop that passed is
+ * one unit, its red checks and repairs included, and the attempts it never needed have no result and end nothing.
+ */
+export function takenOverSteps(
+	plan: ExecutionPlan,
+	prior: ReadonlyMap<string, ExecutionStepResult>,
+	verifySealed: boolean,
+): Map<string, TakenOverStep> {
+	const proven = new Map<string, TakenOverStep>();
+	for (const step of plan.steps) {
+		const result = prior.get(step.id);
+		if (result === undefined || !result.integrityValid) continue;
+		const verified = verifySealed ? verifyReplayedStep(step, result) : { ok: true as const, run: null };
+		if (verified.ok) proven.set(step.id, { result, run: verified.run });
+	}
+	const passed = new Set<string>();
+	for (const loop of plan.loops) {
+		for (const { id } of plan.steps.filter((step) => step.loop?.loopId === loop.id)) {
+			const member = proven.get(id);
+			const check = loop.checkStepIds.includes(id);
+			if (member === undefined || !(check || member.result.succeeded)) break;
+			if (!check || !member.result.succeeded) continue;
+			// A reviewer that ran well may still have said no; its sealed report tells, not the copy in the fleet record.
+			const review = parseReviewGateResult((member.run === null ? member.result.output : member.run.finalReport) ?? "");
+			if (loop.checkKind === "code" || (review.ok && review.result.verdict === "pass")) passed.add(loop.id);
+		}
+	}
+	const taken = new Map<string, TakenOverStep>();
+	for (const step of plan.steps) {
+		if (step.kind === "agent" && step.plan !== undefined) break;
+		const found = proven.get(step.id);
+		const loopPassed = step.loop !== undefined && passed.has(step.loop.loopId);
+		if (!loopPassed && found?.result.succeeded !== true) break;
+		if (found !== undefined) taken.set(step.id, found);
+	}
+	return taken;
+}
+
+/** Validate a prior record and retain what {@link takenOverSteps} takes over from it. */
 export function planFleetResume(
 	record: FleetRunRecord,
 	plan: ExecutionPlan,
@@ -134,13 +180,6 @@ export function planFleetResume(
 		return { ok: false, reason: "plan-hash", priorHash, currentHash, diff };
 	}
 	const priorByStep = new Map(record.steps.map((entry) => [entry.stepId, entry.result]));
-	const replayed = new Map<string, ExecutionStepResult>();
-	for (const step of plan.steps) {
-		if (step.kind === "agent" && step.plan !== undefined) break;
-		const result = priorByStep.get(step.id);
-		if (result === undefined || !result.succeeded || !result.integrityValid) break;
-		if (options?.verifySealed === true && !verifyReplayedStep(step, result).ok) break;
-		replayed.set(step.id, result);
-	}
-	return { ok: true, replayed };
+	const taken = takenOverSteps(plan, priorByStep, options?.verifySealed === true);
+	return { ok: true, replayed: new Map([...taken].map(([id, { result }]) => [id, result])) };
 }

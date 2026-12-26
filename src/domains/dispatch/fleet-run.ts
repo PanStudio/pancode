@@ -37,6 +37,7 @@ import {
 } from "./execution-scheduler.js";
 import { isMaterialAuthoringStep } from "./fleet-commit-attribution.js";
 import { createFleetEventJournal } from "./fleet-event-journal.js";
+import { takenOverSteps } from "./fleet-resume.js";
 import { reserveFleetMembers } from "./fleet-run/reserve.js";
 import { runFleetAgentStep } from "./fleet-run/run-agent.js";
 import { runFleetCodeStep } from "./fleet-run/run-code.js";
@@ -54,7 +55,7 @@ import type {
 	FleetRunStepEvent,
 	FleetRunStepOutcome,
 } from "./fleet-run-types.js";
-import { fleetPlanWaveIndex, fleetStepIntent, type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
+import { fleetPlanWaveIndex, fleetStepIntent, type StepRun } from "./fleet-step-run.js";
 import { fleetStepStarts, keepFleetTaskWorktree, openFleetTaskWorktree } from "./fleet-task-worktree.js";
 import { taskWorktreeCommitMessage } from "./merge-gate.js";
 import { dispatchOwnerOf } from "./ownership.js";
@@ -351,23 +352,17 @@ async function runFleetHoldingWorkspace(
 	// Verify every replayed step against its sealed record before writing the new manifest or announcing replay:
 	// a step whose sealed record fails its digest or cannot be read is not replayed as succeeded and reruns instead.
 	const replayed = new Map<string, ExecutionStepResult>();
-	const candidateReplayed = input.resume?.replayed;
-	if (candidateReplayed !== undefined && candidateReplayed.size > 0) {
-		for (const step of livePlan.steps) {
-			const replayedResult = candidateReplayed.get(step.id);
-			if (replayedResult === undefined) break;
-			const verified = verifyReplayedStep(step, replayedResult);
-			if (!verified.ok) {
-				notice(
-					`resume step '${step.id}' (${replayedResult.terminalRunId}) cannot be verified from its sealed run record; rerunning from '${step.id}'`,
-					"progress",
-				);
-				break;
-			}
-			replayed.set(step.id, replayedResult);
-			if (verified.run !== null) receiptsByStep.set(step.id, verified.run);
-		}
+	const candidateReplayed = input.resume?.replayed ?? new Map<string, ExecutionStepResult>();
+	for (const [stepId, { result: taken, run }] of takenOverSteps(livePlan, candidateReplayed, true)) {
+		replayed.set(stepId, taken);
+		if (run !== null) receiptsByStep.set(stepId, run);
 	}
+	const refused = [...candidateReplayed.keys()].find((stepId) => !replayed.has(stepId));
+	if (refused !== undefined)
+		notice(
+			`the results the resume had for '${refused}' and what follows cannot be verified from their sealed records; rerunning from '${refused}'`,
+			"progress",
+		);
 	const fleetRunRecord: FleetRunRecord = {
 		version: 1,
 		id: fleetRootId,
@@ -563,7 +558,7 @@ async function runFleetHoldingWorkspace(
 			stepDispatched(event);
 			input.onStepSettled?.({
 				...event,
-				succeeded: true,
+				succeeded: replayedResult.succeeded,
 				terminalRunId: replayedResult.terminalRunId,
 				pricing,
 				result: replayedResult,
