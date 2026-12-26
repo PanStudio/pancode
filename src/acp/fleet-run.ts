@@ -35,7 +35,7 @@ const MAX_LIST = 16;
 /** What the composition root binds; the server never compiles or dispatches a plan itself. */
 export interface AcpFleetControl {
 	/** `resume` names a prior root whose successful prefix the run replays; the compiler validates it. */
-	preview(name: string, vars: Readonly<Record<string, string>>, resume?: string): FleetRunPreviewResult;
+	preview(name: string, vars: Readonly<Record<string, string>>, resume?: string): Promise<FleetRunPreviewResult>;
 	/**
 	 * Start an approved, freshly compiled plan. Settles when its first step is
 	 * dispatched, or with the reason when the run ends before dispatching one:

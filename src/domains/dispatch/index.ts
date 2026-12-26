@@ -22,6 +22,7 @@ export {
 export type { HostTab } from "./host-tab.js";
 export { planHostTab, probeHostTab } from "./host-tab.js";
 export { DISPATCH_INTENT_PATH_LIST_CAP } from "./intent.js";
+export { sealGoneFleetRootJournal } from "./ledger-recovery.js";
 export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";
 export { createLiveRouteOrderer, createMeasuredRouteOrderer, createRouteQuotaDenial } from "./route-order.js";

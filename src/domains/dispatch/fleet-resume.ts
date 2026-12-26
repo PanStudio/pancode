@@ -3,10 +3,10 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Playbook } from "../agents/playbook.js";
-import { type ExecutionPlan, executionPlanIdentityHash } from "./execution-plan.js";
+import { type ExecutionPlan, executionPlanAncestors, executionPlanIdentityHash } from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { liveFleetRoot } from "./fleet-root-record.js";
-import { type StepRun, verifyReplayedStep } from "./fleet-step-run.js";
+import { type StepRun, sealedStepVerdicts, verifyReplayedStep } from "./fleet-step-run.js";
 import { parseReviewGateResult } from "./gate-decisions.js";
 import type { FleetRunRecord } from "./state.js";
 
@@ -96,23 +96,30 @@ interface TakenOverStep {
 
 /**
  * What a resume takes over: the proven steps in plan order up to the first that did not succeed. A loop that passed is
- * one unit, its red checks and repairs included, and the attempts it never needed have no result and end nothing.
+ * one unit, its red checks and repairs included, and the attempts it never needed have no result and end nothing. One
+ * that ran out of tries or was cut off runs again from its first step that did not succeed, and ends nothing for the
+ * steps beside it. A repair that failed does: the files go back to before it, and the steps after it with them.
  */
 export function takenOverSteps(
 	plan: ExecutionPlan,
 	prior: ReadonlyMap<string, ExecutionStepResult>,
-	verifySealed: boolean,
+	sealedRoot: string | null,
 ): Map<string, TakenOverStep> {
 	const proven = new Map<string, TakenOverStep>();
+	const verdictHolds = sealedRoot === null ? null : sealedStepVerdicts(sealedRoot);
 	for (const step of plan.steps) {
 		const result = prior.get(step.id);
 		if (result === undefined || !result.integrityValid) continue;
-		const verified = verifySealed ? verifyReplayedStep(step, result) : { ok: true as const, run: null };
+		if (verdictHolds !== null && !verdictHolds(step.id, result)) continue;
+		const verified = verdictHolds !== null ? verifyReplayedStep(step, result) : { ok: true as const, run: null };
 		if (verified.ok) proven.set(step.id, { result, run: verified.run });
 	}
 	const passed = new Set<string>();
+	/** The steps of the loops that did not pass and end nothing. */
+	const open = new Set<string>();
 	for (const loop of plan.loops) {
-		for (const { id } of plan.steps.filter((step) => step.loop?.loopId === loop.id)) {
+		const members = plan.steps.filter((step) => step.loop?.loopId === loop.id);
+		for (const { id } of members) {
 			const member = proven.get(id);
 			const check = loop.checkStepIds.includes(id);
 			if (member === undefined || !(check || member.result.succeeded)) break;
@@ -121,14 +128,23 @@ export function takenOverSteps(
 			const review = parseReviewGateResult((member.run === null ? member.result.output : member.run.finalReport) ?? "");
 			if (loop.checkKind === "code" || (review.ok && review.result.verdict === "pass")) passed.add(loop.id);
 		}
+		const sound = members.every(({ id }) => {
+			const member = proven.get(id);
+			return member === undefined ? !prior.has(id) : member.result.succeeded || loop.checkStepIds.includes(id);
+		});
+		if (sound && !passed.has(loop.id)) for (const { id } of members) open.add(id);
 	}
 	const taken = new Map<string, TakenOverStep>();
+	const again = new Set<string>();
 	for (const step of plan.steps) {
 		if (step.kind === "agent" && step.plan !== undefined) break;
 		const found = proven.get(step.id);
 		const loopPassed = step.loop !== undefined && passed.has(step.loop.loopId);
-		if (!loopPassed && found?.result.succeeded !== true) break;
-		if (found !== undefined) taken.set(step.id, found);
+		const line = [step.id, ...executionPlanAncestors(plan, step.id)];
+		if (!loopPassed && found?.result.succeeded !== true) {
+			if (!line.some((id) => open.has(id))) break;
+			again.add(step.id);
+		} else if (found !== undefined && !line.some((id) => again.has(id))) taken.set(step.id, found);
 	}
 	return taken;
 }
@@ -180,6 +196,6 @@ export function planFleetResume(
 		return { ok: false, reason: "plan-hash", priorHash, currentHash, diff };
 	}
 	const priorByStep = new Map(record.steps.map((entry) => [entry.stepId, entry.result]));
-	const taken = takenOverSteps(plan, priorByStep, options?.verifySealed === true);
+	const taken = takenOverSteps(plan, priorByStep, options?.verifySealed === true ? record.id : null);
 	return { ok: true, replayed: new Map([...taken].map(([id, { result }]) => [id, result])) };
 }

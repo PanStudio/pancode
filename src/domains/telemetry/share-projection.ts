@@ -330,6 +330,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		commandId: "token",
 		signal: "token",
 	},
+	"fleet_step.settled": { ...keep("succeeded", "boundaryViolated"), runId: "id", stepId: "token" },
 	"process.started": {},
 	"host.state_changed": { hostId: "host", state: "keep", reason: "withhold" },
 	"process.exited": keep("exitCode", "uptimeMs"),

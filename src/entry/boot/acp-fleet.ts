@@ -3,7 +3,7 @@
 import type { AcpFleetControl } from "../../acp/fleet-run.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
 import type { FleetRunLauncher } from "../../domains/dispatch/fleet-run-launcher.js";
-import { compileFleetRunPreview, fleetRouteResolver } from "../../domains/dispatch/index.js";
+import { compileFleetRunPreview, fleetRouteResolver, sealGoneFleetRootJournal } from "../../domains/dispatch/index.js";
 import type { BootSurfaceInput } from "./surface.js";
 
 /** What acpFleetControl reads from runAcpSurface. */
@@ -24,7 +24,8 @@ const log = (text: string): void => {
 export function acpFleetControl(input: AcpFleetControlInput): AcpFleetControl {
 	const { agents, chat, dispatch, launcher, result } = input;
 	return {
-		preview: (name: string, vars: Readonly<Record<string, string>>, resume?: string) => {
+		preview: async (name: string, vars: Readonly<Record<string, string>>, resume?: string) => {
+			if (resume !== undefined) await sealGoneFleetRootJournal(resume);
 			const roleFacts = agentRoleFactsResolver((id: string) => agents.getSpec(id));
 			const budget = result.getContract("scheduling")?.preflight();
 			return compileFleetRunPreview({

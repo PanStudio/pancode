@@ -78,6 +78,7 @@ import {
 	type FleetRunOutcome,
 	planFleetResume,
 	readFleetRun,
+	sealGoneFleetRootJournal,
 	WriterSetBusyError,
 } from "../domains/dispatch/index.js";
 import { WRITE_BOUNDARY_VIOLATION_REASON } from "../domains/dispatch/write-boundary.js";
@@ -560,6 +561,8 @@ async function runFleetTracked(
 		if (record === null) {
 			return exitWith(refuse(`resume run '${resumeId}' was not found in the durable fleet ledger`));
 		}
+		// The start of this process leaves a root alone while one of its runs is open on another computer.
+		await sealGoneFleetRootJournal(resumeId);
 		const planned = planFleetResume(record, plan, playbook, vars, process.cwd(), { verifySealed: true });
 		if (!planned.ok) {
 			if (planned.reason === "fleet-name") {

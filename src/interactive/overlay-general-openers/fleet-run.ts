@@ -5,7 +5,12 @@ import { GLYPH } from "../../core/glyphs.js";
 import { playbookTaskRefusal } from "../../domains/agents/playbook-task.js";
 import { createFleetRunLauncher, type FleetRunLauncher } from "../../domains/dispatch/fleet-run-launcher.js";
 import type { FleetRunPreview } from "../../domains/dispatch/index.js";
-import { agentRoleFactsResolver, compileFleetRunPreview, fleetRouteResolver } from "../../domains/dispatch/index.js";
+import {
+	agentRoleFactsResolver,
+	compileFleetRunPreview,
+	fleetRouteResolver,
+	sealGoneFleetRootJournal,
+} from "../../domains/dispatch/index.js";
 import type { FleetRunStartOptions } from "../../session-control/slash-command-types.js";
 import { fleetRunBoardSurface, fleetRunNoticeKey } from "../fleet-run-surface.js";
 import { openFleetRunApprovalOverlay } from "../overlays/fleet-run-approval.js";
@@ -101,7 +106,7 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 			deps.notify("warning", `plan ${preview.name}: ${launch.reason}`, "fleet-run:refused");
 	};
 
-	const startFleetRun: OverlayGeneralOpeners["startFleetRun"] = (
+	const openApproval = (
 		name: string,
 		vars: Readonly<Record<string, string>>,
 		options: FleetRunStartOptions = {},
@@ -152,6 +157,10 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 			},
 		});
 		deps.requestRender();
+	};
+	const startFleetRun: OverlayGeneralOpeners["startFleetRun"] = (name, vars, options) => {
+		if (options?.resume === undefined) openApproval(name, vars, options);
+		else void sealGoneFleetRootJournal(options.resume).then(() => openApproval(name, vars, options));
 	};
 	return {
 		startFleetRun,
